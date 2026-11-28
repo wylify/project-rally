@@ -41,6 +41,10 @@ const common = /* glsl */ `
     vec3 c = y > 0.0 ? mix(uSkyHorizon, uSkyTop, pow(y, 0.55)) : mix(uSkyHorizon, uFogColor * 0.55, min(1.0, -y * 3.0));
     float s = max(dot(d, uSunDir), 0.0);
     c += uSunColor * (pow(s, 6.0) * 0.18 + pow(s, 400.0) * 2.5);
+    // Low sun (golden hour, sunset): a wide warm glow and a bright band along
+    // the horizon on the sun's side.
+    float low = 1.0 - smoothstep(0.05, 0.42, uSunDir.y);
+    c += uSunColor * low * (pow(s, 3.0) * 0.24 + pow(s, 1.5) * 0.16 * (1.0 - smoothstep(0.0, 0.28, abs(y))));
     return c;
   }
   float fogAmount(float d, float worldY) {
@@ -52,7 +56,8 @@ const common = /* glsl */ `
   }
   vec3 fogColorFor(vec3 dir) {
     float s = max(dot(dir, uSunDir), 0.0);
-    return uFogColor + uSunColor * pow(s, 8.0) * 0.22;
+    float low = 1.0 - smoothstep(0.05, 0.42, uSunDir.y);
+    return uFogColor + uSunColor * (pow(s, 8.0) * 0.22 + pow(s, 3.0) * 0.18 * low);
   }
 `;
 
@@ -320,7 +325,10 @@ export function skyMaterial(cloudiness: number, cloudColor: number): THREE.Shade
           float n = fbm(p);
           float cov = smoothstep(1.0 - uCloud, 1.0 - uCloud + 0.28, n);
           float lit = 0.75 + 0.35 * smoothstep(0.3, 0.9, fbm(p + uSunDir.xz * 0.15) - n + 0.5);
-          vec3 cc = uCloudColor * lit + uSunColor * pow(max(dot(d, uSunDir), 0.0), 12.0) * 0.4;
+          float low = 1.0 - smoothstep(0.05, 0.42, uSunDir.y);
+          float sd = max(dot(d, uSunDir), 0.0);
+          // Clouds near a low sun get bright, warm rims.
+          vec3 cc = uCloudColor * lit + uSunColor * (pow(sd, 12.0) * (0.4 + low * 0.6) + pow(sd, 3.0) * low * (1.0 - cov) * 0.5);
           c = mix(c, cc, cov * smoothstep(0.0, 0.18, d.y) * 0.92);
         }
         // Haze band at the horizon.

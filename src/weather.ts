@@ -3,14 +3,15 @@
 // conditions: wet gravel and mud, fresh snow, slush, and ice patches when it
 // freezes. Temperature decides whether precipitation is rain or snow.
 
-import type { Biome, Surface } from './biomes';
+import type { Biome, Season, Surface } from './biomes';
 import { clamp } from './noise';
+import { SEASON_TEMP, nativeSeason } from './seasons';
 
-export type TimeOfDay = 'morning' | 'noon' | 'sunset' | 'night';
+export type TimeOfDay = 'morning' | 'noon' | 'golden' | 'sunset' | 'night';
 export type Weather = 'clear' | 'cloudy' | 'fog' | 'precip';
-export const TIMES: TimeOfDay[] = ['morning', 'noon', 'sunset', 'night'];
+export const TIMES: TimeOfDay[] = ['morning', 'noon', 'golden', 'sunset', 'night'];
 export const WEATHERS: Weather[] = ['clear', 'cloudy', 'fog', 'precip'];
-export const TIME_LABEL: Record<TimeOfDay, string> = { morning: 'MORNING', noon: 'MIDDAY', sunset: 'SUNSET', night: 'NIGHT' };
+export const TIME_LABEL: Record<TimeOfDay, string> = { morning: 'MORNING', noon: 'MIDDAY', golden: 'GOLDEN HOUR', sunset: 'SUNSET', night: 'NIGHT' };
 export const WEATHER_LABEL: Record<Weather, string> = { clear: 'CLEAR', cloudy: 'OVERCAST', fog: 'FOG', precip: 'RAIN / SNOW' };
 
 export interface Conditions {
@@ -24,12 +25,12 @@ export interface Conditions {
   grip: string;
 }
 
-const BASE_TEMP: Record<string, number> = { forest: 13, alpine: -3, desert: 31 };
-const TIME_TEMP: Record<TimeOfDay, number> = { morning: -5, noon: 0, sunset: -3, night: -9 };
+const TIME_TEMP: Record<TimeOfDay, number> = { morning: -5, noon: 0, golden: -1, sunset: -3, night: -9 };
 const WEATHER_TEMP: Record<Weather, number> = { clear: 0, cloudy: -2, fog: -3, precip: -4 };
 
 export function conditionsFor(b: Biome, time: TimeOfDay, weather: Weather): Conditions {
-  const tempC = Math.round((BASE_TEMP[b.id] ?? 12) + TIME_TEMP[time] + WEATHER_TEMP[weather]);
+  const season = b.season ?? nativeSeason(b);
+  const tempC = Math.round(b.baseTemp + SEASON_TEMP[season] + TIME_TEMP[time] + WEATHER_TEMP[weather]);
   const precip = weather === 'precip' ? (tempC <= 1 ? 'snow' : 'rain') : null;
   const w = precip ? (precip === 'snow' ? 'SNOW' : 'RAIN') : WEATHER_LABEL[weather];
   const c: Conditions = { time, weather, tempC, precip, label: `${tempC}°C · ${w} · ${TIME_LABEL[time]}`, grip: '' };
@@ -41,16 +42,33 @@ export function conditionsFor(b: Biome, time: TimeOfDay, weather: Weather): Cond
   else if (ratio < 0.95) notes.push('SLIPPERY');
   else if (ratio < 0.99) notes.push('DAMP');
   else if (ratio > 1.02) notes.push('GRIPPY');
-  c.grip = notes.join(' · ') || 'DRY';
+  // What the season left on the road.
+  if (!c.precip && b.roadKind !== 'snow') {
+    if ((b.damp ?? 0) > 0.5) notes.push(b.roadKind === 'tarmac' ? 'DAMP' : 'MUDDY');
+    else if ((b.damp ?? 0) > 0.3) notes.push('DAMP');
+  }
+  if (b.season === 'autumn' && (b.leaves ?? 0) > 0.5) notes.push('LEAVES');
+  if (b.snowbanks && b.snowbanks > 0.5) notes.push('SNOW BANKS');
+  c.grip = [...new Set(notes)].join(' · ') || 'DRY';
   return c;
 }
 
-/** Random but plausible conditions for a stage. */
+/** Chance of [clear, cloudy, fog, precip] by season. */
+const SEASON_WEATHER: Record<Season, [number, number, number, number]> = {
+  spring: [0.3, 0.3, 0.12, 0.28],
+  summer: [0.62, 0.22, 0.06, 0.1],
+  autumn: [0.2, 0.3, 0.25, 0.25],
+  winter: [0.3, 0.3, 0.12, 0.28],
+};
+
+/** Random but plausible conditions for a stage (the season shifts the odds). */
 export function randomConditions(b: Biome, rnd = Math.random): Conditions {
   const time = TIMES[Math.floor(rnd() * TIMES.length)];
-  const r = rnd();
-  const weather: Weather = r < 0.4 ? 'clear' : r < 0.65 ? 'cloudy' : r < 0.8 ? 'fog' : 'precip';
-  return conditionsFor(b, time, weather);
+  const odds = SEASON_WEATHER[b.season ?? nativeSeason(b)];
+  let r = rnd();
+  let k = 0;
+  while (k < 3 && r >= odds[k]) r -= odds[k++];
+  return conditionsFor(b, time, WEATHERS[k]);
 }
 
 // ------------------------------------------------------------------ colour helpers
@@ -96,6 +114,19 @@ export function applyConditions(b: Biome, c: Conditions): Biome {
       o.cloudColor = mix(b.cloudColor, 0xffe6d0, 0.5);
       o.fogFar = b.fogFar * 0.7; // morning mist
       break;
+    case 'golden':
+      // The hour before sunset: low, warm, bright light and long shadows.
+      elevate(0.15);
+      o.sun = 0xffc274;
+      o.skyTop = 0x3c64ae;
+      o.skyHorizon = 0xffd09a;
+      o.fog = mix(b.fog, 0xf0c49a, 0.7);
+      o.ambient = 0x707aa0;
+      o.groundAmb = 0x6a4e34;
+      o.cloudColor = 0xffd4a8;
+      o.shadow = 1.25;
+      o.fogFar = b.fogFar * 0.95;
+      break;
     case 'sunset':
       elevate(0.11);
       o.sun = 0xffa25a;
@@ -122,7 +153,7 @@ export function applyConditions(b: Biome, c: Conditions): Biome {
       o.headlights = 1;
       break;
   }
-  const dark = c.time === 'night' ? 0.25 : c.time === 'sunset' ? 0.7 : 1;
+  const dark = c.time === 'night' ? 0.25 : c.time === 'sunset' ? 0.7 : c.time === 'golden' ? 0.9 : 1;
 
   // ---- weather
   if (c.weather === 'cloudy' || c.weather === 'fog' || c.weather === 'precip') {
@@ -161,6 +192,8 @@ export function applyConditions(b: Biome, c: Conditions): Biome {
       o.flowers = false;
     }
   }
+  // A wet season leaves the ground damp even when it is not raining.
+  if (!c.precip && (b.damp ?? 0) > 0) o.wet = Math.max(o.wet ?? 0, (b.damp ?? 0) * 0.35);
   if (o.wet) {
     o.roadColor = scale(o.roadColor, 1 - 0.28 * o.wet);
     o.roadColor2 = scale(o.roadColor2, 1 - 0.28 * o.wet);
@@ -179,7 +212,7 @@ export function applyConditions(b: Biome, c: Conditions): Biome {
     if (c.precip === 'rain') road *= 0.82;
   } else {
     if (c.precip === 'rain') {
-      road *= b.roadKind === 'hardpack' ? 0.76 : 0.86; // desert clay turns slick
+      road *= b.roadKind === 'hardpack' ? 0.76 : b.roadKind === 'tarmac' ? 0.8 : 0.86; // desert clay turns slick
       verge *= 0.76; // mud
       vergeRoll = 1.5;
     } else if (c.precip === 'snow') {
@@ -197,6 +230,7 @@ export function applyConditions(b: Biome, c: Conditions): Biome {
     if (c.precip) amount = 0.45;
     else if ((o.wet ?? 0) > 0.2) amount = 0.35;
     else if (b.roadKind === 'snow') amount = 0.25;
+    else if ((b.damp ?? 0) > 0.3) amount = 0.22; // frozen puddles
     amount *= clamp(0.6 + -c.tempC / 10, 0.6, 1.3);
     o.ice = { surface: ICE, amount: Math.min(0.6, amount) };
   }

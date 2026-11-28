@@ -65,6 +65,10 @@
       .controls b { color: var(--accent); }
       .results div { display: flex; justify-content: space-between; font-size: 18px; padding: 3px 0; }
       .record { color: var(--good); font-size: 22px; margin: 6px 0 10px; }
+      .standings { margin-bottom: 10px; }
+      .standings div { font-size: 14px; padding: 2px 0; gap: 18px; }
+      .standings .me { color: var(--accent); }
+      .standings .head { opacity: 0.6; font-size: 12px; }
       .hidden { display: none !important; }
       .lil-gui { --font-family: ui-monospace, Menlo, monospace; }
       .lil-gui.root { position: fixed; top: 10px; right: 10px; z-index: 10; }
@@ -141,7 +145,7 @@
     <div class="overlay" id="menu">
       <div class="panel">
         <h1>RETRO RALLY</h1>
-        <p class="sub">pick a stage · <span id="version"></span></p>
+        <p class="sub">stages · championship · endless · <span id="version"></span></p>
         <div id="stageList"></div>
         <div class="controls" id="helpTouch">
           <b>Left side</b> steer (drag, buttons or tilt — see Settings) &nbsp; <b>GAS / BRAKE / HAND BRAKE</b> on the right<br />
@@ -169,6 +173,14 @@
         <h2>ENDLESS RALLY</h2>
         <p class="sub">a new procedural road every run · time and weather change sector by sector</p>
         <div id="endlessList"></div>
+      </div>
+    </div>
+    <div class="overlay hidden" id="list">
+      <div class="panel">
+        <h2 id="listTitle"></h2>
+        <p class="sub" id="listSub"></p>
+        <div class="results standings" id="listBody"></div>
+        <div id="listItems"></div>
       </div>
     </div>
     <div class="overlay hidden" id="pause">

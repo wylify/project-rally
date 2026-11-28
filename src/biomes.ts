@@ -1,4 +1,9 @@
 // Biomes are pure data: palette, fog, surface grip and scenery density.
+// Seasons (seasons.ts) and time of day / weather (weather.ts) dress a copy.
+
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
+export type HouseStyle = 'nordic' | 'chalet' | 'adobe' | 'farm' | 'med' | 'stone';
+export type Barrier = 'none' | 'fence' | 'wall' | 'armco' | 'mixed';
 
 export interface Surface {
   name: string;
@@ -41,7 +46,7 @@ export interface Biome {
   cloudiness: number; // 0..1 sky cover
   cloudColor: number;
   groundKind: 'grass' | 'snow' | 'sand';
-  roadKind: 'gravel' | 'snow' | 'hardpack';
+  roadKind: 'gravel' | 'snow' | 'hardpack' | 'tarmac';
   grassColor: number;
   flowers: boolean;
   /** Mix of roadside species (weights). */
@@ -53,6 +58,29 @@ export interface Biome {
   mesas: boolean;
   snowLine: number; // terrain above this height turns white (Infinity = never)
   water: { color: number; ice: boolean; level: number } | null;
+  // ---- climate, foliage and buildings
+  /** Typical daytime temperature in a mild season (°C). */
+  baseTemp: number;
+  leafColor: number;
+  leafColor2: number;
+  birchLeaf: number;
+  /** Flower colours in the grass (heather, poppies...). */
+  flowerColors?: number[];
+  /** Look of the houses, farms and villages. */
+  houseStyle: HouseStyle;
+  /** Barrier most used along this kind of road. */
+  barrier: Barrier;
+  /** Crop colour of the fields (set per season). */
+  fieldColor: number;
+  fieldColor2: number;
+  // ---- set by seasons.ts
+  season?: Season;
+  /** Leaves / dust / mud on the road (0..1), from the season. */
+  leaves?: number;
+  /** Snow banks pushed up beside the road (winter). */
+  snowbanks?: number;
+  /** How wet the ground is from the season alone (puddles, mud). */
+  damp?: number;
   // ---- set per run by weather.ts (time of day / weather)
   shadow?: number; // baked shadow strength (1 = sunny)
   night?: boolean;
@@ -104,6 +132,14 @@ export const BIOMES: Biome[] = [
     mesas: false,
     snowLine: Infinity,
     water: { color: 0x22404a, ice: false, level: 0.1 },
+    baseTemp: 13,
+    leafColor: 0x4f7a2e,
+    leafColor2: 0x3a6224,
+    birchLeaf: 0x7a9a3a,
+    houseStyle: 'nordic',
+    barrier: 'fence',
+    fieldColor: 0x7a9a3c,
+    fieldColor2: 0x5e7e2e,
   },
   {
     id: 'alpine',
@@ -146,6 +182,14 @@ export const BIOMES: Biome[] = [
     mesas: false,
     snowLine: 60,
     water: { color: 0x8aa8c0, ice: true, level: 0.03 },
+    baseTemp: 10,
+    leafColor: 0x4a6a34,
+    leafColor2: 0x3a5628,
+    birchLeaf: 0x6a8a3a,
+    houseStyle: 'chalet',
+    barrier: 'armco',
+    fieldColor: 0x7a9a4c,
+    fieldColor2: 0x6a8a40,
   },
   {
     id: 'desert',
@@ -188,5 +232,215 @@ export const BIOMES: Biome[] = [
     mesas: true,
     snowLine: Infinity,
     water: null,
+    baseTemp: 27,
+    leafColor: 0x6a7a3a,
+    leafColor2: 0x55652e,
+    birchLeaf: 0x7a8a42,
+    houseStyle: 'adobe',
+    barrier: 'none',
+    fieldColor: 0xb09a5a,
+    fieldColor2: 0x9a8448,
+  },
+  {
+    id: 'farmland',
+    name: 'Farmland Lanes',
+    seed: 2718,
+    road: { name: 'gravel', grip: 0.84, rolling: 0.018, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.022 },
+    verge: { name: 'grass', grip: 0.64, rolling: 0.06, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.05 },
+    skyTop: 0x4a7cc4,
+    skyHorizon: 0xcadae2,
+    fog: 0xbccad0,
+    fogNear: 40,
+    fogFar: 1250,
+    sun: 0xfff0d0,
+    ambient: 0x6e82a2,
+    roadColor: 0xa48a66,
+    roadColor2: 0x88704e,
+    groundColor: 0x5e8a38,
+    groundColor2: 0x4a7030,
+    rockColor: 0x8a8478,
+    treeColor: 0x34622c,
+    treeColor2: 0x284e22,
+    trunkColor: 0x5a3e28,
+    treeDensity: 0.7,
+    hilliness: 26,
+    treeShape: 'round',
+    snowCaps: false,
+    groundColor3: 0x8a9a44,
+    groundAmb: 0x50503a,
+    sunDir: [0.5, 0.6, 0.4],
+    cloudiness: 0.38,
+    cloudColor: 0xf6f2ec,
+    groundKind: 'grass',
+    roadKind: 'gravel',
+    grassColor: 0x62923a,
+    flowers: true,
+    species: { leafy: 0.65, birch: 0.2, pine: 0.15 },
+    forest: 0.35,
+    grass: 1.1,
+    mountains: 160,
+    mesas: false,
+    snowLine: Infinity,
+    water: { color: 0x2a4a50, ice: false, level: 0.06 },
+    baseTemp: 15,
+    leafColor: 0x58842e,
+    leafColor2: 0x426a26,
+    birchLeaf: 0x7e9e3c,
+    houseStyle: 'farm',
+    barrier: 'fence',
+    fieldColor: 0x8aaa40,
+    fieldColor2: 0x6e8e34,
+  },
+  {
+    id: 'coast',
+    name: 'Coastal Tarmac',
+    seed: 6060,
+    road: { name: 'tarmac', grip: 1.04, rolling: 0.012, slipPeak: 0.14, falloff: 0.78, bumpiness: 0.008 },
+    verge: { name: 'dry scrub', grip: 0.6, rolling: 0.07, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.05 },
+    skyTop: 0x2c6ec8,
+    skyHorizon: 0xd8e4ec,
+    fog: 0xcad8e0,
+    fogNear: 50,
+    fogFar: 1400,
+    sun: 0xfff0dc,
+    ambient: 0x6a7c9c,
+    roadColor: 0x5a5a5e,
+    roadColor2: 0x48484c,
+    groundColor: 0x8a8a50,
+    groundColor2: 0x6e7440,
+    rockColor: 0xb0a490,
+    treeColor: 0x3a5a2e,
+    treeColor2: 0x2c4824,
+    trunkColor: 0x5a4a38,
+    treeDensity: 0.6,
+    hilliness: 46,
+    treeShape: 'round',
+    snowCaps: false,
+    groundColor3: 0xa09a5c,
+    groundAmb: 0x6a5e44,
+    sunDir: [-0.4, 0.66, 0.4],
+    cloudiness: 0.22,
+    cloudColor: 0xfaf6ee,
+    groundKind: 'grass',
+    roadKind: 'tarmac',
+    grassColor: 0x9a9a52,
+    flowers: true,
+    flowerColors: [0xe83a2a, 0xf2e8f0, 0xf2d040],
+    species: { leafy: 0.45, pine: 0.35, shrub: 0.2 },
+    forest: 0.25,
+    grass: 0.75,
+    mountains: 380,
+    mesas: false,
+    snowLine: Infinity,
+    water: { color: 0x1e5a7a, ice: false, level: 0.22 },
+    baseTemp: 21,
+    leafColor: 0x6a7a44,
+    leafColor2: 0x52623a,
+    birchLeaf: 0x7a8a48,
+    houseStyle: 'med',
+    barrier: 'armco',
+    fieldColor: 0x7a8a3c,
+    fieldColor2: 0x5e6e34,
+  },
+  {
+    id: 'moor',
+    name: 'Highland Moor',
+    seed: 8128,
+    road: { name: 'gravel', grip: 0.8, rolling: 0.02, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.03 },
+    verge: { name: 'peat', grip: 0.55, rolling: 0.08, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
+    skyTop: 0x4c6c9c,
+    skyHorizon: 0xc4ccd4,
+    fog: 0xaab4bc,
+    fogNear: 25,
+    fogFar: 900,
+    sun: 0xf0e4d0,
+    ambient: 0x66789a,
+    roadColor: 0x8a7e6a,
+    roadColor2: 0x6e6452,
+    groundColor: 0x6a7040,
+    groundColor2: 0x52583a,
+    rockColor: 0x6e6c68,
+    treeColor: 0x2e4a2a,
+    treeColor2: 0x223a20,
+    trunkColor: 0x4a3828,
+    treeDensity: 0.25,
+    hilliness: 52,
+    treeShape: 'pine',
+    snowCaps: false,
+    groundColor3: 0x7a5a5e,
+    groundAmb: 0x4a4436,
+    sunDir: [0.35, 0.5, -0.55],
+    cloudiness: 0.6,
+    cloudColor: 0xe8eaee,
+    groundKind: 'grass',
+    roadKind: 'gravel',
+    grassColor: 0x7a7a44,
+    flowers: true,
+    flowerColors: [0x9a4a9a, 0xb06ab0, 0x7a3a7a],
+    species: { pine: 0.5, birch: 0.2, shrub: 0.3 },
+    forest: 0.15,
+    grass: 1.2,
+    mountains: 420,
+    mesas: false,
+    snowLine: Infinity,
+    water: { color: 0x2a3a44, ice: false, level: 0.08 },
+    baseTemp: 10,
+    leafColor: 0x4a6a30,
+    leafColor2: 0x3a5628,
+    birchLeaf: 0x6a8a3a,
+    houseStyle: 'stone',
+    barrier: 'wall',
+    fieldColor: 0x6a8a3c,
+    fieldColor2: 0x5a7a34,
+  },
+  {
+    id: 'lakes',
+    name: 'Lakeland Jumps',
+    seed: 1919,
+    road: { name: 'gravel', grip: 0.86, rolling: 0.017, slipPeak: 0.18, falloff: 0.85, bumpiness: 0.02 },
+    verge: { name: 'grass', grip: 0.62, rolling: 0.06, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
+    skyTop: 0x3a74c0,
+    skyHorizon: 0xd0dce6,
+    fog: 0xbccad4,
+    fogNear: 35,
+    fogFar: 1150,
+    sun: 0xfff0d8,
+    ambient: 0x6a80a4,
+    roadColor: 0xa88e6a,
+    roadColor2: 0x8a7050,
+    groundColor: 0x557e34,
+    groundColor2: 0x42662a,
+    rockColor: 0x7e7a74,
+    treeColor: 0x2c562a,
+    treeColor2: 0x20421e,
+    trunkColor: 0x5a3e28,
+    treeDensity: 1.3,
+    hilliness: 30,
+    treeShape: 'pine',
+    snowCaps: false,
+    groundColor3: 0x7a8a3e,
+    groundAmb: 0x4c4a34,
+    sunDir: [0.45, 0.55, 0.5],
+    cloudiness: 0.4,
+    cloudColor: 0xf4f2ee,
+    groundKind: 'grass',
+    roadKind: 'gravel',
+    grassColor: 0x5a8a36,
+    flowers: true,
+    species: { pine: 0.5, birch: 0.4, leafy: 0.1 },
+    forest: 0.9,
+    grass: 0.9,
+    mountains: 140,
+    mesas: false,
+    snowLine: Infinity,
+    water: { color: 0x1e3a4e, ice: false, level: 0.2 },
+    baseTemp: 12,
+    leafColor: 0x4f7a2e,
+    leafColor2: 0x3a6224,
+    birchLeaf: 0x86a640,
+    houseStyle: 'nordic',
+    barrier: 'none',
+    fieldColor: 0x7a9a3c,
+    fieldColor2: 0x5e7e2e,
   },
 ];

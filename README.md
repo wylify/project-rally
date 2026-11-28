@@ -11,7 +11,13 @@ works offline after the first visit.
 
 ## Modes
 
-- **Stages**: three fixed point-to-point stages (forest, alpine, desert) with ghosts and records.
+- **Stages**: twelve point-to-point stages across seven biomes and all four seasons, with ghosts and records.
+  The first three (forest, alpine, desert) are the original stages; their roads are unchanged, so old records still count.
+- **Championship**: the Four Seasons Rally, five rounds with fixed conditions. Times add up; fictional rivals get
+  times from a reference pace computed for each stage (corner radii, grip, slopes), and the standings update after
+  each round. Progress is saved; a championship is defined in `CHAMPIONSHIPS` in `src/tracks.ts`, so another one is
+  just a new list of rounds.
+- **Stage from seed**: any number builds a complete, repeatable stage (`specFromSeed` in `src/tracks.ts`).
 - **Endless rally**: a new procedural road every run, generated and streamed in around the car.
   Pick the biome, the starting time of day and weather, the total length (2–50 km or forever)
   and the sector length. Time and weather change from sector to sector (or stay fixed);
@@ -79,13 +85,16 @@ of a stage. If tilt gets no data, the game says so after the start.
 ## Code map
 
 - `src/vehicle.ts`: physics. Includes an **oversteer assist**: the handbrake or a brake tap with steering kicks the rear out; while sliding, steering into the corner tightens the line, centring lets the slide settle and countersteer opens the line. Toggle in Settings, tune under "Oversteer assist" in the tuning panel.
-- `src/stage.ts`: procedural point-to-point stage (arcs + straights, no self-overlap), heightfield with the road carved in, surfaces, trees/rocks, pace notes.
-- `src/biomes.ts`: biome data (grip, colours, fog, scenery). Add a biome here.
+- `src/stage.ts`: procedural point-to-point stage built from a `TrackSpec` (seed, length, twistiness, elevation, net climb, width range, village, farms, bridges, jumps, puddles, ditch depth, barriers): arcs + straights with no self-overlap (backs up when it boxes itself in), heightfield with the road, ditches, snow banks and ravines carved in, bridge decks, surfaces, buildings, fences/walls/guard rails, trees/rocks, pace notes.
+- `src/tracks.ts`: the stage list, `specFromSeed`, championships, rivals and the reference pace.
+- `src/biomes.ts`: biome data (grip, colours, fog, scenery, house style, barriers). Add a biome here.
+- `src/seasons.ts`: dresses a biome for spring / summer / autumn / winter (colours, crops, leaves, mud, snow, grip).
+- `src/structures.ts`: low-poly houses, barns, silos, church, fences, dry-stone walls, guard rails, bridges and puddles.
 - `src/retro.ts`: the late-90s console look. Per-pixel sun and sky lighting, glossy paint reflecting the sky, swaying alpha-cut foliage, blended terrain textures, distance haze, a cloud sky dome, and a low-res target upscaled with dither and a soft glow. PS1 vertex snapping and affine textures are still in the tuning panel (T).
 - `src/textures.ts`: procedural canvas textures (ground, road, rock, tree and grass cards, props).
 - `src/stageMesh.ts`: terrain with distant mountains, lakes, forests, grass, rocks, chevrons, bales, spectators, gantries.
 - `src/carMesh.ts`: the rally sedan (lofted body, flared arches, rear wing, liveries, multi-spoke wheels, drop shadow).
-- `src/weather.ts`, `src/precip.ts`: time of day (morning, midday, sunset, night with headlights) and weather (clear, overcast, fog, rain/snow). Temperature decides rain vs snow and ice; wet gravel, mud, fresh snow, slush and icy patches change grip and braking. Pick them (or RANDOM) in the main menu.
+- `src/weather.ts`, `src/precip.ts`: time of day (morning, midday, golden hour, sunset, night with headlights) and weather (clear, overcast, fog, rain/snow). Temperature decides rain vs snow and ice; wet gravel, mud, fresh snow, slush and icy patches change grip and braking. Pick them (or RANDOM) in the main menu.
 - Settings → GRAPHICS switches between HIGH (448p, full scenery) and LOW (320p, lighter scenery; the default on phones).
 - `src/input.ts` merges keyboard, `src/gamepad.ts` (analog, remapping, rumble) and `src/touch.ts`; `src/settings.ts` stores preferences.
 - `public/`: PWA manifest, service worker (`sw.js`) and icons. Each build is served from its own cache (`vite.config.ts` stamps `sw.js` with a build id), so the game works offline and never changes under the player. On open the game checks for a new build; when one has downloaded, the main menu shows UPDATE READY and it is applied only when the player picks it (`src/update.ts`). Test it with the `rally-preview` launch config (`vite preview` of `dist/`).

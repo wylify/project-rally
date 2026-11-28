@@ -40,6 +40,10 @@ export interface Settings {
   endlessLength: number; // km, 0 = forever
   endlessSector: number; // km
   endlessChanging: boolean;
+  /** Season for endless runs ('native' = the biome's usual one). */
+  endlessSeason: string;
+  /** Last seed used for STAGE FROM SEED. */
+  stageSeed: number;
 }
 
 const KEY = 'retro-rally:settings';
@@ -65,6 +69,8 @@ const defaults: Settings = {
   endlessLength: 10,
   endlessSector: 2,
   endlessChanging: true,
+  endlessSeason: 'native',
+  stageSeed: 1234,
 };
 
 function load(): Settings {

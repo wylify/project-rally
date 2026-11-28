@@ -10,6 +10,7 @@ import type { Biome } from './biomes';
 import { retroMaterial, skyMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
+import { GB, addBridge, addBuilding, addPuddle, addRail, footY, paletteFor } from './structures';
 
 const CHUNK = 32; // cells per terrain chunk side
 const CELL = 2.5;
@@ -220,7 +221,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     for (let k = 0; k < n; k++) {
       const x = stage.ox + rng() * W;
       const z = stage.oz + rng() * H;
-      if (stage.distanceToRoad(x, z) < ROAD_HALF + 5 || !dry(x, z)) continue;
+      if (stage.clearance(x, z) < 5 || !dry(x, z) || stage.fieldAt(x, z) || stage.inTown(x, z, 40)) continue;
       trees.push({ x, z, y: stage.heightAt(x, z) - 0.1, rot: rng() * 6.28, s: 0.7 + rng() * 0.7, sp: pick(rng()), bright: 0.8 + rng() * 0.3 });
     }
   }
@@ -228,12 +229,12 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   // ---------------------------------------------------------------- shadow field
   // Soft tree/prop shadows baked into the ground colour.
   const shade = new Float32Array(stage.nx * stage.nz).fill(1);
-  const sunOff = new THREE.Vector2(-sun.x, -sun.z).multiplyScalar(1 / Math.max(0.35, sun.y));
+  const sunOff = new THREE.Vector2(-sun.x, -sun.z).multiplyScalar(1 / Math.max(0.2, sun.y));
   const shadowK = b.shadow ?? 1;
   const addShadow = (x: number, z: number, r: number, height: number, k0: number) => {
     const k = Math.min(0.9, k0 * shadowK);
-    const cx = x + sunOff.x * Math.min(8, height * 0.45);
-    const cz = z + sunOff.y * Math.min(8, height * 0.45);
+    const cx = x + sunOff.x * Math.min(14, height * 0.45);
+    const cz = z + sunOff.y * Math.min(14, height * 0.45);
     const i0 = Math.floor((cx - r - stage.ox) / CELL);
     const j0 = Math.floor((cz - r - stage.oz) / CELL);
     const i1 = Math.ceil((cx + r - stage.ox) / CELL);
@@ -253,7 +254,8 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     addShadow(t.x, t.z, w * 0.5 * t.s, h * t.s, t.sp === 'shrub' ? 0.3 : 0.4);
   }
   for (const o of stage.obstacles) if (o.kind === 'rock') addShadow(o.x, o.z, 1.6 * o.scale, 1.2, 0.35);
-  for (const p of stage.props) if (p.kind === 'spectator' || p.kind === 'bale') addShadow(p.x, p.z, 1, 1.5, 0.25);
+  for (const p of stage.props) if (p.kind === 'spectator' || p.kind === 'bale' || p.kind === 'roundBale') addShadow(p.x, p.z, 1, 1.5, 0.25);
+  for (const bd of stage.buildings) addShadow(bd.x, bd.z, Math.max(bd.w, bd.d) * 0.6, bd.h + 2, 0.45);
   const shadeAt = (x: number, z: number) => {
     const i = Math.round((x - stage.ox) / CELL);
     const j = Math.round((z - stage.oz) / CELL);
@@ -270,8 +272,15 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   const floor = b.groundKind === 'snow' ? ca.clone().multiplyScalar(0.88) : new THREE.Color(b.treeColor2).lerp(ca, 0.45).multiplyScalar(0.85);
   const white = new THREE.Color(0xf4f7fa);
   const shore = new THREE.Color(b.roadColor).lerp(ca, 0.3);
+  const fc1 = new THREE.Color(b.fieldColor);
+  const fc2 = new THREE.Color(b.fieldColor2);
+  // Second crop: rapeseed in spring, green fodder in summer.
+  const fc3 = new THREE.Color(b.season === 'spring' ? 0xe0cc30 : b.season === 'summer' ? 0x6e9a3a : b.fieldColor2);
+  const pasture = new THREE.Color(b.grassColor).lerp(ca, 0.5);
+  const yard = new THREE.Color(b.groundKind === 'snow' ? 0xd8dde4 : 0x8e8676);
+  const pave = new THREE.Color(b.groundKind === 'snow' ? 0xc8ced6 : 0x9a968e);
   /** Writes the ground colour into `out` and returns [rockMix, dirtMix]. */
-  const groundAt = (x: number, z: number, y: number, ny: number, d: number, out: THREE.Color): [number, number] => {
+  const groundAt = (x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw = ROAD_HALF): [number, number] => {
     const n = fbm(x / 30, z / 30, b.seed + 5, 2) * 0.5 + 0.5;
     out.copy(ca).lerp(cb, n);
     out.lerp(c3, smoothstep(-0.05, 0.45, fbm(x / 260, z / 260, b.seed + 21, 3)) * 0.7);
@@ -282,8 +291,23 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     if (y > b.snowLine) out.lerp(white, smoothstep(b.snowLine, b.snowLine + 50, y) * (1 - steep * 0.45));
     if (water !== null && y < water + 1.5) out.lerp(shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
     let dirt = smoothstep(0.25, 0.6, fbm(x / 14, z / 14, b.seed + 41, 2)) * 0.35;
-    if (d < ROAD_HALF + 4) {
-      const v = smoothstep(ROAD_HALF + 4, ROAD_HALF + 1, d);
+    const fld = d < 200 ? stage.fieldAt(x, z) : null;
+    if (fld) {
+      // Strips of crop (or furrows) running along the field.
+      const across = -(x - fld.cx) * fld.uz + (z - fld.cz) * fld.ux;
+      const band = Math.sin(across * ((Math.PI * 2) / 6.5)) * 0.5 + 0.5;
+      if (fld.kind === 2) out.copy(pasture);
+      else out.copy(fld.kind === 1 ? fc3 : fc1).lerp(fc2, band * (fld.kind === 1 ? 0.25 : 0.45));
+      out.multiplyScalar(0.92 + fbm(x / 20, z / 20, b.seed + 3, 2) * 0.12);
+      dirt = fld.kind === 2 ? 0.1 : 0.55 * band;
+    }
+    if (stage.town && d < hw + 18 && stage.inTown(x, z, hw + 18)) {
+      out.lerp(yard, 0.45);
+      if (d < hw + 3) out.lerp(pave, 0.8);
+      dirt = Math.max(dirt, 0.5);
+    }
+    if (d < hw + 4) {
+      const v = smoothstep(hw + 4, hw + 1, d);
       out.lerp(verge, v);
       dirt = Math.max(dirt, v * 0.95);
     }
@@ -324,7 +348,8 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
           nor[k] = nrm.x;
           nor[k + 1] = nrm.y;
           nor[k + 2] = nrm.z;
-          const [m0, m1] = groundAt(x, z, y, nrm.y, stage.dist[gj * stage.nx + gi], tmp);
+          const ni = stage.nearest[gj * stage.nx + gi];
+          const [m0, m1] = groundAt(x, z, y, nrm.y, stage.dist[gj * stage.nx + gi], tmp, ni >= 0 ? stage.hw[ni] : ROAD_HALF);
           tmp.multiplyScalar(shade[gj * stage.nx + gi]);
           col[k] = tmp.r;
           col[k + 1] = tmp.g;
@@ -484,10 +509,9 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
 
   // ---------------------------------------------------------------- road ribbon
   {
-    const half = ROAD_HALF + 0.9;
-    const cols = [-half, -ROAD_HALF, -ROAD_HALF * 0.45, 0, ROAD_HALF * 0.45, ROAD_HALF, half];
     const step = 2;
     const rows = Math.floor((stage.length - 1) / step) + 1;
+    const C = 7;
     const pos: number[] = [];
     const nor: number[] = [];
     const col: number[] = [];
@@ -495,30 +519,58 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const rc = new THREE.Color(b.roadColor);
     const rc2 = new THREE.Color(b.roadColor2);
     const iceCol = new THREE.Color(0xb8cede);
+    const grassCol = new THREE.Color(b.grassColor).lerp(verge, 0.35);
+    const brokenCol = new THREE.Color(b.roadColor2).multiplyScalar(0.78);
+    const tarmacCol = new THREE.Color(b.roadKind === 'snow' ? b.roadColor : 0x5c5c60);
+    const leafCol = new THREE.Color(b.season === 'autumn' ? 0xa0582a : 0xd8c8a0);
+    const pal = paletteFor(b);
+    const deckCol = new THREE.Color(b.houseStyle === 'nordic' || b.houseStyle === 'farm' || b.houseStyle === 'chalet' ? 0x7a6450 : 0x8a8884);
+    const rural = b.roadKind === 'gravel' || b.roadKind === 'hardpack';
+    const legacy = !!stage.spec.legacy;
+    const inTown = (i: number) => !!stage.town && i >= stage.town[0] && i <= stage.town[1];
+    const onBridge = (i: number) => stage.bridges.some((br) => Math.abs(br.i - i) <= br.half + 1);
+    void pal;
     for (let r = 0; r < rows; r++) {
       const i = r * step;
       const px = stage.xs[i];
       const pz = stage.zs[i];
       const sx = -stage.dzs[i];
       const sz = stage.dxs[i];
-      for (let c = 0; c < cols.length; c++) {
+      const hw = stage.hw[i];
+      // Ragged edges: the loose verge wanders in and out a little.
+      const jl = legacy ? 0 : fbm(i / 9, 1.1, b.seed + 71, 2) * 0.5;
+      const jr = legacy ? 0 : fbm(i / 9, 4.7, b.seed + 71, 2) * 0.5;
+      const half = hw + 0.9;
+      const cols = [-(half + jl), -(hw + jl * 0.35), -hw * 0.45, 0, hw * 0.45, hw + jr * 0.35, half + jr];
+      const town = inTown(i);
+      const bridge = onBridge(i);
+      const lane = !legacy && rural && hw < 3.15 && !town && !bridge;
+      const rough = stage.rough[i];
+      for (let c = 0; c < C; c++) {
         const x = px + sx * cols[c];
         const z = pz + sz * cols[c];
-        const edge = c === 0 || c === cols.length - 1;
+        const edge = c === 0 || c === C - 1;
         pos.push(x, stage.heightAt(x, z) + (edge ? 0.02 : 0.07), z);
         stage.normalAt(x, z, nrm);
         nor.push(nrm.x, nrm.y, nrm.z);
         const n = fbm(x / 12, z / 12, b.seed + 11, 2) * 0.5 + 0.5;
         tmp.copy(rc).lerp(rc2, n);
+        if (town) tmp.lerp(tarmacCol, 0.85);
+        if (bridge) tmp.lerp(deckCol, 0.75);
         if (edge) tmp.lerp(verge, 0.7);
         else if (stage.iceAt(x, z)) tmp.lerp(iceCol, 0.5);
+        else if (!town && !bridge) {
+          // Broken, patched stretches and fallen leaves / dust.
+          if (rough > 0.4) tmp.lerp(brokenCol, (rough - 0.4) * 0.9 * (fbm(x / 3, z / 3, b.seed + 13, 2) * 0.5 + 0.5));
+          if ((b.leaves ?? 0) > 0) tmp.lerp(leafCol, (b.leaves ?? 0) * 0.45 * smoothstep(0.05, 0.5, fbm(x / 5, z / 5, b.seed + 17, 2)) * (c === 3 ? 0.4 : 1));
+          if (lane && c === 3) tmp.lerp(grassCol, 0.6); // grass growing up the middle
+        }
         tmp.multiplyScalar(shadeAt(x, z));
         col.push(tmp.r, tmp.g, tmp.b);
         uv.push((cols[c] + half) / (2 * half), i / 18);
       }
     }
     const idx: number[] = [];
-    const C = cols.length;
     for (let r = 0; r < rows - 1; r++)
       for (let c = 0; c < C - 1; c++) {
         const a = r * C + c;
@@ -527,10 +579,12 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         const d = cc + 1;
         idx.push(a, b2, cc, b2, d, cc);
       }
-    // Wet roads (and ice) pick up sky reflections.
-    const sheen = Math.max((b.wet ?? 0) * 0.35, b.ice ? 0.12 : 0);
-    const roadMat = retroMaterial({ map: T.roadTexture(b.seed + 1, b.roadKind), texGain: 1.65, reflect: sheen, spec: sheen * 1.4, gloss: 40 });
-    const piece = 60;
+    // Wet roads (and ice) pick up sky reflections; tarmac most of all.
+    const tarmac = b.roadKind === 'tarmac';
+    const sheen = Math.max((b.wet ?? 0) * (tarmac ? 0.5 : 0.35), b.ice ? 0.12 : 0, tarmac ? 0.05 : 0);
+    const roadMat = retroMaterial({ map: T.roadTexture(b.seed + 1, b.roadKind), texGain: 1.65, reflect: sheen, spec: sheen * 1.4 + (tarmac ? 0.1 : 0), gloss: 40 });
+    const townMat = stage.town && !tarmac && b.roadKind !== 'snow' ? retroMaterial({ map: T.roadTexture(b.seed + 2, 'tarmac'), texGain: 1.65, reflect: Math.max(0.05, (b.wet ?? 0) * 0.5), spec: 0.12 + (b.wet ?? 0) * 0.6, gloss: 40 }) : roadMat;
+    const piece = 30;
     for (let r0 = 0; r0 < rows - 1; r0 += piece) {
       const r1 = Math.min(rows - 1, r0 + piece);
       const geo = new THREE.BufferGeometry();
@@ -543,7 +597,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       for (let k = r0 * (C - 1) * 6; k < r1 * (C - 1) * 6; k++) pidx.push(idx[k] - r0 * C);
       geo.setIndex(pidx);
       geo.computeBoundingSphere();
-      root.add(new THREE.Mesh(geo, roadMat));
+      root.add(new THREE.Mesh(geo, inTown(((r0 + r1) >> 1) * step) ? townMat : roadMat));
     }
   }
 
@@ -554,8 +608,8 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, b.snowCaps),
         T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, b.snowCaps),
       ],
-      leafy: () => [T.leafyCard(b.seed + 3, 0x4f7a2e, 0x3a6224, b.trunkColor, false), T.leafyCard(b.seed + 4, 0x6a8a32, 0x4a6e28, b.trunkColor, false)],
-      birch: () => [T.leafyCard(b.seed + 5, 0x7a9a3a, 0x5a7e2c, b.trunkColor, true)],
+      leafy: () => [T.leafyCard(b.seed + 3, b.leafColor, b.leafColor2, b.trunkColor, false), T.leafyCard(b.seed + 4, b.leafColor2, b.leafColor, b.trunkColor, false)],
+      birch: () => [T.leafyCard(b.seed + 5, b.birchLeaf, b.leafColor2, b.trunkColor, true)],
       cactus: () => [T.cactusCard(b.seed + 6)],
       shrub: () => [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)],
     };
@@ -577,13 +631,21 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       for (let k = 0; k < n; k++) {
         const i = Math.floor(rng() * stage.length);
         const side = rng() < 0.5 ? -1 : 1;
-        const off = ROAD_HALF + 3 + Math.pow(rng(), 1.3) * 40;
+        const off = stage.halfAt(i) + 3 + Math.pow(rng(), 1.3) * 40;
         const x = stage.xs[i] - stage.dzs[i] * side * off + (rng() - 0.5) * 3;
         const z = stage.zs[i] + stage.dxs[i] * side * off + (rng() - 0.5) * 3;
-        if (stage.distanceToRoad(x, z) < ROAD_HALF + 2.5 || !dry(x, z)) continue;
+        if (stage.clearance(x, z) < 2.5 || !dry(x, z) || stage.fieldAt(x, z) || stage.inTown(x, z, 20)) continue;
         list.push({ x, z, y: stage.heightAt(x, z) - 0.1, rot: rng() * 6.28, s: 0.6 + rng() * 0.7, bright: 0.75 + rng() * 0.35 });
       }
-      const tex = T.shrubCard(b.seed + 9, b.groundKind === 'snow' ? 0x3a4a3a : 0x46682a, false);
+      // Hedgerows along some field edges.
+      for (const rl of stage.rails) {
+        if (rl.kind !== 'hedge') continue;
+        for (let k = 0; k < rl.pts.length; k++) {
+          const p = rl.pts[k];
+          list.push({ x: p.x, z: p.z, y: stage.heightAt(p.x, p.z) - 0.15, rot: rng() * 6.28, s: 1.05 + rng() * 0.35, sy: 1.2 + rng() * 0.3, bright: 0.7 + rng() * 0.25 });
+        }
+      }
+      const tex = T.shrubCard(b.seed + 9, b.groundKind === 'snow' ? 0x3a4a3a : b.season === 'autumn' ? 0x7a6a2a : 0x46682a, false);
       instanced(root, crossCard(2.4, 1.6, 2), retroMaterial({ map: tex, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 0.6 }), list);
     }
   }
@@ -597,10 +659,13 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       const i = Math.floor(rng() * stage.length);
       const side = rng() < 0.5 ? -1 : 1;
       const far = rng() < 0.3;
-      const off = ROAD_HALF + 0.8 + (far ? 10 + rng() * 50 : Math.pow(rng(), 1.7) * 14);
+      const off = stage.halfAt(i) + 0.8 + (far ? 10 + rng() * 50 : Math.pow(rng(), 1.7) * 14);
       const x = stage.xs[i] - stage.dzs[i] * side * off + (rng() - 0.5) * 2;
       const z = stage.zs[i] + stage.dxs[i] * side * off + (rng() - 0.5) * 2;
-      if (stage.distanceToRoad(x, z) < ROAD_HALF + 0.6 || !dry(x, z, 0.2)) continue;
+      if (stage.clearance(x, z) < 0.6 || !dry(x, z, 0.2)) continue;
+      const fld = stage.fieldAt(x, z);
+      if (fld && fld.kind !== 2) continue;
+      if (stage.town && stage.inTown(x, z, stage.halfAt(i) + 4)) continue;
       stage.normalAt(x, z, nrm);
       if (nrm.y < 0.75) continue;
       // Thin out under dense forest.
@@ -611,9 +676,34 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     }
     const geo = crossCard(0.8, 0.5, 2);
     const mk = (flowers: boolean, seed: number) =>
-      retroMaterial({ map: T.tuftCard(seed, b.grassColor, flowers), alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1.6 });
+      retroMaterial({ map: T.tuftCard(seed, b.grassColor, flowers, b.flowerColors), alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1.6 });
     instanced(root, geo, mk(false, b.seed + 31), plain, 120);
     if (flowery.length) instanced(root, geo, mk(true, b.seed + 32), flowery, 120);
+
+    // Crops standing in rows on the fields (not after harvest or under snow).
+    const growing = b.groundKind !== 'snow' && b.season !== 'autumn';
+    if (growing && stage.fields.length) {
+      const crops: Inst[] = [];
+      const crops2: Inst[] = [];
+      const cap = Math.round(36000 * quality);
+      const spacing = quality < 0.7 ? 2.2 : 1.5;
+      for (const f of stage.fields) {
+        if (f.kind === 2) continue;
+        const nxs = -f.uz;
+        const nzs = f.ux;
+        for (let u = -f.hd + 1; u < f.hd - 1 && crops.length + crops2.length < cap; u += 3.25) {
+          for (let t = -f.hl + 1; t < f.hl - 1; t += spacing) {
+            const x = f.cx + f.ux * (t + (rng() - 0.5) * 0.6) + nxs * (u + (rng() - 0.5) * 0.5);
+            const z = f.cz + f.uz * (t + (rng() - 0.5) * 0.6) + nzs * (u + (rng() - 0.5) * 0.5);
+            const it = { x, z, y: stage.heightAt(x, z) - 0.05, rot: rng() * 3.14, s: 1.3 + rng() * 0.4, sy: 1.2 + rng() * 0.5, bright: 0.75 + rng() * 0.3 };
+            (f.kind === 1 ? crops2 : crops).push(it);
+          }
+        }
+      }
+      const cropMat = (hex: number, seed: number) => retroMaterial({ map: T.tuftCard(seed, hex, false), alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1.2 });
+      if (crops.length) instanced(root, geo, cropMat(b.fieldColor, b.seed + 33), crops, 120);
+      if (crops2.length) instanced(root, geo, cropMat(b.season === 'spring' ? 0xe8d43a : 0x78a03c, b.seed + 34), crops2, 120);
+    }
   }
 
   // ---------------------------------------------------------------- rocks
@@ -629,10 +719,10 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     for (let k = 0; k < ns; k++) {
       const i = Math.floor(rng() * stage.length);
       const side = rng() < 0.5 ? -1 : 1;
-      const off = ROAD_HALF + 1.2 + rng() * 9;
+      const off = stage.halfAt(i) + 1.2 + rng() * 9;
       const x = stage.xs[i] - stage.dzs[i] * side * off;
       const z = stage.zs[i] + stage.dxs[i] * side * off;
-      if (stage.distanceToRoad(x, z) < ROAD_HALF + 1) continue;
+      if (stage.clearance(x, z) < 1) continue;
       small.push({ x, z, y: stage.heightAt(x, z) - 0.2, rot: rng() * 6.28, s: 0.12 + rng() * 0.25, bright: 0.8 + rng() * 0.4 });
     }
     instanced(root, rockGeo(1), mat, big.filter((_, i) => i % 2 === 0));
@@ -648,9 +738,12 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const geo = mergeGeometries([poleGeo, tipGeo, refl])!;
     const list: Inst[] = [];
     for (let i = 10; i < stage.length; i += 16) {
+      if (stage.town && i > stage.town[0] - 10 && i < stage.town[1] + 10) continue;
+      if (stage.bridges.some((br) => Math.abs(br.i - i) < br.half + 4)) continue;
       for (const side of [-1, 1]) {
-        const x = stage.xs[i] - stage.dzs[i] * side * (ROAD_HALF + 1.4);
-        const z = stage.zs[i] + stage.dxs[i] * side * (ROAD_HALF + 1.4);
+        const off = stage.hw[i] + 1.4;
+        const x = stage.xs[i] - stage.dzs[i] * side * off;
+        const z = stage.zs[i] + stage.dxs[i] * side * off;
         list.push({ x, z, y: stage.heightAt(x, z), rot: 0, s: 1 });
       }
     }
@@ -767,6 +860,76 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     }
   }
 
+  // ---------------------------------------------------------------- buildings, barriers, bridges, puddles
+  {
+    const night = !!b.night;
+    const gb = new GB();
+    const win = new GB();
+    const metal = new GB();
+    for (const bd of stage.buildings) addBuilding(gb, win, bd, b, footY(stage, bd), night);
+    stage.rails.forEach((rl, k) => addRail(gb, metal, rl, stage, b, k * 31 + 7));
+    for (const br of stage.bridges) addBridge(gb, br, b);
+    const add = (g: GB, mat: THREE.Material) => {
+      const geo = g.geometry();
+      if (geo) root.add(new THREE.Mesh(geo, mat));
+    };
+    add(gb, retroMaterial({ side: THREE.DoubleSide }));
+    add(win, retroMaterial({ unlit: true, side: THREE.DoubleSide }));
+    add(metal, retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30 }));
+    // Streams under the bridges.
+    if (b.water)
+      for (const br of stage.bridges) {
+        const len = (br.half - 3.5) * 2;
+        const geo = colorGeo(new THREE.PlaneGeometry(130, Math.max(4, len)).rotateX(-Math.PI / 2), b.water.color);
+        const m = new THREE.Mesh(geo, retroMaterial({ water: true, gloss: b.water.ice ? 0.15 : 0.8 }));
+        m.position.set(br.cx, br.floor + 0.45, br.cz);
+        m.rotation.y = Math.atan2(br.dx, br.dz) + Math.PI / 2;
+        root.add(m);
+      }
+    // Puddles: murky water that reflects the sky (or ice when it freezes).
+    if (stage.puddles.length) {
+      const pg = new GB();
+      const frozen = !!(b.ice && b.ice.amount > 0);
+      const hex = frozen ? 0xa8bccc : new THREE.Color(b.roadColor2).multiplyScalar(0.55).getHex();
+      for (const p of stage.puddles) addPuddle(pg, p, stage, hex);
+      const geo = pg.geometry();
+      if (geo) root.add(new THREE.Mesh(geo, retroMaterial({ water: true, gloss: frozen ? 0.05 : 0.35 })));
+    }
+    // Round bales on the fields (some wrapped in plastic).
+    const rb = stage.props.filter((p) => p.kind === 'roundBale');
+    if (rb.length) {
+      const g = colorGeo(new THREE.CylinderGeometry(0.75, 0.75, 1.2, 12).rotateZ(Math.PI / 2).translate(0, 0.72, 0), 0xffffff);
+      const wraps = [0xd8c07a, 0xd8c07a, 0xd8c07a, 0xe8eae6, 0x2a2a2a];
+      const list = rb.map((p) => ({ x: p.x, z: p.z, y: stage.heightAt(p.x, p.z) - 0.05, rot: p.rot, s: 1, tint: new THREE.Color(wraps[p.seed % wraps.length]).multiplyScalar(0.85 + (p.seed % 7) * 0.03) }));
+      instanced(root, g, retroMaterial({ map: T.strawTexture(b.seed + 61), texGain: 1.25 }), list, 300);
+    }
+    // Street lamps (lit at night) and village name boards.
+    const lamps = stage.props.filter((p) => p.kind === 'lamp');
+    if (lamps.length) {
+      const pole = mergeGeometries([
+        colorGeo(new THREE.BoxGeometry(0.14, 5, 0.14).translate(0, 2.5, 0), 0x3a3a3e),
+        colorGeo(new THREE.BoxGeometry(0.1, 0.1, 1.4).translate(0, 4.9, -0.6), 0x3a3a3e),
+      ])!;
+      const head = colorGeo(new THREE.BoxGeometry(0.35, 0.18, 0.5).translate(0, 4.78, -1.2), night ? 0xffe2a0 : 0x9a9a9a);
+      const list = lamps.map((p) => {
+        // Arm reaches over the road.
+        const i = stage.nearestIndex(p.x, p.z);
+        const rot = i >= 0 ? Math.atan2(p.x - stage.xs[i], p.z - stage.zs[i]) : p.rot;
+        return { x: p.x, z: p.z, y: stage.heightAt(p.x, p.z), rot, s: 1 };
+      });
+      instanced(root, pole, retroMaterial(), list, 300);
+      instanced(root, head, retroMaterial({ unlit: night }), list, 300);
+    }
+    const signs = stage.props.filter((p) => p.kind === 'sign');
+    if (signs.length) {
+      const name = villageName(stage.spec.seed);
+      const board = placeMerged(colorGeo(new THREE.PlaneGeometry(2.2, 0.7).translate(0, 1.7, 0.05), 0xffffff), signs.map((p) => ({ x: p.x, y: stage.heightAt(p.x, p.z), z: p.z, rot: p.rot })));
+      if (board) root.add(new THREE.Mesh(board, retroMaterial({ map: T.bannerTexture(name, '#f2c21a', '#111', 192, 48), texGain: 1, side: THREE.DoubleSide })));
+      const posts = placeMerged(colorGeo(new THREE.BoxGeometry(0.1, 2.0, 0.1).translate(0, 1.0, 0), 0x5a5a5e), signs.map((p) => ({ x: p.x, y: stage.heightAt(p.x, p.z), z: p.z, rot: p.rot })));
+      if (posts) root.add(new THREE.Mesh(posts, retroMaterial()));
+    }
+  }
+
   // ---------------------------------------------------------------- gantries
   const gantry = (index: number, color: number, label: string) => {
     const g = gantryGroup(color, label);
@@ -779,6 +942,16 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   gantry(stage.finishIndex, 0xb02a2a, 'FINISH');
 
   return root;
+}
+
+/** A made-up village name from a seed. */
+export function villageName(seed: number): string {
+  const r = mulberry32(seed * 3 + 1);
+  const a = ['KAL', 'BRO', 'VIL', 'MOR', 'SAN', 'LUN', 'HAV', 'TOR', 'BEL', 'ORS', 'GRA', 'FEL'];
+  const m = ['', 'LA', 'VE', 'RI', 'AN', 'DE', 'O'];
+  const e = ['BY', 'TON', 'VIK', 'DAL', 'ENZ', 'ERA', 'HOLM', 'FORD', 'ILLE', 'STAD'];
+  const p = (l: string[]) => l[Math.floor(r() * l.length)];
+  return p(a) + p(m) + p(e);
 }
 
 export function buildSky(b: Biome): THREE.Mesh {

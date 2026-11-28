@@ -246,7 +246,8 @@ export function rockTexture(seed: number): THREE.Texture {
 }
 
 /** Gravel/dirt road: u runs across (0..1), v along. Worn tyre lines and loose stones. */
-export function roadTexture(seed: number, kind: 'gravel' | 'snow' | 'hardpack'): THREE.Texture {
+export function roadTexture(seed: number, kind: 'gravel' | 'snow' | 'hardpack' | 'tarmac'): THREE.Texture {
+  if (kind === 'tarmac') return tarmacTexture(seed);
   const W = 128;
   const H = 256;
   const rnd = mulberry32(seed);
@@ -299,6 +300,56 @@ export function roadTexture(seed: number, kind: 'gravel' | 'snow' | 'hardpack'):
         ctx.fillRect(uc * W - 4 + (y % 8 ? 1 : 0), y, 3, 1);
         ctx.fillRect(uc * W + 1 - (y % 8 ? 1 : 0), y + 2, 3, 1);
       }
+  }
+  return toTexture(c);
+}
+
+/** Old country tarmac: aggregate, patched repairs, cracks, worn centre line. */
+function tarmacTexture(seed: number): THREE.Texture {
+  const W = 128;
+  const H = 256;
+  const rnd = mulberry32(seed);
+  const lines = (u: number) => Math.exp(-(((u - 0.3) / 0.09) ** 2)) + Math.exp(-(((u - 0.7) / 0.09) ** 2));
+  const [c, ctx] = paint(W, H, (u, v) => {
+    const n = pfbm(u, v * 2, 4, seed);
+    const fine = pfbm(u * 4, v * 8, 32, seed + 3);
+    // Polished, darker wheel lines; lighter, dusty crown and edges.
+    let l = 0.52 + (n - 0.5) * 0.12 + (fine - 0.5) * 0.14 - lines(u) * 0.05;
+    const edge = Math.min(u, 1 - u);
+    l += (1 - Math.min(1, edge / 0.07)) * 0.06;
+    return [l, l, l * 1.02];
+  });
+  // Repair patches.
+  for (let i = 0; i < 7; i++) {
+    const x = W * (0.05 + rnd() * 0.6);
+    const y = rnd() * H;
+    const w = 12 + rnd() * 40;
+    const h = 10 + rnd() * 40;
+    const l = rnd() < 0.5 ? 0.38 + rnd() * 0.06 : 0.6 + rnd() * 0.06;
+    ctx.fillStyle = rgb(l, l, l * 1.02, 0.6);
+    wrapped(W, H, x, y, (px, py) => ctx.fillRect(px, py, w, h));
+  }
+  // Cracks.
+  ctx.strokeStyle = rgb(0.22, 0.22, 0.23, 0.7);
+  for (let i = 0; i < 14; i++) {
+    let x = rnd() * W;
+    let y = rnd() * H;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let k = 0; k < 6; k++) {
+      x += (rnd() - 0.5) * 14;
+      y += (rnd() - 0.3) * 12;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  pebbles(ctx, W, H, rnd, 900, 0.35, 0.5, undefined, 0.6);
+  // Faded, broken centre line.
+  for (let y = 0; y < H; y += 32) {
+    const a = 0.35 + rnd() * 0.35;
+    ctx.fillStyle = rgb(0.92, 0.9, 0.82, a);
+    ctx.fillRect(W / 2 - 1.5, y, 3, 16);
   }
   return toTexture(c);
 }
@@ -477,7 +528,7 @@ export function shrubCard(seed: number, col: number, dry: boolean): THREE.Textur
 }
 
 /** Grass tuft card: a fan of blades, optionally with flowers. */
-export function tuftCard(seed: number, col: number, flowers: boolean): THREE.Texture {
+export function tuftCard(seed: number, col: number, flowers: boolean, flowerColors?: number[]): THREE.Texture {
   const W = 64;
   const H = 64;
   const [c, ctx] = makeCanvas(W, H);
@@ -496,8 +547,8 @@ export function tuftCard(seed: number, col: number, flowers: boolean): THREE.Tex
     ctx.stroke();
   }
   if (flowers) {
-    const fc = [0xf2e8f0, 0xf2d040, 0xc060c0, 0xe85050];
-    for (let i = 0; i < 7; i++) {
+    const fc = flowerColors ?? [0xf2e8f0, 0xf2d040, 0xc060c0, 0xe85050];
+    for (let i = 0; i < (flowerColors ? 11 : 7); i++) {
       ctx.fillStyle = shade(hex(fc[Math.floor(rnd() * fc.length)]), 1);
       ctx.fillRect(10 + rnd() * 44, 8 + rnd() * 30, 3, 3);
     }

@@ -15,6 +15,23 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.7.0',
+    date: '2026-11-28',
+    title: 'Seasons, championship and living roadsides',
+    notes: [
+      'CHAMPIONSHIP: the Four Seasons Rally, five rounds from a spring morning to a golden-hour finale. Your times add up; rival drivers post theirs and the standings update after every round.',
+      'Nine new stages and four new worlds: Farmland Lanes, Coastal Tarmac, Highland Moor and Lakeland Jumps.',
+      'Seasons: spring, summer, autumn and winter change the colours, crops and trees, the weather odds and the grip. Autumn brings mud and leaves, winter snow banks and frozen puddles.',
+      'Golden hour: low, warm sun, long shadows and a glowing sky.',
+      'STAGE FROM SEED: any number builds its own stage (biome, season, length, twistiness, hills, width). Same seed, same stage, so you can share them.',
+      'Roads are no longer perfect: they get narrower and wider, climb and drop, have broken patches, puddles, grass up the middle of narrow lanes, ditches (deep ones get a "DON\'T CUT" call), jumps and narrow bridges over ravines.',
+      'Along the road: villages with a church and street lamps, farms with fields, barns and silos, fences, hedges, dry-stone walls and guard rails, all styled to the region and the season.',
+      'New co-driver calls: JUMP, NARROW BRIDGE, VILLAGE and NARROWS.',
+      'Fixed: the ghost car no longer vanishes when it is close to (or overlapping) your car; it just fades a little.',
+      'Endless rally: pick the season too.',
+    ],
+  },
+  {
     version: '0.6.0',
     date: '2026-11-28',
     title: 'Endless rally',

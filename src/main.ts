@@ -5,7 +5,11 @@ import * as THREE from 'three';
 import GUI from 'lil-gui';
 import { BIOMES, Biome } from './biomes';
 import { Stage } from './stage';
-import type { PaceNote, Track } from './stage';
+import type { PaceNote, Track, TrackSpec } from './stage';
+import { CHAMPIONSHIPS, RIVALS, TRACKS, biomeById, describeSpec, referenceTime, rivalTime, specById, specFromSeed } from './tracks';
+import type { Championship } from './tracks';
+import { SEASONS, SEASON_LABEL, applySeason, nativeSeason } from './seasons';
+import type { Season } from './biomes';
 import { buildSky, buildStageScene } from './stageMesh';
 import { EndlessTrack } from './endless';
 import type { EndlessConfig } from './endless';
@@ -79,7 +83,7 @@ const car = new Vehicle();
 // One mesh per livery so each biome can use a colour that stands out.
 const carMeshes = LIVERIES.map((l) => new CarMesh(l));
 let carMesh = carMeshes[0];
-const BIOME_LIVERY: Record<string, number> = { forest: 0, alpine: 2, desert: 1 };
+const BIOME_LIVERY: Record<string, number> = { forest: 0, alpine: 2, desert: 1, farmland: 1, coast: 2, moor: 0, lakes: 1 };
 const ghostMesh = new CarMesh({ body: 0x8fe0ff, stripe: 0xffffff, accent: 0x8fe0ff }, 0.4);
 ghostMesh.root.visible = false;
 const dust = new Dust(0xc8b090);
@@ -111,7 +115,10 @@ const renderP = new THREE.Vector3();
 const renderQ = new THREE.Quaternion();
 const ghostQ = new THREE.Quaternion(); // separate, so the ghost never overwrites the car's pose
 let acc = 0;
-let currentBiome: Biome = BIOMES[0];
+/** The stage being driven (fixed stages; null in endless). */
+let currentSpec: TrackSpec = TRACKS[0];
+/** Championship round in progress, if any. */
+let champRun: { champ: Championship; round: number } | null = null;
 let maxProgress = 0;
 let offTrackTimer = 0;
 let lastSector = -1;
@@ -261,20 +268,41 @@ function updateEndlessLook(): void {
   precip.setAmount(amount);
 }
 
+const ghostMats: THREE.ShaderMaterial[] = [];
+ghostMesh.root.traverse((o) => {
+  const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+  if (m && m.uniforms?.uOpacity && m.transparent) ghostMats.push(m);
+});
+let ghostOpacity = -1;
+function setGhostOpacity(a: number): void {
+  if (Math.abs(a - ghostOpacity) < 0.01) return;
+  ghostOpacity = a;
+  for (const m of ghostMats) m.uniforms.uOpacity.value = a;
+}
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
 function useLivery(b: Biome): void {
   carMesh.root.visible = false;
   carMesh = carMeshes[BIOME_LIVERY[b.id] ?? 0];
   carMesh.root.visible = true;
 }
 
-function loadStage(b: Biome): void {
+/** The biome of a spec, dressed for its season. */
+function seasoned(spec: TrackSpec): Biome {
+  return applySeason(biomeById(spec.biome), spec.season);
+}
+
+function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }): void {
   unloadWorld();
-  currentBiome = b; // the undressed biome: records and NEXT STAGE use it
-  useLivery(b);
-  cond = pickConditions(b);
-  const base = b;
-  b = applyConditions(base, cond);
-  const st = new Stage(b);
+  currentSpec = spec;
+  const base = seasoned(spec);
+  useLivery(base);
+  cond = fixed ? conditionsFor(base, fixed.time, fixed.weather) : spec.time && spec.weather ? conditionsFor(base, spec.time, spec.weather) : pickConditions(base);
+  const b = applyConditions(base, cond);
+  const st = new Stage(b, spec);
   stage = st;
   stageGroup = buildStageScene(st, GFX[settings.graphics].density);
   scene.add(stageGroup);
@@ -285,8 +313,10 @@ function loadStage(b: Biome): void {
   precipKind = undefined;
   precip.set(b.precip ?? null, new THREE.Color(b.fog).lerp(new THREE.Color(0xffffff), b.night ? 0.15 : 0.45));
   dust.color = new THREE.Color(b.roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
-  $('stageName').innerHTML = `${b.name.toUpperCase()} · ${((st.finishIndex - st.startIndex) / 1000).toFixed(2)} KM<br><span class="cond">${cond.label} · ${cond.grip}</span>`;
+  const round = champRun ? `ROUND ${champRun.round + 1}/${champRun.champ.stages.length} · ` : '';
+  $('stageName').innerHTML = `${round}${spec.name.toUpperCase()} · ${((st.finishIndex - st.startIndex) / 1000).toFixed(2)} KM<br><span class="cond">${SEASON_LABEL[spec.season]} · ${cond.label} · ${cond.grip}</span>`;
   setProgressMarks(st.checkpoints.map((c) => (c - st.startIndex) / (st.finishIndex - st.startIndex)));
+  renderer.compile(scene, chase.camera);
 }
 
 function setProgressMarks(fracs: number[]): void {
@@ -300,9 +330,14 @@ function setProgressMarks(fracs: number[]): void {
 }
 
 // ------------------------------------------------------------------ endless mode
+function endlessSeason(b: Biome): Season {
+  return settings.endlessSeason === 'native' ? nativeSeason(b) : (settings.endlessSeason as Season);
+}
+
 function endlessConfig(seed: number): EndlessConfig {
+  const base = biomeById(settings.endlessBiome);
   return {
-    biome: BIOMES.find((b) => b.id === settings.endlessBiome) ?? BIOMES[0],
+    biome: applySeason(base, endlessSeason(base)),
     seed,
     time: settings.endlessTime as TimeOfDay | 'random',
     weather: settings.endlessWeather as Weather | 'random',
@@ -314,12 +349,13 @@ function endlessConfig(seed: number): EndlessConfig {
 
 /** Record key: per biome and length (any route counts). */
 function endlessKey(cfg: EndlessConfig): string {
-  return cfg.lengthKm > 0 ? `endless:${cfg.biome.id}:${cfg.lengthKm}` : `endless-dist:${cfg.biome.id}`;
+  const b = cfg.biome;
+  const ss = b.season && b.season !== nativeSeason(biomeById(b.id)) ? `:${b.season}` : '';
+  return cfg.lengthKm > 0 ? `endless:${b.id}:${cfg.lengthKm}${ss}` : `endless-dist:${b.id}${ss}`;
 }
 
 function loadEndless(cfg: EndlessConfig): void {
   unloadWorld();
-  currentBiome = cfg.biome;
   useLivery(cfg.biome);
   const track = new EndlessTrack(cfg);
   const view = new EndlessView(track, GFX[settings.graphics].density);
@@ -405,7 +441,7 @@ function startRun(): void {
   splitMsgTimer = 0;
   lastCalled = -1;
   stuckTimer = 0;
-  best = endless ? loadBest(endlessKey(endless.cfg)) : loadBest(currentBiome.id);
+  best = endless ? loadBest(endlessKey(endless.cfg)) : loadBest(currentSpec.id);
   recorder.reset();
   state = 'countdown';
   acc = 0;
@@ -425,9 +461,10 @@ let menuItems: MenuItem[] = [];
 let menuSel = 0;
 let menuEl: HTMLElement | null = null;
 
-type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'remap' | 'whatsnew' | 'endless';
+type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'remap' | 'whatsnew' | 'endless' | 'list';
+const OVERLAYS: OverlayId[] = ['menu', 'pause', 'results', 'settings', 'remap', 'whatsnew', 'endless', 'list'];
 function showOverlay(id: OverlayId | null): void {
-  for (const o of ['menu', 'pause', 'results', 'settings', 'remap', 'whatsnew', 'endless']) $(o).classList.toggle('hidden', o !== id);
+  for (const o of OVERLAYS) $(o).classList.toggle('hidden', o !== id);
   updateTouchVisibility();
 }
 
@@ -483,7 +520,7 @@ function reopenMain(label: string): void {
 
 /** Forecast shown under each stage in the menu. */
 function forecast(b: Biome): string {
-  if (settings.timeOfDay === 'random' || settings.weather === 'random') return 'random conditions';
+  if (settings.timeOfDay === 'random' || settings.weather === 'random') return 'random weather';
   const c = conditionsFor(b, settings.timeOfDay as TimeOfDay, settings.weather as Weather);
   return `${c.tempC}°C ${c.precip ? c.precip.toUpperCase() : ''} · ${c.grip}`.replace('  ', ' ');
 }
@@ -494,19 +531,13 @@ function openMainMenu(sel: number | string = 0): void {
   $('hud').classList.add('hidden');
   showOverlay('menu');
   updateHelp();
-  const stages: MenuItem[] = BIOMES.map((b) => {
-      const bst = loadBest(b.id);
-      return {
-        label: b.name.toUpperCase(),
-        sub: `${bst ? `best ${fmt(bst.time)}` : 'no time set'} · ${forecast(b)}`,
-        action: () => {
-          askTilt(); // first, while still inside the tap (iOS requirement)
-          void requestPersistence(); // inside a tap too, for browsers that ask the player
-          loadStage(b);
-          startRun();
-        },
-      };
-    });
+  const champ = CHAMPIONSHIPS[0];
+  const cs = loadChamp(champ);
+  const stages: MenuItem[] = [
+    { label: 'STAGES', sub: `${TRACKS.length} stages · every season`, action: () => openStageList() },
+    { label: 'CHAMPIONSHIP', sub: `${champ.name.toUpperCase()} · ${cs.times.length ? `round ${Math.min(cs.times.length + 1, champ.stages.length)}/${champ.stages.length}` : `${champ.stages.length} rounds`}`, action: () => openChampMenu(champ) },
+    { label: 'STAGE FROM SEED', sub: 'any number makes a new stage', action: () => openSeedMenu() },
+  ];
   stages.push(
     { label: 'ENDLESS RALLY', sub: 'procedural road · set length & sectors', action: () => openEndlessMenu() },
     {
@@ -555,6 +586,163 @@ function openMainMenu(sel: number | string = 0): void {
   setMenu($('stageList'), stages, typeof sel === 'string' ? Math.max(0, stages.findIndex((i) => i.label === sel)) : sel);
 }
 
+/** Generic list screen (stages, seed, championship). */
+function openList(title: string, sub: string, body: string, items: MenuItem[], back: () => void, sel: number | string = 0): void {
+  state = 'menu';
+  menuBack = back;
+  showOverlay('list');
+  $('listTitle').textContent = title;
+  $('listSub').textContent = sub;
+  $('listBody').innerHTML = body;
+  const idx = typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel;
+  setMenu($('listItems'), items, idx);
+}
+
+function startStage(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }): void {
+  askTilt(); // first, while still inside the tap (iOS requirement)
+  void requestPersistence(); // inside a tap too, for browsers that ask the player
+  loadTrack(spec, fixed);
+  startRun();
+}
+
+function openStageList(sel: number | string = 0): void {
+  champRun = null;
+  const items: MenuItem[] = TRACKS.map((t) => {
+    const bst = loadBest(t.id);
+    return {
+      label: t.name.toUpperCase(),
+      sub: `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : forecast(seasoned(t))}`,
+      action: () => startStage(t),
+    };
+  });
+  items.push({ label: 'BACK', action: () => openMainMenu('STAGES') });
+  openList('STAGES', 'conditions from TIME OF DAY and WEATHER in the main menu', '', items, () => openMainMenu('STAGES'), sel);
+}
+
+function openSeedMenu(sel: number | string = 0): void {
+  champRun = null;
+  const spec = specFromSeed(settings.stageSeed);
+  const bst = loadBest(spec.id);
+  const yes = (v: boolean) => (v ? 'yes' : '—');
+  const row = (a: string, b: string) => `<div><span>${a}</span><span>${b}</span></div>`;
+  const body = [
+    row('SEED', String(settings.stageSeed)),
+    row('BIOME', biomeById(spec.biome).name.toUpperCase()),
+    row('SEASON', SEASON_LABEL[spec.season]),
+    row('LENGTH', `${(spec.length / 1000).toFixed(2)} KM`),
+    row('CHARACTER', describeSpec(spec).split(' · ').slice(2).join(' · ')),
+    row('ROAD WIDTH', `${(spec.width[0] * 2).toFixed(1)}–${(spec.width[1] * 2).toFixed(1)} M`),
+    row('CLIMB', `${spec.climb > 0 ? '+' : ''}${spec.climb} M`),
+    row('VILLAGE · BRIDGES · JUMPS', `${yes(spec.town >= 0)} · ${spec.bridges} · ${spec.jumps}`),
+    row('BEST', bst ? fmt(bst.time) : '—'),
+  ].join('');
+  const reopen = (label: string) => openSeedMenu(label);
+  openList('STAGE FROM SEED', 'the same seed always builds the same stage · share it with friends', body, [
+    { label: 'START', sub: forecast(seasoned(spec)), action: () => startStage(spec) },
+    {
+      label: 'NEW RANDOM SEED',
+      action: () => {
+        settings.stageSeed = Math.floor(Math.random() * 1e6);
+        saveSettings();
+        reopen('NEW RANDOM SEED');
+      },
+    },
+    {
+      label: 'ENTER SEED',
+      sub: 'type a number',
+      action: () => {
+        const v = prompt('Stage seed (any whole number):', String(settings.stageSeed));
+        if (v === null) return;
+        const n = Math.abs(Math.floor(Number(v.replace(/[^0-9-]/g, ''))));
+        if (!Number.isFinite(n)) return toast('Seeds are whole numbers');
+        settings.stageSeed = n % 2 ** 31;
+        saveSettings();
+        reopen('START');
+      },
+    },
+    { label: 'BACK', action: () => openMainMenu('STAGE FROM SEED') },
+  ], () => openMainMenu('STAGE FROM SEED'), sel);
+}
+
+// ------------------------------------------------------------------ championship
+interface ChampSave {
+  times: number[]; // player's time per finished round
+  refs: number[]; // reference pace per finished round (for the rivals)
+}
+const champKey = (c: Championship) => `retro-rally:champ:${c.id}`;
+function loadChamp(c: Championship): ChampSave {
+  try {
+    const v = JSON.parse(localStorage.getItem(champKey(c)) ?? 'null') as ChampSave | null;
+    if (v && Array.isArray(v.times) && Array.isArray(v.refs)) return v;
+  } catch {
+    /* ignore */
+  }
+  return { times: [], refs: [] };
+}
+function saveChamp(c: Championship, v: ChampSave): void {
+  try {
+    localStorage.setItem(champKey(c), JSON.stringify(v));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Standings after the finished rounds: player and rivals by total time. */
+function standings(c: Championship, cs: ChampSave): { name: string; total: number; me: boolean }[] {
+  const rows = [{ name: 'YOU', total: cs.times.reduce((a, t) => a + t, 0), me: true }];
+  RIVALS.forEach((r, k) => rows.push({ name: r.name, total: cs.refs.reduce((a, ref, i) => a + rivalTime(ref, k, c.id, i), 0), me: false }));
+  return rows.sort((a, b) => a.total - b.total);
+}
+
+function standingsHtml(c: Championship, cs: ChampSave, leaderGap = true): string {
+  if (!cs.times.length) return '';
+  const rows = standings(c, cs);
+  const lead = rows[0].total;
+  return (
+    `<div class="head"><span>POS · DRIVER</span><span>TOTAL</span></div>` +
+    rows.map((r, i) => `<div class="${r.me ? 'me' : ''}"><span>${i + 1}. ${r.name}</span><span>${fmt(r.total)}${leaderGap && i > 0 ? ` <small>+${(r.total - lead).toFixed(1)}</small>` : ''}</span></div>`).join('')
+  );
+}
+
+function openChampMenu(c: Championship, sel: number | string = 0): void {
+  champRun = null;
+  const cs = loadChamp(c);
+  const done = cs.times.length >= c.stages.length;
+  const next = Math.min(cs.times.length, c.stages.length - 1);
+  const rec = loadBest(`champ:${c.id}`);
+  const rounds = c.stages
+    .map((r, i) => {
+      const spec = specById(r.spec);
+      const t = cs.times[i];
+      return `<div class="${i === cs.times.length ? 'me' : ''}"><span>${i + 1}. ${r.title} · ${spec.name.toUpperCase()} <small>${TIME_LABEL[r.time]} · ${WEATHER_LABEL[r.weather]}</small></span><span>${t !== undefined ? fmt(t) : '—'}</span></div>`;
+    })
+    .join('');
+  const body = rounds + (cs.times.length ? `<br>${standingsHtml(c, cs)}` : '');
+  const items: MenuItem[] = [];
+  if (!done) {
+    const r = c.stages[next];
+    const spec = specById(r.spec);
+    items.push({ label: cs.times.length ? `ROUND ${next + 1}: ${r.title}` : 'START CHAMPIONSHIP', sub: `${spec.name} · ${describeSpec(spec)}`, action: () => startChampRound(c, next) });
+  }
+  if (cs.times.length)
+    items.push({
+      label: done ? 'NEW CHAMPIONSHIP' : 'RESTART CHAMPIONSHIP',
+      sub: 'clears this attempt',
+      action: () => {
+        saveChamp(c, { times: [], refs: [] });
+        openChampMenu(c);
+      },
+    });
+  items.push({ label: 'BACK', action: () => openMainMenu('CHAMPIONSHIP') });
+  openList(c.name.toUpperCase(), `${c.blurb} · record ${rec ? fmt(rec.time) : '—'}`, body, items, () => openMainMenu('CHAMPIONSHIP'), sel);
+}
+
+function startChampRound(c: Championship, round: number): void {
+  const r = c.stages[round];
+  champRun = { champ: c, round };
+  startStage(specById(r.spec), { time: r.time, weather: r.weather });
+}
+
 const ENDLESS_LENGTHS = [2, 5, 10, 20, 50, 0];
 const SECTOR_LENGTHS = [0.5, 1, 2, 3, 5];
 const kmLabel = (km: number) => (km === 0 ? 'FOREVER' : `${km} KM`);
@@ -564,9 +752,9 @@ function openEndlessMenu(sel: number | string = 0): void {
   menuBack = () => openMainMenu('ENDLESS RALLY');
   showOverlay('endless');
   const reopen = (label: string) => openEndlessMenu(label);
-  const biome = BIOMES.find((b) => b.id === settings.endlessBiome) ?? BIOMES[0];
+  const biome = biomeById(settings.endlessBiome);
   const len = settings.endlessLength;
-  const bst = loadBest(len > 0 ? `endless:${biome.id}:${len}` : `endless-dist:${biome.id}`);
+  const bst = loadBest(endlessKey(endlessConfig(0)));
   const record = bst ? (len > 0 ? `best ${fmt(bst.time)}` : `best ${(bst.time / 1000).toFixed(1)} km`) : 'no record yet';
   const items: MenuItem[] = [
     {
@@ -586,6 +774,15 @@ function openEndlessMenu(sel: number | string = 0): void {
         settings.endlessBiome = BIOMES[(BIOMES.indexOf(biome) + 1) % BIOMES.length].id;
         saveSettings();
         reopen('BIOME');
+      },
+    },
+    {
+      label: 'SEASON',
+      sub: settings.endlessSeason === 'native' ? `${SEASON_LABEL[nativeSeason(biome)]} (usual)` : SEASON_LABEL[settings.endlessSeason as Season],
+      action: () => {
+        settings.endlessSeason = cycle<string>(['native', ...SEASONS], settings.endlessSeason);
+        saveSettings();
+        reopen('SEASON');
       },
     },
     {
@@ -649,7 +846,7 @@ function openPause(): void {
     { label: endless ? 'RESTART RUN' : 'RESTART STAGE', action: startRun },
   ];
   if (endless && !Number.isFinite(endless.track.finishIndex) && pausedFrom === 'running') items.push({ label: 'END RUN', sub: 'see your distance', action: () => finishRun() });
-  items.push({ label: 'SETTINGS', action: () => openSettings(openPause) }, { label: 'QUIT TO MENU', action: () => (endless ? openEndlessMenu() : openMainMenu()) });
+  items.push({ label: 'SETTINGS', action: () => openSettings(openPause) }, { label: 'QUIT TO MENU', action: () => (endless ? openEndlessMenu() : champRun ? openChampMenu(champRun.champ) : openMainMenu()) });
   setMenu($('pauseList'), items);
 }
 
@@ -911,7 +1108,7 @@ function updateHelp(): void {
 
 function updateTouchVisibility(): void {
   const racing = state === 'countdown' || state === 'running';
-  const anyOverlay = ['menu', 'pause', 'results', 'settings', 'remap', 'endless'].some((o) => !$(o).classList.contains('hidden'));
+  const anyOverlay = OVERLAYS.filter((o) => o !== 'whatsnew').some((o) => !$(o).classList.contains('hidden'));
   input.touch.setVisible(input.source === 'touch' && racing && !anyOverlay);
   document.body.classList.toggle('touch', input.source === 'touch');
 }
@@ -931,14 +1128,35 @@ function finishRun(): void {
   const tr = endless?.track;
   const forever = !!tr && !Number.isFinite(tr.finishIndex);
   const dist = Math.max(0, progress - (stage?.startIndex ?? 0));
-  const key = endless ? endlessKey(endless.cfg) : currentBiome.id;
+  const key = endless ? endlessKey(endless.cfg) : currentSpec.id;
   // Forever runs keep the longest distance (stored in the time field).
   const isRecord = forever ? !best || dist > best.time : !best || time < best.time;
   if (isRecord) saveBest(key, forever ? { time: dist, splits: [], frames: [] } : { time, splits: [...splits], frames: endless ? [] : recorder.frames });
+  // Championship: bank the round.
+  const cr = champRun;
+  let champDone = false;
+  let champRecord = false;
+  if (cr && stage instanceof Stage) {
+    const cs = loadChamp(cr.champ);
+    cs.times[cr.round] = time;
+    cs.refs[cr.round] = referenceTime(stage);
+    cs.times.length = cs.refs.length = cr.round + 1;
+    saveChamp(cr.champ, cs);
+    if (cr.round === cr.champ.stages.length - 1) {
+      champDone = true;
+      const total = cs.times.reduce((a, t) => a + t, 0);
+      const prev = loadBest(`champ:${cr.champ.id}`);
+      if (!prev || total < prev.time) {
+        champRecord = true;
+        saveBest(`champ:${cr.champ.id}`, { time: total, splits: [...cs.times], frames: [] });
+      }
+    }
+  }
   setTimeout(() => {
     if (state !== 'finished') return;
     showOverlay('results');
-    const name = endless ? `${endless.track.base.name.toUpperCase()} ${forever ? 'ENDLESS' : `${endless.cfg.lengthKm} KM`}` : currentBiome.name.toUpperCase();
+    if (cr) return champResults(cr, time, isRecord, champDone, champRecord);
+    const name = endless ? `${endless.track.base.name.toUpperCase()} ${forever ? 'ENDLESS' : `${endless.cfg.lengthKm} KM`}` : currentSpec.name.toUpperCase();
     $('resTitle').textContent = `${name} — ${forever ? 'RUN OVER' : 'COMPLETE'}`;
     $('resRecord').textContent = forever ? '★ NEW DISTANCE RECORD ★' : '★ NEW STAGE RECORD ★';
     $('resRecord').classList.toggle('hidden', !isRecord);
@@ -970,10 +1188,41 @@ function finishRun(): void {
     } else
       setMenu($('resList'), [
         { label: 'RETRY', action: startRun },
-        { label: 'NEXT STAGE', action: () => { loadStage(BIOMES[(BIOMES.indexOf(currentBiome) + 1) % BIOMES.length]); startRun(); } },
-        { label: 'MENU', action: openMainMenu },
+        ...(currentSpec.id.startsWith('seed:')
+          ? [{ label: 'NEXT SEED', action: () => { settings.stageSeed = (settings.stageSeed + 1) % 2 ** 31; saveSettings(); loadTrack(specFromSeed(settings.stageSeed)); startRun(); } }]
+          : [{ label: 'NEXT STAGE', sub: TRACKS[(TRACKS.indexOf(currentSpec) + 1) % TRACKS.length].name, action: () => { loadTrack(TRACKS[(TRACKS.indexOf(currentSpec) + 1) % TRACKS.length]); startRun(); } }]),
+        { label: 'MENU', action: () => (currentSpec.id.startsWith('seed:') ? openSeedMenu() : openStageList(currentSpec.name.toUpperCase())) },
       ]);
   }, 1500);
+}
+
+/** Results of a championship round: stage classification and the overall standings. */
+function champResults(cr: { champ: Championship; round: number }, time: number, stageRecord: boolean, done: boolean, record: boolean): void {
+  const c = cr.champ;
+  const cs = loadChamp(c);
+  const ref = cs.refs[cr.round];
+  const stageRows = [{ name: 'YOU', t: time, me: true }, ...RIVALS.map((r, k) => ({ name: r.name, t: rivalTime(ref, k, c.id, cr.round), me: false }))].sort((a, b) => a.t - b.t);
+  const pos = stageRows.findIndex((r) => r.me) + 1;
+  const overall = standings(c, cs);
+  const opos = overall.findIndex((r) => r.me) + 1;
+  const ord = (n: number) => `${n}${n === 1 ? 'ST' : n === 2 ? 'ND' : n === 3 ? 'RD' : 'TH'}`;
+  $('resTitle').textContent = done ? `${c.name.toUpperCase()} — FINAL` : `ROUND ${cr.round + 1} · ${c.stages[cr.round].title} — ${currentSpec.name.toUpperCase()}`;
+  $('resRecord').textContent = done ? (opos === 1 ? '★ CHAMPION ★' : `FINISHED ${ord(opos)} OVERALL`) + (record ? ' · NEW RECORD TOTAL' : '') : stageRecord ? '★ NEW STAGE RECORD ★' : `${ord(pos)} ON THE STAGE`;
+  $('resRecord').classList.remove('hidden');
+  const lead = stageRows[0].t;
+  const rows = [
+    `<div class="head"><span>STAGE</span><span>${fmt(time)}</span></div>`,
+    ...stageRows.slice(0, 4).map((r, i) => `<div class="${r.me ? 'me' : ''}"><span>${i + 1}. ${r.name}</span><span>${fmt(r.t)}${i ? ` <small>+${(r.t - lead).toFixed(1)}</small>` : ''}</span></div>`),
+    pos > 4 ? `<div class="me"><span>${pos}. YOU</span><span>${fmt(time)} <small>+${(time - lead).toFixed(1)}</small></span></div>` : '',
+    `<div class="head" style="margin-top:8px"><span>OVERALL AFTER ROUND ${cr.round + 1}</span><span>${ord(opos)}</span></div>`,
+    standingsHtml(c, cs).replace(/^<div class="head">.*?<\/div>/, ''),
+  ];
+  $('resBody').innerHTML = `<div class="standings">${rows.join('')}</div>`;
+  const items: MenuItem[] = [];
+  if (!done) items.push({ label: `NEXT: ROUND ${cr.round + 2}`, sub: `${c.stages[cr.round + 1].title} · ${specById(c.stages[cr.round + 1].spec).name}`, action: () => startChampRound(c, cr.round + 1) });
+  items.push({ label: 'RETRY ROUND', sub: 'replaces this time', action: () => startChampRound(c, cr.round) });
+  items.push({ label: 'CHAMPIONSHIP', action: () => openChampMenu(c) });
+  setMenu($('resList'), items);
 }
 
 function menuInput(): void {
@@ -991,8 +1240,11 @@ function menuInput(): void {
 
 // ------------------------------------------------------------------ co-driver
 const SEV = ['', 'HAIRPIN', '2', '3', '4', '5', '6'];
-function noteText(sev: number, dir: number): string {
-  return sev === 1 ? `${dir < 0 ? 'LEFT' : 'RIGHT'} HAIRPIN` : `${dir < 0 ? 'LEFT' : 'RIGHT'} ${SEV[sev]}`;
+const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS' };
+function noteText(n: PaceNote): string {
+  if (n.kind) return KIND_CALL[n.kind];
+  const base = n.severity === 1 ? `${n.dir < 0 ? 'LEFT' : 'RIGHT'} HAIRPIN` : `${n.dir < 0 ? 'LEFT' : 'RIGHT'} ${SEV[n.severity]}`;
+  return n.extra ? `${base} ${n.extra}` : base;
 }
 function speak(text: string): void {
   if (!voiceOn || !('speechSynthesis' in window)) return;
@@ -1232,12 +1484,14 @@ function frame(now: number): void {
     carMesh.braking = inp.brake > 0.15 && car.forwardSpeed > 0.5;
     for (const w of car.wheels) w.wheelPos.sub(delta);
 
-    // Ghost
+    // Ghost: stays on screen when it is close to (or overlapping) the car,
+    // only fading a little so the player's car still reads clearly.
     ghostMesh.root.visible = false;
     if (best && best.frames.length && (state === 'running' || state === 'finished')) {
       if (sampleGhost(best.frames, raceTime + (state === 'running' ? acc : 0), tmpV, ghostQ)) {
         ghostMesh.updateRigid(tmpV, ghostQ, raceTime * 30);
-        ghostMesh.root.visible = tmpV.distanceTo(car.p) > 3;
+        ghostMesh.root.visible = true;
+        setGhostOpacity(0.2 + 0.2 * smoothstep(1.5, 9, tmpV.distanceTo(renderP)));
       }
     }
 
@@ -1380,13 +1634,13 @@ function updateHud(dt: number): void {
   const el = $('note');
   if (note && state !== 'finished') {
     const dist = Math.max(0, note.index - progress);
-    const arrow = note.dir < 0 ? '◀' : '▶';
-    el.innerHTML = `<span class="arrow">${arrow}</span><span>${noteText(note.severity, note.dir)}</span><span class="dist">${dist > 5 ? dist + 'm' : ''}</span>`;
+    const arrow = note.kind ? (note.kind === 'jump' || note.kind === 'crest' ? '▲' : '!') : note.dir < 0 ? '◀' : '▶';
+    el.innerHTML = `<span class="arrow">${arrow}</span><span>${noteText(note)}</span><span class="dist">${dist > 5 ? dist + 'm' : ''}</span>`;
     // Call it ~3 s ahead.
     const callDist = Math.max(45, car.speed * 3);
     if (state === 'running' && dist < callDist && lastCalled !== note.index) {
       lastCalled = note.index;
-      speak(noteText(note.severity, note.dir));
+      speak(noteText(note).replace("DON'T", 'dont').replace('!', ','));
     }
   } else el.innerHTML = '';
 }

@@ -694,7 +694,7 @@ export class Vehicle {
         const d2 = dx * dx + dz * dz;
         if (d2 >= rr * rr || d2 < 1e-6) continue;
         const groundY = stage.heightAt(o.x, o.z);
-        if (c.y > groundY + (o.kind === 'rock' || o.kind === 'bale' ? 1.6 : 7)) continue;
+        if (c.y > groundY + (o.kind === 'tree' || o.kind === 'person' || o.kind === 'house' || o.kind === 'post' ? 7 : 1.6)) continue;
         const d = Math.sqrt(d2);
         const n = tmp.b.set(dx / d, 0, dz / d);
         const pen = rr - d;

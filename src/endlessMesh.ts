@@ -225,9 +225,9 @@ class Kit {
         sp === 'pine'
           ? [T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, snow), T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, snow)]
           : sp === 'leafy'
-            ? [T.leafyCard(b.seed + 3, 0x4f7a2e, 0x3a6224, b.trunkColor, false), T.leafyCard(b.seed + 4, 0x6a8a32, 0x4a6e28, b.trunkColor, false)]
+            ? [T.leafyCard(b.seed + 3, b.leafColor, b.leafColor2, b.trunkColor, false), T.leafyCard(b.seed + 4, b.leafColor2, b.leafColor, b.trunkColor, false)]
             : sp === 'birch'
-              ? [T.leafyCard(b.seed + 5, 0x7a9a3a, 0x5a7e2c, b.trunkColor, true)]
+              ? [T.leafyCard(b.seed + 5, b.birchLeaf, b.leafColor2, b.trunkColor, true)]
               : sp === 'cactus'
                 ? [T.cactusCard(b.seed + 6)]
                 : [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)];
@@ -246,7 +246,7 @@ class Kit {
     const key = `${flowers}:${grass}`;
     let m = this.tuftMats.get(key);
     if (!m) {
-      const tex = T.tuftCard(this.b.seed + (flowers ? 32 : 31), grass, flowers);
+      const tex = T.tuftCard(this.b.seed + (flowers ? 32 : 31), grass, flowers, this.b.flowerColors);
       this.shared.add(tex);
       m = retroMaterial({ map: tex, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1.6 });
       this.shared.add(m);
