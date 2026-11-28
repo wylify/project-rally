@@ -30,6 +30,21 @@
         "RALLY_HTTP": "1"
       },
       "port": 4173
+    },
+    {
+      "name": "rally-http-alt",
+      "runtimeExecutable": "deno",
+      "runtimeArgs": [
+        "run",
+        "-A",
+        "npm:vite",
+        "--port",
+        "5191"
+      ],
+      "env": {
+        "RALLY_HTTP": "1"
+      },
+      "port": 5191
     }
   ]
 }

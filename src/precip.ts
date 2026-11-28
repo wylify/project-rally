@@ -84,6 +84,12 @@ export class Precip {
     (this.mat.uniforms.uColor.value as THREE.Color).copy(color);
   }
 
+  /** 0..1 of the full density (fading weather in and out). */
+  setAmount(k: number): void {
+    const full = this.mat.uniforms.uSnow.value > 0.5 ? 0.75 : 1;
+    this.mat.uniforms.uDensity.value = full * Math.max(0, Math.min(1, k));
+  }
+
   setScale(verticalRes: number): void {
     this.mat.uniforms.uScale.value = verticalRes;
   }

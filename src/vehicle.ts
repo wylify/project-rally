@@ -5,7 +5,7 @@
 // Car local axes: +z forward, +y up, -x right.
 
 import * as THREE from 'three';
-import { Stage, Obstacle } from './stage';
+import type { Track as Stage, Obstacle } from './stage';
 import { Surface } from './biomes';
 import { clamp, lerp, smoothstep } from './noise';
 

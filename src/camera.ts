@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import type { Vehicle } from './vehicle';
-import type { Stage } from './stage';
+import type { Track as Stage } from './stage';
 import { clamp, lerp, smoothstep } from './noise';
 
 export type CamMode = 'far' | 'chase' | 'close' | 'bonnet';

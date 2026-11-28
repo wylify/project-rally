@@ -31,7 +31,7 @@ export function colorGeo(geo: THREE.BufferGeometry, hex: number): THREE.BufferGe
 }
 
 /** Crossed vertical cards; normals lean away from the trunk for rounded shading. */
-function crossCard(w: number, h: number, planes = 3): THREE.BufferGeometry {
+export function crossCard(w: number, h: number, planes = 3): THREE.BufferGeometry {
   const pos: number[] = [];
   const nor: number[] = [];
   const uv: number[] = [];
@@ -63,7 +63,7 @@ function crossCard(w: number, h: number, planes = 3): THREE.BufferGeometry {
   return colorGeo(g, 0xffffff);
 }
 
-interface Inst {
+export interface Inst {
   x: number;
   y: number;
   z: number;
@@ -75,7 +75,7 @@ interface Inst {
 }
 
 /** Instanced meshes split into spatial cells so they can be frustum-culled. */
-function instanced(root: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, list: Inst[], cell = 160): void {
+export function instanced(root: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, list: Inst[], cell = 160): void {
   const groups = new Map<number, Inst[]>();
   for (const it of list) {
     const k = (Math.floor(it.x / cell) + 500) * 1000 + Math.floor(it.z / cell) + 500;
@@ -105,7 +105,7 @@ function instanced(root: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.M
 }
 
 /** Places `geo` at each transform and merges into one geometry. */
-function placeMerged(geo: THREE.BufferGeometry, xs: { x: number; y: number; z: number; rot: number; s?: number }[]): THREE.BufferGeometry | null {
+export function placeMerged(geo: THREE.BufferGeometry, xs: { x: number; y: number; z: number; rot: number; s?: number }[]): THREE.BufferGeometry | null {
   if (!xs.length) return null;
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -117,7 +117,58 @@ function placeMerged(geo: THREE.BufferGeometry, xs: { x: number; y: number; z: n
   return mergeGeometries(parts);
 }
 
-type Species = 'pine' | 'leafy' | 'birch' | 'cactus' | 'shrub';
+export type Species = 'pine' | 'leafy' | 'birch' | 'cactus' | 'shrub';
+
+export const TREE_DIM: Record<Species, [number, number]> = {
+  pine: [5.2, 9.8],
+  leafy: [6.4, 8.6],
+  birch: [4.6, 9.0],
+  cactus: [2.6, 5.4],
+  shrub: [2.6, 1.7],
+};
+
+/** A lumpy boulder (unit-ish size, base at y≈0). */
+export function rockGeometry(seed: number, color: number): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(1.3, 1);
+  const p = g.getAttribute('position');
+  const uvs = new Float32Array(p.count * 2);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const k = 0.75 + (fbm(v.x * 0.9 + seed, v.z * 0.9, seed, 2) * 0.5 + 0.5) * 0.5;
+    v.multiplyScalar(k);
+    v.y *= 0.65;
+    p.setXYZ(i, v.x, v.y + 0.35, v.z);
+    uvs[i * 2] = (v.x + v.z) * 0.35;
+    uvs[i * 2 + 1] = v.y * 0.5;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  g.computeVertexNormals();
+  return colorGeo(g, color);
+}
+
+/** Start / split / finish gantry across the road, facing the approaching car
+ *  once placed at a centreline point with yaw atan2(dx, dz) + PI. */
+export function gantryGroup(color: number, label: string): THREE.Group {
+  const g = new THREE.Group();
+  const post = colorGeo(new THREE.BoxGeometry(0.4, 5, 0.4).translate(0, 2.5, 0), 0x333338);
+  const w = ROAD_HALF * 2 + 2.4;
+  const beam = colorGeo(new THREE.BoxGeometry(w, 1.1, 0.3).translate(0, 5, 0), color);
+  const mat = retroMaterial({ spec: 0.3, gloss: 30 });
+  const l = new THREE.Mesh(post, mat);
+  l.position.x = -w / 2;
+  const r = new THREE.Mesh(post, mat);
+  r.position.x = w / 2;
+  g.add(l, r, new THREE.Mesh(beam, mat));
+  const hex = '#' + new THREE.Color(color).getHexString();
+  const tex = T.bannerTexture(label, hex);
+  const sign = new THREE.Mesh(
+    colorGeo(new THREE.PlaneGeometry(w * 0.9, 0.9).translate(0, 5, 0.17), 0xffffff),
+    retroMaterial({ map: tex, unlit: true, side: THREE.DoubleSide, texGain: 1 }),
+  );
+  g.add(sign);
+  return g;
+}
 
 export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   const root = new THREE.Group();
@@ -196,13 +247,6 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         const idx = j * stage.nx + i;
         shade[idx] = Math.max(0.42, shade[idx] * (1 - k * (1 - d * d)));
       }
-  };
-  const TREE_DIM: Record<Species, [number, number]> = {
-    pine: [5.2, 9.8],
-    leafy: [6.4, 8.6],
-    birch: [4.6, 9.0],
-    cactus: [2.6, 5.4],
-    shrub: [2.6, 1.7],
   };
   for (const t of trees) {
     const [w, h] = TREE_DIM[t.sp];
@@ -574,24 +618,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
 
   // ---------------------------------------------------------------- rocks
   {
-    const rockGeo = (seed: number) => {
-      const g = new THREE.IcosahedronGeometry(1.3, 1);
-      const p = g.getAttribute('position');
-      const uvs = new Float32Array(p.count * 2);
-      const v = new THREE.Vector3();
-      for (let i = 0; i < p.count; i++) {
-        v.fromBufferAttribute(p, i);
-        const k = 0.75 + (fbm(v.x * 0.9 + seed, v.z * 0.9, seed, 2) * 0.5 + 0.5) * 0.5;
-        v.multiplyScalar(k);
-        v.y *= 0.65;
-        p.setXYZ(i, v.x, v.y + 0.35, v.z);
-        uvs[i * 2] = (v.x + v.z) * 0.35;
-        uvs[i * 2 + 1] = v.y * 0.5;
-      }
-      g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-      g.computeVertexNormals();
-      return colorGeo(g, b.rockColor);
-    };
+    const rockGeo = (seed: number) => rockGeometry(seed, b.rockColor);
     const mat = retroMaterial({ map: T.rockTexture(b.seed + 50), texGain: 1.6 });
     const big: Inst[] = [];
     for (const o of stage.obstacles)
@@ -742,26 +769,8 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
 
   // ---------------------------------------------------------------- gantries
   const gantry = (index: number, color: number, label: string) => {
-    const g = new THREE.Group();
-    const post = colorGeo(new THREE.BoxGeometry(0.4, 5, 0.4).translate(0, 2.5, 0), 0x333338);
-    const w = ROAD_HALF * 2 + 2.4;
-    const beam = colorGeo(new THREE.BoxGeometry(w, 1.1, 0.3).translate(0, 5, 0), color);
-    const mat = retroMaterial({ spec: 0.3, gloss: 30 });
-    const l = new THREE.Mesh(post, mat);
-    l.position.x = -w / 2;
-    const r = new THREE.Mesh(post, mat);
-    r.position.x = w / 2;
-    g.add(l, r, new THREE.Mesh(beam, mat));
-    const hex = '#' + new THREE.Color(color).getHexString();
-    const tex = T.bannerTexture(label, hex);
-    const sign = new THREE.Mesh(
-      colorGeo(new THREE.PlaneGeometry(w * 0.9, 0.9).translate(0, 5, 0.17), 0xffffff),
-      retroMaterial({ map: tex, unlit: true, side: THREE.DoubleSide, texGain: 1 }),
-    );
-    g.add(sign);
-    const x = stage.xs[index];
-    const z = stage.zs[index];
-    g.position.set(x, stage.ys[index], z);
+    const g = gantryGroup(color, label);
+    g.position.set(stage.xs[index], stage.ys[index], stage.zs[index]);
     g.rotation.y = Math.atan2(stage.dxs[index], stage.dzs[index]) + Math.PI;
     root.add(g);
   };

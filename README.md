@@ -9,6 +9,18 @@ It's also a PWA: on a phone, use **Add to Home Screen** (iPhone: Share menu in S
 Android: browser menu → Install app). The installed game opens full-screen in landscape and
 works offline after the first visit.
 
+## Modes
+
+- **Stages**: three fixed point-to-point stages (forest, alpine, desert) with ghosts and records.
+- **Endless rally**: a new procedural road every run, generated and streamed in around the car.
+  Pick the biome, the starting time of day and weather, the total length (2–50 km or forever)
+  and the sector length. Time and weather change from sector to sector (or stay fixed);
+  the biome stays. Records are kept per biome and length (longest distance for forever runs).
+  Code: `src/endless.ts` (road, ground tiles, sectors) and `src/endlessMesh.ts` (streamed scenery).
+
+**Auto reset** (Settings, on by default) puts the car back on the road when it is far off it,
+on its roof or stuck; endless runs also reset when you drive back the wrong way.
+
 ## Deploy
 
 Every push to `main` builds the game and deploys it to GitHub Pages

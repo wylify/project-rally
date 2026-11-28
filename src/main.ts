@@ -5,7 +5,11 @@ import * as THREE from 'three';
 import GUI from 'lil-gui';
 import { BIOMES, Biome } from './biomes';
 import { Stage } from './stage';
+import type { PaceNote, Track } from './stage';
 import { buildSky, buildStageScene } from './stageMesh';
+import { EndlessTrack } from './endless';
+import type { EndlessConfig } from './endless';
+import { EndlessView } from './endlessMesh';
 import { RetroPipeline, retroUniforms } from './retro';
 import { Vehicle, defaultParams, DriveInput } from './vehicle';
 import { CarMesh, LIVERIES } from './carMesh';
@@ -66,7 +70,9 @@ function resize(): void {
 
 // ------------------------------------------------------------------ world state
 let state: State = 'menu';
-let stage: Stage | null = null;
+let stage: Track | null = null;
+/** The endless (procedural) run, when that mode is being played. */
+let endless: { track: EndlessTrack; view: EndlessView; cfg: EndlessConfig } | null = null;
 let stageGroup: THREE.Group | null = null;
 let sky: THREE.Mesh | null = null;
 const car = new Vehicle();
@@ -106,6 +112,10 @@ const renderQ = new THREE.Quaternion();
 const ghostQ = new THREE.Quaternion(); // separate, so the ghost never overwrites the car's pose
 let acc = 0;
 let currentBiome: Biome = BIOMES[0];
+let maxProgress = 0;
+let offTrackTimer = 0;
+let lastSector = -1;
+let resets = 0;
 
 function disposeGroup(g: THREE.Object3D): void {
   g.traverse((o) => {
@@ -129,7 +139,11 @@ function applyGraphics(rebuild: boolean): void {
   pipeline.glow = g.glow;
   retroCfg.resolution = g.res;
   resize();
-  if (rebuild && stage && stageGroup) {
+  if (rebuild && endless) {
+    endless.view.quality = g.density;
+    endless.view.clearViews();
+    endless.view.prime(progress, car.p.x, car.p.z);
+  } else if (rebuild && stage instanceof Stage && stageGroup) {
     scene.remove(stageGroup);
     disposeGroup(stageGroup);
     stageGroup = buildStageScene(stage, g.density);
@@ -145,31 +159,29 @@ function pickConditions(b: Biome): Conditions {
   return conditionsFor(b, time, weather);
 }
 
-function loadStage(b: Biome): void {
+/** Removes the current stage or endless run from the scene. */
+function unloadWorld(): void {
   if (stageGroup) {
     scene.remove(stageGroup);
     disposeGroup(stageGroup);
+    stageGroup = null;
+  }
+  if (endless) {
+    endless.view.dispose();
+    scene.remove(endless.view.root);
+    endless = null;
   }
   if (sky) {
     scene.remove(sky);
     disposeGroup(sky);
+    sky = null;
   }
-  currentBiome = b; // the undressed biome: records and NEXT STAGE use it
-  carMesh.root.visible = false;
-  carMesh = carMeshes[BIOME_LIVERY[b.id] ?? 0];
-  carMesh.root.visible = true;
-  cond = pickConditions(b);
-  const base = b;
-  b = world = applyConditions(base, cond);
-  stage = new Stage(b);
-  stageGroup = buildStageScene(stage, GFX[settings.graphics].density);
-  scene.add(stageGroup);
-  sky = buildSky(b);
+}
+
+/** Light, fog, sky and weather effects for a (dressed) biome. */
+function applyLook(b: Biome): void {
+  world = b;
   retroUniforms.uNight.value = b.night ? 1 : 0;
-  retroUniforms.uHead.value = 0;
-  carMeshes.forEach((m) => (m.lightsOn = (b.headlights ?? 0) > 0));
-  precip.set(b.precip ?? null, new THREE.Color(b.fog).lerp(new THREE.Color(0xffffff), b.night ? 0.15 : 0.45));
-  scene.add(sky);
   retroUniforms.uFogColor.value.set(b.fog);
   retroUniforms.uFogNear.value = b.fogNear;
   retroUniforms.uFogFar.value = b.fogFar;
@@ -180,17 +192,173 @@ function loadStage(b: Biome): void {
   retroUniforms.uSkyHorizon.value.set(b.skyHorizon);
   retroUniforms.uSunDir.value.set(...b.sunDir).normalize();
   renderer.setClearColor(b.fog);
-  chase.camera.far = b.fogFar * 2.4;
-  chase.camera.updateProjectionMatrix();
+  if (chase.camera.far !== b.fogFar * 2.4) {
+    chase.camera.far = b.fogFar * 2.4;
+    chase.camera.updateProjectionMatrix();
+  }
+  carMeshes.forEach((m) => (m.lightsOn = (b.headlights ?? 0) > 0));
+  if (sky) {
+    const u = (sky.material as THREE.ShaderMaterial).uniforms;
+    u.uCloud.value = b.cloudiness;
+    (u.uCloudColor.value as THREE.Color).set(b.cloudColor);
+  }
+}
+
+const cA = new THREE.Color();
+const cB = new THREE.Color();
+/** Hex colour between a and b. */
+function mixHex(a: number, b: number, t: number): number {
+  return cA.setHex(a).lerp(cB.setHex(b), t).getHex();
+}
+
+/** A biome look part-way between two sectors' conditions (lighting only). */
+function blendLook(a: Biome, b: Biome, t: number): Biome {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  const n = (x: number, y: number) => x + (y - x) * t;
+  const sd = new THREE.Vector3(...a.sunDir).lerp(new THREE.Vector3(...b.sunDir), t).normalize();
+  return {
+    ...(t < 0.5 ? a : b),
+    fog: mixHex(a.fog, b.fog, t),
+    fogNear: n(a.fogNear, b.fogNear),
+    fogFar: n(a.fogFar, b.fogFar),
+    sun: mixHex(a.sun, b.sun, t),
+    ambient: mixHex(a.ambient, b.ambient, t),
+    groundAmb: mixHex(a.groundAmb, b.groundAmb, t),
+    skyTop: mixHex(a.skyTop, b.skyTop, t),
+    skyHorizon: mixHex(a.skyHorizon, b.skyHorizon, t),
+    sunDir: [sd.x, sd.y, sd.z],
+    cloudiness: n(a.cloudiness, b.cloudiness),
+    cloudColor: mixHex(a.cloudColor, b.cloudColor, t),
+    headlights: n(a.headlights ?? 0, b.headlights ?? 0),
+    wet: n(a.wet ?? 0, b.wet ?? 0),
+    night: t < 0.5 ? a.night : b.night,
+  };
+}
+
+const mixTmp = { k0: 0, k1: 0, t: 0 };
+let precipKind: 'rain' | 'snow' | null | undefined;
+/** Endless runs: blend light and weather to the car's place on the road. */
+function updateEndlessLook(): void {
+  if (!endless) return;
+  const tr = endless.track;
+  // The light changes over a wider stretch than the ground colours.
+  const m = tr.mixAt(progress, mixTmp, 1.6);
+  const a = tr.dressedFor(m.k0);
+  const b = tr.dressedFor(m.k1);
+  const look = blendLook(a, b, m.t);
+  applyLook(look);
+  retroUniforms.uNight.value = (a.night ? 1 : 0) * (1 - m.t) + (b.night ? 1 : 0) * m.t;
+  // Rain / snow fades out and in across the boundary.
+  const pa = a.precip ?? null;
+  const pb = b.precip ?? null;
+  const kind = pa === pb ? pa : m.t < 0.5 ? pa : pb;
+  const amount = pa === pb ? 1 : m.t < 0.5 ? 1 - m.t * 2 : m.t * 2 - 1;
+  if (kind !== precipKind) {
+    precipKind = kind;
+    precip.set(kind, new THREE.Color(look.fog).lerp(new THREE.Color(0xffffff), look.night ? 0.15 : 0.45));
+  }
+  precip.setAmount(amount);
+}
+
+function useLivery(b: Biome): void {
+  carMesh.root.visible = false;
+  carMesh = carMeshes[BIOME_LIVERY[b.id] ?? 0];
+  carMesh.root.visible = true;
+}
+
+function loadStage(b: Biome): void {
+  unloadWorld();
+  currentBiome = b; // the undressed biome: records and NEXT STAGE use it
+  useLivery(b);
+  cond = pickConditions(b);
+  const base = b;
+  b = applyConditions(base, cond);
+  const st = new Stage(b);
+  stage = st;
+  stageGroup = buildStageScene(st, GFX[settings.graphics].density);
+  scene.add(stageGroup);
+  sky = buildSky(b);
+  scene.add(sky);
+  applyLook(b);
+  retroUniforms.uHead.value = 0;
+  precipKind = undefined;
+  precip.set(b.precip ?? null, new THREE.Color(b.fog).lerp(new THREE.Color(0xffffff), b.night ? 0.15 : 0.45));
   dust.color = new THREE.Color(b.roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
-  $('stageName').innerHTML = `${b.name.toUpperCase()} · ${((stage.finishIndex - stage.startIndex) / 1000).toFixed(2)} KM<br><span class="cond">${cond.label} · ${cond.grip}</span>`;
+  $('stageName').innerHTML = `${b.name.toUpperCase()} · ${((st.finishIndex - st.startIndex) / 1000).toFixed(2)} KM<br><span class="cond">${cond.label} · ${cond.grip}</span>`;
+  setProgressMarks(st.checkpoints.map((c) => (c - st.startIndex) / (st.finishIndex - st.startIndex)));
+}
+
+function setProgressMarks(fracs: number[]): void {
   const prog = $('progress');
   prog.querySelectorAll('b').forEach((e) => e.remove());
-  for (const c of stage.checkpoints) {
+  for (const f of fracs) {
     const m = document.createElement('b');
-    m.style.left = `${((c - stage.startIndex) / (stage.finishIndex - stage.startIndex)) * 100}%`;
+    m.style.left = `${f * 100}%`;
     prog.appendChild(m);
   }
+}
+
+// ------------------------------------------------------------------ endless mode
+function endlessConfig(seed: number): EndlessConfig {
+  return {
+    biome: BIOMES.find((b) => b.id === settings.endlessBiome) ?? BIOMES[0],
+    seed,
+    time: settings.endlessTime as TimeOfDay | 'random',
+    weather: settings.endlessWeather as Weather | 'random',
+    lengthKm: settings.endlessLength,
+    sectorKm: settings.endlessSector,
+    changing: settings.endlessChanging,
+  };
+}
+
+/** Record key: per biome and length (any route counts). */
+function endlessKey(cfg: EndlessConfig): string {
+  return cfg.lengthKm > 0 ? `endless:${cfg.biome.id}:${cfg.lengthKm}` : `endless-dist:${cfg.biome.id}`;
+}
+
+function loadEndless(cfg: EndlessConfig): void {
+  unloadWorld();
+  currentBiome = cfg.biome;
+  useLivery(cfg.biome);
+  const track = new EndlessTrack(cfg);
+  const view = new EndlessView(track, GFX[settings.graphics].density);
+  endless = { track, view, cfg };
+  stage = track;
+  scene.add(view.root);
+  view.prime(track.startIndex, track.xs[track.startIndex], track.zs[track.startIndex]);
+  const b = track.dressedFor(0);
+  sky = buildSky(b);
+  scene.add(sky);
+  precipKind = undefined;
+  progress = track.startIndex;
+  updateEndlessLook();
+  retroUniforms.uHead.value = 0;
+  dust.color = new THREE.Color(b.roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
+  cond = track.condFor(0);
+  lastSector = -1;
+  updateEndlessLabel();
+  const tr = track;
+  if (Number.isFinite(tr.finishIndex)) setProgressMarks(tr.checkpoints.map((c) => (c - tr.startIndex) / (tr.finishIndex - tr.startIndex)));
+  else setProgressMarks([]);
+  // Compile every shader now rather than mid-run.
+  renderer.compile(scene, chase.camera);
+}
+
+/** Top-right label: biome, sector, distance and the sector's conditions. */
+function updateEndlessLabel(): void {
+  if (!endless) return;
+  const tr = endless.track;
+  const k = tr.sectorOf(Math.max(progress, tr.startIndex));
+  if (k === lastSector) return;
+  const announce = lastSector >= 0;
+  lastSector = k;
+  const c = tr.condFor(k);
+  const total = Number.isFinite(tr.finishIndex) ? `${endless.cfg.lengthKm} KM` : 'ENDLESS';
+  const of = Number.isFinite(tr.sectorCount) ? `/${tr.sectorCount}` : '';
+  $('stageName').innerHTML = `${tr.base.name.toUpperCase()} · ${total} · SECTOR ${k + 1}${of} · <span id="km"></span><br><span class="cond">${c.label} · ${c.grip}</span>`;
+  lastKm = -1;
+  if (announce && state === 'running') toast(`SECTOR ${k + 1}${of} · ${c.label} · ${c.grip}`);
 }
 
 /** iOS only grants motion access from a tap, and again after each reload. */
@@ -215,6 +383,11 @@ function startRun(): void {
   if (!stage) return;
   askTilt();
   tiltWarned = false;
+  if (endless && maxProgress > endless.track.startIndex + 400) {
+    // Retry: the start area has been streamed out, rebuild the same route.
+    loadEndless(endless.cfg);
+  }
+  if (!stage) return;
   car.reset(stage, stage.startIndex);
   prevP.copy(car.p);
   prevQ.copy(car.q);
@@ -222,13 +395,17 @@ function startRun(): void {
   dust.clear();
   raceTime = 0;
   countdown = 3.2;
-  progress = lastGood = stage.startIndex;
+  progress = lastGood = maxProgress = stage.startIndex;
+  offTrackTimer = 0;
+  resets = 0;
+  lastSector = -1;
+  updateEndlessLabel();
   splitIdx = 0;
   splits = [];
   splitMsgTimer = 0;
   lastCalled = -1;
   stuckTimer = 0;
-  best = loadBest(currentBiome.id);
+  best = endless ? loadBest(endlessKey(endless.cfg)) : loadBest(currentBiome.id);
   recorder.reset();
   state = 'countdown';
   acc = 0;
@@ -248,9 +425,9 @@ let menuItems: MenuItem[] = [];
 let menuSel = 0;
 let menuEl: HTMLElement | null = null;
 
-type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'remap' | 'whatsnew';
+type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'remap' | 'whatsnew' | 'endless';
 function showOverlay(id: OverlayId | null): void {
-  for (const o of ['menu', 'pause', 'results', 'settings', 'remap', 'whatsnew']) $(o).classList.toggle('hidden', o !== id);
+  for (const o of ['menu', 'pause', 'results', 'settings', 'remap', 'whatsnew', 'endless']) $(o).classList.toggle('hidden', o !== id);
   updateTouchVisibility();
 }
 
@@ -331,6 +508,7 @@ function openMainMenu(sel: number | string = 0): void {
       };
     });
   stages.push(
+    { label: 'ENDLESS RALLY', sub: 'procedural road · set length & sectors', action: () => openEndlessMenu() },
     {
       label: 'TIME OF DAY',
       sub: settings.timeOfDay === 'random' ? 'RANDOM' : TIME_LABEL[settings.timeOfDay as TimeOfDay],
@@ -377,17 +555,102 @@ function openMainMenu(sel: number | string = 0): void {
   setMenu($('stageList'), stages, typeof sel === 'string' ? Math.max(0, stages.findIndex((i) => i.label === sel)) : sel);
 }
 
+const ENDLESS_LENGTHS = [2, 5, 10, 20, 50, 0];
+const SECTOR_LENGTHS = [0.5, 1, 2, 3, 5];
+const kmLabel = (km: number) => (km === 0 ? 'FOREVER' : `${km} KM`);
+
+function openEndlessMenu(sel: number | string = 0): void {
+  state = 'menu';
+  menuBack = () => openMainMenu('ENDLESS RALLY');
+  showOverlay('endless');
+  const reopen = (label: string) => openEndlessMenu(label);
+  const biome = BIOMES.find((b) => b.id === settings.endlessBiome) ?? BIOMES[0];
+  const len = settings.endlessLength;
+  const bst = loadBest(len > 0 ? `endless:${biome.id}:${len}` : `endless-dist:${biome.id}`);
+  const record = bst ? (len > 0 ? `best ${fmt(bst.time)}` : `best ${(bst.time / 1000).toFixed(1)} km`) : 'no record yet';
+  const items: MenuItem[] = [
+    {
+      label: 'START',
+      sub: `new route · ${record}`,
+      action: () => {
+        askTilt();
+        void requestPersistence();
+        loadEndless(endlessConfig((Math.random() * 2 ** 31) | 0));
+        startRun();
+      },
+    },
+    {
+      label: 'BIOME',
+      sub: biome.name.toUpperCase(),
+      action: () => {
+        settings.endlessBiome = BIOMES[(BIOMES.indexOf(biome) + 1) % BIOMES.length].id;
+        saveSettings();
+        reopen('BIOME');
+      },
+    },
+    {
+      label: 'START TIME',
+      sub: settings.endlessTime === 'random' ? 'RANDOM' : TIME_LABEL[settings.endlessTime as TimeOfDay],
+      action: () => {
+        settings.endlessTime = cycle<string>([...TIMES, 'random'], settings.endlessTime);
+        saveSettings();
+        reopen('START TIME');
+      },
+    },
+    {
+      label: 'START WEATHER',
+      sub: settings.endlessWeather === 'random' ? 'RANDOM' : WEATHER_LABEL[settings.endlessWeather as Weather],
+      action: () => {
+        settings.endlessWeather = cycle<string>([...WEATHERS, 'random'], settings.endlessWeather);
+        saveSettings();
+        reopen('START WEATHER');
+      },
+    },
+    {
+      label: 'CONDITIONS',
+      sub: settings.endlessChanging ? 'CHANGE EACH SECTOR' : 'STAY THE SAME',
+      action: () => {
+        settings.endlessChanging = !settings.endlessChanging;
+        saveSettings();
+        reopen('CONDITIONS');
+      },
+    },
+    {
+      label: 'LENGTH',
+      sub: kmLabel(len),
+      action: () => {
+        settings.endlessLength = cycle(ENDLESS_LENGTHS, settings.endlessLength);
+        saveSettings();
+        reopen('LENGTH');
+      },
+    },
+    {
+      label: 'SECTOR LENGTH',
+      sub: kmLabel(settings.endlessSector),
+      action: () => {
+        settings.endlessSector = cycle(SECTOR_LENGTHS, settings.endlessSector);
+        saveSettings();
+        reopen('SECTOR LENGTH');
+      },
+    },
+    { label: 'BACK', action: () => openMainMenu('ENDLESS RALLY') },
+  ];
+  const idx = typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel;
+  setMenu($('endlessList'), items, idx);
+}
+
 function openPause(): void {
   state = 'paused';
   menuBack = resume;
   input.touch.release();
   showOverlay('pause');
-  setMenu($('pauseList'), [
+  const items: MenuItem[] = [
     { label: 'RESUME', action: resume },
-    { label: 'RESTART STAGE', action: startRun },
-    { label: 'SETTINGS', action: () => openSettings(openPause) },
-    { label: 'QUIT TO MENU', action: openMainMenu },
-  ]);
+    { label: endless ? 'RESTART RUN' : 'RESTART STAGE', action: startRun },
+  ];
+  if (endless && !Number.isFinite(endless.track.finishIndex) && pausedFrom === 'running') items.push({ label: 'END RUN', sub: 'see your distance', action: () => finishRun() });
+  items.push({ label: 'SETTINGS', action: () => openSettings(openPause) }, { label: 'QUIT TO MENU', action: () => (endless ? openEndlessMenu() : openMainMenu()) });
+  setMenu($('pauseList'), items);
 }
 
 let pausedFrom: State = 'running';
@@ -438,6 +701,15 @@ function openSettings(back: () => void, sel: number | string = 0): void {
         applyDriftSetting();
         saveSettings();
         reopen('OVERSTEER ASSIST')();
+      },
+    },
+    {
+      label: 'AUTO RESET',
+      sub: settings.autoReset ? 'ON (back to the road when far off it)' : 'OFF',
+      action: () => {
+        settings.autoReset = !settings.autoReset;
+        saveSettings();
+        reopen('AUTO RESET')();
       },
     },
     {
@@ -639,7 +911,7 @@ function updateHelp(): void {
 
 function updateTouchVisibility(): void {
   const racing = state === 'countdown' || state === 'running';
-  const anyOverlay = ['menu', 'pause', 'results', 'settings', 'remap'].some((o) => !$(o).classList.contains('hidden'));
+  const anyOverlay = ['menu', 'pause', 'results', 'settings', 'remap', 'endless'].some((o) => !$(o).classList.contains('hidden'));
   input.touch.setVisible(input.source === 'touch' && racing && !anyOverlay);
   document.body.classList.toggle('touch', input.source === 'touch');
 }
@@ -656,26 +928,51 @@ input.pad.onConnect = (name, connected) => {
 function finishRun(): void {
   state = 'finished';
   const time = raceTime;
-  const isRecord = !best || time < best.time;
-  if (isRecord) saveBest(currentBiome.id, { time, splits: [...splits], frames: recorder.frames });
+  const tr = endless?.track;
+  const forever = !!tr && !Number.isFinite(tr.finishIndex);
+  const dist = Math.max(0, progress - (stage?.startIndex ?? 0));
+  const key = endless ? endlessKey(endless.cfg) : currentBiome.id;
+  // Forever runs keep the longest distance (stored in the time field).
+  const isRecord = forever ? !best || dist > best.time : !best || time < best.time;
+  if (isRecord) saveBest(key, forever ? { time: dist, splits: [], frames: [] } : { time, splits: [...splits], frames: endless ? [] : recorder.frames });
   setTimeout(() => {
     if (state !== 'finished') return;
     showOverlay('results');
-    $('resTitle').textContent = `${currentBiome.name.toUpperCase()} — COMPLETE`;
+    const name = endless ? `${endless.track.base.name.toUpperCase()} ${forever ? 'ENDLESS' : `${endless.cfg.lengthKm} KM`}` : currentBiome.name.toUpperCase();
+    $('resTitle').textContent = `${name} — ${forever ? 'RUN OVER' : 'COMPLETE'}`;
+    $('resRecord').textContent = forever ? '★ NEW DISTANCE RECORD ★' : '★ NEW STAGE RECORD ★';
     $('resRecord').classList.toggle('hidden', !isRecord);
     const rows: string[] = [];
+    // Long endless runs: only the last few sectors.
     splits.forEach((s, i) => {
+      if (i < splits.length - 8) return;
       const d = best?.splits[i] !== undefined ? ` <small>(${fmtDelta(s - best.splits[i])})</small>` : '';
-      rows.push(`<div><span>SPLIT ${i + 1}</span><span>${fmt(s)}${d}</span></div>`);
+      rows.push(`<div><span>${endless ? 'SECTOR' : 'SPLIT'} ${i + 1}</span><span>${fmt(s)}${d}</span></div>`);
     });
-    rows.push(`<div><span>FINAL</span><span>${fmt(time)}</span></div>`);
-    if (best) rows.push(`<div><span>PREVIOUS BEST</span><span>${fmt(best.time)}</span></div>`);
+    if (forever) {
+      rows.push(`<div><span>DISTANCE</span><span>${(dist / 1000).toFixed(2)} KM</span></div>`);
+      rows.push(`<div><span>TIME</span><span>${fmt(time)}</span></div>`);
+      rows.push(`<div><span>AVERAGE</span><span>${time > 1 ? Math.round((dist / time) * 3.6) : 0} KM/H</span></div>`);
+      if (best) rows.push(`<div><span>PREVIOUS BEST</span><span>${(best.time / 1000).toFixed(2)} KM</span></div>`);
+    } else {
+      rows.push(`<div><span>FINAL</span><span>${fmt(time)}</span></div>`);
+      if (best) rows.push(`<div><span>PREVIOUS BEST</span><span>${fmt(best.time)}</span></div>`);
+    }
+    if (endless && resets) rows.push(`<div><span>RESETS</span><span>${resets}</span></div>`);
     $('resBody').innerHTML = rows.join('');
-    setMenu($('resList'), [
-      { label: 'RETRY', action: startRun },
-      { label: 'NEXT STAGE', action: () => { loadStage(BIOMES[(BIOMES.indexOf(currentBiome) + 1) % BIOMES.length]); startRun(); } },
-      { label: 'MENU', action: openMainMenu },
-    ]);
+    if (endless) {
+      const cfg = endless.cfg;
+      setMenu($('resList'), [
+        { label: 'RETRY', sub: 'same route', action: startRun },
+        { label: 'NEW ROUTE', action: () => { loadEndless({ ...cfg, seed: (Math.random() * 2 ** 31) | 0 }); startRun(); } },
+        { label: 'MENU', action: () => openEndlessMenu() },
+      ]);
+    } else
+      setMenu($('resList'), [
+        { label: 'RETRY', action: startRun },
+        { label: 'NEXT STAGE', action: () => { loadStage(BIOMES[(BIOMES.indexOf(currentBiome) + 1) % BIOMES.length]); startRun(); } },
+        { label: 'MENU', action: openMainMenu },
+      ]);
   }, 1500);
 }
 
@@ -796,6 +1093,7 @@ function simStep(inp: DriveInput): void {
   const idx = stage.nearestIndex(car.p.x, car.p.z);
   if (idx >= 0 && Math.abs(idx - progress) < 150) {
     progress = idx;
+    if (progress > maxProgress) maxProgress = progress;
     if (stage.surfaceAt(car.p.x, car.p.z).onRoad && car.up.y > 0.7) lastGood = idx;
   }
   if (state === 'running') {
@@ -805,21 +1103,23 @@ function simStep(inp: DriveInput): void {
       const prevBest = best?.splits[splitIdx];
       if (prevBest !== undefined) {
         const d = raceTime - prevBest;
-        el.textContent = `SPLIT ${splitIdx + 1}  ${fmtDelta(d)}`;
+        el.textContent = `${endless ? 'SECTOR' : 'SPLIT'} ${splitIdx + 1}  ${fmtDelta(d)}`;
         el.className = 'split ' + (d < 0 ? 'good' : 'bad');
       } else {
-        el.textContent = `SPLIT ${splitIdx + 1}  ${fmt(raceTime)}`;
+        el.textContent = `${endless ? 'SECTOR' : 'SPLIT'} ${splitIdx + 1}  ${fmt(raceTime)}`;
         el.className = 'split';
       }
       splitMsgTimer = 4;
       splitIdx++;
     }
-    if (progress >= stage.finishIndex && splitIdx === stage.checkpoints.length) finishRun();
+    if (progress >= stage.finishIndex && splitIdx >= stage.checkpoints.length) finishRun();
   }
 }
 
 function resetToRoad(): void {
   if (!stage) return;
+  offTrackTimer = 0;
+  stuckTimer = 0;
   car.reset(stage, Math.max(stage.startIndex, lastGood - 4));
   prevP.copy(car.p);
   prevQ.copy(car.q);
@@ -910,6 +1210,16 @@ function frame(now: number): void {
     if (steps === 24) acc = 0;
   }
 
+  if (endless) {
+    // Stream scenery within a small per-frame budget; more if it falls behind.
+    const tr = endless.track;
+    const behind = tr.placedTo < Math.min(progress + 500, tr.final - 2);
+    const t0 = performance.now();
+    endless.view.update(progress, car.p.x, car.p.z, chase.camera.position.x, chase.camera.position.z, t0 + (behind ? 14 : state === 'running' || state === 'countdown' ? 2.5 : 6));
+    updateEndlessLook();
+    updateEndlessLabel();
+  }
+
   if (stage && state !== 'menu') {
     // Interpolate between the last two physics states for smooth rendering.
     const alpha = state === 'paused' ? 1 : acc / DT;
@@ -971,9 +1281,11 @@ function frame(now: number): void {
         resetToRoad();
       }
     } else waterTimer = 0;
-    const stuck = car.up.y < 0.3 || (state === 'running' && car.speed < 1 && stage.distanceToRoad(car.p.x, car.p.z) > 8);
+    const offBy = stage.distanceToRoad(car.p.x, car.p.z);
+    const stuck = car.up.y < 0.3 || (state === 'running' && car.speed < 1 && offBy > 8);
     stuckTimer = stuck ? stuckTimer + dt : 0;
-    $('hint').textContent = stuckTimer > 1.5 ? 'PRESS R / Y TO RESET' : '';
+    $('hint').textContent = stuckTimer > 1.5 ? 'PRESS R / Y TO RESET' : offTrackTimer > 0.8 ? 'TOO FAR FROM THE ROAD' : '';
+    if (state === 'running') autoReset(dt, offBy);
 
     updateHud(dt);
     if (sky) sky.position.copy(chase.camera.position);
@@ -999,19 +1311,61 @@ function frame(now: number): void {
     debugEl.textContent =
       `fps ${fps}\nslip ${(car.slipAngle * 57.3).toFixed(1)}°  steer ${(car.steerAngle * 57.3).toFixed(1)}°\n` +
       `loads kN [FL FR RL RR] ${wl}\nrpm ${car.rpm.toFixed(0)} gear ${car.gearLabel}\n` +
-      `surface ${car.wheels[0].surface?.name ?? '-'}  idx ${progress}/${stage.length}`;
+      `surface ${car.wheels[0].surface?.name ?? '-'}  idx ${progress}/${stage.length}` +
+      (endless ? `\n${endless.view.stats()}\ndraw calls ${renderer.info.render.calls}  tris ${Math.round(renderer.info.render.triangles / 1000)}k` : '');
   }
   input.endFrame();
 }
 
+/** Puts the car back when it is far off the road, on its roof, stuck, or
+ *  (endless) heading back the wrong way. */
+function autoReset(dt: number, offBy: number): void {
+  if (!stage) return;
+  let why = '';
+  if (endless && progress < maxProgress - 350) why = 'WRONG WAY';
+  if (settings.autoReset) {
+    // Beyond ~40 m (out of the carved corridor) it counts three times as fast.
+    offTrackTimer = offBy > 28 ? offTrackTimer + dt * (offBy > 60 ? 3 : 1) : Math.max(0, offTrackTimer - dt * 2);
+    if (offTrackTimer > 2.5) why = 'TOO FAR FROM THE ROAD';
+    else if (stuckTimer > 4) why = car.up.y < 0.3 ? 'ON THE ROOF' : 'STUCK';
+  } else offTrackTimer = 0;
+  if (!why) return;
+  if (why === 'WRONG WAY') lastGood = maxProgress;
+  resets++;
+  resetToRoad();
+  toast(`${why} · BACK ON THE ROAD`);
+}
+
+/** The next corner call ahead of the car. */
+function upcomingNote(): PaceNote | undefined {
+  if (!stage) return undefined;
+  const n = endless ? endless.track.nextNote(progress) : stage.notes.find((x) => x.index + 10 > progress);
+  return n && n.index < progress + 150 ? n : undefined;
+}
+
+let lastKm = -1;
 function updateHud(dt: number): void {
   if (!stage) return;
   $('time').textContent = fmt(raceTime);
   $('speed').textContent = String(Math.round(car.kmh));
   $('gear').textContent = car.gearLabel;
   $('rpm').style.width = `${Math.min(100, (car.rpm / car.params.redline) * 100)}%`;
-  const f = Math.max(0, Math.min(1, (progress - stage.startIndex) / (stage.finishIndex - stage.startIndex)));
+  let f: number;
+  if (endless && !Number.isFinite(stage.finishIndex)) {
+    // Endless: the bar shows the current sector.
+    const tr = endless.track;
+    const into = Math.max(0, progress - tr.startIndex);
+    f = (into % tr.sectorLen) / tr.sectorLen;
+  } else f = Math.max(0, Math.min(1, (progress - stage.startIndex) / (stage.finishIndex - stage.startIndex)));
   ($('progress').firstElementChild as HTMLElement).style.width = `${f * 100}%`;
+  if (endless) {
+    const km = Math.floor(Math.max(0, progress - stage.startIndex) / 100);
+    if (km !== lastKm) {
+      lastKm = km;
+      const el = document.getElementById('km');
+      if (el) el.textContent = `${(km / 10).toFixed(1)} KM`;
+    }
+  }
   if (splitMsgTimer > 0) {
     splitMsgTimer -= dt;
     if (splitMsgTimer <= 0) $('split').textContent = '';
@@ -1022,7 +1376,7 @@ function updateHud(dt: number): void {
     drift.classList.remove('hidden');
   } else drift.classList.add('hidden');
   // Next pace note within ~150 m.
-  const note = stage.notes.find((n) => n.index + 10 > progress && n.index < progress + 150);
+  const note = upcomingNote();
   const el = $('note');
   if (note && state !== 'finished') {
     const dist = Math.max(0, note.index - progress);
@@ -1051,7 +1405,7 @@ openMainMenu();
 requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
-(window as unknown as { game: unknown }).game = { car, input, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, pipeline, chase, get state() { return state; } };
+(window as unknown as { game: unknown }).game = { car, input, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, pipeline, chase, get state() { return state; }, get endless() { return endless; } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

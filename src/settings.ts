@@ -31,6 +31,15 @@ export interface Settings {
   timeOfDay: string; // TimeOfDay or 'random'
   weather: string; // Weather or 'random'
   padMappings: Record<string, PadMapping>;
+  /** Put the car back on the road when it ends up far from it. */
+  autoReset: boolean;
+  // Endless (procedural) mode
+  endlessBiome: string;
+  endlessTime: string; // TimeOfDay or 'random'
+  endlessWeather: string; // Weather or 'random'
+  endlessLength: number; // km, 0 = forever
+  endlessSector: number; // km
+  endlessChanging: boolean;
 }
 
 const KEY = 'retro-rally:settings';
@@ -49,6 +58,13 @@ const defaults: Settings = {
   timeOfDay: 'noon',
   weather: 'clear',
   padMappings: {},
+  autoReset: true,
+  endlessBiome: 'forest',
+  endlessTime: 'morning',
+  endlessWeather: 'clear',
+  endlessLength: 10,
+  endlessSector: 2,
+  endlessChanging: true,
 };
 
 function load(): Settings {

@@ -9,7 +9,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { colorGeo } from './stageMesh';
 import { retroMaterial } from './retro';
 import type { Vehicle } from './vehicle';
-import type { Stage } from './stage';
+import type { Track as Stage } from './stage';
 import { blobTexture } from './textures';
 
 export interface CarLivery {

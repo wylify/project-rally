@@ -41,7 +41,75 @@ export interface SurfaceSample {
   dist: number;
 }
 
-export class Stage {
+/** What the car, camera and game loop need from a road: the fixed Stage and
+ *  the streamed endless track both provide it. Indices are centreline samples
+ *  (1 m apart). */
+export interface Track {
+  readonly biome: Biome;
+  xs: number[];
+  zs: number[];
+  ys: number[];
+  dxs: number[];
+  dzs: number[];
+  readonly length: number;
+  notes: PaceNote[];
+  startIndex: number;
+  finishIndex: number;
+  checkpoints: number[];
+  waterLevel: number | null;
+  heightAt(x: number, z: number): number;
+  physicsHeightAt(x: number, z: number, bumpiness: number): number;
+  normalAt(x: number, z: number, out: { x: number; y: number; z: number }): void;
+  distanceToRoad(x: number, z: number): number;
+  surfaceAt(x: number, z: number): SurfaceSample;
+  nearestIndex(x: number, z: number): number;
+  obstaclesNear(x: number, z: number, out: Obstacle[]): Obstacle[];
+}
+
+/** Background forest density 0..1 (dense patches with clearings). */
+export function forestAtFor(b: Biome, x: number, z: number): number {
+  const f = b.forest;
+  if (f <= 0) return 0;
+  const n = fbm(x / 210, z / 210, b.seed + 77, 3);
+  return smoothstep(0.02, 0.2, n) * f;
+}
+
+/** Base rolling terrain of a biome. */
+export function terrainRawFor(b: Biome, x: number, z: number): number {
+  const s = b.seed;
+  let hgt = fbm(x / 260, z / 260, s, 5) * b.hilliness;
+  hgt += Math.abs(fbm(x / 90, z / 90, s + 99, 3)) * b.hilliness * 0.25;
+  return hgt;
+}
+
+/** Distant landscape: base terrain plus mountain ranges that grow with the
+ *  distance `out` beyond the playable area. */
+export function farHeightFor(b: Biome, x: number, z: number, out: number, base = terrainRawFor(b, x, z)): number {
+  let h = base;
+  const k = smoothstep(0, 750, out);
+  if (k <= 0) return h;
+  if (b.mesas) {
+    // Flat-topped buttes with steep sides.
+    const m = fbm(x / 520, z / 520, b.seed + 300, 4) * 0.5 + 0.5;
+    const steps = 3;
+    const q = m * steps;
+    const t = (Math.floor(q) + smoothstep(0.75, 0.95, q - Math.floor(q))) / steps;
+    h += t * b.mountains * k;
+  } else {
+    const r = 1 - Math.abs(fbm(x / 700, z / 700, b.seed + 300, 5));
+    const m = fbm(x / 1500, z / 1500, b.seed + 311, 2) * 0.5 + 0.6;
+    h += (r * r * 0.9 + 0.1) * m * b.mountains * k;
+  }
+  return h;
+}
+
+/** Icy patch on the road here? (`amount` 0 = none) */
+export function iceAtFor(seed: number, amount: number, x: number, z: number): boolean {
+  if (amount <= 0) return false;
+  return fbm(x / 9, z / 9, seed + 99, 2) > 0.45 - amount * 0.9;
+}
+
+export class Stage implements Track {
   readonly biome: Biome;
   // Centreline, sampled every 1 m.
   xs: number[] = [];
@@ -89,32 +157,13 @@ export class Stage {
 
   /** Background forest density 0..1 (dense patches with clearings). */
   forestAt(x: number, z: number): number {
-    const f = this.biome.forest;
-    if (f <= 0) return 0;
-    const n = fbm(x / 210, z / 210, this.biome.seed + 77, 3);
-    return smoothstep(0.02, 0.2, n) * f;
+    return forestAtFor(this.biome, x, z);
   }
 
   /** Height of the distant landscape: the base terrain plus mountain ranges
    *  that grow with the distance `out` beyond the playable area. */
   farHeight(x: number, z: number, out: number): number {
-    const b = this.biome;
-    let h = this.terrainRaw(x, z);
-    const k = smoothstep(0, 750, out);
-    if (k <= 0) return h;
-    if (b.mesas) {
-      // Flat-topped buttes with steep sides.
-      const m = fbm(x / 520, z / 520, b.seed + 300, 4) * 0.5 + 0.5;
-      const steps = 3;
-      const q = m * steps;
-      const t = (Math.floor(q) + smoothstep(0.75, 0.95, q - Math.floor(q))) / steps;
-      h += t * b.mountains * k;
-    } else {
-      const r = 1 - Math.abs(fbm(x / 700, z / 700, b.seed + 300, 5));
-      const m = fbm(x / 1500, z / 1500, b.seed + 311, 2) * 0.5 + 0.6;
-      h += (r * r * 0.9 + 0.1) * m * b.mountains * k;
-    }
-    return h;
+    return farHeightFor(this.biome, x, z, out);
   }
 
   // ---------------------------------------------------------------- water
@@ -350,11 +399,7 @@ export class Stage {
   }
 
   terrainRaw(x: number, z: number): number {
-    const b = this.biome;
-    const s = b.seed;
-    let hgt = fbm(x / 260, z / 260, s, 5) * b.hilliness;
-    hgt += Math.abs(fbm(x / 90, z / 90, s + 99, 3)) * b.hilliness * 0.25;
-    return hgt;
+    return terrainRawFor(this.biome, x, z);
   }
 
   private computeRoadHeights(): void {
@@ -520,9 +565,7 @@ export class Stage {
 
   /** Icy patch on the road here? (only when it freezes) */
   iceAt(x: number, z: number): boolean {
-    const ice = this.biome.ice;
-    if (!ice || ice.amount <= 0) return false;
-    return fbm(x / 9, z / 9, this.biome.seed + 99, 2) > 0.45 - ice.amount * 0.9;
+    return iceAtFor(this.biome.seed, this.biome.ice?.amount ?? 0, x, z);
   }
 
   /** Nearest centreline sample index, or -1 if far from the road. */
