@@ -1,19 +1,18 @@
 // Camera views: three chase distances (higher and looking further ahead as
-// speed rises, so the road stays visible over the car), bonnet and driver.
+// speed rises, so the road stays visible over the car) and a bonnet camera.
 
 import * as THREE from 'three';
 import type { Vehicle } from './vehicle';
 import type { Stage } from './stage';
 import { clamp, lerp, smoothstep } from './noise';
 
-export type CamMode = 'far' | 'chase' | 'close' | 'bonnet' | 'driver';
-export const CAM_MODES: CamMode[] = ['chase', 'far', 'close', 'bonnet', 'driver'];
+export type CamMode = 'far' | 'chase' | 'close' | 'bonnet';
+export const CAM_MODES: CamMode[] = ['chase', 'far', 'close', 'bonnet'];
 export const CAM_LABEL: Record<CamMode, string> = {
   far: 'FAR',
   chase: 'CHASE',
   close: 'CLOSE',
   bonnet: 'BONNET',
-  driver: 'DRIVER',
 };
 
 interface ChaseRig {
@@ -30,8 +29,7 @@ const RIGS: Record<'far' | 'chase' | 'close', ChaseRig> = {
   close: { dist: 4.7, height: 1.8, heightFast: 0.55, ahead: 5, aheadFast: 10 },
 };
 
-// Seat position relative to the centre of mass (car local: +x left, +z forward).
-const DRIVER_EYE = new THREE.Vector3(0.36, 0.47, -0.18);
+// Camera mount relative to the centre of mass (car local: +x left, +z forward).
 const BONNET_EYE = new THREE.Vector3(0, 0.5, 1.25);
 
 export class ChaseCamera {
@@ -49,16 +47,16 @@ export class ChaseCamera {
   private t = 0;
   private initialised = false;
   private travelBlend = 0.45;
-  // Driver head simulation
+  // Bonnet camera mount: light positional sway on a spring.
   private vPrev = new THREE.Vector3();
   private accS = new THREE.Vector3(); // smoothed acceleration (world)
-  private headOff = new THREE.Vector3(); // current head offset (car local)
-  private headVel = new THREE.Vector3();
-  private lookYaw = 0;
-  private hf = new THREE.Vector3();
+  private mountOff = new THREE.Vector3(); // current offset (car local)
+  private mountVel = new THREE.Vector3();
   private hr = new THREE.Vector3();
-  /** Vertical field of view for the driver view at rest (degrees). */
-  driverFov = 80;
+  /** Bonnet camera sway amount (0 = rigid, 1 = strong). Position only. */
+  bonnetSway = 0.25;
+  /** How much the bonnet camera keeps the horizon level (0 = follows car roll). */
+  horizonLevel = 0.15;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(62, aspect, 0.3, 1200);
@@ -76,7 +74,7 @@ export class ChaseCamera {
   }
 
   get inside(): boolean {
-    return this.mode === 'driver' || this.mode === 'bonnet';
+    return this.mode === 'bonnet';
   }
 
   snap(): void {
@@ -99,63 +97,40 @@ export class ChaseCamera {
     const cam = this.camera;
 
     if (this.inside) {
-      const driver = this.mode === 'driver';
-      const eye = driver ? DRIVER_EYE : BONNET_EYE;
+      // Bonnet: always looks exactly along the car's heading and pitch.
       const pf = this.tmp.set(0, 0, 1).applyQuaternion(pose.q);
       const pu = this.pu.set(0, 1, 0).applyQuaternion(pose.q);
       if (!this.initialised) {
         this.upS.copy(pu);
         this.vPrev.copy(car.v);
         this.accS.set(0, 0, 0);
-        this.headOff.set(0, 0, 0);
-        this.headVel.set(0, 0, 0);
-        this.lookYaw = 0;
+        this.mountOff.set(0, 0, 0);
+        this.mountVel.set(0, 0, 0);
       }
 
-      // Smoothed acceleration in the car's frame drives the head like a
-      // spring: pushed outward in corners, forward under braking, down on bumps.
-      const a = this.hf.subVectors(car.v, this.vPrev).divideScalar(Math.max(dt, 1e-3));
+      // Light positional sway from the car's acceleration (direction unaffected).
+      const a = this.hr.subVectors(car.v, this.vPrev).divideScalar(Math.max(dt, 1e-3));
       this.vPrev.copy(car.v);
-      this.accS.lerp(a, 1 - Math.exp(-dt * 10));
-      const aRight = this.accS.dot(car.right);
-      const aFwd = this.accS.dot(car.forward);
-      const aUp = this.accS.dot(car.up);
-      if (driver) {
-        // Car local: +x left, +y up, +z forward.
-        const tx = clamp(aRight * 0.011, -0.09, 0.09);
-        const ty = clamp(-aUp * 0.006, -0.06, 0.06);
-        const tz = clamp(-aFwd * 0.009, -0.08, 0.08);
-        // Spring-damper (about 2.2 Hz, slightly underdamped) for a natural sway.
-        const k = 190;
-        const c = 19;
-        this.headVel.x += ((tx - this.headOff.x) * k - this.headVel.x * c) * dt;
-        this.headVel.y += ((ty - this.headOff.y) * k - this.headVel.y * c) * dt;
-        this.headVel.z += ((tz - this.headOff.z) * k - this.headVel.z * c) * dt;
-        this.headOff.addScaledVector(this.headVel, dt);
-      } else this.headOff.set(0, 0, 0);
-      cam.position.copy(this.hr.copy(eye).add(this.headOff)).applyQuaternion(pose.q).add(pose.p);
+      this.accS.lerp(a, 1 - Math.exp(-dt * 8));
+      const sw = this.bonnetSway;
+      // Car local: +x left, +y up, +z forward. Max 2 cm at full sway.
+      const tx = clamp(this.accS.dot(car.right) * 0.011 * sw, -0.02, 0.02);
+      const ty = clamp(-this.accS.dot(car.up) * 0.006 * sw, -0.02, 0.02);
+      const tz = clamp(-this.accS.dot(car.forward) * 0.009 * sw, -0.02, 0.02);
+      const k = 220;
+      const c = 30; // close to critically damped: no wobble after a jolt
+      this.mountVel.x += ((tx - this.mountOff.x) * k - this.mountVel.x * c) * dt;
+      this.mountVel.y += ((ty - this.mountOff.y) * k - this.mountVel.y * c) * dt;
+      this.mountVel.z += ((tz - this.mountOff.z) * k - this.mountVel.z * c) * dt;
+      this.mountOff.addScaledVector(this.mountVel, dt);
+      cam.position.copy(this.hr.copy(BONNET_EYE).add(this.mountOff)).applyQuaternion(pose.q).add(pose.p);
 
-      // Head keeps the horizon partly level, so the car rolls and pitches
-      // around the driver instead of the whole world tilting.
-      const level = driver ? 0.55 : 0.25;
+      // Roll: mostly follows the car, keeping the horizon only slightly level.
+      const level = this.horizonLevel;
       const blendedUp = this.hr.set(0, 1, 0).multiplyScalar(level).addScaledVector(pu, 1 - level).normalize();
-      this.upS.lerp(blendedUp, 1 - Math.exp(-dt * 12)).normalize();
-      // Level the gaze pitch by the same amount.
-      const f = this.hf.copy(pf);
-      f.y *= 1 - level * 0.8;
-      f.normalize();
-
-      // Look toward where the car is going: into corners and slides.
-      if (driver && car.speed > 3) {
-        const yawRate = car.w.dot(car.up);
-        const target = clamp(yawRate * 0.24 - car.slipAngle * 0.45, -0.4, 0.4);
-        this.lookYaw = lerp(this.lookYaw, target, 1 - Math.exp(-dt * 3.5));
-      } else this.lookYaw = lerp(this.lookYaw, 0, 1 - Math.exp(-dt * 3.5));
-      f.applyAxisAngle(this.upS, this.lookYaw);
-
+      this.upS.lerp(blendedUp, 1 - Math.exp(-dt * 20)).normalize();
       cam.up.copy(this.upS);
-      // Aim slightly down the road so the bonnet and road fill the lower view.
-      this.look.copy(cam.position).addScaledVector(f, 20).addScaledVector(this.upS, driver ? -1.2 : -0.6);
+      this.look.copy(cam.position).addScaledVector(pf, 20).addScaledVector(pu, -0.6);
       cam.lookAt(this.look);
       cam.up.set(0, 1, 0);
       this.yaw = carYaw;
@@ -213,11 +188,8 @@ export class ChaseCamera {
     }
 
     // Wider FOV with speed sells velocity; inside views start wider.
-    const fov =
-      this.mode === 'driver'
-        ? this.driverFov + smoothstep(4, 42, car.speed) * 12
-        : (this.inside ? 68 : 58) + smoothstep(4, 42, car.speed) * (this.inside ? 14 : 20);
-    const near = this.mode === 'driver' ? 0.08 : 0.3;
+    const fov = (this.inside ? 68 : 58) + smoothstep(4, 42, car.speed) * (this.inside ? 14 : 20);
+    const near = 0.3;
     if (Math.abs(cam.fov - fov) > 0.05 || cam.near !== near) {
       cam.fov = fov;
       cam.near = near;

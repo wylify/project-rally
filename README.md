@@ -43,7 +43,7 @@ With Node instead of Deno: `npm install`, then `npm run dev` (HTTPS) or `npm run
 | Steer | ← → or A D | Left stick (analog) or D-pad | Drag on the left half, ◀ ▶ buttons, or tilt |
 | Handbrake | Space | A / B / RB | HAND BRAKE |
 | Reset to road | R | Y | ↺ |
-| Camera view (Chase, Far, Close, Bonnet, Driver) | C | LB | CAM |
+| Camera view (Chase, Far, Close, Bonnet) | C | LB | CAM |
 | Pause | Esc / P | Start | II |
 | Tuning panel | T | | |
 | Co-driver voice / mute | V / M | | |

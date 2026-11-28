@@ -90,6 +90,7 @@ const prevP = new THREE.Vector3();
 const prevQ = new THREE.Quaternion();
 const renderP = new THREE.Vector3();
 const renderQ = new THREE.Quaternion();
+const ghostQ = new THREE.Quaternion(); // separate, so the ghost never overwrites the car's pose
 let acc = 0;
 let currentBiome: Biome = BIOMES[0];
 
@@ -299,16 +300,6 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       action: () => {
         setCamera(CAM_MODES[(CAM_MODES.indexOf(chase.mode) + 1) % CAM_MODES.length], false);
         reopen('CAMERA')();
-      },
-    },
-    {
-      label: 'DRIVER FOV',
-      sub: `${settings.driverFov}°`,
-      action: () => {
-        settings.driverFov = cycle([70, 80, 90, 100], settings.driverFov);
-        chase.driverFov = settings.driverFov;
-        saveSettings();
-        reopen('DRIVER FOV')();
       },
     },
     {
@@ -595,6 +586,9 @@ const fD = gui.addFolder('Oversteer assist');
 fD.add(P, 'driftAssist', 0, 1.5, 0.01).name('strength (0 = off)');
 fD.add(P, 'driftAngle', 0.1, 0.8, 0.01).name('max slide angle (rad)');
 fD.add(P, 'driftCarve', 0, 1.6, 0.01).name('turn while sliding');
+const fC = gui.addFolder('Camera');
+fC.add(chase, 'bonnetSway', 0, 1, 0.01).name('bonnet sway');
+fC.add(chase, 'horizonLevel', 0, 0.6, 0.01).name('bonnet horizon level');
 const fS = gui.addFolder('Suspension');
 fS.add(P, 'springK', 15000, 70000, 500);
 fS.add(P, 'damper', 1000, 8000, 50);
@@ -777,15 +771,13 @@ function frame(now: number): void {
     delta.subVectors(renderP, car.p);
     for (const w of car.wheels) w.wheelPos.add(delta);
     carMesh.update({ p: renderP, q: renderQ }, car.wheels);
-    carMesh.setInterior(chase.mode === 'driver');
-    carMesh.setSteer(car.steerAngle);
     for (const w of car.wheels) w.wheelPos.sub(delta);
 
     // Ghost
     ghostMesh.root.visible = false;
     if (best && best.frames.length && (state === 'running' || state === 'finished')) {
-      if (sampleGhost(best.frames, raceTime + (state === 'running' ? acc : 0), tmpV, renderQ)) {
-        ghostMesh.updateRigid(tmpV, renderQ, raceTime * 30);
+      if (sampleGhost(best.frames, raceTime + (state === 'running' ? acc : 0), tmpV, ghostQ)) {
+        ghostMesh.updateRigid(tmpV, ghostQ, raceTime * 30);
         ghostMesh.root.visible = tmpV.distanceTo(car.p) > 3;
       }
     }
@@ -884,7 +876,6 @@ addEventListener('resize', resize);
 resize();
 applyDriftSetting();
 chase.setMode(settings.camera as CamMode);
-chase.driverFov = settings.driverFov;
 openMainMenu();
 requestAnimationFrame(frame);
 
