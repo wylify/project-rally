@@ -294,6 +294,16 @@ function openSettings(back: () => void, sel = 0): void {
   const reopen = (i: number) => () => openSettings(back, i);
   const items: MenuItem[] = [
     {
+      label: 'DRIFT ASSIST',
+      sub: settings.driftAssist ? 'ON (arcade)' : 'OFF (sim)',
+      action: () => {
+        settings.driftAssist = !settings.driftAssist;
+        applyDriftSetting();
+        saveSettings();
+        reopen(0)();
+      },
+    },
+    {
       label: 'TOUCH STEERING',
       sub: STEER_LABEL[settings.touchSteer],
       action: async () => {
@@ -301,7 +311,7 @@ function openSettings(back: () => void, sel = 0): void {
         if (settings.touchSteer === 'tilt') await input.touch.requestTilt();
         input.touch.applyMode();
         saveSettings();
-        reopen(0)();
+        reopen(1)();
       },
     },
     {
@@ -310,7 +320,7 @@ function openSettings(back: () => void, sel = 0): void {
       action: () => {
         settings.autoAccelerate = !settings.autoAccelerate;
         saveSettings();
-        reopen(1)();
+        reopen(2)();
       },
     },
     {
@@ -319,7 +329,7 @@ function openSettings(back: () => void, sel = 0): void {
       action: () => {
         settings.touchSensitivity = cycle([0.7, 0.85, 1, 1.15, 1.3], settings.touchSensitivity);
         saveSettings();
-        reopen(2)();
+        reopen(3)();
       },
     },
     {
@@ -328,7 +338,7 @@ function openSettings(back: () => void, sel = 0): void {
       action: () => {
         settings.padDeadzone = cycle([0.03, 0.06, 0.08, 0.12, 0.16], settings.padDeadzone);
         saveSettings();
-        reopen(3)();
+        reopen(4)();
       },
     },
     {
@@ -338,7 +348,7 @@ function openSettings(back: () => void, sel = 0): void {
         const i = CURVES.findIndex((c) => c[0] === settings.padCurve);
         settings.padCurve = CURVES[(i + 1) % CURVES.length][0];
         saveSettings();
-        reopen(4)();
+        reopen(5)();
       },
     },
     {
@@ -348,7 +358,7 @@ function openSettings(back: () => void, sel = 0): void {
         settings.rumble = !settings.rumble;
         saveSettings();
         if (settings.rumble) input.pad.rumble(0.6, 0.6, 200);
-        reopen(5)();
+        reopen(6)();
       },
     },
     {
@@ -371,6 +381,11 @@ function openSettings(back: () => void, sel = 0): void {
     });
   items.push({ label: 'BACK', action: back });
   setMenu($('settingsList'), items, sel);
+}
+
+function applyDriftSetting(): void {
+  car.params.driftAssist = settings.driftAssist ? Math.max(0.01, car.params.driftAssist || defaultParams.driftAssist) : 0;
+  gui.controllersRecursive().forEach((c) => c.updateDisplay());
 }
 
 // ------------------------------------------------------------------ controller remap
@@ -424,7 +439,7 @@ function remapAdvance(b: PadMapping[keyof PadMapping]): void {
 function endRemap(): void {
   const back = remap?.back ?? openMainMenu;
   remap = null;
-  openSettings(back, 6);
+  openSettings(back, 7);
 }
 
 function updateRemap(dt: number): void {
@@ -550,6 +565,10 @@ fH.add(P, 'frontDrive', 0, 1, 0.01).name('front torque split');
 fH.add(P, 'brakeBias', 0.3, 0.8, 0.01);
 fH.add(P, 'brakeForce', 2000, 12000, 100);
 fH.add(P, 'loadSensitivity', 0, 0.3, 0.01);
+const fD = gui.addFolder('Drift assist');
+fD.add(P, 'driftAssist', 0, 1.5, 0.01).name('strength (0 = off)');
+fD.add(P, 'driftAngle', 0.2, 0.9, 0.01).name('max drift angle (rad)');
+fD.add(P, 'driftCarve', 0, 1.2, 0.01).name('path bend');
 const fS = gui.addFolder('Suspension');
 fS.add(P, 'springK', 15000, 70000, 500);
 fS.add(P, 'damper', 1000, 8000, 50);
@@ -812,6 +831,11 @@ function updateHud(dt: number): void {
     splitMsgTimer -= dt;
     if (splitMsgTimer <= 0) $('split').textContent = '';
   }
+  const drift = $('drift');
+  if (car.drifting && state === 'running') {
+    drift.textContent = `DRIFT ${Math.round(Math.abs(car.slipAngle) * 57.3)}°`;
+    drift.classList.remove('hidden');
+  } else drift.classList.add('hidden');
   // Next pace note within ~150 m.
   const note = stage.notes.find((n) => n.index + 10 > progress && n.index < progress + 150);
   const el = $('note');
@@ -830,6 +854,7 @@ function updateHud(dt: number): void {
 
 addEventListener('resize', resize);
 resize();
+applyDriftSetting();
 openMainMenu();
 requestAnimationFrame(frame);
 

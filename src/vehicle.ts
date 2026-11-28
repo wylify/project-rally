@@ -24,26 +24,30 @@ export const defaultParams = {
   restLength: 0.36,
   wheelRadius: 0.33,
   antiRoll: 9000,
-  gripScale: 1.0,
+  gripScale: 1.4,
   loadSensitivity: 0.1,
   rollCentre: 0.55, // 0 = forces at contact patch, 1 = at centre of mass
   peakTorque: 290,
   redline: 7600,
   finalDrive: 4.6,
   frontDrive: 0.42, // AWD torque split to the front
-  brakeForce: 9000, // per-wheel maximum (tyre grip usually limits first)
+  brakeForce: 10000, // per-wheel maximum (tyre grip usually limits first)
   brakeAssist: 0.5, // arcade: extra braking deceleration in g, beyond tyre grip
   brakeBias: 0.6,
-  handbrakeGrip: 0.24, // rear lateral grip multiplier while handbraking
+  handbrakeGrip: 0.73, // rear lateral grip multiplier while handbraking
   maxSteer: 0.58, // rad
   highSpeedSteer: 0.34, // fraction of maxSteer left at 40 m/s
   steerRate: 3.0, // rad/s at low speed (halves toward high speed)
-  countersteer: 0.75, // assist: blend steering toward the direction of travel
-  yawAssist: 0.42, // assist: car rotates as much as the steering asks, not more
-  maxDriftAngle: 0.65, // rad: beyond this a soft limiter straightens the car
+  countersteer: 0.37, // assist: blend steering toward the direction of travel
+  yawAssist: 0.23, // assist: car rotates as much as the steering asks, not more
+  maxDriftAngle: 0.8, // rad: beyond this a soft limiter straightens the car
   rearGrip: 1.08, // rear lateral grip multiplier (>1 = more stable)
   drag: 0.42,
   downforce: 0.6,
+  // Arcade drift assist: once a slide starts, steering sets the drift angle.
+  driftAssist: 1, // 0 = pure tyre physics, 1 = full assist
+  driftAngle: 0.55, // rad: drift angle with the steering held fully into the corner
+  driftCarve: 0.55, // how strongly a drift bends the car's path around the corner
 };
 export type VehicleParams = typeof defaultParams;
 
@@ -102,6 +106,11 @@ export class Vehicle {
   rpm = IDLE;
   shiftTimer = 0;
   stopTimer = 0; // time spent stopped with the brake held (engages reverse)
+  // Drift assist state
+  drifting = false;
+  driftDir = 0; // +1 drifting through a right-hander, -1 left
+  private driftQuiet = 0;
+  private prevSlip = 0;
   steerAngle = 0;
   throttleOut = 0;
 
@@ -467,10 +476,13 @@ export class Vehicle {
     this.force.addScaledVector(this.v, -P.drag * this.speed);
     this.force.addScaledVector(this.up, -down2);
 
-    // ------------------------------------------------------------ assists
+    // ------------------------------------------------------------ drift assist
     let grounded = 0;
     for (const wh of this.wheels) if (wh.contact) grounded++;
-    if (grounded >= 2 && this.forwardSpeed > 3) {
+    this.driftAssist(dt, input, throttle, brake, grounded);
+
+    // ------------------------------------------------------------ assists
+    if (grounded >= 2 && this.forwardSpeed > 3 && !this.drifting) {
       // Yaw-rate tracking: compare actual rotation with what the steering asks
       // for (bicycle model, limited by available grip) and nudge toward it.
       const yawRate = this.w.dot(this.up);
@@ -513,6 +525,80 @@ export class Vehicle {
 
     this.collideObstacles(stage);
     this.impact *= Math.exp(-dt * 6);
+  }
+
+  /**
+   * Arcade drift: once a slide starts (handbrake or brake flick with steering,
+   * or the rear stepping out), steering sets the drift angle instead of the
+   * tyres alone. Into the corner = wider angle, centred = drift fades out,
+   * countersteer = straighten up quickly. While drifting, the path bends
+   * around the corner and throttle keeps the speed up.
+   */
+  private driftAssist(dt: number, input: DriveInput, throttle: number, brake: number, grounded: number): void {
+    const P = this.params;
+    const slip = this.slipAngle;
+    const slipRate = (slip - this.prevSlip) / dt;
+    this.prevSlip = slip;
+    const spd = this.forwardSpeed;
+    if (P.driftAssist <= 0 || grounded < 2 || spd < 5) {
+      this.drifting = false;
+      return;
+    }
+    const steer = input.steer;
+    if (!this.drifting) {
+      const hbFlick = input.handbrake > 0.1 && Math.abs(steer) > 0.25;
+      const brakeFlick = brake > 0.4 && Math.abs(steer) > 0.6 && spd > 14;
+      const slide = Math.abs(slip) > 0.16;
+      if (spd > 9 && (hbFlick || brakeFlick || slide)) {
+        this.drifting = true;
+        this.driftDir = slide ? -Math.sign(slip) : Math.sign(steer);
+        this.driftQuiet = 0;
+      } else return;
+    }
+
+    const into = clamp(steer * this.driftDir, -1, 1); // 1 = into the corner, -1 = countersteer
+    // Centred steering lets the drift fade out; countersteer straightens faster.
+    let targetMag = into >= 0 ? lerp(0.03, P.driftAngle, Math.pow(into, 0.8)) + 0.05 * throttle * into : 0;
+    // Handbrake held: swing the rear out further (hairpins).
+    if (input.handbrake > 0.1) targetMag = Math.max(targetMag, P.driftAngle * 1.25);
+    const targetSlip = -this.driftDir * targetMag;
+    const err = slip - targetSlip;
+    const iy = 1 / this.invInertiaLocal.y;
+    const k = P.driftAssist;
+    const yawAcc = clamp(-(26 * err + 7 * slipRate), -12, 12) * k;
+    this.torque.addScaledVector(this.up, yawAcc * iy);
+
+    // Bend the path toward where the nose points, and offset slide scrub.
+    const vx = this.v.x;
+    const vz = this.v.z;
+    const hs = Math.hypot(vx, vz);
+    if (hs > 3) {
+      const ux = vx / hs;
+      const uz = vz / hs;
+      const fx = this.forward.x;
+      const fz = this.forward.z;
+      const d = fx * ux + fz * uz;
+      let nx = fx - d * ux;
+      let nz = fz - d * uz;
+      const nl = Math.hypot(nx, nz);
+      if (nl > 1e-3) {
+        nx /= nl;
+        nz /= nl;
+        const surf = this.wheels[2].surface;
+        const gripRatio = surf ? clamp(surf.grip / 0.82, 0.55, 1.1) : 1;
+        const acc = Math.min(P.driftCarve * hs, 4.5) * (0.45 + 0.55 * throttle) * gripRatio * k;
+        this.force.x += nx * acc * P.mass;
+        this.force.z += nz * acc * P.mass;
+      }
+      const keep = 1.6 * throttle * Math.min(1, Math.abs(slip) / 0.3) * k;
+      this.force.x += ux * keep * P.mass;
+      this.force.z += uz * keep * P.mass;
+    }
+
+    // Exit once straight again, if slowed right down, or after a spin.
+    const settled = Math.abs(slip) < 0.07 && into < 0.35 && input.handbrake < 0.1;
+    this.driftQuiet = settled ? this.driftQuiet + dt : 0;
+    if (this.driftQuiet > 0.2 || Math.abs(slip) > 1.4) this.drifting = false;
   }
 
   private collideObstacles(stage: Stage): void {

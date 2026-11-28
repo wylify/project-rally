@@ -47,6 +47,7 @@
       .note .arrow { font-size: 40px; color: var(--accent); }
       .note .dist { font-size: 16px; opacity: 0.85; }
       .center { position: absolute; left: 0; right: 0; top: 34%; text-align: center; font-size: 72px; }
+      .drift { position: absolute; left: 0; right: 0; bottom: 22%; text-align: center; font-size: 22px; color: var(--accent); font-style: italic; letter-spacing: 3px; }
       .hint { position: absolute; left: 0; right: 0; top: 52%; text-align: center; font-size: 18px; color: var(--accent); }
       .overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); text-shadow: var(--shadow); }
       .panel { background: rgba(10, 14, 24, 0.88); border: 3px solid #fff; padding: 26px 34px; min-width: min(380px, 92vw); max-width: 92vw; max-height: 94vh; overflow-y: auto; box-shadow: 6px 6px 0 #000; }
@@ -129,6 +130,7 @@
       </div>
       <div class="center" id="center"></div>
       <div class="hint" id="hint"></div>
+      <div class="drift hidden" id="drift"></div>
     </div>
     <div id="debug" class="hidden"></div>
 

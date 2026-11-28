@@ -25,6 +25,7 @@ export interface Settings {
   padDeadzone: number;
   padCurve: number; // steering response exponent (1 = linear)
   rumble: boolean;
+  driftAssist: boolean;
   padMappings: Record<string, PadMapping>;
 }
 
@@ -37,6 +38,7 @@ const defaults: Settings = {
   padDeadzone: 0.08,
   padCurve: 1.35,
   rumble: true,
+  driftAssist: true,
   padMappings: {},
 };
 

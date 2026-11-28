@@ -60,7 +60,7 @@ of a stage. If tilt gets no data, the game says so after the start.
 
 ## Code map
 
-- `src/vehicle.ts`: physics. Raycast suspension, slip-angle tyre model with a friction circle, AWD, auto gearbox, handbrake, assists. All tunables live in `defaultParams`.
+- `src/vehicle.ts`: physics. Includes the arcade **drift assist**: once a slide starts (handbrake or brake tap with steering, or the rear stepping out), steering sets the drift angle and the path bends around the corner; centred steering or countersteer ends it. Toggle in Settings, tune under "Drift assist" in the tuning panel. Raycast suspension, slip-angle tyre model with a friction circle, AWD, auto gearbox, handbrake, assists. All tunables live in `defaultParams`.
 - `src/stage.ts`: procedural point-to-point stage (arcs + straights, no self-overlap), heightfield with the road carved in, surfaces, trees/rocks, pace notes.
 - `src/biomes.ts`: biome data (grip, colours, fog, scenery). Add a biome here.
 - `src/retro.ts`: PS1 look. Vertex snapping, affine textures, vertex lighting and fog, low-res target, dithering, 15-bit colour.
