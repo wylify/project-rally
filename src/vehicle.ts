@@ -44,10 +44,10 @@ export const defaultParams = {
   rearGrip: 1.08, // rear lateral grip multiplier (>1 = more stable)
   drag: 0.42,
   downforce: 0.6,
-  // Arcade drift assist: once a slide starts, steering sets the drift angle.
+  // Oversteer assist: handbrake/brake kicks the rear out; while sliding, steering bends the path.
   driftAssist: 1, // 0 = pure tyre physics, 1 = full assist
-  driftAngle: 0.55, // rad: drift angle with the steering held fully into the corner
-  driftCarve: 0.55, // how strongly a drift bends the car's path around the corner
+  driftAngle: 0.34, // rad: slide angle with the steering held fully into the corner (~20°)
+  driftCarve: 0.8, // how strongly steering bends the car's path while sliding
 };
 export type VehicleParams = typeof defaultParams;
 
@@ -109,7 +109,6 @@ export class Vehicle {
   // Drift assist state
   drifting = false;
   driftDir = 0; // +1 drifting through a right-hander, -1 left
-  private driftQuiet = 0;
   private prevSlip = 0;
   steerAngle = 0;
   throttleOut = 0;
@@ -528,11 +527,11 @@ export class Vehicle {
   }
 
   /**
-   * Arcade drift: once a slide starts (handbrake or brake flick with steering,
-   * or the rear stepping out), steering sets the drift angle instead of the
-   * tyres alone. Into the corner = wider angle, centred = drift fades out,
-   * countersteer = straighten up quickly. While drifting, the path bends
-   * around the corner and throttle keeps the speed up.
+   * Oversteer assist. The handbrake, or a brake tap with steering, kicks the
+   * rear out. While the rear is sliding, steering controls the car's path:
+   * into the corner tightens the line, countersteer opens it and catches
+   * the slide. The assist keeps the slide angle moderate and catchable,
+   * and throttle keeps the speed up.
    */
   private driftAssist(dt: number, input: DriveInput, throttle: number, brake: number, grounded: number): void {
     const P = this.params;
@@ -540,35 +539,44 @@ export class Vehicle {
     const slipRate = (slip - this.prevSlip) / dt;
     this.prevSlip = slip;
     const spd = this.forwardSpeed;
-    if (P.driftAssist <= 0 || grounded < 2 || spd < 5) {
+    const k = P.driftAssist;
+    if (k <= 0 || grounded < 2 || spd < 6) {
       this.drifting = false;
       return;
     }
     const steer = input.steer;
-    if (!this.drifting) {
-      const hbFlick = input.handbrake > 0.1 && Math.abs(steer) > 0.25;
-      const brakeFlick = brake > 0.4 && Math.abs(steer) > 0.6 && spd > 14;
-      const slide = Math.abs(slip) > 0.16;
-      if (spd > 9 && (hbFlick || brakeFlick || slide)) {
-        this.drifting = true;
-        this.driftDir = slide ? -Math.sign(slip) : Math.sign(steer);
-        this.driftQuiet = 0;
-      } else return;
+    const iy = 1 / this.invInertiaLocal.y;
+
+    // Rotation kick: handbrake or brake flick with steering swings the rear out
+    // (toward the steering direction) until the slide reaches the target angle.
+    const hb = input.handbrake > 0.1 && Math.abs(steer) > 0.2 && spd > 8;
+    const flick = brake > 0.4 && Math.abs(steer) > 0.6 && spd > 14;
+    if (hb || flick) {
+      const want = P.driftAngle * Math.min(1, Math.abs(steer) * 1.3) * (hb ? 1.15 : 0.8);
+      const sameWay = Math.sign(-slip) === Math.sign(steer) || Math.abs(slip) < 0.02;
+      const have = sameWay ? Math.abs(slip) : 0;
+      if (have < want) {
+        const kick = 7 * (1 - have / want) * k * (hb ? 1 : 0.7);
+        // Steering right (+) means yaw right, which is negative about the up axis.
+        this.torque.addScaledVector(this.up, -Math.sign(steer) * kick * iy);
+      }
     }
 
+    // Sliding state (with hysteresis).
+    this.drifting = Math.abs(slip) > (this.drifting ? 0.06 : 0.11) && spd > 8;
+    if (!this.drifting) return;
+    this.driftDir = -Math.sign(slip); // +1: rear out in a right-hander
     const into = clamp(steer * this.driftDir, -1, 1); // 1 = into the corner, -1 = countersteer
-    // Centred steering lets the drift fade out; countersteer straightens faster.
-    let targetMag = into >= 0 ? lerp(0.03, P.driftAngle, Math.pow(into, 0.8)) + 0.05 * throttle * into : 0;
-    // Handbrake held: swing the rear out further (hairpins).
-    if (input.handbrake > 0.1) targetMag = Math.max(targetMag, P.driftAngle * 1.25);
-    const targetSlip = -this.driftDir * targetMag;
-    const err = slip - targetSlip;
-    const iy = 1 / this.invInertiaLocal.y;
-    const k = P.driftAssist;
-    const yawAcc = clamp(-(26 * err + 7 * slipRate), -12, 12) * k;
+
+    // Keep the slide angle moderate: steering into the corner holds a little
+    // more angle, centred or countersteer lets it settle.
+    const targetMag = into > 0 ? lerp(0.07, P.driftAngle, into) + 0.04 * throttle * into : 0;
+    const err = slip + this.driftDir * targetMag; // slip - targetSlip, targetSlip = -dir * mag
+    const yawAcc = clamp(-(10 * err + 5 * slipRate), -8, 8) * k;
     this.torque.addScaledVector(this.up, yawAcc * iy);
 
-    // Bend the path toward where the nose points, and offset slide scrub.
+    // Path: steering into the corner bends the direction of travel toward the
+    // nose; countersteer stops bending it so the car straightens out.
     const vx = this.v.x;
     const vz = this.v.z;
     const hs = Math.hypot(vx, vz);
@@ -586,19 +594,15 @@ export class Vehicle {
         nz /= nl;
         const surf = this.wheels[2].surface;
         const gripRatio = surf ? clamp(surf.grip / 0.82, 0.55, 1.1) : 1;
-        const acc = Math.min(P.driftCarve * hs, 4.5) * (0.45 + 0.55 * throttle) * gripRatio * k;
+        const bend = Math.max(0, 0.2 + 0.8 * into);
+        const acc = Math.min(P.driftCarve * hs * bend, 7) * (0.55 + 0.45 * throttle) * gripRatio * k;
         this.force.x += nx * acc * P.mass;
         this.force.z += nz * acc * P.mass;
       }
-      const keep = 1.6 * throttle * Math.min(1, Math.abs(slip) / 0.3) * k;
+      const keep = 1.2 * throttle * Math.min(1, Math.abs(slip) / 0.25) * k;
       this.force.x += ux * keep * P.mass;
       this.force.z += uz * keep * P.mass;
     }
-
-    // Exit once straight again, if slowed right down, or after a spin.
-    const settled = Math.abs(slip) < 0.07 && into < 0.35 && input.handbrake < 0.1;
-    this.driftQuiet = settled ? this.driftQuiet + dt : 0;
-    if (this.driftQuiet > 0.2 || Math.abs(slip) > 1.4) this.drifting = false;
   }
 
   private collideObstacles(stage: Stage): void {

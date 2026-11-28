@@ -18,6 +18,7 @@ export class ChaseCamera {
   private shake = 0;
   private t = 0;
   private initialised = false;
+  private travelBlend = 0.45;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(62, aspect, 0.3, 1200);
@@ -41,7 +42,10 @@ export class ChaseCamera {
       const velYaw = Math.atan2(car.v.x, car.v.z);
       let dv = velYaw - carYaw;
       dv = Math.atan2(Math.sin(dv), Math.cos(dv));
-      targetYaw = carYaw + dv * 0.45;
+      // Look further along the direction of travel while sliding, so the
+      // screen moves the way you steer.
+      this.travelBlend = lerp(this.travelBlend, car.drifting ? 0.75 : 0.45, 1 - Math.exp(-dt * 4));
+      targetYaw = carYaw + dv * this.travelBlend;
     }
     if (!this.initialised) {
       this.yaw = targetYaw;

@@ -294,7 +294,7 @@ function openSettings(back: () => void, sel = 0): void {
   const reopen = (i: number) => () => openSettings(back, i);
   const items: MenuItem[] = [
     {
-      label: 'DRIFT ASSIST',
+      label: 'OVERSTEER ASSIST',
       sub: settings.driftAssist ? 'ON (arcade)' : 'OFF (sim)',
       action: () => {
         settings.driftAssist = !settings.driftAssist;
@@ -565,10 +565,10 @@ fH.add(P, 'frontDrive', 0, 1, 0.01).name('front torque split');
 fH.add(P, 'brakeBias', 0.3, 0.8, 0.01);
 fH.add(P, 'brakeForce', 2000, 12000, 100);
 fH.add(P, 'loadSensitivity', 0, 0.3, 0.01);
-const fD = gui.addFolder('Drift assist');
+const fD = gui.addFolder('Oversteer assist');
 fD.add(P, 'driftAssist', 0, 1.5, 0.01).name('strength (0 = off)');
-fD.add(P, 'driftAngle', 0.2, 0.9, 0.01).name('max drift angle (rad)');
-fD.add(P, 'driftCarve', 0, 1.2, 0.01).name('path bend');
+fD.add(P, 'driftAngle', 0.1, 0.8, 0.01).name('max slide angle (rad)');
+fD.add(P, 'driftCarve', 0, 1.6, 0.01).name('turn while sliding');
 const fS = gui.addFolder('Suspension');
 fS.add(P, 'springK', 15000, 70000, 500);
 fS.add(P, 'damper', 1000, 8000, 50);
@@ -833,7 +833,7 @@ function updateHud(dt: number): void {
   }
   const drift = $('drift');
   if (car.drifting && state === 'running') {
-    drift.textContent = `DRIFT ${Math.round(Math.abs(car.slipAngle) * 57.3)}°`;
+    drift.textContent = `SLIDE ${Math.round(Math.abs(car.slipAngle) * 57.3)}°`;
     drift.classList.remove('hidden');
   } else drift.classList.add('hidden');
   // Next pace note within ~150 m.
