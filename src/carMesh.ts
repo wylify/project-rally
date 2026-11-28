@@ -116,8 +116,11 @@ export class CarMesh {
     box(1.62, 0.12, 0.06, 0, 0.22, 2.0, 0x111111); // front edge
     box(1.56, 0.16, 0.45, 0, 0.23, 0.52, 0x1c1c22); // dashboard (top at 0.31)
     box(0.46, 0.09, 0.14, 0.36, 0.34, 0.36, 0x26262e); // instrument hood
-    box(0.05, 0.5, 1.3, 0.84, 0.05, -0.2, 0x34343c); // left door card
-    box(0.05, 0.5, 1.3, -0.84, 0.05, -0.2, 0x34343c); // right door card
+    box(0.05, 0.62, 1.75, 0.84, 0.0, -0.05, 0x34343c); // left door card + kick panel
+    box(0.05, 0.62, 1.75, -0.84, 0.0, -0.05, 0x34343c); // right door card + kick panel
+    box(1.68, 0.04, 1.9, 0, -0.28, -0.05, 0x22222a); // floor
+    box(1.68, 0.5, 0.05, 0, -0.06, 0.78, 0x1a1a20); // firewall / footwell front
+    box(0.5, 0.55, 0.12, 0.36, -0.05, -0.62, 0x2c2c34); // driver seat back (seen when looking around)
     box(0.06, 0.06, 1.3, 0.83, 0.32, -0.2, livery.body); // left window sill
     box(0.06, 0.06, 1.3, -0.83, 0.32, -0.2, livery.body); // right window sill
     box(0.07, 0.62, 0.07, 0.7, 0.5, 0.42, livery.body, -0.62, 0.1); // left A-pillar

@@ -27,6 +27,7 @@ export interface Settings {
   rumble: boolean;
   driftAssist: boolean;
   camera: string;
+  driverFov: number;
   padMappings: Record<string, PadMapping>;
 }
 
@@ -41,6 +42,7 @@ const defaults: Settings = {
   rumble: true,
   driftAssist: true,
   camera: 'chase',
+  driverFov: 80,
   padMappings: {},
 };
 

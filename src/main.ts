@@ -287,18 +287,28 @@ const CURVES: [number, string][] = [
 ];
 const cycle = <T,>(list: T[], cur: T): T => list[(list.indexOf(cur) + 1) % list.length];
 
-function openSettings(back: () => void, sel = 0): void {
+function openSettings(back: () => void, sel: number | string = 0): void {
   menuBack = back;
   showOverlay('settings');
   const pad = firstPad();
-  const reopen = (i: number) => () => openSettings(back, i);
+  const reopen = (label: string) => () => openSettings(back, label);
   const items: MenuItem[] = [
     {
       label: 'CAMERA',
       sub: CAM_LABEL[chase.mode],
       action: () => {
         setCamera(CAM_MODES[(CAM_MODES.indexOf(chase.mode) + 1) % CAM_MODES.length], false);
-        reopen(0)();
+        reopen('CAMERA')();
+      },
+    },
+    {
+      label: 'DRIVER FOV',
+      sub: `${settings.driverFov}°`,
+      action: () => {
+        settings.driverFov = cycle([70, 80, 90, 100], settings.driverFov);
+        chase.driverFov = settings.driverFov;
+        saveSettings();
+        reopen('DRIVER FOV')();
       },
     },
     {
@@ -308,7 +318,7 @@ function openSettings(back: () => void, sel = 0): void {
         settings.driftAssist = !settings.driftAssist;
         applyDriftSetting();
         saveSettings();
-        reopen(1)();
+        reopen('OVERSTEER ASSIST')();
       },
     },
     {
@@ -319,7 +329,7 @@ function openSettings(back: () => void, sel = 0): void {
         if (settings.touchSteer === 'tilt') await input.touch.requestTilt();
         input.touch.applyMode();
         saveSettings();
-        reopen(2)();
+        reopen('TOUCH STEERING')();
       },
     },
     {
@@ -328,7 +338,7 @@ function openSettings(back: () => void, sel = 0): void {
       action: () => {
         settings.autoAccelerate = !settings.autoAccelerate;
         saveSettings();
-        reopen(3)();
+        reopen('AUTO ACCELERATE')();
       },
     },
     {
@@ -337,7 +347,7 @@ function openSettings(back: () => void, sel = 0): void {
       action: () => {
         settings.touchSensitivity = cycle([0.7, 0.85, 1, 1.15, 1.3], settings.touchSensitivity);
         saveSettings();
-        reopen(4)();
+        reopen('TOUCH SENSITIVITY')();
       },
     },
     {
@@ -346,7 +356,7 @@ function openSettings(back: () => void, sel = 0): void {
       action: () => {
         settings.padDeadzone = cycle([0.03, 0.06, 0.08, 0.12, 0.16], settings.padDeadzone);
         saveSettings();
-        reopen(5)();
+        reopen('STICK DEADZONE')();
       },
     },
     {
@@ -356,7 +366,7 @@ function openSettings(back: () => void, sel = 0): void {
         const i = CURVES.findIndex((c) => c[0] === settings.padCurve);
         settings.padCurve = CURVES[(i + 1) % CURVES.length][0];
         saveSettings();
-        reopen(6)();
+        reopen('STEERING RESPONSE')();
       },
     },
     {
@@ -366,7 +376,7 @@ function openSettings(back: () => void, sel = 0): void {
         settings.rumble = !settings.rumble;
         saveSettings();
         if (settings.rumble) input.pad.rumble(0.6, 0.6, 200);
-        reopen(7)();
+        reopen('VIBRATION')();
       },
     },
     {
@@ -384,11 +394,12 @@ function openSettings(back: () => void, sel = 0): void {
       action: () => {
         clearMapping(pad);
         toast('Controller mapping reset');
-        reopen(items.length - 1)();
+        reopen('REMAP CONTROLLER')(); // the reset item disappears once used
       },
     });
   items.push({ label: 'BACK', action: back });
-  setMenu($('settingsList'), items, sel);
+  const idx = typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel;
+  setMenu($('settingsList'), items, idx);
 }
 
 function setCamera(m: CamMode, announce = true): void {
@@ -454,7 +465,7 @@ function remapAdvance(b: PadMapping[keyof PadMapping]): void {
 function endRemap(): void {
   const back = remap?.back ?? openMainMenu;
   remap = null;
-  openSettings(back, 8);
+  openSettings(back, 'REMAP CONTROLLER');
 }
 
 function updateRemap(dt: number): void {
@@ -873,6 +884,7 @@ addEventListener('resize', resize);
 resize();
 applyDriftSetting();
 chase.setMode(settings.camera as CamMode);
+chase.driverFov = settings.driverFov;
 openMainMenu();
 requestAnimationFrame(frame);
 
