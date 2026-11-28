@@ -15,6 +15,18 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.6.0',
+    date: '2026-11-28',
+    title: 'Endless rally',
+    notes: [
+      'New ENDLESS RALLY mode: a brand-new procedural road every run, built around you as you drive.',
+      'Pick the biome, the starting time of day and weather, the length (2 to 50 km, or forever) and the sector length.',
+      'Time of day and weather change from sector to sector and blend in smoothly. Or keep them fixed if you prefer.',
+      'Records per biome and length; forever runs keep your longest distance. RETRY replays the same route, NEW ROUTE makes another.',
+      'Auto reset (Settings, on by default): the car is put back on the road when it ends up far off it, stuck or on its roof.',
+    ],
+  },
+  {
     version: '0.5.0',
     date: '2026-11-28',
     title: 'Weather, new worlds and a new car',
