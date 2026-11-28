@@ -4,9 +4,32 @@
     {
       "name": "rally-http",
       "runtimeExecutable": "deno",
-      "runtimeArgs": ["run", "-A", "npm:vite"],
-      "env": { "RALLY_HTTP": "1" },
+      "runtimeArgs": [
+        "run",
+        "-A",
+        "npm:vite"
+      ],
+      "env": {
+        "RALLY_HTTP": "1"
+      },
       "port": 5179
+    },
+    {
+      "name": "rally-preview",
+      "runtimeExecutable": "deno",
+      "runtimeArgs": [
+        "run",
+        "-A",
+        "npm:vite",
+        "preview",
+        "--port",
+        "4173",
+        "--strictPort"
+      ],
+      "env": {
+        "RALLY_HTTP": "1"
+      },
+      "port": 4173
     }
   ]
 }

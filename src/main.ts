@@ -21,6 +21,9 @@ import type { Conditions, TimeOfDay, Weather } from './weather';
 import { GhostRecorder, loadBest, sampleGhost, saveBest, BestRun } from './ghost';
 import { BindingDetector, REMAP_STEPS, clearMapping, describeBinding, firstPad, padName, saveMapping } from './gamepad';
 import { PadMapping, saveSettings, settings, TouchSteer } from './settings';
+import { canInstall, install, onInstallChange } from './install';
+import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from './update';
+import { exportSave, importSave, isPersisted, requestPersistence } from './save';
 
 THREE.ColorManagement.enabled = false;
 
@@ -321,6 +324,7 @@ function openMainMenu(sel: number | string = 0): void {
         sub: `${bst ? `best ${fmt(bst.time)}` : 'no time set'} · ${forecast(b)}`,
         action: () => {
           askTilt(); // first, while still inside the tap (iOS requirement)
+          void requestPersistence(); // inside a tap too, for browsers that ask the player
           loadStage(b);
           startRun();
         },
@@ -348,6 +352,28 @@ function openMainMenu(sel: number | string = 0): void {
     { label: 'SETTINGS', sub: 'controls', action: () => openSettings(openMainMenu) },
     { label: "WHAT'S NEW", sub: `v${VERSION}`, action: () => openWhatsNew(CHANGELOG.slice(0, 3), () => openMainMenu("WHAT'S NEW")) },
   );
+  const update = updateAvailable();
+  if (update)
+    stages.push({
+      label: 'UPDATE READY',
+      sub: `restart into ${update}`,
+      action: () => {
+        toast('Updating…');
+        applyUpdate();
+      },
+    });
+  if (canInstall()) {
+    stages.push({
+      label: 'INSTALL APP',
+      sub: 'play offline, full screen',
+      action: () => {
+        void install().then((msg) => {
+          if (msg) toast(msg);
+          if (state === 'menu') reopenMain(canInstall() ? 'INSTALL APP' : "WHAT'S NEW");
+        });
+      },
+    });
+  }
   setMenu($('stageList'), stages, typeof sel === 'string' ? Math.max(0, stages.findIndex((i) => i.label === sel)) : sel);
 }
 
@@ -490,7 +516,22 @@ function openSettings(back: () => void, sel: number | string = 0): void {
         reopen('REMAP CONTROLLER')(); // the reset item disappears once used
       },
     });
-  items.push({ label: 'BACK', action: back });
+  items.push(
+    {
+      label: 'BACK UP PROGRESS',
+      sub: isPersisted() ? 'to a file · kept on device' : 'to a file',
+      action: () => void exportSave().then(toast),
+    },
+    {
+      label: 'RESTORE PROGRESS',
+      sub: 'from a backup file',
+      action: () =>
+        void importSave().then((msg) => {
+          if (msg) toast(msg);
+        }),
+    },
+    { label: 'BACK', action: back },
+  );
   const idx = typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel;
   setMenu($('settingsList'), items, idx);
 }
@@ -1012,7 +1053,19 @@ requestAnimationFrame(frame);
 // Handy for debugging from the console.
 (window as unknown as { game: unknown }).game = { car, input, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, pipeline, chase, get state() { return state; } };
 
+// Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
+onInstallChange(() => {
+  if (state === 'menu' && menuEl === $('stageList')) openMainMenu(menuItems[menuSel]?.label ?? 0);
+});
+
+// A new build downloaded in the background: tell the player, never switch by ourselves.
+onUpdateReady((v) => {
+  toast(`Update ${v} ready · install it from the main menu`);
+  if (state === 'menu' && menuEl === $('stageList')) openMainMenu(menuItems[menuSel]?.label ?? 0);
+});
+
+// Ask the browser to keep progress when the device runs low on space.
+void requestPersistence();
+
 // Offline / installable app support (production builds only).
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  addEventListener('load', () => void navigator.serviceWorker.register('./sw.js').catch(() => {}));
-}
+initServiceWorker();
