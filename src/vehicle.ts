@@ -1,0 +1,563 @@
+// Raycast vehicle: one rigid body, four spring/damper wheels, a slip-angle
+// tyre model with a friction circle, AWD drivetrain with auto gearbox,
+// handbrake, and a few hidden assists. Everything tunable lives in `params`.
+//
+// Car local axes: +z forward, +y up, -x right.
+
+import * as THREE from 'three';
+import { Stage, Obstacle } from './stage';
+import { Surface } from './biomes';
+import { clamp, lerp, smoothstep } from './noise';
+
+export interface DriveInput {
+  steer: number; // -1 left .. 1 right
+  throttle: number; // 0..1
+  brake: number; // 0..1
+  handbrake: number; // 0..1
+  hold?: boolean; // start line: brakes on, engine can rev
+}
+
+export const defaultParams = {
+  mass: 1250,
+  springK: 34000,
+  damper: 3600,
+  restLength: 0.36,
+  wheelRadius: 0.33,
+  antiRoll: 9000,
+  gripScale: 1.0,
+  loadSensitivity: 0.1,
+  rollCentre: 0.55, // 0 = forces at contact patch, 1 = at centre of mass
+  peakTorque: 290,
+  redline: 7600,
+  finalDrive: 4.6,
+  frontDrive: 0.42, // AWD torque split to the front
+  brakeForce: 9000, // per-wheel maximum (tyre grip usually limits first)
+  brakeAssist: 0.5, // arcade: extra braking deceleration in g, beyond tyre grip
+  brakeBias: 0.6,
+  handbrakeGrip: 0.24, // rear lateral grip multiplier while handbraking
+  maxSteer: 0.58, // rad
+  highSpeedSteer: 0.34, // fraction of maxSteer left at 40 m/s
+  steerRate: 3.0, // rad/s at low speed (halves toward high speed)
+  countersteer: 0.75, // assist: blend steering toward the direction of travel
+  yawAssist: 0.42, // assist: car rotates as much as the steering asks, not more
+  maxDriftAngle: 0.65, // rad: beyond this a soft limiter straightens the car
+  rearGrip: 1.08, // rear lateral grip multiplier (>1 = more stable)
+  drag: 0.42,
+  downforce: 0.6,
+};
+export type VehicleParams = typeof defaultParams;
+
+const GEARS = [-3.6, 0, 3.4, 2.25, 1.65, 1.3, 1.06, 0.88]; // index 0 = reverse, 1 = neutral
+const IDLE = 950;
+
+export interface WheelState {
+  local: THREE.Vector3; // mount point (relative to centre of mass)
+  front: boolean;
+  left: boolean;
+  compression: number;
+  prevCompression: number;
+  contact: boolean;
+  load: number;
+  tyreLoad: number; // low-passed load the tyre actually uses
+  fx: number; // debug: last longitudinal force
+  fy: number; // debug: last lateral force
+  slide: number; // 0..1 how much the tyre is sliding (for sound/marks/particles)
+  spin: number; // visual rotation angle
+  spinRate: number;
+  steer: number;
+  surface: Surface | null;
+  onRoad: boolean;
+  contactPoint: THREE.Vector3;
+  wheelPos: THREE.Vector3; // world centre of the wheel (visual)
+}
+
+const tmp = {
+  a: new THREE.Vector3(),
+  b: new THREE.Vector3(),
+  c: new THREE.Vector3(),
+  d: new THREE.Vector3(),
+  e: new THREE.Vector3(),
+  f: new THREE.Vector3(),
+  g: new THREE.Vector3(),
+  n: { x: 0, y: 1, z: 0 },
+  m3: new THREE.Matrix3(),
+  rot: new THREE.Matrix3(),
+  q: new THREE.Quaternion(),
+  obs: [] as Obstacle[],
+};
+
+export class Vehicle {
+  params: VehicleParams = { ...defaultParams };
+  p = new THREE.Vector3();
+  v = new THREE.Vector3();
+  q = new THREE.Quaternion();
+  w = new THREE.Vector3();
+  force = new THREE.Vector3();
+  torque = new THREE.Vector3();
+  invInertiaLocal = new THREE.Vector3();
+  wheels: WheelState[] = [];
+
+  // Drivetrain
+  gear = 2;
+  rpm = IDLE;
+  shiftTimer = 0;
+  stopTimer = 0; // time spent stopped with the brake held (engages reverse)
+  steerAngle = 0;
+  throttleOut = 0;
+
+  // Derived each step (body frame)
+  forward = new THREE.Vector3();
+  up = new THREE.Vector3();
+  right = new THREE.Vector3();
+  speed = 0;
+  forwardSpeed = 0;
+  slipAngle = 0;
+  airborne = false;
+  impact = 0; // magnitude of last collision impulse (decays)
+  bodyScrape = 0;
+
+  private readonly bodyPoints: THREE.Vector3[] = [];
+
+  constructor() {
+    const fz = 1.27;
+    const rz = -1.25;
+    const tx = 0.79;
+    const y = 0.02;
+    const mk = (x: number, z: number, front: boolean, left: boolean): WheelState => ({
+      local: new THREE.Vector3(x, y, z),
+      front,
+      left,
+      compression: 0,
+      prevCompression: 0,
+      contact: false,
+      load: 0,
+      tyreLoad: 0,
+      fx: 0,
+      fy: 0,
+      slide: 0,
+      spin: 0,
+      spinRate: 0,
+      steer: 0,
+      surface: null,
+      onRoad: true,
+      contactPoint: new THREE.Vector3(),
+      wheelPos: new THREE.Vector3(),
+    });
+    // +x is left
+    this.wheels = [mk(tx, fz, true, true), mk(-tx, fz, true, false), mk(tx, rz, false, true), mk(-tx, rz, false, false)];
+    for (const sx of [-0.88, 0.88])
+      for (const sy of [-0.3, 0.75])
+        for (const sz of [-2.05, 2.05]) this.bodyPoints.push(new THREE.Vector3(sx, sy, sz));
+    this.updateInertia();
+  }
+
+  updateInertia(): void {
+    const m = this.params.mass;
+    const w = 1.75,
+      h = 1.3,
+      l = 4.0;
+    // Slightly inflated yaw/pitch inertia makes the car feel planted.
+    const ix = (m / 12) * (h * h + l * l) * 1.1;
+    const iy = (m / 12) * (w * w + l * l) * 0.95;
+    const iz = (m / 12) * (w * w + h * h) * 1.3;
+    this.invInertiaLocal.set(1 / ix, 1 / iy, 1 / iz);
+  }
+
+  reset(stage: Stage, index: number): void {
+    const i = clamp(index, 0, stage.length - 2);
+    const x = stage.xs[i];
+    const z = stage.zs[i];
+    const yaw = Math.atan2(stage.dxs[i], stage.dzs[i]);
+    this.p.set(x, stage.heightAt(x, z) + 0.75, z);
+    this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    this.v.set(0, 0, 0);
+    this.w.set(0, 0, 0);
+    this.gear = 2;
+    this.rpm = IDLE;
+    this.steerAngle = 0;
+    for (const wh of this.wheels) {
+      wh.compression = wh.prevCompression = 0.1;
+      wh.spinRate = 0;
+    }
+  }
+
+  /** Inverse inertia in world space applied to a vector. */
+  private applyInvInertia(vIn: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+    // out = R * Iinv * R^T * v
+    out.copy(vIn).applyQuaternion(tmp.q.copy(this.q).invert());
+    out.multiply(this.invInertiaLocal);
+    return out.applyQuaternion(this.q);
+  }
+
+  private addForceAt(f: THREE.Vector3, point: THREE.Vector3): void {
+    this.force.add(f);
+    tmp.g.subVectors(point, this.p).cross(f);
+    this.torque.add(tmp.g);
+  }
+
+  private pointVelocity(point: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+    out.subVectors(point, this.p);
+    out.crossVectors(this.w, out);
+    return out.add(this.v);
+  }
+
+  step(dt: number, input: DriveInput, stage: Stage): void {
+    const P = this.params;
+    const m = P.mass;
+    this.force.set(0, -9.81 * m, 0);
+    this.torque.set(0, 0, 0);
+
+    this.forward.set(0, 0, 1).applyQuaternion(this.q);
+    this.up.set(0, 1, 0).applyQuaternion(this.q);
+    this.right.set(-1, 0, 0).applyQuaternion(this.q);
+    this.speed = this.v.length();
+    this.forwardSpeed = this.v.dot(this.forward);
+    const latSpeed = this.v.dot(this.right);
+    this.slipAngle = this.speed > 2 ? Math.atan2(latSpeed, Math.abs(this.forwardSpeed)) : 0;
+
+    // ------------------------------------------------------------ gearbox
+    let throttle = input.throttle;
+    let brake = input.brake;
+    if (input.hold) {
+      this.gear = 2;
+      brake = 1;
+    } else if (this.gear === 0) {
+      // Reverse: brake pedal drives backwards, throttle brakes.
+      const t = throttle;
+      throttle = brake;
+      brake = t;
+      if (input.throttle > 0.1 && this.forwardSpeed > -0.8) this.gear = 2;
+    } else {
+      // Brake to a stop first; holding the brake while stopped engages reverse.
+      const stopped = Math.abs(this.forwardSpeed) < 0.4;
+      this.stopTimer = input.brake > 0.1 && input.throttle < 0.1 && stopped ? this.stopTimer + dt : 0;
+      if (this.stopTimer > 0.45) {
+        this.gear = 0;
+        this.stopTimer = 0;
+      }
+    }
+
+    const driven = this.wheels;
+    let wheelOmega = 0;
+    for (const wh of driven) wheelOmega += wh.spinRate;
+    wheelOmega /= driven.length;
+    const ratio = GEARS[this.gear] * P.finalDrive;
+    // Locked wheels shouldn't drop the revs (the clutch would slip); spinning ones raise them.
+    const groundOmega = Math.abs(this.forwardSpeed) / P.wheelRadius;
+    const engineOmega = Math.max(Math.abs(wheelOmega), groundOmega) * Math.abs(ratio);
+    let targetRpm = (engineOmega * 60) / (2 * Math.PI);
+    // Clutch slip at launch: revs rise with throttle when the wheels are slow.
+    const launchRpm = IDLE + throttle * 3800;
+    if (targetRpm < launchRpm && Math.abs(this.forwardSpeed) < 9 && this.gear !== 1) {
+      targetRpm = lerp(launchRpm, targetRpm, smoothstep(0, 9, Math.abs(this.forwardSpeed)));
+    }
+    targetRpm = Math.max(IDLE, targetRpm);
+    this.rpm = lerp(this.rpm, targetRpm, 1 - Math.exp(-dt * 25));
+
+    if (this.shiftTimer > 0) this.shiftTimer -= dt;
+    else if (this.gear >= 2) {
+      if (this.rpm > P.redline - 800 && this.gear < GEARS.length - 1) {
+        this.gear++;
+        this.shiftTimer = 0.16;
+      } else if (this.rpm < 3600 && this.gear > 2) {
+        this.gear--;
+        this.shiftTimer = 0.12;
+      }
+    }
+    const x = clamp(this.rpm / P.redline, 0, 1.1);
+    const torqueCurve = x < 0.66 ? lerp(0.62, 1, x / 0.66) : lerp(1, 0.78, (x - 0.66) / 0.34);
+    const limiter = this.rpm > P.redline ? 0 : 1;
+    const engaged = this.shiftTimer > 0 || this.gear === 1 || input.hold ? 0 : 1;
+    this.throttleOut = throttle;
+    const driveTotal = (P.peakTorque * torqueCurve * ratio * 0.86 * throttle * limiter * engaged) / P.wheelRadius;
+
+    // ------------------------------------------------------------ steering
+    const spd = Math.abs(this.forwardSpeed);
+    const maxSteer = P.maxSteer * lerp(1, P.highSpeedSteer, smoothstep(0, 40, spd));
+    const target = input.steer * maxSteer;
+    const rate =
+      (Math.sign(target - this.steerAngle) !== Math.sign(this.steerAngle) ? 1.6 : 1) *
+      P.steerRate *
+      lerp(1, 0.5, smoothstep(8, 35, spd));
+    this.steerAngle += clamp(target - this.steerAngle, -rate * dt, rate * dt);
+    let assist = 0;
+    if (this.forwardSpeed > 3) assist = clamp(this.slipAngle, -0.6, 0.6) * P.countersteer;
+    const wheelAngle = clamp(this.steerAngle + assist, -P.maxSteer, P.maxSteer);
+
+    // ------------------------------------------------------------ wheels
+    const mountW = tmp.a;
+    const down = tmp.b.copy(this.up).negate();
+    const rayLen = P.restLength + P.wheelRadius;
+    const staticLoad = (m * 9.81) / 4;
+    this.airborne = true;
+
+    const suspF: number[] = [0, 0, 0, 0];
+    for (let i = 0; i < 4; i++) {
+      const wh = this.wheels[i];
+      mountW.copy(wh.local).applyQuaternion(this.q).add(this.p);
+      wh.steer = wh.front ? wheelAngle : 0;
+      // Ray vs heightfield: a few fixed-point iterations along the ray.
+      const surf = stage.surfaceAt(mountW.x, mountW.z);
+      wh.surface = surf.surface;
+      wh.onRoad = surf.onRoad;
+      let t = rayLen;
+      for (let it = 0; it < 4; it++) {
+        const px = mountW.x + down.x * t;
+        const pz = mountW.z + down.z * t;
+        const gh = stage.physicsHeightAt(px, pz, surf.surface.bumpiness);
+        // distance along ray where y hits gh, assuming locally flat
+        t = (mountW.y - gh) / Math.max(0.2, -down.y);
+      }
+      const comp = rayLen - t;
+      wh.prevCompression = wh.compression;
+      if (comp > 0) {
+        wh.contact = true;
+        this.airborne = false;
+        wh.compression = Math.min(comp, P.restLength + 0.05);
+        wh.contactPoint.copy(down).multiplyScalar(t).add(mountW);
+      } else {
+        wh.contact = false;
+        wh.compression = 0;
+      }
+      const vis = Math.min(Math.max(t, P.wheelRadius + 0.02), rayLen) - P.wheelRadius;
+      wh.wheelPos.copy(down).multiplyScalar(vis).add(mountW);
+    }
+
+    // Suspension forces with anti-roll bars.
+    for (let i = 0; i < 4; i++) {
+      const wh = this.wheels[i];
+      if (!wh.contact) continue;
+      const vel = (wh.compression - wh.prevCompression) / dt;
+      // Digressive damper: soft on sharp bumps, firm on body motion.
+      const knee = 0.12;
+      const dv = Math.abs(vel) < knee ? vel : Math.sign(vel) * (knee + (Math.abs(vel) - knee) * 0.3);
+      let f = P.springK * wh.compression + P.damper * dv;
+      const other = this.wheels[i ^ 1];
+      f += P.antiRoll * (wh.compression - (other.contact ? other.compression : 0));
+      // Bump stop.
+      if (wh.compression > P.restLength - 0.04) f += (wh.compression - (P.restLength - 0.04)) * 250000;
+      suspF[i] = Math.max(0, f);
+    }
+
+    const down2 = 0.5 * P.downforce * this.speed * this.speed;
+    for (let i = 0; i < 4; i++) {
+      const wh = this.wheels[i];
+      if (!wh.contact) {
+        wh.load = 0;
+        wh.tyreLoad = 0;
+        wh.slide *= 0.9;
+        wh.spinRate *= 0.995;
+        wh.spin += wh.spinRate * dt;
+        continue;
+      }
+      wh.load = suspF[i];
+      // Tyre carcass flex filters high-frequency load spikes.
+      wh.tyreLoad += (suspF[i] - wh.tyreLoad) * (1 - Math.exp(-dt * 35));
+      const N = wh.tyreLoad;
+      stage.normalAt(wh.contactPoint.x, wh.contactPoint.z, tmp.n);
+      const n = tmp.c.set(tmp.n.x, tmp.n.y, tmp.n.z);
+
+      // Suspension force along body up, at the mount.
+      mountW.copy(wh.local).applyQuaternion(this.q).add(this.p);
+      this.addForceAt(tmp.d.copy(this.up).multiplyScalar(suspF[i]), mountW);
+
+      // Tyre frame on the ground plane.
+      const fw = tmp.d.set(-Math.sin(wh.steer), 0, Math.cos(wh.steer)).applyQuaternion(this.q);
+      fw.addScaledVector(n, -fw.dot(n)).normalize();
+      const rt = tmp.e.crossVectors(fw, n).normalize();
+      const vc = this.pointVelocity(wh.contactPoint, tmp.f);
+      const vLong = vc.dot(fw);
+      const vLat = vc.dot(rt);
+
+      const s = wh.surface!;
+      const loadRatio = N / staticLoad;
+      const mu = s.grip * P.gripScale * (1 - P.loadSensitivity * (loadRatio - 1));
+      const cap = Math.max(0, mu * N);
+
+      // Longitudinal demand.
+      const share = wh.front ? P.frontDrive * 0.5 : (1 - P.frontDrive) * 0.5;
+      let fx = driveTotal * share;
+      const massShare = m / 4;
+      const handbrake = !wh.front && input.handbrake > 0.1;
+      const bForce = brake * P.brakeForce * (wh.front ? P.brakeBias : 1 - P.brakeBias) * 2;
+      let locked = false;
+      if (handbrake) {
+        // Locked rear wheels: sliding friction opposing motion.
+        fx = -clamp(vLong * massShare * 2, -cap * 0.8, cap * 0.8);
+        locked = Math.abs(vLong) > 0.5;
+      } else if (bForce > 0) {
+        // ABS-like: the foot brake never locks the wheels, so steering still works.
+        fx -= clamp(vLong * massShare * 4, -bForce, bForce);
+      }
+      fx -= s.rolling * N * clamp(vLong, -1, 1);
+      if (throttle < 0.05 && brake < 0.05 && !handbrake && this.speed < 0.6) fx -= vLong * massShare * 2;
+
+      // Lateral: slip-angle curve, peak at slipPeak, falls toward `falloff`.
+      const alpha = Math.atan2(vLat, Math.max(Math.abs(vLong), 3));
+      const xn = Math.abs(alpha) / s.slipPeak;
+      const g = xn < 1 ? xn * (2 - xn) : s.falloff + (1 - s.falloff) * Math.exp(-(xn - 1) * 0.9);
+      let fy = -Math.sign(alpha) * g * cap;
+      // Low-speed: don't overshoot the lateral velocity in one step.
+      fy = clamp(fy, -Math.abs(vLat) * massShare / dt, Math.abs(vLat) * massShare / dt);
+
+      // Friction circle: longitudinal wins; excess = wheelspin/lock.
+      let spinning = false;
+      if (Math.abs(fx) > cap) {
+        const braking = bForce > 0 && Math.sign(fx) !== Math.sign(vLong);
+        spinning = !locked && !braking;
+        fx = Math.sign(fx) * cap * (braking ? 1 : 0.92);
+      }
+      const latCap = Math.sqrt(Math.max(0, cap * cap - fx * fx));
+      let latMul = wh.front ? 1 : P.rearGrip;
+      if (locked) latMul = handbrake ? P.handbrakeGrip : 0.45;
+      else if (spinning) latMul = 0.6;
+      fy = clamp(fy, -latCap * latMul, latCap * latMul);
+
+      wh.fx = fx;
+      wh.fy = fy;
+      // Apply at a point raised toward the centre of mass (reduces roll-overs).
+      const lift = tmp.g.subVectors(this.p, wh.contactPoint).dot(this.up) * P.rollCentre;
+      const app = tmp.g.copy(wh.contactPoint).addScaledVector(this.up, lift);
+      const F = tmp.a.copy(fw).multiplyScalar(fx).addScaledVector(rt, fy);
+      // addForceAt uses tmp.g internally, so copy the application point first.
+      const appX = app.x,
+        appY = app.y,
+        appZ = app.z;
+      this.force.add(F);
+      const rx = appX - this.p.x,
+        ry = appY - this.p.y,
+        rz = appZ - this.p.z;
+      this.torque.x += ry * F.z - rz * F.y;
+      this.torque.y += rz * F.x - rx * F.z;
+      this.torque.z += rx * F.y - ry * F.x;
+
+      // Visual wheel spin / sliding amount.
+      const rolling = vLong / P.wheelRadius;
+      if (locked) wh.spinRate = lerp(wh.spinRate, 0, 0.5);
+      else if (spinning && throttle > 0.1) wh.spinRate = lerp(wh.spinRate, rolling + Math.sign(fx) * 25, 0.2);
+      else wh.spinRate = rolling;
+      wh.spin += wh.spinRate * dt;
+      const latSlide = smoothstep(0.6, 2.2, xn);
+      wh.slide = Math.max(latSlide, locked ? 1 : 0, spinning ? 0.8 : 0) * smoothstep(1, 5, this.speed + (spinning ? 5 : 0));
+    }
+
+    // ------------------------------------------------------------ body vs ground
+    this.bodyScrape = 0;
+    const bp = tmp.a;
+    const vb = tmp.d;
+    for (const lp of this.bodyPoints) {
+      bp.copy(lp).applyQuaternion(this.q).add(this.p);
+      const gh = stage.heightAt(bp.x, bp.z);
+      const pen = gh - bp.y;
+      if (pen <= 0) continue;
+      stage.normalAt(bp.x, bp.z, tmp.n);
+      const n = tmp.c.set(tmp.n.x, tmp.n.y, tmp.n.z);
+      this.pointVelocity(bp, vb);
+      const vn = vb.dot(n);
+      const fn = Math.max(0, pen * 120000 - vn * 9000);
+      const vt = tmp.e.copy(vb).addScaledVector(n, -vn);
+      const vtl = vt.length();
+      const ff = tmp.f.copy(n).multiplyScalar(fn);
+      if (vtl > 0.01) ff.addScaledVector(vt, (-Math.min(fn * 0.5, vtl * m * 2) / vtl));
+      this.addForceAt(ff, bp);
+      this.bodyScrape = Math.max(this.bodyScrape, vtl);
+    }
+
+    // ------------------------------------------------------------ aero
+    this.force.addScaledVector(this.v, -P.drag * this.speed);
+    this.force.addScaledVector(this.up, -down2);
+
+    // ------------------------------------------------------------ assists
+    let grounded = 0;
+    for (const wh of this.wheels) if (wh.contact) grounded++;
+    if (grounded >= 2 && this.forwardSpeed > 3) {
+      // Yaw-rate tracking: compare actual rotation with what the steering asks
+      // for (bicycle model, limited by available grip) and nudge toward it.
+      const yawRate = this.w.dot(this.up);
+      const L = 2.52;
+      const muG = this.wheels[0].surface ? this.wheels[0].surface.grip * P.gripScale * 9.81 : 8;
+      const maxRate = (muG * 1.25) / Math.max(this.forwardSpeed, 1);
+      const desired = clamp((-this.forwardSpeed * Math.tan(wheelAngle)) / L, -maxRate, maxRate);
+      const hb = input.handbrake > 0.1 ? 0.1 : 1;
+      const iy = 1 / this.invInertiaLocal.y;
+      let tq = -(yawRate - desired) * iy * 7 * P.yawAssist * hb;
+      // Soft drift-angle limiter.
+      const over = Math.abs(this.slipAngle) - P.maxDriftAngle;
+      // slip > 0 means travelling to the right of the nose: yaw right (negative) to catch it.
+      if (over > 0) tq -= Math.sign(this.slipAngle) * over * iy * 12;
+      this.torque.addScaledVector(this.up, tq);
+    }
+    if (grounded >= 2 && brake > 0.05 && this.speed > 0.5) {
+      // Arcade brake assist: extra deceleration along the direction of travel.
+      const k = (brake * P.brakeAssist * 9.81 * m * Math.min(1, this.speed / 3)) / this.speed;
+      this.force.x -= this.v.x * k;
+      this.force.z -= this.v.z * k;
+    }
+
+    // ------------------------------------------------------------ integrate
+    this.v.addScaledVector(this.force, dt / m);
+    this.applyInvInertia(this.torque, tmp.b);
+    this.w.addScaledVector(tmp.b, dt);
+    this.w.multiplyScalar(1 - 0.4 * dt);
+    if (this.airborne) {
+      // A touch of air stability so jumps land nose-first.
+      this.w.multiplyScalar(1 - 1.2 * dt);
+    }
+    this.p.addScaledVector(this.v, dt);
+    const wq = tmp.q.set(this.w.x, this.w.y, this.w.z, 0).multiply(this.q);
+    this.q.x += 0.5 * wq.x * dt;
+    this.q.y += 0.5 * wq.y * dt;
+    this.q.z += 0.5 * wq.z * dt;
+    this.q.w += 0.5 * wq.w * dt;
+    this.q.normalize();
+
+    this.collideObstacles(stage);
+    this.impact *= Math.exp(-dt * 6);
+  }
+
+  private collideObstacles(stage: Stage): void {
+    const list = stage.obstaclesNear(this.p.x, this.p.z, tmp.obs);
+    if (!list.length) return;
+    const carR = 0.92;
+    for (const zOff of [-1.35, 0, 1.35]) {
+      const c = tmp.a.set(0, 0, zOff).applyQuaternion(this.q).add(this.p);
+      for (const o of list) {
+        const dx = c.x - o.x;
+        const dz = c.z - o.z;
+        const rr = carR + o.r;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= rr * rr || d2 < 1e-6) continue;
+        const groundY = stage.heightAt(o.x, o.z);
+        if (c.y > groundY + (o.kind === 'rock' ? 1.6 : 7)) continue;
+        const d = Math.sqrt(d2);
+        const n = tmp.b.set(dx / d, 0, dz / d);
+        const pen = rr - d;
+        this.p.addScaledVector(n, pen);
+        // Impulse at the contact point.
+        const cp = tmp.c.set(o.x, c.y, o.z).addScaledVector(n, o.r);
+        const r = tmp.d.subVectors(cp, this.p);
+        const vp = this.pointVelocity(cp, tmp.e);
+        const vn = vp.dot(n);
+        if (vn >= 0) continue;
+        const rxn = tmp.f.crossVectors(r, n);
+        const ang = this.applyInvInertia(rxn, tmp.g).cross(r).dot(n);
+        const j = (-(1 + 0.25) * vn) / (1 / this.params.mass + ang);
+        const J = tmp.f.copy(n).multiplyScalar(j);
+        // Tangential friction impulse.
+        const vt = tmp.e.addScaledVector(n, -vn);
+        J.addScaledVector(vt, -this.params.mass * 0.25);
+        this.v.addScaledVector(J, 1 / this.params.mass);
+        this.w.add(this.applyInvInertia(r.cross(J), tmp.g));
+        this.impact = Math.max(this.impact, -vn);
+      }
+    }
+  }
+
+  get kmh(): number {
+    return Math.abs(this.forwardSpeed) * 3.6;
+  }
+
+  get gearLabel(): string {
+    return this.gear === 0 ? 'R' : this.gear === 1 ? 'N' : String(this.gear - 1);
+  }
+}
