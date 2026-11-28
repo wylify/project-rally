@@ -1,4 +1,4 @@
-// Square, unfiltered dust/snow puffs — a pooled point cloud.
+// Soft round dust/snow puffs — a pooled point cloud.
 
 import * as THREE from 'three';
 import { retroUniforms } from './retro';
@@ -34,7 +34,15 @@ export class Dust {
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 uColor; varying float vA;
-        void main(){ if (vA <= 0.01) discard; gl_FragColor = vec4(uColor, vA); }`,
+        void main(){
+          if (vA <= 0.01) discard;
+          vec2 d = gl_PointCoord - 0.5;
+          float r = dot(d, d) * 4.0;
+          if (r > 1.0) discard;
+          // Soft puff, lit from above.
+          float shade = 0.82 + 0.3 * (0.5 - gl_PointCoord.y);
+          gl_FragColor = vec4(uColor * shade, vA * (1.0 - r) * 1.3);
+        }`,
       transparent: true,
       depthWrite: false,
     });

@@ -24,6 +24,8 @@ export const defaultParams = {
   restLength: 0.36,
   wheelRadius: 0.33,
   antiRoll: 9000,
+  rollover: 1, // 0 = can't roll; 1 = reckless sideways slides can trip the car over
+  bodyDamping: 12, // extra roll/pitch damping (1/s): settles body rocking without hardening bumps
   gripScale: 1.4,
   loadSensitivity: 0.1,
   rollCentre: 0.55, // 0 = forces at contact patch, 1 = at centre of mass
@@ -34,7 +36,7 @@ export const defaultParams = {
   brakeForce: 10000, // per-wheel maximum (tyre grip usually limits first)
   brakeAssist: 0.5, // arcade: extra braking deceleration in g, beyond tyre grip
   brakeBias: 0.6,
-  handbrakeGrip: 0.73, // rear lateral grip multiplier while handbraking
+  handbrakeGrip: 0.78, // rear lateral grip multiplier while handbraking
   maxSteer: 0.58, // rad
   highSpeedSteer: 0.34, // fraction of maxSteer left at 40 m/s
   steerRate: 3.0, // rad/s at low speed (halves toward high speed)
@@ -110,6 +112,12 @@ export class Vehicle {
   drifting = false;
   driftDir = 0; // +1 drifting through a right-hander, -1 left
   private prevSlip = 0;
+  // Smoothed signals so the assists don't react to every gravel bump.
+  private slipF = 0;
+  private slipRateF = 0;
+  private desiredYawF = 0;
+  /** 0..1 blend between grip driving (yaw assist) and sliding (oversteer assist). */
+  driftW = 0;
   steerAngle = 0;
   throttleOut = 0;
 
@@ -183,6 +191,8 @@ export class Vehicle {
     this.gear = 2;
     this.rpm = IDLE;
     this.steerAngle = 0;
+    this.slipF = this.slipRateF = this.prevSlip = this.desiredYawF = this.driftW = 0;
+    this.drifting = false;
     for (const wh of this.wheels) {
       wh.compression = wh.prevCompression = 0.1;
       wh.spinRate = 0;
@@ -222,6 +232,7 @@ export class Vehicle {
     this.forwardSpeed = this.v.dot(this.forward);
     const latSpeed = this.v.dot(this.right);
     this.slipAngle = this.speed > 2 ? Math.atan2(latSpeed, Math.abs(this.forwardSpeed)) : 0;
+    this.slipF += (this.slipAngle - this.slipF) * (1 - Math.exp(-dt * 25));
 
     // ------------------------------------------------------------ gearbox
     let throttle = input.throttle;
@@ -289,7 +300,7 @@ export class Vehicle {
       lerp(1, 0.5, smoothstep(8, 35, spd));
     this.steerAngle += clamp(target - this.steerAngle, -rate * dt, rate * dt);
     let assist = 0;
-    if (this.forwardSpeed > 3) assist = clamp(this.slipAngle, -0.6, 0.6) * P.countersteer;
+    if (this.forwardSpeed > 3) assist = clamp(this.slipF, -0.6, 0.6) * P.countersteer;
     const wheelAngle = clamp(this.steerAngle + assist, -P.maxSteer, P.maxSteer);
 
     // ------------------------------------------------------------ wheels
@@ -337,7 +348,7 @@ export class Vehicle {
       if (!wh.contact) continue;
       const vel = (wh.compression - wh.prevCompression) / dt;
       // Digressive damper: soft on sharp bumps, firm on body motion.
-      const knee = 0.12;
+      const knee = 0.2;
       const dv = Math.abs(vel) < knee ? vel : Math.sign(vel) * (knee + (Math.abs(vel) - knee) * 0.3);
       let f = P.springK * wh.compression + P.damper * dv;
       const other = this.wheels[i ^ 1];
@@ -420,11 +431,16 @@ export class Vehicle {
       if (locked) latMul = handbrake ? P.handbrakeGrip : 0.45;
       else if (spinning) latMul = 0.6;
       fy = clamp(fy, -latCap * latMul, latCap * latMul);
+      // Tripping: a tyre sliding sideways much faster than any drift digs in
+      // (mostly off the road) and its force acts lower, so a reckless
+      // sideways slide into the verge can roll the car. Normal slides are untouched.
+      const trip = clamp(smoothstep(10, 18, Math.abs(vLat)) * (wh.onRoad ? 0.3 : 1) * P.rollover, 0, 1);
+      fy *= 1 + 1.3 * trip;
 
       wh.fx = fx;
       wh.fy = fy;
       // Apply at a point raised toward the centre of mass (reduces roll-overs).
-      const lift = tmp.g.subVectors(this.p, wh.contactPoint).dot(this.up) * P.rollCentre;
+      const lift = tmp.g.subVectors(this.p, wh.contactPoint).dot(this.up) * P.rollCentre * (1 - trip) - 0.2 * trip;
       const app = tmp.g.copy(wh.contactPoint).addScaledVector(this.up, lift);
       const F = tmp.a.copy(fw).multiplyScalar(fx).addScaledVector(rt, fy);
       // addForceAt uses tmp.g internally, so copy the application point first.
@@ -471,6 +487,24 @@ export class Vehicle {
       this.bodyScrape = Math.max(this.bodyScrape, vtl);
     }
 
+    // ------------------------------------------------------------ body control
+    // Damp roll and pitch rates directly (like a sway-damper / "skyhook"):
+    // the digressive wheel dampers stay soft over single-wheel bumps, but the
+    // body no longer keeps rocking after a turn-in or a bump.
+    {
+      let contacts = 0;
+      for (const wh of this.wheels) if (wh.contact) contacts++;
+      if (contacts >= 3 && P.bodyDamping > 0) {
+        const rollRate = this.w.dot(this.forward);
+        const pitchRate = this.w.dot(this.right);
+        const k = P.bodyDamping * (contacts / 4);
+        // Once the car is already well over, let it go (don't hold it up).
+        const tilt = Math.acos(clamp(this.up.y, -1, 1));
+        this.torque.addScaledVector(this.forward, (-rollRate * k * (1 - smoothstep(0.3, 0.6, tilt))) / this.invInertiaLocal.z);
+        this.torque.addScaledVector(this.right, (-pitchRate * k) / this.invInertiaLocal.x);
+      }
+    }
+
     // ------------------------------------------------------------ aero
     this.force.addScaledVector(this.v, -P.drag * this.speed);
     this.force.addScaledVector(this.up, -down2);
@@ -481,7 +515,8 @@ export class Vehicle {
     this.driftAssist(dt, input, throttle, brake, grounded);
 
     // ------------------------------------------------------------ assists
-    if (grounded >= 2 && this.forwardSpeed > 3 && !this.drifting) {
+    const gripW = 1 - this.driftW;
+    if (grounded >= 2 && this.forwardSpeed > 3 && gripW > 0.001) {
       // Yaw-rate tracking: compare actual rotation with what the steering asks
       // for (bicycle model, limited by available grip) and nudge toward it.
       const yawRate = this.w.dot(this.up);
@@ -489,18 +524,29 @@ export class Vehicle {
       const muG = this.wheels[0].surface ? this.wheels[0].surface.grip * P.gripScale * 9.81 : 8;
       const maxRate = (muG * 1.25) / Math.max(this.forwardSpeed, 1);
       const desired = clamp((-this.forwardSpeed * Math.tan(wheelAngle)) / L, -maxRate, maxRate);
+      // Let the target build up like tyre forces do, instead of snapping to the steering.
+      this.desiredYawF += (desired - this.desiredYawF) * (1 - Math.exp(-dt * 9));
       const hb = input.handbrake > 0.1 ? 0.1 : 1;
       const iy = 1 / this.invInertiaLocal.y;
-      let tq = -(yawRate - desired) * iy * 7 * P.yawAssist * hb;
+      let tq = -(yawRate - this.desiredYawF) * iy * 7 * P.yawAssist * hb * gripW;
       // Soft drift-angle limiter.
       const over = Math.abs(this.slipAngle) - P.maxDriftAngle;
       // slip > 0 means travelling to the right of the nose: yaw right (negative) to catch it.
       if (over > 0) tq -= Math.sign(this.slipAngle) * over * iy * 12;
       this.torque.addScaledVector(this.up, tq);
-    }
+    } else this.desiredYawF = this.w.dot(this.up);
     if (grounded >= 2 && brake > 0.05 && this.speed > 0.5) {
-      // Arcade brake assist: extra deceleration along the direction of travel.
-      const k = (brake * P.brakeAssist * 9.81 * m * Math.min(1, this.speed / 3)) / this.speed;
+      // Arcade brake assist: extra deceleration along the direction of travel,
+      // scaled by the grip under the tyres (so rain, snow and ice still count).
+      let gs = 0;
+      let gn = 0;
+      for (const wh of this.wheels)
+        if (wh.contact && wh.surface) {
+          gs += wh.surface.grip;
+          gn++;
+        }
+      const gripK = gn ? clamp(gs / gn / 0.82, 0.3, 1.1) : 1;
+      const k = (brake * P.brakeAssist * gripK * 9.81 * m * Math.min(1, this.speed / 3)) / this.speed;
       this.force.x -= this.v.x * k;
       this.force.z -= this.v.z * k;
     }
@@ -535,13 +581,16 @@ export class Vehicle {
    */
   private driftAssist(dt: number, input: DriveInput, throttle: number, brake: number, grounded: number): void {
     const P = this.params;
-    const slip = this.slipAngle;
-    const slipRate = (slip - this.prevSlip) / dt;
+    const slip = this.slipF;
+    this.slipRateF += ((slip - this.prevSlip) / dt - this.slipRateF) * (1 - Math.exp(-dt * 20));
     this.prevSlip = slip;
+    const slipRate = this.slipRateF;
     const spd = this.forwardSpeed;
     const k = P.driftAssist;
     if (k <= 0 || grounded < 2 || spd < 6) {
       this.drifting = false;
+      // Hand back to grip driving gradually, not in one step.
+      this.driftW = Math.max(0, this.driftW - dt * 4);
       return;
     }
     const steer = input.steer;
@@ -552,27 +601,52 @@ export class Vehicle {
     const hb = input.handbrake > 0.1 && Math.abs(steer) > 0.2 && spd > 8;
     const flick = brake > 0.4 && Math.abs(steer) > 0.6 && spd > 14;
     if (hb || flick) {
-      const want = P.driftAngle * Math.min(1, Math.abs(steer) * 1.3) * (hb ? 1.15 : 0.8);
+      // A bit less angle at high speed, where big slides just scrub speed.
+      const fast = smoothstep(14, 32, spd);
+      const want = P.driftAngle * Math.min(1, Math.abs(steer) * 1.3) * (hb ? 1.0 : 0.8) * lerp(1, 0.75, fast);
       const sameWay = Math.sign(-slip) === Math.sign(steer) || Math.abs(slip) < 0.02;
-      const have = sameWay ? Math.abs(slip) : 0;
+      // Count the slide that is already building, so the kick stops in time
+      // instead of overshooting the target angle.
+      const growing = Math.max(0, Math.sign(slip) * slipRate);
+      const have = sameWay ? Math.abs(slip) + growing * 0.15 : 0;
       if (have < want) {
         const kick = 7 * (1 - have / want) * k * (hb ? 1 : 0.7);
         // Steering right (+) means yaw right, which is negative about the up axis.
         this.torque.addScaledVector(this.up, -Math.sign(steer) * kick * iy);
       }
+      if (hb) {
+        // Front tyres biting: bend the path toward the steering right away,
+        // fading out as the slide controller below takes over.
+        const vx = this.v.x;
+        const vz = this.v.z;
+        const hs = Math.hypot(vx, vz);
+        if (hs > 3) {
+          const a = Math.min(P.driftCarve * hs * Math.abs(steer), 4) * k * (1 - this.driftW);
+          // Right of the direction of travel is (-vz, vx).
+          this.force.x += (-vz / hs) * Math.sign(steer) * a * P.mass;
+          this.force.z += (vx / hs) * Math.sign(steer) * a * P.mass;
+        }
+      }
     }
 
     // Sliding state (with hysteresis).
     this.drifting = Math.abs(slip) > (this.drifting ? 0.06 : 0.11) && spd > 8;
-    if (!this.drifting) return;
-    this.driftDir = -Math.sign(slip); // +1: rear out in a right-hander
+    // Blend the slide controller in and out over ~0.2-0.3 s so the handover
+    // between grip and sliding never jolts the body.
+    // The handbrake brings the path control in faster, so the car turns
+    // instead of sliding straight on while the slide is still building.
+    const hbHeld = input.handbrake > 0.1 && Math.abs(steer) > 0.2;
+    this.driftW = clamp(this.driftW + (this.drifting ? dt * (hbHeld ? 10 : 5) : -dt * 3.5), 0, 1);
+    const w = this.driftW * k;
+    if (w <= 0) return;
+    if (this.drifting || this.driftDir === 0) this.driftDir = -Math.sign(slip) || this.driftDir; // +1: rear out in a right-hander
     const into = clamp(steer * this.driftDir, -1, 1); // 1 = into the corner, -1 = countersteer
 
     // Keep the slide angle moderate: steering into the corner holds a little
     // more angle, centred or countersteer lets it settle.
     const targetMag = into > 0 ? lerp(0.07, P.driftAngle, into) + 0.04 * throttle * into : 0;
     const err = slip + this.driftDir * targetMag; // slip - targetSlip, targetSlip = -dir * mag
-    const yawAcc = clamp(-(10 * err + 5 * slipRate), -8, 8) * k;
+    const yawAcc = clamp(-(10 * err + 5 * slipRate), -8, 8) * w;
     this.torque.addScaledVector(this.up, yawAcc * iy);
 
     // Path: steering into the corner bends the direction of travel toward the
@@ -595,11 +669,13 @@ export class Vehicle {
         const surf = this.wheels[2].surface;
         const gripRatio = surf ? clamp(surf.grip / 0.82, 0.55, 1.1) : 1;
         const bend = Math.max(0, 0.2 + 0.8 * into);
-        const acc = Math.min(P.driftCarve * hs * bend, 7) * (0.55 + 0.45 * throttle) * gripRatio * k;
+        // A little more bite at speed so a fast slide still turns the car.
+        const cap = lerp(7, 9, smoothstep(15, 30, hs));
+        const acc = Math.min(P.driftCarve * hs * bend, cap) * (0.55 + 0.45 * throttle) * gripRatio * w;
         this.force.x += nx * acc * P.mass;
         this.force.z += nz * acc * P.mass;
       }
-      const keep = 1.2 * throttle * Math.min(1, Math.abs(slip) / 0.25) * k;
+      const keep = 1.2 * throttle * Math.min(1, Math.abs(slip) / 0.25) * w;
       this.force.x += ux * keep * P.mass;
       this.force.z += uz * keep * P.mass;
     }
@@ -618,7 +694,7 @@ export class Vehicle {
         const d2 = dx * dx + dz * dz;
         if (d2 >= rr * rr || d2 < 1e-6) continue;
         const groundY = stage.heightAt(o.x, o.z);
-        if (c.y > groundY + (o.kind === 'rock' ? 1.6 : 7)) continue;
+        if (c.y > groundY + (o.kind === 'rock' || o.kind === 'bale' ? 1.6 : 7)) continue;
         const d = Math.sqrt(d2);
         const n = tmp.b.set(dx / d, 0, dz / d);
         const pen = rr - d;

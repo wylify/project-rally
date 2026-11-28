@@ -13,6 +13,11 @@ import { CAM_LABEL, CAM_MODES, CamMode, ChaseCamera } from './camera';
 import { Input } from './input';
 import { CarAudio } from './audio';
 import { Dust } from './particles';
+import { CHANGELOG, VERSION, markSeen, unseenReleases } from './version';
+import type { Release } from './version';
+import { Precip } from './precip';
+import { TIMES, TIME_LABEL, WEATHERS, WEATHER_LABEL, applyConditions, conditionsFor, randomConditions } from './weather';
+import type { Conditions, TimeOfDay, Weather } from './weather';
 import { GhostRecorder, loadBest, sampleGhost, saveBest, BestRun } from './ghost';
 import { BindingDetector, REMAP_STEPS, clearMapping, describeBinding, firstPad, padName, saveMapping } from './gamepad';
 import { PadMapping, saveSettings, settings, TouchSteer } from './settings';
@@ -53,6 +58,7 @@ function resize(): void {
   chase.camera.aspect = innerWidth / innerHeight;
   chase.camera.updateProjectionMatrix();
   dust.setScale(pipeline.verticalRes * 0.85);
+  precip.setScale(pipeline.verticalRes);
 }
 
 // ------------------------------------------------------------------ world state
@@ -72,7 +78,10 @@ for (const m of carMeshes) {
   m.root.visible = false;
   scene.add(m.root);
 }
-scene.add(ghostMesh.root, dust.points);
+const precip = new Precip();
+scene.add(ghostMesh.root, dust.points, precip.points);
+let cond: Conditions | null = null;
+let world: Biome = BIOMES[0]; // the current biome as dressed for the conditions
 
 let raceTime = 0;
 let countdown = 0;
@@ -83,6 +92,7 @@ let splits: number[] = [];
 let splitMsgTimer = 0;
 let best: BestRun | null = null;
 let stuckTimer = 0;
+let waterTimer = 0;
 let voiceOn = true;
 let lastCalled = -1;
 const recorder = new GhostRecorder();
@@ -104,6 +114,34 @@ function disposeGroup(g: THREE.Object3D): void {
   });
 }
 
+// Graphics presets: render height, scenery density and glow.
+const GFX = {
+  high: { res: 448, density: 1, glow: 0.35, label: 'HIGH' },
+  low: { res: 320, density: 0.45, glow: 0, label: 'LOW (faster)' },
+} as const;
+
+function applyGraphics(rebuild: boolean): void {
+  const g = GFX[settings.graphics];
+  pipeline.verticalRes = g.res;
+  pipeline.glow = g.glow;
+  retroCfg.resolution = g.res;
+  resize();
+  if (rebuild && stage && stageGroup) {
+    scene.remove(stageGroup);
+    disposeGroup(stageGroup);
+    stageGroup = buildStageScene(stage, g.density);
+    scene.add(stageGroup);
+  }
+}
+
+/** Conditions for a run from the menu choices (rolling any RANDOM ones). */
+function pickConditions(b: Biome): Conditions {
+  const r = randomConditions(b);
+  const time = settings.timeOfDay === 'random' ? r.time : (settings.timeOfDay as TimeOfDay);
+  const weather = settings.weather === 'random' ? r.weather : (settings.weather as Weather);
+  return conditionsFor(b, time, weather);
+}
+
 function loadStage(b: Biome): void {
   if (stageGroup) {
     scene.remove(stageGroup);
@@ -113,26 +151,36 @@ function loadStage(b: Biome): void {
     scene.remove(sky);
     disposeGroup(sky);
   }
-  currentBiome = b;
+  currentBiome = b; // the undressed biome: records and NEXT STAGE use it
   carMesh.root.visible = false;
   carMesh = carMeshes[BIOME_LIVERY[b.id] ?? 0];
   carMesh.root.visible = true;
+  cond = pickConditions(b);
+  const base = b;
+  b = world = applyConditions(base, cond);
   stage = new Stage(b);
-  stageGroup = buildStageScene(stage);
+  stageGroup = buildStageScene(stage, GFX[settings.graphics].density);
   scene.add(stageGroup);
-  sky = buildSky(b.skyTop, b.fog, b.fog);
-  sky.scale.setScalar(b.fogFar / 900);
+  sky = buildSky(b);
+  retroUniforms.uNight.value = b.night ? 1 : 0;
+  retroUniforms.uHead.value = 0;
+  carMeshes.forEach((m) => (m.lightsOn = (b.headlights ?? 0) > 0));
+  precip.set(b.precip ?? null, new THREE.Color(b.fog).lerp(new THREE.Color(0xffffff), b.night ? 0.15 : 0.45));
   scene.add(sky);
   retroUniforms.uFogColor.value.set(b.fog);
   retroUniforms.uFogNear.value = b.fogNear;
   retroUniforms.uFogFar.value = b.fogFar;
   retroUniforms.uSunColor.value.set(b.sun);
   retroUniforms.uAmbient.value.set(b.ambient);
+  retroUniforms.uGroundAmb.value.set(b.groundAmb);
+  retroUniforms.uSkyTop.value.set(b.skyTop);
+  retroUniforms.uSkyHorizon.value.set(b.skyHorizon);
+  retroUniforms.uSunDir.value.set(...b.sunDir).normalize();
   renderer.setClearColor(b.fog);
-  chase.camera.far = b.fogFar + 40;
+  chase.camera.far = b.fogFar * 2.4;
   chase.camera.updateProjectionMatrix();
   dust.color = new THREE.Color(b.roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
-  $('stageName').textContent = `${b.name.toUpperCase()} · ${(stage.finishIndex - stage.startIndex) / 1000 > 0 ? ((stage.finishIndex - stage.startIndex) / 1000).toFixed(2) : '0'} KM`;
+  $('stageName').innerHTML = `${b.name.toUpperCase()} · ${((stage.finishIndex - stage.startIndex) / 1000).toFixed(2)} KM<br><span class="cond">${cond.label} · ${cond.grip}</span>`;
   const prog = $('progress');
   prog.querySelectorAll('b').forEach((e) => e.remove());
   for (const c of stage.checkpoints) {
@@ -197,9 +245,9 @@ let menuItems: MenuItem[] = [];
 let menuSel = 0;
 let menuEl: HTMLElement | null = null;
 
-type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'remap';
+type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'remap' | 'whatsnew';
 function showOverlay(id: OverlayId | null): void {
-  for (const o of ['menu', 'pause', 'results', 'settings', 'remap']) $(o).classList.toggle('hidden', o !== id);
+  for (const o of ['menu', 'pause', 'results', 'settings', 'remap', 'whatsnew']) $(o).classList.toggle('hidden', o !== id);
   updateTouchVisibility();
 }
 
@@ -237,7 +285,30 @@ function highlightMenu(): void {
   });
 }
 
-function openMainMenu(): void {
+/** Release notes screen; `back` returns to where it was opened from. */
+function openWhatsNew(releases: Release[], back: () => void): void {
+  menuBack = back;
+  showOverlay('whatsnew');
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  $('whatsNewBody').innerHTML = releases
+    .map((r) => `<div class="release"><h3>v${r.version} · ${esc(r.title)}</h3><div class="date">${r.date}</div><ul>${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>`)
+    .join('');
+  markSeen();
+  setMenu($('whatsNewList'), [{ label: 'CONTINUE', action: back }]);
+}
+
+function reopenMain(label: string): void {
+  openMainMenu(label);
+}
+
+/** Forecast shown under each stage in the menu. */
+function forecast(b: Biome): string {
+  if (settings.timeOfDay === 'random' || settings.weather === 'random') return 'random conditions';
+  const c = conditionsFor(b, settings.timeOfDay as TimeOfDay, settings.weather as Weather);
+  return `${c.tempC}°C ${c.precip ? c.precip.toUpperCase() : ''} · ${c.grip}`.replace('  ', ' ');
+}
+
+function openMainMenu(sel: number | string = 0): void {
   state = 'menu';
   menuBack = null;
   $('hud').classList.add('hidden');
@@ -247,7 +318,7 @@ function openMainMenu(): void {
       const bst = loadBest(b.id);
       return {
         label: b.name.toUpperCase(),
-        sub: bst ? `best ${fmt(bst.time)}` : 'no time set',
+        sub: `${bst ? `best ${fmt(bst.time)}` : 'no time set'} · ${forecast(b)}`,
         action: () => {
           askTilt(); // first, while still inside the tap (iOS requirement)
           loadStage(b);
@@ -255,8 +326,29 @@ function openMainMenu(): void {
         },
       };
     });
-  stages.push({ label: 'SETTINGS', sub: 'controls', action: () => openSettings(openMainMenu) });
-  setMenu($('stageList'), stages);
+  stages.push(
+    {
+      label: 'TIME OF DAY',
+      sub: settings.timeOfDay === 'random' ? 'RANDOM' : TIME_LABEL[settings.timeOfDay as TimeOfDay],
+      action: () => {
+        settings.timeOfDay = cycle<string>([...TIMES, 'random'], settings.timeOfDay);
+        saveSettings();
+        reopenMain('TIME OF DAY');
+      },
+    },
+    {
+      label: 'WEATHER',
+      sub: settings.weather === 'random' ? 'RANDOM' : WEATHER_LABEL[settings.weather as Weather],
+      action: () => {
+        settings.weather = cycle<string>([...WEATHERS, 'random'], settings.weather);
+        saveSettings();
+        reopenMain('WEATHER');
+      },
+    },
+    { label: 'SETTINGS', sub: 'controls', action: () => openSettings(openMainMenu) },
+    { label: "WHAT'S NEW", sub: `v${VERSION}`, action: () => openWhatsNew(CHANGELOG.slice(0, 3), () => openMainMenu("WHAT'S NEW")) },
+  );
+  setMenu($('stageList'), stages, typeof sel === 'string' ? Math.max(0, stages.findIndex((i) => i.label === sel)) : sel);
 }
 
 function openPause(): void {
@@ -300,6 +392,16 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       action: () => {
         setCamera(CAM_MODES[(CAM_MODES.indexOf(chase.mode) + 1) % CAM_MODES.length], false);
         reopen('CAMERA')();
+      },
+    },
+    {
+      label: 'GRAPHICS',
+      sub: GFX[settings.graphics].label,
+      action: () => {
+        settings.graphics = settings.graphics === 'high' ? 'low' : 'high';
+        saveSettings();
+        applyGraphics(true);
+        reopen('GRAPHICS')();
       },
     },
     {
@@ -593,6 +695,8 @@ const fS = gui.addFolder('Suspension');
 fS.add(P, 'springK', 15000, 70000, 500);
 fS.add(P, 'damper', 1000, 8000, 50);
 fS.add(P, 'antiRoll', 0, 30000, 500);
+fS.add(P, 'bodyDamping', 0, 30, 0.5);
+fS.add(P, 'rollover', 0, 2, 0.05);
 fS.add(P, 'rollCentre', 0, 1, 0.01);
 fS.close();
 const fE = gui.addFolder('Engine & aero');
@@ -601,16 +705,17 @@ fE.add(P, 'finalDrive', 3, 6.5, 0.05);
 fE.add(P, 'drag', 0.1, 1, 0.01);
 fE.add(P, 'downforce', 0, 3, 0.05);
 fE.close();
-const retroCfg = { resolution: 240, vertexSnap: true, affineTextures: true, dither: true, colorDepth: 32, camera: 'chase' };
+const retroCfg = { resolution: 448, vertexSnap: false, affineTextures: true, dither: true, colorDepth: 64, glow: 0.35, camera: 'chase' };
 const fR = gui.addFolder('Retro look');
-fR.add(retroCfg, 'resolution', { '240p (PS1)': 240, '360p': 360, '480p (PS2)': 480, native: 0 }).onChange((v: number) => {
+fR.add(retroCfg, 'resolution', { '240p (PS1)': 240, '320p': 320, '448p (PS2)': 448, native: 0 }).onChange((v: number) => {
   pipeline.verticalRes = v === 0 ? innerHeight : v;
   resize();
 });
 fR.add(retroCfg, 'vertexSnap').onChange((v: boolean) => (retroUniforms.uSnap.value = v ? 1 : 0));
 fR.add(retroCfg, 'affineTextures').onChange((v: boolean) => (retroUniforms.uAffine.value = v ? 1 : 0));
 fR.add(retroCfg, 'dither').onChange((v: boolean) => (pipeline.dither = v));
-fR.add(retroCfg, 'colorDepth', { '15-bit': 32, '12-bit': 16, '24-bit': 256 }).onChange((v: number) => (pipeline.colorDepth = v));
+fR.add(retroCfg, 'colorDepth', { '15-bit': 32, '18-bit': 64, '12-bit': 16, '24-bit': 256 }).onChange((v: number) => (pipeline.colorDepth = v));
+fR.add(retroCfg, 'glow', 0, 1, 0.05).onChange((v: number) => (pipeline.glow = v));
 const actions = {
   resetDefaults: () => {
     Object.assign(P, defaultParams);
@@ -706,6 +811,7 @@ const delta = new THREE.Vector3();
 function frame(now: number): void {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
+  retroUniforms.uTime.value = (now / 1000) % 3600;
   last = now;
   fpsAcc += dt;
   fpsFrames++;
@@ -771,6 +877,8 @@ function frame(now: number): void {
     delta.subVectors(renderP, car.p);
     for (const w of car.wheels) w.wheelPos.add(delta);
     carMesh.update({ p: renderP, q: renderQ }, car.wheels);
+    carMesh.updateShadow(stage, renderP, renderQ);
+    carMesh.braking = inp.brake > 0.15 && car.forwardSpeed > 0.5;
     for (const w of car.wheels) w.wheelPos.sub(delta);
 
     // Ghost
@@ -793,7 +901,8 @@ function frame(now: number): void {
           rough += w.surface.bumpiness;
           if (!w.onRoad) soft = true;
           const loose = w.onRoad ? 0.5 : 1;
-          const rate = (w.slide * 1.4 + Math.min(1, car.speed / 30) * 0.35 * loose) * dt * 60;
+          // Wet ground throws far less dust.
+          const rate = (w.slide * 1.4 + Math.min(1, car.speed / 30) * 0.35 * loose) * dt * 60 * (1 - 0.75 * (world.wet ?? 0));
           if (Math.random() < rate) dust.emit(w.contactPoint, car.v, w.slide);
         }
       }
@@ -810,17 +919,32 @@ function frame(now: number): void {
         if (amt > 0.05) input.pad.rumble(amt * 0.4, amt, 120);
       }
       chase.update(dt, car, stage, rough * 10, { p: renderP, q: renderQ });
-      // Re-anchor the chase cam to the interpolated car position.
-      if (!chase.inside) chase.camera.position.add(delta);
     }
 
     // Upside down / stuck hint
+    // Driven into a lake: put the car back on the road.
+    if (state === 'running' && stage.waterLevel !== null && car.p.y < stage.waterLevel - 0.2) {
+      waterTimer += dt;
+      if (waterTimer > 0.7) {
+        waterTimer = 0;
+        resetToRoad();
+      }
+    } else waterTimer = 0;
     const stuck = car.up.y < 0.3 || (state === 'running' && car.speed < 1 && stage.distanceToRoad(car.p.x, car.p.z) > 8);
     stuckTimer = stuck ? stuckTimer + dt : 0;
     $('hint').textContent = stuckTimer > 1.5 ? 'PRESS R / Y TO RESET' : '';
 
     updateHud(dt);
     if (sky) sky.position.copy(chase.camera.position);
+    precip.update(chase.camera.position);
+    // Headlights: a cone from the front of the drawn car, angled slightly down.
+    const hl = world.headlights ?? 0;
+    retroUniforms.uHead.value = hl;
+    if (hl > 0) {
+      const f = tmpV.set(0, -0.08, 1).applyQuaternion(renderQ).normalize();
+      retroUniforms.uHeadDir.value.copy(f);
+      retroUniforms.uHeadPos.value.copy(renderP).addScaledVector(f, 2.2).add(tmpV.set(0, 0.15, 0));
+    }
   }
 
   if (stage) pipeline.render(renderer, scene, chase.camera);
@@ -873,14 +997,20 @@ function updateHud(dt: number): void {
 }
 
 addEventListener('resize', resize);
-resize();
+applyGraphics(false);
 applyDriftSetting();
 chase.setMode(settings.camera as CamMode);
+$('version').textContent = `v${VERSION}`;
 openMainMenu();
+{
+  const fresh = unseenReleases();
+  if (fresh.length) openWhatsNew(fresh, openMainMenu);
+  else markSeen();
+}
 requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
-(window as unknown as { game: unknown }).game = { car, input, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, pipeline, chase, get state() { return state; } };
+(window as unknown as { game: unknown }).game = { car, input, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, pipeline, chase, get state() { return state; } };
 
 // Offline / installable app support (production builds only).
 if ('serviceWorker' in navigator && import.meta.env.PROD) {

@@ -53,6 +53,8 @@ export class ChaseCamera {
   private mountOff = new THREE.Vector3(); // current offset (car local)
   private mountVel = new THREE.Vector3();
   private hr = new THREE.Vector3();
+  private fw = new THREE.Vector3();
+  private vTime = 0;
   /** Bonnet camera sway amount (0 = rigid, 1 = strong). Position only. */
   bonnetSway = 0.25;
   /** How much the bonnet camera keeps the horizon level (0 = follows car roll). */
@@ -81,7 +83,9 @@ export class ChaseCamera {
     this.initialised = false;
   }
 
-  /** `pose` is the interpolated pose the car is drawn at (used by inside views). */
+  /** `pose` is the interpolated pose the car is drawn at. Every view follows it
+   *  (not the raw physics state), so with uneven physics steps per frame
+   *  (90/120 Hz displays) the camera and car never drift apart and snap back. */
   update(
     dt: number,
     car: Vehicle,
@@ -90,8 +94,9 @@ export class ChaseCamera {
     pose: { p: THREE.Vector3; q: THREE.Quaternion } = car,
   ): void {
     this.t += dt;
-    const fwd = car.forward;
+    const fwd = this.fw.set(0, 0, 1).applyQuaternion(pose.q);
     const carYaw = Math.atan2(fwd.x, fwd.z);
+    const cp = pose.p;
     this.speedF = lerp(this.speedF, smoothstep(6, 42, car.speed), 1 - Math.exp(-dt * 1.5));
     const sf = this.speedF;
     const cam = this.camera;
@@ -103,15 +108,22 @@ export class ChaseCamera {
       if (!this.initialised) {
         this.upS.copy(pu);
         this.vPrev.copy(car.v);
+        this.vTime = 0;
         this.accS.set(0, 0, 0);
         this.mountOff.set(0, 0, 0);
         this.mountVel.set(0, 0, 0);
       }
 
       // Light positional sway from the car's acceleration (direction unaffected).
-      const a = this.hr.subVectors(car.v, this.vPrev).divideScalar(Math.max(dt, 1e-3));
-      this.vPrev.copy(car.v);
-      this.accS.lerp(a, 1 - Math.exp(-dt * 8));
+      // Velocity only changes on physics steps; measure acceleration over the
+      // time since it last changed so frames with 0 or 2 steps don't spike it.
+      this.vTime += dt;
+      if (!car.v.equals(this.vPrev)) {
+        const a = this.hr.subVectors(car.v, this.vPrev).divideScalar(Math.max(this.vTime, 1e-3));
+        this.vPrev.copy(car.v);
+        this.vTime = 0;
+        this.accS.lerp(a, 1 - Math.exp(-dt * 8));
+      }
       const sw = this.bonnetSway;
       // Car local: +x left, +y up, +z forward. Max 2 cm at full sway.
       const tx = clamp(this.accS.dot(car.right) * 0.011 * sw, -0.02, 0.02);
@@ -134,7 +146,7 @@ export class ChaseCamera {
       cam.lookAt(this.look);
       cam.up.set(0, 1, 0);
       this.yaw = carYaw;
-      this.height = car.p.y;
+      this.height = cp.y;
     } else {
       // Look partly along the velocity so slides show the car's angle.
       let targetYaw = carYaw;
@@ -149,18 +161,18 @@ export class ChaseCamera {
       }
       if (!this.initialised) {
         this.yaw = targetYaw;
-        this.height = car.p.y;
+        this.height = cp.y;
       }
       let dy = targetYaw - this.yaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
       this.yaw += dy * (1 - Math.exp(-dt * 4.5));
-      this.height = lerp(this.height, car.p.y, 1 - Math.exp(-dt * 2.6));
+      this.height = lerp(this.height, cp.y, 1 - Math.exp(-dt * 2.6));
 
       const rig = RIGS[this.mode as 'far' | 'chase' | 'close'];
       const sy = Math.sin(this.yaw);
       const cy = Math.cos(this.yaw);
       const h = rig.height + rig.heightFast * sf;
-      const desired = this.tmp.set(car.p.x - sy * rig.dist, this.height + h, car.p.z - cy * rig.dist);
+      const desired = this.tmp.set(cp.x - sy * rig.dist, this.height + h, cp.z - cy * rig.dist);
       const ground = stage.heightAt(desired.x, desired.z) + 0.8;
       if (desired.y < ground) desired.y = ground;
       if (!this.initialised) this.pos.copy(desired);
@@ -174,7 +186,7 @@ export class ChaseCamera {
       cam.position.copy(this.pos);
       // Aim at the road ahead (not the car), further ahead at speed.
       const ahead = rig.ahead + rig.aheadFast * sf;
-      this.look.set(car.p.x + sy * ahead, this.height + 0.35, car.p.z + cy * ahead);
+      this.look.set(cp.x + sy * ahead, this.height + 0.35, cp.z + cy * ahead);
       cam.lookAt(this.look);
     }
     this.initialised = true;

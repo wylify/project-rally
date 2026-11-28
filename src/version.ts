@@ -1,0 +1,100 @@
+// Version and release notes. To release: bump "version" in package.json and
+// add an entry at the top of CHANGELOG. Returning players see the notes for
+// every version newer than the one they last saw, once.
+
+import { version } from '../package.json';
+
+export const VERSION: string = version;
+
+export interface Release {
+  version: string;
+  date: string;
+  title: string;
+  notes: string[];
+}
+
+export const CHANGELOG: Release[] = [
+  {
+    version: '0.5.0',
+    date: '2026-11-28',
+    title: 'Weather, new worlds and a new car',
+    notes: [
+      'A whole new look in late-90s console style: lit, textured stages with distant mountains, lakes, forests, grass and flowers under a cloudy sky.',
+      'A new car: a classic 90s-style rally sedan with a big rear wing, flared arches, gold or white rally wheels and three liveries.',
+      'Time of day: morning, midday, sunset, or night with working headlights. Pick it in the menu, or choose RANDOM.',
+      'Weather: clear, overcast, fog, rain or snow. Temperature decides whether it rains or snows.',
+      'Conditions change the driving: wet gravel, mud, fresh snow, slush and ice patches all affect grip and braking.',
+      'Rally atmosphere: spectators behind tape, straw bales on hairpins and chevron boards on tight corners.',
+      'Handbrake turns slide less and turn the car more at high speed.',
+      'Drive recklessly sideways into the verge and you can now roll the car.',
+      'Smoother car and camera motion, especially on 90 and 120 Hz screens. The ghost car moves smoothly too.',
+      'New GRAPHICS setting (HIGH or LOW). Phones start on LOW.',
+    ],
+  },
+  {
+    version: '0.4.0',
+    date: '2026-11-27',
+    title: 'Camera views',
+    notes: ['Chase cameras rise and look further ahead at speed.', 'Far, close and bonnet views (C, LB or the CAM button).'],
+  },
+  {
+    version: '0.3.0',
+    date: '2026-11-27',
+    title: 'Play anywhere',
+    notes: ['Touch controls with drag, button or tilt steering.', 'Gamepads, wheels and pedals, with remapping.', 'Installable as an app; plays offline.'],
+  },
+  {
+    version: '0.2.0',
+    date: '2026-11-27',
+    title: 'Handling',
+    notes: ['Stronger brakes, calmer high-speed ride and an oversteer assist for arcade slides.'],
+  },
+  {
+    version: '0.1.0',
+    date: '2026-11-27',
+    title: 'First playable',
+    notes: ['Three stages (forest, alpine, desert), ghost car, splits and co-driver calls.'],
+  },
+];
+
+/** -1, 0 or 1 comparing dotted version numbers. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return Math.sign(d);
+  }
+  return 0;
+}
+
+const SEEN_KEY = 'retro-rally:seenVersion';
+// Players from before versioning existed last saw what is now 0.4.0.
+const PRE_VERSIONING = '0.4.0';
+
+/** Releases the player hasn't seen yet (newest first). Empty for brand-new players. */
+export function unseenReleases(): Release[] {
+  let seen: string | null = null;
+  try {
+    seen = localStorage.getItem(SEEN_KEY);
+    if (!seen) {
+      const returning = Object.keys(localStorage).some((k) => k.startsWith('retro-rally:') && k !== SEEN_KEY);
+      if (!returning) return [];
+      seen = PRE_VERSIONING;
+    }
+  } catch {
+    return [];
+  }
+  return CHANGELOG.filter((r) => compareVersions(r.version, seen!) > 0 && compareVersions(r.version, VERSION) <= 0);
+}
+
+export function markSeen(): void {
+  try {
+    localStorage.setItem(SEEN_KEY, VERSION);
+  } catch {
+    /* ignore */
+  }
+}
+
+if (import.meta.env.DEV && CHANGELOG[0].version !== VERSION)
+  console.warn(`package.json is ${VERSION} but the newest CHANGELOG entry is ${CHANGELOG[0].version}`);

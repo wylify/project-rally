@@ -35,6 +35,7 @@
       .split.good { color: var(--good); }
       .split.bad { color: var(--bad); }
       .stage-name { font-size: 14px; opacity: 0.9; }
+      .stage-name .cond { font-size: 11px; opacity: 0.85; color: #cfe3ff; }
       .progress { width: 180px; height: 8px; border: 2px solid #fff; margin-top: 6px; margin-left: auto; box-shadow: var(--shadow); position: relative; }
       .progress > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
       .progress > b { position: absolute; top: -4px; width: 4px; height: 12px; background: #8ad; }
@@ -56,6 +57,9 @@
       .panel .sub { margin: 0 0 18px; opacity: 0.75; font-size: 13px; }
       .item { display: flex; justify-content: space-between; gap: 30px; padding: 10px 12px; margin: 4px 0; border: 2px solid transparent; cursor: pointer; font-weight: 800; font-size: 18px; }
       .item small { opacity: 0.7; font-weight: 600; }
+      .release h3 { margin: 4px 0 2px; font-size: 15px; color: var(--accent); }
+      .release .date { font-size: 11px; opacity: 0.6; margin-bottom: 6px; }
+      .release ul { margin: 0 0 14px; padding-left: 18px; font-size: 13px; line-height: 1.45; max-width: 560px; }
       .item.sel { border-color: var(--accent); background: rgba(255, 210, 58, 0.12); }
       .controls { margin-top: 18px; font-size: 12px; line-height: 1.7; opacity: 0.8; }
       .controls b { color: var(--accent); }
@@ -137,7 +141,7 @@
     <div class="overlay" id="menu">
       <div class="panel">
         <h1>RETRO RALLY</h1>
-        <p class="sub">prototype · pick a stage</p>
+        <p class="sub">pick a stage · <span id="version"></span></p>
         <div id="stageList"></div>
         <div class="controls" id="helpTouch">
           <b>Left side</b> steer (drag, buttons or tilt — see Settings) &nbsp; <b>GAS / BRAKE / HAND BRAKE</b> on the right<br />
@@ -149,6 +153,14 @@
           Controller: stick/wheel steer · RT/LT (analog) throttle/brake · A/B/RB handbrake · Y reset · LB camera · Start pause<br />
           Wheels, pedals and other controllers: Settings → Remap controller
         </div>
+      </div>
+    </div>
+
+    <div class="overlay hidden" id="whatsnew">
+      <div class="panel">
+        <h2>WHAT'S NEW</h2>
+        <div id="whatsNewBody"></div>
+        <div id="whatsNewList"></div>
       </div>
     </div>
 

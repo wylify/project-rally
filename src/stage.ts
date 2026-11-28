@@ -14,8 +14,18 @@ export interface Obstacle {
   x: number;
   z: number;
   r: number;
-  kind: 'tree' | 'rock';
+  kind: 'tree' | 'rock' | 'bale' | 'person';
   scale: number;
+}
+
+/** Non-physical (or simple) trackside dressing placed by the stage. */
+export interface Prop {
+  kind: 'chevron' | 'bale' | 'spectator' | 'tapePost' | 'board';
+  x: number;
+  z: number;
+  rot: number; // yaw: the prop's +z faces this heading
+  dir?: -1 | 1; // chevrons: arrow direction
+  seed: number;
 }
 
 export interface PaceNote {
@@ -54,6 +64,10 @@ export class Stage {
   nearest!: Int32Array;
 
   obstacles: Obstacle[] = [];
+  props: Prop[] = [];
+  /** Tape lines (pairs of world points) in front of spectator areas. */
+  tapes: [number, number, number, number][] = [];
+  waterLevel: number | null = null;
   private obsGrid = new Map<number, Obstacle[]>();
 
   startIndex = 25;
@@ -65,10 +79,135 @@ export class Stage {
     this.generateCentreline();
     this.computeRoadHeights();
     this.buildHeightfield();
-    this.placeObstacles();
     this.finishIndex = this.length - 40;
     const span = this.finishIndex - this.startIndex;
     this.checkpoints = [0.25, 0.5, 0.75].map((f) => Math.round(this.startIndex + span * f));
+    this.computeWater();
+    this.placeProps();
+    this.placeObstacles();
+  }
+
+  /** Background forest density 0..1 (dense patches with clearings). */
+  forestAt(x: number, z: number): number {
+    const f = this.biome.forest;
+    if (f <= 0) return 0;
+    const n = fbm(x / 210, z / 210, this.biome.seed + 77, 3);
+    return smoothstep(0.02, 0.2, n) * f;
+  }
+
+  /** Height of the distant landscape: the base terrain plus mountain ranges
+   *  that grow with the distance `out` beyond the playable area. */
+  farHeight(x: number, z: number, out: number): number {
+    const b = this.biome;
+    let h = this.terrainRaw(x, z);
+    const k = smoothstep(0, 750, out);
+    if (k <= 0) return h;
+    if (b.mesas) {
+      // Flat-topped buttes with steep sides.
+      const m = fbm(x / 520, z / 520, b.seed + 300, 4) * 0.5 + 0.5;
+      const steps = 3;
+      const q = m * steps;
+      const t = (Math.floor(q) + smoothstep(0.75, 0.95, q - Math.floor(q))) / steps;
+      h += t * b.mountains * k;
+    } else {
+      const r = 1 - Math.abs(fbm(x / 700, z / 700, b.seed + 300, 5));
+      const m = fbm(x / 1500, z / 1500, b.seed + 311, 2) * 0.5 + 0.6;
+      h += (r * r * 0.9 + 0.1) * m * b.mountains * k;
+    }
+    return h;
+  }
+
+  // ---------------------------------------------------------------- water
+  private computeWater(): void {
+    if (!this.biome.water) return;
+    const hs: number[] = [];
+    for (let k = 0; k < this.height.length; k += 37) hs.push(this.height[k]);
+    hs.sort((a, b) => a - b);
+    let minRoad = Infinity;
+    for (const y of this.ys) minRoad = Math.min(minRoad, y);
+    this.waterLevel = Math.min(hs[Math.floor(hs.length * this.biome.water.level)], minRoad - 3);
+  }
+
+  // ---------------------------------------------------------------- props
+  private placeProps(): void {
+    const rng = mulberry32(this.biome.seed * 13 + 5);
+    const n = this.length;
+    const sideOf = (i: number, side: number, off: number) => ({
+      x: this.xs[i] - this.dzs[i] * side * off,
+      z: this.zs[i] + this.dxs[i] * side * off,
+    });
+    const headingTo = (fx: number, fz: number, tx: number, tz: number) => Math.atan2(tx - fx, tz - fz);
+    const clearOf = (x: number, z: number, min: number) => this.distanceToRoad(x, z) >= min;
+    let crowdToggle = 0;
+    for (const note of this.notes) {
+      if (note.index < this.startIndex + 60 || note.index > this.finishIndex - 30) continue;
+      const mid = clamp(note.index + Math.floor(note.length / 2), 0, n - 1);
+      const outside = -note.dir; // `side` +1 is the driver's right
+      if (note.severity <= 3) {
+        // Chevron boards on the outside, facing the approaching car.
+        for (const k of [-10, 0, 10]) {
+          const i = clamp(mid + k, 0, n - 1);
+          const p = sideOf(i, outside, ROAD_HALF + 2.4);
+          if (!clearOf(p.x, p.z, ROAD_HALF + 1.8)) continue;
+          const back = clamp(i - 28, 0, n - 1);
+          this.props.push({ kind: 'chevron', ...p, rot: headingTo(p.x, p.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
+        }
+      }
+      if (note.severity <= 2) {
+        // Straw bales lining the outside of tight corners.
+        for (let k = -12; k <= 12; k += 2.4) {
+          const i = clamp(Math.round(mid + k), 0, n - 1);
+          const p = sideOf(i, outside, ROAD_HALF + 1.5);
+          if (!clearOf(p.x, p.z, ROAD_HALF + 1.0)) continue;
+          const rot = Math.atan2(this.dxs[i], this.dzs[i]);
+          this.props.push({ kind: 'bale', ...p, rot, seed: i });
+          this.addObstacle({ ...p, r: 0.6, kind: 'bale', scale: 1 });
+        }
+      }
+      if (note.severity <= 4 && crowdToggle++ % 2 === 0) this.crowd(mid, note.dir, 14 + Math.floor(rng() * 10), rng);
+    }
+    // Crowd and boards around the start.
+    this.crowd(this.startIndex + 6, 1, 18, rng);
+    this.crowd(this.startIndex + 6, -1, 18, rng);
+    this.crowd(this.finishIndex - 4, 1, 14, rng);
+    for (let i = this.startIndex + 18; i < this.startIndex + 70; i += 9)
+      for (const side of [-1, 1]) {
+        const p = sideOf(i, side, ROAD_HALF + 3.2);
+        if (!clearOf(p.x, p.z, ROAD_HALF + 2.5)) continue;
+        this.props.push({ kind: 'board', ...p, rot: Math.atan2(this.xs[i] - p.x, this.zs[i] - p.z), seed: i });
+      }
+  }
+
+  /** A group of spectators behind a tape line, on one side of index `i`. */
+  private crowd(i: number, side: number, count: number, rng: () => number): void {
+    const n = this.length;
+    const span = 9 + count * 0.5;
+    const tapeOff = ROAD_HALF + 5.5;
+    let prev: { x: number; z: number } | null = null;
+    for (let k = -span; k <= span; k += 3) {
+      const j = clamp(Math.round(i + k), 0, n - 1);
+      const x = this.xs[j] - this.dzs[j] * side * tapeOff;
+      const z = this.zs[j] + this.dxs[j] * side * tapeOff;
+      if (this.distanceToRoad(x, z) < tapeOff - 0.8) {
+        prev = null;
+        continue;
+      }
+      this.props.push({ kind: 'tapePost', x, z, rot: 0, seed: j });
+      if (prev) this.tapes.push([prev.x, prev.z, x, z]);
+      prev = { x, z };
+    }
+    for (let c = 0; c < count; c++) {
+      const j = clamp(Math.round(i + (rng() * 2 - 1) * span), 0, n - 1);
+      const off = tapeOff + 1.2 + rng() * 4.5;
+      const x = this.xs[j] - this.dzs[j] * side * off + (rng() - 0.5);
+      const z = this.zs[j] + this.dxs[j] * side * off + (rng() - 0.5);
+      if (this.distanceToRoad(x, z) < tapeOff + 0.8) continue;
+      if (this.waterLevel !== null && this.heightAt(x, z) < this.waterLevel + 0.3) continue;
+      // Face roughly toward the road.
+      const rot = Math.atan2(this.xs[j] - x, this.zs[j] - z) + (rng() - 0.5) * 0.8;
+      this.props.push({ kind: 'spectator', x, z, rot, seed: Math.floor(rng() * 1e6) });
+      this.addObstacle({ x, z, r: 0.3, kind: 'person', scale: 1 });
+    }
   }
 
   // ---------------------------------------------------------------- centreline
@@ -374,7 +513,16 @@ export class Stage {
   surfaceAt(x: number, z: number): SurfaceSample {
     const d = this.distanceToRoad(x, z);
     const onRoad = d < ROAD_HALF + 0.3;
+    const ice = this.biome.ice;
+    if (onRoad && ice && this.iceAt(x, z)) return { surface: ice.surface, onRoad, dist: d };
     return { surface: onRoad ? this.biome.road : this.biome.verge, onRoad, dist: d };
+  }
+
+  /** Icy patch on the road here? (only when it freezes) */
+  iceAt(x: number, z: number): boolean {
+    const ice = this.biome.ice;
+    if (!ice || ice.amount <= 0) return false;
+    return fbm(x / 9, z / 9, this.biome.seed + 99, 2) > 0.45 - ice.amount * 0.9;
   }
 
   /** Nearest centreline sample index, or -1 if far from the road. */
@@ -401,6 +549,7 @@ export class Stage {
         const x = this.xs[i] + nxp * off + (rng() - 0.5) * 4;
         const z = this.zs[i] + nzp * off + (rng() - 0.5) * 4;
         if (this.distanceToRoad(x, z) < ROAD_HALF + 4) continue;
+        if (!this.freeSpot(x, z, 2.2)) continue;
         const isRock = rng() < (b.id === 'desert' ? 0.55 : 0.12);
         const scale = 0.7 + rng() * 0.8;
         this.addObstacle({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale });
@@ -414,11 +563,20 @@ export class Stage {
       const x = this.xs[i] - this.dzs[i] * side * off;
       const z = this.zs[i] + this.dxs[i] * side * off;
       if (this.distanceToRoad(x, z) < 30) continue;
+      if (!this.freeSpot(x, z, 2)) continue;
       const scale = 0.8 + rng() * 1.0;
       const isRock = rng() < (b.id === 'desert' ? 0.5 : 0.08);
       this.addObstacle({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale });
     }
   }
+
+  /** Dry land with nothing else standing within `r`. */
+  freeSpot(x: number, z: number, r: number): boolean {
+    if (this.waterLevel !== null && this.heightAt(x, z) < this.waterLevel + 0.4) return false;
+    for (const o of this.obstaclesNear(x, z, this.tmpObs)) if ((o.x - x) ** 2 + (o.z - z) ** 2 < (r + o.r) ** 2) return false;
+    return true;
+  }
+  private tmpObs: Obstacle[] = [];
 
   private addObstacle(o: Obstacle): void {
     this.obstacles.push(o);

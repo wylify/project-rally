@@ -27,6 +27,9 @@ export interface Settings {
   rumble: boolean;
   driftAssist: boolean;
   camera: string;
+  graphics: 'high' | 'low';
+  timeOfDay: string; // TimeOfDay or 'random'
+  weather: string; // Weather or 'random'
   padMappings: Record<string, PadMapping>;
 }
 
@@ -41,6 +44,10 @@ const defaults: Settings = {
   rumble: true,
   driftAssist: true,
   camera: 'chase',
+  // Phones start on the lighter setting.
+  graphics: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 'low' : 'high',
+  timeOfDay: 'noon',
+  weather: 'clear',
   padMappings: {},
 };
 

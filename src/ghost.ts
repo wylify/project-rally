@@ -29,22 +29,32 @@ export class GhostRecorder {
   }
 }
 
+const qa = new THREE.Quaternion();
+const qb = new THREE.Quaternion();
+
 export function sampleGhost(frames: number[], t: number, p: THREE.Vector3, q: THREE.Quaternion): boolean {
   const n = frames.length / STRIDE;
   if (n < 2) return false;
   const f = t * HZ;
   const i = Math.floor(f);
   if (i >= n - 1) return false;
-  const a = Math.max(0, i) * STRIDE;
+  const i1 = Math.max(0, i);
+  const a = i1 * STRIDE;
   const b = a + STRIDE;
+  const a0 = Math.max(0, i1 - 1) * STRIDE;
+  const b1 = Math.min(n - 1, i1 + 2) * STRIDE;
   const k = f - i;
-  p.set(
-    frames[a] + (frames[b] - frames[a]) * k,
-    frames[a + 1] + (frames[b + 1] - frames[a + 1]) * k,
-    frames[a + 2] + (frames[b + 2] - frames[a + 2]) * k,
-  );
-  const qa = new THREE.Quaternion(frames[a + 3], frames[a + 4], frames[a + 5], frames[a + 6]);
-  const qb = new THREE.Quaternion(frames[b + 3], frames[b + 4], frames[b + 5], frames[b + 6]);
+  // Catmull-Rom through the 20 Hz samples: a smooth path with no kinks every 50 ms.
+  const cr = (o: number) => {
+    const p0 = frames[a0 + o];
+    const p1 = frames[a + o];
+    const p2 = frames[b + o];
+    const p3 = frames[b1 + o];
+    return 0.5 * (2 * p1 + (-p0 + p2) * k + (2 * p0 - 5 * p1 + 4 * p2 - p3) * k * k + (-p0 + 3 * p1 - 3 * p2 + p3) * k * k * k);
+  };
+  p.set(cr(0), cr(1), cr(2));
+  qa.set(frames[a + 3], frames[a + 4], frames[a + 5], frames[a + 6]);
+  qb.set(frames[b + 3], frames[b + 4], frames[b + 5], frames[b + 6]);
   q.slerpQuaternions(qa, qb, k);
   return true;
 }

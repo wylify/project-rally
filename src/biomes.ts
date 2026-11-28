@@ -34,6 +34,32 @@ export interface Biome {
   hilliness: number; // terrain amplitude in metres
   treeShape: 'pine' | 'round';
   snowCaps: boolean;
+  // ---- look
+  groundColor3: number; // large-scale meadow / dry patches
+  groundAmb: number; // light bounced up from the ground
+  sunDir: [number, number, number];
+  cloudiness: number; // 0..1 sky cover
+  cloudColor: number;
+  groundKind: 'grass' | 'snow' | 'sand';
+  roadKind: 'gravel' | 'snow' | 'hardpack';
+  grassColor: number;
+  flowers: boolean;
+  /** Mix of roadside species (weights). */
+  species: { pine?: number; leafy?: number; birch?: number; cactus?: number; shrub?: number };
+  /** Background forest density (0..1) and patchiness. */
+  forest: number;
+  grass: number; // tuft density multiplier
+  mountains: number; // height of the far ranges in metres
+  mesas: boolean;
+  snowLine: number; // terrain above this height turns white (Infinity = never)
+  water: { color: number; ice: boolean; level: number } | null;
+  // ---- set per run by weather.ts (time of day / weather)
+  shadow?: number; // baked shadow strength (1 = sunny)
+  night?: boolean;
+  wet?: number; // 0..1 wet surfaces (darker, reflective road)
+  precip?: 'rain' | 'snow' | null;
+  ice?: { surface: Surface; amount: number } | null; // icy patches on the road
+  headlights?: number; // 0..1 headlight strength
 }
 
 export const BIOMES: Biome[] = [
@@ -43,13 +69,13 @@ export const BIOMES: Biome[] = [
     seed: 1337,
     road: { name: 'gravel', grip: 0.82, rolling: 0.018, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.025 },
     verge: { name: 'grass', grip: 0.62, rolling: 0.06, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
-    skyTop: 0x3a6fb0,
-    skyHorizon: 0xc9d8e0,
-    fog: 0xb4c6c8,
-    fogNear: 60,
-    fogFar: 330,
-    sun: 0xfff1d8,
-    ambient: 0x6a7a8a,
+    skyTop: 0x3c72b8,
+    skyHorizon: 0xc6d6de,
+    fog: 0xb6c6cc,
+    fogNear: 30,
+    fogFar: 1100,
+    sun: 0xffe6c4,
+    ambient: 0x6c80a0,
     roadColor: 0x9a7f5c,
     roadColor2: 0x7d6446,
     groundColor: 0x4f7a32,
@@ -59,9 +85,25 @@ export const BIOMES: Biome[] = [
     treeColor2: 0x22451f,
     trunkColor: 0x5a3e28,
     treeDensity: 1.4,
-    hilliness: 28,
+    hilliness: 38,
     treeShape: 'pine',
     snowCaps: false,
+    groundColor3: 0x7d8a3c,
+    groundAmb: 0x4c4a32,
+    sunDir: [0.55, 0.52, 0.35],
+    cloudiness: 0.42,
+    cloudColor: 0xf4f0ea,
+    groundKind: 'grass',
+    roadKind: 'gravel',
+    grassColor: 0x5a8a34,
+    flowers: true,
+    species: { pine: 0.6, leafy: 0.25, birch: 0.15 },
+    forest: 1,
+    grass: 1,
+    mountains: 280,
+    mesas: false,
+    snowLine: Infinity,
+    water: { color: 0x22404a, ice: false, level: 0.1 },
   },
   {
     id: 'alpine',
@@ -69,17 +111,17 @@ export const BIOMES: Biome[] = [
     seed: 4242,
     road: { name: 'packed snow', grip: 0.55, rolling: 0.02, slipPeak: 0.2, falloff: 0.88, bumpiness: 0.02 },
     verge: { name: 'deep snow', grip: 0.4, rolling: 0.11, slipPeak: 0.24, falloff: 0.82, bumpiness: 0.05 },
-    skyTop: 0x6d8fb8,
-    skyHorizon: 0xe6ecf2,
-    fog: 0xd8e0e8,
-    fogNear: 40,
-    fogFar: 260,
-    sun: 0xffffff,
-    ambient: 0x8a96a8,
-    roadColor: 0xd6dbe2,
-    roadColor2: 0xb4bcc8,
-    groundColor: 0xf2f5f8,
-    groundColor2: 0xdde4ec,
+    skyTop: 0x4c78b0,
+    skyHorizon: 0xdbe4ee,
+    fog: 0xd0dae4,
+    fogNear: 25,
+    fogFar: 950,
+    sun: 0xdedad2,
+    ambient: 0x5e6c88,
+    roadColor: 0xc6ccd6,
+    roadColor2: 0xa8b0be,
+    groundColor: 0xccd4de,
+    groundColor2: 0xbcc6d2,
     rockColor: 0x6e6a70,
     treeColor: 0x2a4a3a,
     treeColor2: 0x1f3a2e,
@@ -88,6 +130,22 @@ export const BIOMES: Biome[] = [
     hilliness: 40,
     treeShape: 'pine',
     snowCaps: true,
+    groundColor3: 0xd6dde6,
+    groundAmb: 0x9aa4b4,
+    sunDir: [0.3, 0.62, -0.5],
+    cloudiness: 0.55,
+    cloudColor: 0xf6f8fc,
+    groundKind: 'snow',
+    roadKind: 'snow',
+    grassColor: 0x8a7a5a,
+    flowers: false,
+    species: { pine: 1 },
+    forest: 0.8,
+    grass: 0.35,
+    mountains: 560,
+    mesas: false,
+    snowLine: 60,
+    water: { color: 0x8aa8c0, ice: true, level: 0.03 },
   },
   {
     id: 'desert',
@@ -95,17 +153,17 @@ export const BIOMES: Biome[] = [
     seed: 9001,
     road: { name: 'hardpack', grip: 0.9, rolling: 0.015, slipPeak: 0.16, falloff: 0.82, bumpiness: 0.02 },
     verge: { name: 'sand', grip: 0.55, rolling: 0.09, slipPeak: 0.22, falloff: 0.8, bumpiness: 0.04 },
-    skyTop: 0x2f78c8,
-    skyHorizon: 0xf0d8b0,
-    fog: 0xe8cfa6,
-    fogNear: 80,
-    fogFar: 380,
-    sun: 0xfff0d0,
-    ambient: 0x8a7462,
-    roadColor: 0xc89a64,
-    roadColor2: 0xa87c4c,
-    groundColor: 0xd8a868,
-    groundColor2: 0xc08a50,
+    skyTop: 0x2a6cc0,
+    skyHorizon: 0xead6b4,
+    fog: 0xe2cca8,
+    fogNear: 40,
+    fogFar: 1300,
+    sun: 0xeedcc4,
+    ambient: 0x627290,
+    roadColor: 0xb89070,
+    roadColor2: 0x9a7452,
+    groundColor: 0xc09468,
+    groundColor2: 0xa87e54,
     rockColor: 0x9a5a3a,
     treeColor: 0x6a7a3a,
     treeColor2: 0x55652e,
@@ -114,5 +172,21 @@ export const BIOMES: Biome[] = [
     hilliness: 34,
     treeShape: 'round',
     snowCaps: false,
+    groundColor3: 0xb48c62,
+    groundAmb: 0x8a6448,
+    sunDir: [-0.45, 0.7, 0.35],
+    cloudiness: 0.18,
+    cloudColor: 0xfaf2e6,
+    groundKind: 'sand',
+    roadKind: 'hardpack',
+    grassColor: 0xa89650,
+    flowers: false,
+    species: { cactus: 0.35, shrub: 0.65 },
+    forest: 0,
+    grass: 0.55,
+    mountains: 240,
+    mesas: true,
+    snowLine: Infinity,
+    water: null,
   },
 ];

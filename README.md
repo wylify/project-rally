@@ -16,6 +16,12 @@ Every push to `main` builds the game and deploys it to GitHub Pages
 To build locally: `RALLY_HTTP=1 deno run -A npm:vite build` (output in `dist/`).
 After changing the icon design, regenerate the icons with `python3 scripts/make-icons.py`.
 
+## Releasing a version
+
+1. Bump `version` in `package.json`.
+2. Add an entry at the top of `CHANGELOG` in `src/version.ts` (version, date, title, notes).
+3. Push to `main`. Returning players see the notes once in a "What's new" screen; the menu shows the version and keeps a WHAT'S NEW entry.
+
 ## Run
 
 ```bash
@@ -63,8 +69,12 @@ of a stage. If tilt gets no data, the game says so after the start.
 - `src/vehicle.ts`: physics. Includes an **oversteer assist**: the handbrake or a brake tap with steering kicks the rear out; while sliding, steering into the corner tightens the line, centring lets the slide settle and countersteer opens the line. Toggle in Settings, tune under "Oversteer assist" in the tuning panel.
 - `src/stage.ts`: procedural point-to-point stage (arcs + straights, no self-overlap), heightfield with the road carved in, surfaces, trees/rocks, pace notes.
 - `src/biomes.ts`: biome data (grip, colours, fog, scenery). Add a biome here.
-- `src/retro.ts`: PS1 look. Vertex snapping, affine textures, vertex lighting and fog, low-res target, dithering, 15-bit colour.
-- `src/stageMesh.ts`, `src/carMesh.ts`: low-poly geometry.
+- `src/retro.ts`: the late-90s console look. Per-pixel sun and sky lighting, glossy paint reflecting the sky, swaying alpha-cut foliage, blended terrain textures, distance haze, a cloud sky dome, and a low-res target upscaled with dither and a soft glow. PS1 vertex snapping and affine textures are still in the tuning panel (T).
+- `src/textures.ts`: procedural canvas textures (ground, road, rock, tree and grass cards, props).
+- `src/stageMesh.ts`: terrain with distant mountains, lakes, forests, grass, rocks, chevrons, bales, spectators, gantries.
+- `src/carMesh.ts`: the rally sedan (lofted body, flared arches, rear wing, liveries, multi-spoke wheels, drop shadow).
+- `src/weather.ts`, `src/precip.ts`: time of day (morning, midday, sunset, night with headlights) and weather (clear, overcast, fog, rain/snow). Temperature decides rain vs snow and ice; wet gravel, mud, fresh snow, slush and icy patches change grip and braking. Pick them (or RANDOM) in the main menu.
+- Settings → GRAPHICS switches between HIGH (448p, full scenery) and LOW (320p, lighter scenery; the default on phones).
 - `src/input.ts` merges keyboard, `src/gamepad.ts` (analog, remapping, rumble) and `src/touch.ts`; `src/settings.ts` stores preferences.
 - `public/`: PWA manifest, service worker (`sw.js`, network first with offline cache) and icons.
 - `src/camera.ts`, `src/audio.ts` (synthesised engine), `src/ghost.ts`, `src/particles.ts`.

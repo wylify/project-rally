@@ -1,37 +1,77 @@
-// PS1-style rendering: per-vertex (Gouraud) lighting, vertex snapping,
-// affine texture mapping, vertex fog, plus a low-res target upscaled with
-// nearest filtering, ordered dithering and 15-bit colour quantisation.
+// "Late-90s console" rendering: per-pixel lighting with a sky/ground hemisphere,
+// glossy paint that reflects the sky, alpha-tested foliage cards that sway,
+// blended terrain textures and aerial-perspective haze. The frame is drawn to
+// a low-res target and upscaled with nearest filtering, a light ordered dither
+// and a soft glow, so it keeps the chunky pixels of the era.
+// PS1 tricks (vertex snapping, affine textures) remain as options.
 
 import * as THREE from 'three';
 
 export const retroUniforms = {
   uSnapRes: { value: new THREE.Vector2(320, 240) },
-  uSnap: { value: 1 },
+  uSnap: { value: 0 },
   uAffine: { value: 1 },
   uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
   uSunColor: { value: new THREE.Color(1, 1, 1) },
-  uAmbient: { value: new THREE.Color(0.4, 0.4, 0.45) },
+  uAmbient: { value: new THREE.Color(0.4, 0.4, 0.45) }, // sky light
+  uGroundAmb: { value: new THREE.Color(0.25, 0.22, 0.18) }, // bounce light
+  uSkyTop: { value: new THREE.Color(0.3, 0.5, 0.8) },
+  uSkyHorizon: { value: new THREE.Color(0.8, 0.85, 0.9) },
   uFogColor: { value: new THREE.Color(0.7, 0.75, 0.8) },
-  uFogNear: { value: 60 },
-  uFogFar: { value: 300 },
+  uFogNear: { value: 40 },
+  uFogFar: { value: 700 },
+  uTime: { value: 0 },
+  uNight: { value: 0 },
+  // Car headlights: a spotlight cone from the front of the car.
+  uHeadPos: { value: new THREE.Vector3() },
+  uHeadDir: { value: new THREE.Vector3(0, 0, 1) },
+  uHead: { value: 0 },
 };
+
+const common = /* glsl */ `
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform vec3 uSkyTop;
+  uniform vec3 uSkyHorizon;
+  uniform vec3 uFogColor;
+  uniform float uFogNear;
+  uniform float uFogFar;
+  vec3 skyColor(vec3 d) {
+    float y = d.y;
+    vec3 c = y > 0.0 ? mix(uSkyHorizon, uSkyTop, pow(y, 0.55)) : mix(uSkyHorizon, uFogColor * 0.55, min(1.0, -y * 3.0));
+    float s = max(dot(d, uSunDir), 0.0);
+    c += uSunColor * (pow(s, 6.0) * 0.18 + pow(s, 400.0) * 2.5);
+    return c;
+  }
+  float fogAmount(float d, float worldY) {
+    float t = max(d - uFogNear, 0.0) / uFogFar;
+    float f = 1.0 - exp(-2.3 * pow(t, 1.5));
+    // High ground pokes out of the haze a little (aerial perspective).
+    f *= 1.0 - 0.25 * smoothstep(40.0, 260.0, worldY - cameraPosition.y);
+    return f;
+  }
+  vec3 fogColorFor(vec3 dir) {
+    float s = max(dot(dir, uSunDir), 0.0);
+    return uFogColor + uSunColor * pow(s, 8.0) * 0.22;
+  }
+`;
 
 const vertex = /* glsl */ `
   uniform vec2 uSnapRes;
   uniform float uSnap;
   uniform float uAffine;
-  uniform vec3 uSunDir;
-  uniform vec3 uSunColor;
-  uniform vec3 uAmbient;
-  uniform float uFogNear;
-  uniform float uFogFar;
-  uniform float uUnlit;
   uniform float uUvScale;
-  uniform float uWorldUv;
+  uniform float uTime;
+  uniform float uWind;
   attribute vec3 color;
-  varying vec3 vLight;
+  #ifdef TERRAIN
+    attribute vec2 aMix;
+    varying vec2 vMix;
+  #endif
+  varying vec3 vColor;
+  varying vec3 vNormal;
+  varying vec3 vWorld;
   varying vec3 vUvw;
-  varying float vFog;
   void main() {
     vec4 local = vec4(position, 1.0);
     vec3 n = normal;
@@ -40,13 +80,22 @@ const vertex = /* glsl */ `
       n = mat3(instanceMatrix) * n;
     #endif
     vec4 world = modelMatrix * local;
-    vec3 wn = normalize(mat3(modelMatrix) * n);
+    #ifdef WIND
+      float h = max(position.y, 0.0);
+      float ph = world.x * 0.21 + world.z * 0.17;
+      world.x += sin(uTime * 1.6 + ph) * uWind * h * h * 0.02;
+      world.z += cos(uTime * 1.25 + ph * 1.3) * uWind * h * h * 0.015;
+    #endif
+    vWorld = world.xyz;
+    vNormal = normalize(mat3(modelMatrix) * n);
     vec3 col = color;
     #ifdef USE_INSTANCING_COLOR
       col *= instanceColor;
     #endif
-    float diff = max(dot(wn, uSunDir), 0.0);
-    vLight = uUnlit > 0.5 ? col : col * (uAmbient + uSunColor * diff);
+    vColor = col;
+    #ifdef TERRAIN
+      vMix = aMix;
+    #endif
 
     vec4 viewPos = viewMatrix * world;
     vec4 clip = projectionMatrix * viewPos;
@@ -56,30 +105,109 @@ const vertex = /* glsl */ `
     }
     gl_Position = clip;
 
-    vec2 tuv = uWorldUv > 0.5 ? world.xz * uUvScale : uv * uUvScale;
+    #ifdef WORLD_UV
+      vec2 tuv = world.xz * uUvScale;
+    #else
+      vec2 tuv = uv * uUvScale;
+    #endif
     float w = uAffine > 0.5 ? clip.w : 1.0;
     vUvw = vec3(tuv * w, w);
-    float d = length(viewPos.xyz);
-    vFog = clamp((d - uFogNear) / (uFogFar - uFogNear), 0.0, 1.0);
   }
 `;
 
 const fragment = /* glsl */ `
+  uniform vec3 uAmbient;
+  uniform vec3 uGroundAmb;
+  uniform vec3 uHeadPos;
+  uniform vec3 uHeadDir;
+  uniform float uHead;
   uniform sampler2D uMap;
-  uniform float uHasMap;
-  uniform vec3 uFogColor;
+  uniform sampler2D uMap2;
+  uniform sampler2D uMap3;
   uniform float uOpacity;
   uniform float uTexGain;
-  varying vec3 vLight;
+  uniform float uReflect;
+  uniform float uSpec;
+  uniform float uGloss;
+  uniform float uTime;
+  #ifdef TERRAIN
+    varying vec2 vMix;
+  #endif
+  varying vec3 vColor;
+  varying vec3 vNormal;
+  varying vec3 vWorld;
   varying vec3 vUvw;
-  varying float vFog;
   void main() {
-    vec3 c = vLight;
-    if (uHasMap > 0.5) {
-      vec2 uv = vUvw.xy / vUvw.z;
-      c *= texture2D(uMap, uv).rgb * uTexGain;
-    }
-    c = mix(c, uFogColor, vFog);
+    vec3 base = vColor;
+    vec2 uv = vUvw.xy / vUvw.z;
+    #ifdef MAP
+      vec4 t = texture2D(uMap, uv);
+      #ifdef ALPHATEST
+        if (t.a < 0.3) discard;
+      #endif
+      base *= t.rgb * uTexGain;
+    #endif
+    #ifdef TERRAIN
+      vec2 p = vWorld.xz;
+      vec3 g = texture2D(uMap, p * 0.16).rgb;
+      // Break up tiling with a much larger sample of the same texture.
+      g *= 0.7 + 0.6 * texture2D(uMap, p * 0.011).g;
+      vec3 d = texture2D(uMap2, p * 0.2).rgb;
+      vec3 r = texture2D(uMap3, vec2(p.x + p.y, vWorld.y * 1.6) * 0.09).rgb;
+      vec3 tex = mix(mix(g, d, vMix.y), r, vMix.x);
+      base *= tex * uTexGain;
+    #endif
+
+    vec3 N = normalize(vNormal);
+    #if defined(DOUBLE_SIDED) && !defined(FOLIAGE)
+      if (!gl_FrontFacing) N = -N;
+    #endif
+    vec3 V = normalize(vWorld - cameraPosition);
+    float dist = length(vWorld - cameraPosition);
+
+    #ifdef WATER
+      vec2 q = vWorld.xz;
+      vec2 wv = vec2(
+        sin(q.x * 0.35 + uTime * 1.1) + sin(q.y * 0.53 - uTime * 0.9) * 0.6 + sin((q.x + q.y) * 1.7 + uTime * 2.3) * 0.25,
+        cos(q.y * 0.41 + uTime * 1.3) + cos(q.x * 0.47 + uTime * 0.7) * 0.6 + cos((q.x - q.y) * 1.9 - uTime * 2.1) * 0.25);
+      N = normalize(vec3(wv.x * 0.04 * uGloss, 1.0, wv.y * 0.04 * uGloss));
+      vec3 R = reflect(V, N);
+      R.y = abs(R.y);
+      float fres = 0.04 + 0.96 * pow(1.0 - max(dot(-V, N), 0.0), 5.0);
+      vec3 c = mix(base, skyColor(R), clamp(fres * 1.2 + 0.15, 0.0, 1.0));
+      c += uSunColor * pow(max(dot(R, uSunDir), 0.0), 250.0) * 1.5;
+    #else
+      #ifdef FOLIAGE
+        float diff = clamp(dot(N, uSunDir) * 0.6 + 0.45, 0.0, 1.0);
+      #else
+        float diff = max(dot(N, uSunDir), 0.0);
+      #endif
+      vec3 hemi = mix(uGroundAmb, uAmbient, N.y * 0.5 + 0.5);
+      #ifdef UNLIT
+        vec3 c = base;
+      #else
+        vec3 light = hemi + uSunColor * diff;
+        if (uHead > 0.0) {
+          vec3 Lh = uHeadPos - vWorld;
+          float dh = length(Lh);
+          Lh /= dh;
+          float cone = smoothstep(0.8, 0.95, dot(-Lh, uHeadDir));
+          float facing = 0.35 + 0.65 * max(dot(N, Lh), 0.0);
+          light += vec3(1.0, 0.95, 0.82) * (uHead * 2.6 * cone * facing / (1.0 + dh * dh * 0.0035));
+        }
+        vec3 c = base * light;
+      #endif
+      #ifdef REFLECT
+        vec3 R = reflect(V, N);
+        float fres = 0.06 + 0.94 * pow(1.0 - max(dot(-V, N), 0.0), 4.0);
+        c = mix(c, skyColor(R) * 0.95, fres * uReflect);
+        c += uSunColor * pow(max(dot(R, uSunDir), 0.0), uGloss) * uSpec;
+      #endif
+    #endif
+
+    #ifndef NOFOG
+      c = mix(c, fogColorFor(V), fogAmount(dist, vWorld.y));
+    #endif
     gl_FragColor = vec4(c, uOpacity);
   }
 `;
@@ -93,81 +221,132 @@ export interface RetroOptions {
   side?: THREE.Side;
   fog?: boolean;
   texGain?: number;
+  /** Sky reflection strength (glossy paint, glass). */
+  reflect?: number;
+  /** Sun highlight strength and tightness. */
+  spec?: number;
+  gloss?: number;
+  alphaTest?: boolean;
+  /** Wrap lighting for leaves and grass cards (normals point away from the trunk). */
+  foliage?: boolean;
+  /** Sway amount; the geometry's local y is the height above the root. */
+  wind?: number;
+  /** Terrain blend: uMap ground, map2 verge dirt, map3 rock, mix weights in `aMix`. */
+  terrain?: { map2: THREE.Texture; map3: THREE.Texture };
+  water?: boolean;
 }
 
 export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
-  const m = new THREE.ShaderMaterial({
+  const defines: Record<string, string> = {};
+  if (opts.map) defines.MAP = '';
+  if (opts.unlit) defines.UNLIT = '';
+  if (opts.worldUv) defines.WORLD_UV = '';
+  if (opts.fog === false) defines.NOFOG = '';
+  if (opts.reflect || opts.spec) defines.REFLECT = '';
+  if (opts.alphaTest) defines.ALPHATEST = '';
+  if (opts.foliage) defines.FOLIAGE = '';
+  if (opts.wind) defines.WIND = '';
+  if (opts.terrain) defines.TERRAIN = '';
+  if (opts.water) defines.WATER = '';
+  if (opts.side === THREE.DoubleSide) defines.DOUBLE_SIDED = '';
+  const opacity = opts.opacity ?? 1;
+  return new THREE.ShaderMaterial({
     uniforms: {
       ...retroUniforms,
-      uMap: { value: opts.map ?? null },
-      uHasMap: { value: opts.map ? 1 : 0 },
-      uUnlit: { value: opts.unlit ? 1 : 0 },
+      uMap: { value: opts.terrain ? opts.map : (opts.map ?? null) },
+      uMap2: { value: opts.terrain?.map2 ?? null },
+      uMap3: { value: opts.terrain?.map3 ?? null },
       uUvScale: { value: opts.uvScale ?? 1 },
-      uWorldUv: { value: opts.worldUv ? 1 : 0 },
-      uOpacity: { value: opts.opacity ?? 1 },
+      uOpacity: { value: opacity },
       uTexGain: { value: opts.texGain ?? 1.6 },
+      uReflect: { value: opts.reflect ?? 0 },
+      uSpec: { value: opts.spec ?? 0 },
+      uGloss: { value: opts.gloss ?? 60 },
+      uWind: { value: opts.wind ?? 0 },
     },
-    vertexShader: vertex,
-    fragmentShader: fragment,
-    transparent: (opts.opacity ?? 1) < 1,
-    depthWrite: (opts.opacity ?? 1) >= 1,
+    defines,
+    vertexShader: common + vertex,
+    fragmentShader: common + fragment,
+    transparent: opacity < 1,
+    depthWrite: opacity >= 1,
     side: opts.side ?? THREE.FrontSide,
   });
-  if (opts.fog === false) {
-    m.uniforms.uFogNear = { value: 1e6 };
-    m.uniforms.uFogFar = { value: 1e6 + 1 };
-  }
-  return m;
 }
 
-/** Small tiling detail texture drawn on a canvas, sampled with nearest filtering. */
-export function noiseTexture(size: number, seed: number, kind: 'gravel' | 'grass' | 'snow' | 'sand'): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const ctx = c.getContext('2d')!;
-  const img = ctx.createImageData(size, size);
-  let s = seed;
-  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) {
-      let v = 0.5 + (rnd() - 0.5) * (kind === 'snow' ? 0.12 : 0.35);
-      if (kind === 'gravel') {
-        // Two worn wheel tracks along the road (v axis = along the road).
-        const u = x / size;
-        const track = Math.exp(-(((u - 0.3) / 0.07) ** 2)) + Math.exp(-(((u - 0.7) / 0.07) ** 2));
-        v -= track * 0.12;
-        if (rnd() < 0.06) v += 0.2;
+/** Sky dome: gradient, sun disc and glow, and drifting procedural clouds. */
+export function skyMaterial(cloudiness: number, cloudColor: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      ...retroUniforms,
+      uCloud: { value: cloudiness },
+      uCloudColor: { value: new THREE.Color(cloudColor) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = position;
+        vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position = p.xyww;
+      }`,
+    fragmentShader:
+      common +
+      /* glsl */ `
+      uniform float uTime;
+      uniform float uCloud;
+      uniform vec3 uCloudColor;
+      uniform float uNight;
+      varying vec3 vDir;
+      float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vn(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
       }
-      if (kind === 'grass' && rnd() < 0.15) v -= 0.15;
-      const i = (y * size + x) * 4;
-      const g = Math.max(0, Math.min(255, v * 255));
-      img.data[i] = img.data[i + 1] = img.data[i + 2] = g;
-      img.data[i + 3] = 255;
-    }
-  ctx.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.magFilter = THREE.NearestFilter;
-  t.minFilter = THREE.NearestFilter;
-  t.generateMipmaps = false;
-  t.colorSpace = THREE.NoColorSpace;
-  return t;
+      float fbm(vec2 p) {
+        float s = 0.0, a = 0.5;
+        for (int i = 0; i < 5; i++) { s += vn(p) * a; p = p * 2.03 + 7.1; a *= 0.5; }
+        return s;
+      }
+      void main() {
+        vec3 d = normalize(vDir);
+        vec3 c = skyColor(d);
+        if (uNight > 0.0 && d.y > 0.0) {
+          vec2 sp = floor(d.xz / (d.y + 0.3) * 180.0);
+          float st = step(0.9965, h21(sp)) * (0.5 + 0.5 * h21(sp + 3.1));
+          c += vec3(st) * uNight * smoothstep(0.02, 0.25, d.y);
+        }
+        if (d.y > 0.0) {
+          vec2 p = d.xz / (d.y + 0.12) * 1.6 + vec2(uTime * 0.006, uTime * 0.002);
+          float n = fbm(p);
+          float cov = smoothstep(1.0 - uCloud, 1.0 - uCloud + 0.28, n);
+          float lit = 0.75 + 0.35 * smoothstep(0.3, 0.9, fbm(p + uSunDir.xz * 0.15) - n + 0.5);
+          vec3 cc = uCloudColor * lit + uSunColor * pow(max(dot(d, uSunDir), 0.0), 12.0) * 0.4;
+          c = mix(c, cc, cov * smoothstep(0.0, 0.18, d.y) * 0.92);
+        }
+        // Haze band at the horizon.
+        c = mix(c, uFogColor, (1.0 - smoothstep(-0.02, 0.14, d.y)) * 0.85);
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+    side: THREE.BackSide,
+    depthWrite: false,
+  });
 }
 
-/** Low-resolution render target with a dither + quantise upscale pass. */
+/** Low-resolution render target with a glow + dither upscale pass. */
 export class RetroPipeline {
   target: THREE.WebGLRenderTarget;
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private material: THREE.ShaderMaterial;
-  verticalRes = 240;
+  verticalRes = 448;
   dither = true;
-  colorDepth = 32; // levels per channel (32 = 15-bit colour)
+  colorDepth = 64; // levels per channel
+  glow = 0.35;
 
   constructor() {
     this.target = new THREE.WebGLRenderTarget(320, 240, {
-      magFilter: THREE.NearestFilter,
-      minFilter: THREE.NearestFilter,
+      magFilter: THREE.LinearFilter,
+      minFilter: THREE.LinearFilter,
       depthBuffer: true,
     });
     this.material = new THREE.ShaderMaterial({
@@ -175,7 +354,8 @@ export class RetroPipeline {
         tDiffuse: { value: this.target.texture },
         uRes: { value: new THREE.Vector2(320, 240) },
         uDither: { value: 1 },
-        uLevels: { value: 32 },
+        uLevels: { value: 64 },
+        uGlow: { value: 0.35 },
       },
       vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: /* glsl */ `
@@ -183,6 +363,7 @@ export class RetroPipeline {
         uniform vec2 uRes;
         uniform float uDither;
         uniform float uLevels;
+        uniform float uGlow;
         varying vec2 vUv;
         float bayer(vec2 p) {
           int x = int(mod(p.x, 4.0));
@@ -196,9 +377,27 @@ export class RetroPipeline {
           for (int k = 0; k < 16; k++) if (k == i) return m[k] / 16.0 - 0.5;
           return 0.0;
         }
+        vec3 bright(vec2 uv) {
+          vec3 c = texture2D(tDiffuse, uv).rgb;
+          return max(c - 0.86, 0.0) * 1.6;
+        }
         void main() {
           vec2 px = floor(vUv * uRes);
-          vec3 c = texture2D(tDiffuse, (px + 0.5) / uRes).rgb;
+          vec2 uv = (px + 0.5) / uRes;
+          vec3 c = texture2D(tDiffuse, uv).rgb;
+          if (uGlow > 0.0) {
+            // Cheap glow: bright areas bleed into neighbours (sun, snow, lamps).
+            vec2 o = 2.5 / uRes;
+            vec3 g = bright(uv + vec2(o.x, 0.0)) + bright(uv - vec2(o.x, 0.0)) +
+                     bright(uv + vec2(0.0, o.y)) + bright(uv - vec2(0.0, o.y)) +
+                     (bright(uv + o * 2.0) + bright(uv - o * 2.0) + bright(uv + vec2(o.x, -o.y) * 2.0) + bright(uv + vec2(-o.x, o.y) * 2.0)) * 0.6;
+            c += g * uGlow;
+          }
+          // Gentle console-style grade: a little contrast and a soft vignette.
+          c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.08);
+          c = (c - 0.5) * 1.05 + 0.5;
+          vec2 vq = vUv - 0.5;
+          c *= 1.0 - dot(vq, vq) * 0.35;
           if (uDither > 0.5) c += bayer(px) / uLevels;
           c = floor(c * uLevels + 0.5) / uLevels;
           gl_FragColor = vec4(c, 1.0);
@@ -213,7 +412,7 @@ export class RetroPipeline {
   }
 
   resize(width: number, height: number): void {
-    const h = this.verticalRes;
+    const h = Math.min(this.verticalRes, height);
     const w = Math.round((h * width) / height);
     this.target.setSize(w, h);
     this.material.uniforms.uRes.value.set(w, h);
@@ -223,6 +422,7 @@ export class RetroPipeline {
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
     this.material.uniforms.uDither.value = this.dither ? 1 : 0;
     this.material.uniforms.uLevels.value = this.colorDepth;
+    this.material.uniforms.uGlow.value = this.glow;
     renderer.setRenderTarget(this.target);
     renderer.clear();
     renderer.render(scene, camera);
