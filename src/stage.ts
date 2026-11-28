@@ -194,7 +194,9 @@ export class Stage {
       lastDir = dir;
       // Pace note: severity from radius, rally style 1 (hairpin) .. 6 (fast).
       const sev = radius < 18 ? 1 : radius < 30 ? 2 : radius < 45 ? 3 : radius < 70 ? 4 : radius < 110 ? 5 : 6;
-      this.notes.push({ index: cornerStart, dir: dir as -1 | 1, severity: sev, length: steps });
+      // Heading increasing turns the road toward +x, which is the driver's LEFT
+      // (car right = -x), so a positive `dir` is a left-hander.
+      this.notes.push({ index: cornerStart, dir: -dir as -1 | 1, severity: sev, length: steps });
     }
     // Run-out straight.
     for (let i = 0; i < 90; i++) {
