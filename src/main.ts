@@ -9,7 +9,7 @@ import { buildSky, buildStageScene } from './stageMesh';
 import { RetroPipeline, retroUniforms } from './retro';
 import { Vehicle, defaultParams, DriveInput } from './vehicle';
 import { CarMesh, LIVERIES } from './carMesh';
-import { ChaseCamera } from './camera';
+import { CAM_LABEL, CAM_MODES, CamMode, ChaseCamera } from './camera';
 import { Input } from './input';
 import { CarAudio } from './audio';
 import { Dust } from './particles';
@@ -294,13 +294,21 @@ function openSettings(back: () => void, sel = 0): void {
   const reopen = (i: number) => () => openSettings(back, i);
   const items: MenuItem[] = [
     {
+      label: 'CAMERA',
+      sub: CAM_LABEL[chase.mode],
+      action: () => {
+        setCamera(CAM_MODES[(CAM_MODES.indexOf(chase.mode) + 1) % CAM_MODES.length], false);
+        reopen(0)();
+      },
+    },
+    {
       label: 'OVERSTEER ASSIST',
       sub: settings.driftAssist ? 'ON (arcade)' : 'OFF (sim)',
       action: () => {
         settings.driftAssist = !settings.driftAssist;
         applyDriftSetting();
         saveSettings();
-        reopen(0)();
+        reopen(1)();
       },
     },
     {
@@ -311,7 +319,7 @@ function openSettings(back: () => void, sel = 0): void {
         if (settings.touchSteer === 'tilt') await input.touch.requestTilt();
         input.touch.applyMode();
         saveSettings();
-        reopen(1)();
+        reopen(2)();
       },
     },
     {
@@ -320,7 +328,7 @@ function openSettings(back: () => void, sel = 0): void {
       action: () => {
         settings.autoAccelerate = !settings.autoAccelerate;
         saveSettings();
-        reopen(2)();
+        reopen(3)();
       },
     },
     {
@@ -329,7 +337,7 @@ function openSettings(back: () => void, sel = 0): void {
       action: () => {
         settings.touchSensitivity = cycle([0.7, 0.85, 1, 1.15, 1.3], settings.touchSensitivity);
         saveSettings();
-        reopen(3)();
+        reopen(4)();
       },
     },
     {
@@ -338,7 +346,7 @@ function openSettings(back: () => void, sel = 0): void {
       action: () => {
         settings.padDeadzone = cycle([0.03, 0.06, 0.08, 0.12, 0.16], settings.padDeadzone);
         saveSettings();
-        reopen(4)();
+        reopen(5)();
       },
     },
     {
@@ -348,7 +356,7 @@ function openSettings(back: () => void, sel = 0): void {
         const i = CURVES.findIndex((c) => c[0] === settings.padCurve);
         settings.padCurve = CURVES[(i + 1) % CURVES.length][0];
         saveSettings();
-        reopen(5)();
+        reopen(6)();
       },
     },
     {
@@ -358,7 +366,7 @@ function openSettings(back: () => void, sel = 0): void {
         settings.rumble = !settings.rumble;
         saveSettings();
         if (settings.rumble) input.pad.rumble(0.6, 0.6, 200);
-        reopen(6)();
+        reopen(7)();
       },
     },
     {
@@ -381,6 +389,13 @@ function openSettings(back: () => void, sel = 0): void {
     });
   items.push({ label: 'BACK', action: back });
   setMenu($('settingsList'), items, sel);
+}
+
+function setCamera(m: CamMode, announce = true): void {
+  chase.setMode(m);
+  settings.camera = chase.mode;
+  saveSettings();
+  if (announce) toast(`CAMERA: ${CAM_LABEL[chase.mode]}`);
 }
 
 function applyDriftSetting(): void {
@@ -439,7 +454,7 @@ function remapAdvance(b: PadMapping[keyof PadMapping]): void {
 function endRemap(): void {
   const back = remap?.back ?? openMainMenu;
   remap = null;
-  openSettings(back, 7);
+  openSettings(back, 8);
 }
 
 function updateRemap(dt: number): void {
@@ -699,7 +714,7 @@ function frame(now: number): void {
   if (input.consume('KeyT')) gui._hidden ? (gui.show(), debugEl.classList.remove('hidden')) : (gui.hide(), debugEl.classList.add('hidden'));
   if (input.consume('KeyM')) audio.setMuted(!audio.muted);
   if (input.consume('KeyV')) voiceOn = !voiceOn;
-  if (input.consume('KeyC', 'pad:4', 'touch:cam')) chase.cycle();
+  if (input.consume('KeyC', 'pad:4', 'touch:cam')) setCamera(CAM_MODES[(CAM_MODES.indexOf(chase.mode) + 1) % CAM_MODES.length]);
   if (toastTimer > 0 && (toastTimer -= dt) <= 0) $('toast').classList.add('hidden');
 
   if (remap) {
@@ -751,6 +766,8 @@ function frame(now: number): void {
     delta.subVectors(renderP, car.p);
     for (const w of car.wheels) w.wheelPos.add(delta);
     carMesh.update({ p: renderP, q: renderQ }, car.wheels);
+    carMesh.setInterior(chase.mode === 'driver');
+    carMesh.setSteer(car.steerAngle);
     for (const w of car.wheels) w.wheelPos.sub(delta);
 
     // Ghost
@@ -789,9 +806,9 @@ function frame(now: number): void {
         const amt = Math.min(1, car.speed / 30) * off + slide * 0.2;
         if (amt > 0.05) input.pad.rumble(amt * 0.4, amt, 120);
       }
-      chase.update(dt, car, stage, rough * 10);
+      chase.update(dt, car, stage, rough * 10, { p: renderP, q: renderQ });
       // Re-anchor the chase cam to the interpolated car position.
-      chase.camera.position.add(delta);
+      if (!chase.inside) chase.camera.position.add(delta);
     }
 
     // Upside down / stuck hint
@@ -832,7 +849,7 @@ function updateHud(dt: number): void {
     if (splitMsgTimer <= 0) $('split').textContent = '';
   }
   const drift = $('drift');
-  if (car.drifting && state === 'running') {
+  if (car.drifting && state === 'running' && Math.abs(car.slipAngle) > 0.17) {
     drift.textContent = `SLIDE ${Math.round(Math.abs(car.slipAngle) * 57.3)}°`;
     drift.classList.remove('hidden');
   } else drift.classList.add('hidden');
@@ -855,6 +872,7 @@ function updateHud(dt: number): void {
 addEventListener('resize', resize);
 resize();
 applyDriftSetting();
+chase.setMode(settings.camera as CamMode);
 openMainMenu();
 requestAnimationFrame(frame);
 

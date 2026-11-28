@@ -28,8 +28,9 @@ export class Dust {
         void main(){
           vec4 mv = modelViewMatrix * vec4(position,1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = aSize * uScale / -mv.z;
-          vA = aAlpha;
+          // Cap the size and fade puffs right next to the camera (inside views).
+          gl_PointSize = min(aSize * uScale / -mv.z, uScale * 0.18);
+          vA = aAlpha * smoothstep(1.2, 4.0, -mv.z);
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 uColor; varying float vA;

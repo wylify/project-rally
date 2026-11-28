@@ -27,6 +27,10 @@ export class CarMesh {
   private axisX = new THREE.Vector3(1, 0, 0);
   private axisY = new THREE.Vector3(0, 1, 0);
   private lights: THREE.Mesh;
+  /** Interior shown only in the driver view. */
+  cockpit = new THREE.Group();
+  private exterior!: THREE.Mesh;
+  private wheelPivot = new THREE.Group();
 
   constructor(livery: CarLivery, opacity = 1) {
     const mat = retroMaterial({ opacity });
@@ -71,7 +75,8 @@ export class CarMesh {
     box(0.4, 0.3, 0.04, 0.6, 0.12, -1.55, 0x111111);
     box(0.4, 0.3, 0.04, -0.6, 0.12, -1.55, 0x111111);
     const geo = mergeGeometries(parts)!;
-    this.body.add(new THREE.Mesh(geo, mat));
+    this.exterior = new THREE.Mesh(geo, mat);
+    this.body.add(this.exterior);
 
     // Headlights + spot lamps (unlit so they glow).
     const lampMat = retroMaterial({ unlit: true, opacity });
@@ -83,6 +88,7 @@ export class CarMesh {
     ])!;
     this.lights = new THREE.Mesh(lampGeo, lampMat);
     this.body.add(this.lights);
+    if (opacity >= 1) this.buildCockpit(livery);
     this.root.add(this.body);
 
     // Wheels: dark tyre with a lighter hub.
@@ -96,6 +102,62 @@ export class CarMesh {
       this.wheels.push(g);
       this.root.add(g);
     }
+  }
+
+  private buildCockpit(livery: CarLivery): void {
+    // Coordinates relative to the centre of mass; the driver's eye is at
+    // (0.36, 0.4, -0.15), +x is left, +z is forward.
+    const parts: THREE.BufferGeometry[] = [];
+    const box = (w: number, h: number, d: number, x: number, y: number, z: number, c: number, rx = 0, rz = 0) =>
+      parts.push(colorGeo(new THREE.BoxGeometry(w, h, d).rotateX(rx).rotateZ(rz).translate(x, y, z), c));
+    // The outer shell is hidden in this view, so the interior brings its own bonnet.
+    box(1.62, 0.06, 1.1, 0, 0.27, 1.45, livery.body); // bonnet
+    box(1.5, 0.065, 1.05, 0, 0.275, 1.45, livery.accent); // bonnet stripe
+    box(1.62, 0.12, 0.06, 0, 0.22, 2.0, 0x111111); // front edge
+    box(1.56, 0.16, 0.45, 0, 0.23, 0.52, 0x1c1c22); // dashboard (top at 0.31)
+    box(0.46, 0.09, 0.14, 0.36, 0.34, 0.36, 0x26262e); // instrument hood
+    box(0.05, 0.5, 1.3, 0.84, 0.05, -0.2, 0x34343c); // left door card
+    box(0.05, 0.5, 1.3, -0.84, 0.05, -0.2, 0x34343c); // right door card
+    box(0.06, 0.06, 1.3, 0.83, 0.32, -0.2, livery.body); // left window sill
+    box(0.06, 0.06, 1.3, -0.83, 0.32, -0.2, livery.body); // right window sill
+    box(0.07, 0.62, 0.07, 0.7, 0.5, 0.42, livery.body, -0.62, 0.1); // left A-pillar
+    box(0.07, 0.62, 0.07, -0.7, 0.5, 0.42, livery.body, -0.62, -0.1); // right A-pillar
+    box(1.5, 0.07, 0.14, 0, 0.75, 0.16, 0x2a2a30); // roof front edge
+    box(0.05, 0.05, 0.9, 0.0, 0.73, -0.3, 0x3a3a40); // roll-cage bar
+    box(0.62, 0.05, 0.05, 0.0, 0.02, 0.1, 0x3a3a40); // gear lever base
+    box(0.04, 0.16, 0.04, -0.02, 0.1, 0.05, 0x111111); // gear lever
+    const mat = retroMaterial();
+    this.cockpit.add(new THREE.Mesh(mergeGeometries(parts)!, mat));
+    // Rev counter dial (unlit so it reads as lit gauges).
+    const dial = colorGeo(new THREE.CircleGeometry(0.06, 8).rotateY(Math.PI).rotateX(-0.3).translate(0.36, 0.33, 0.29), 0xe8e2c8);
+    this.cockpit.add(new THREE.Mesh(dial, retroMaterial({ unlit: true })));
+    // Steering wheel: rim, spokes and hub, turning around its column.
+    const rim = colorGeo(new THREE.TorusGeometry(0.15, 0.02, 4, 12), 0x141414);
+    const spokes = colorGeo(new THREE.BoxGeometry(0.27, 0.025, 0.02), 0x2a2a2a);
+    const spoke2 = colorGeo(new THREE.BoxGeometry(0.025, 0.13, 0.02).translate(0, -0.07, 0), 0x2a2a2a);
+    const hub = colorGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.03, 6).rotateX(Math.PI / 2), livery.stripe);
+    // Top marker so the wheel's rotation reads clearly.
+    const marker = colorGeo(new THREE.BoxGeometry(0.03, 0.03, 0.03).translate(0, 0.15, 0), livery.stripe);
+    this.wheelPivot.add(new THREE.Mesh(mergeGeometries([rim, spokes, spoke2, hub, marker])!, mat));
+    this.wheelPivot.position.set(0.36, 0.2, 0.32);
+    this.wheelPivot.rotation.x = -0.35; // column tilt
+    this.cockpit.add(this.wheelPivot);
+    this.cockpit.visible = false;
+    this.body.add(this.cockpit);
+  }
+
+  /** Driver view: show the interior instead of the outer shell. */
+  setInterior(on: boolean): void {
+    this.cockpit.visible = on;
+    this.exterior.visible = !on;
+    this.lights.visible = !on;
+  }
+
+  /** Turns the cockpit steering wheel (steer angle in road-wheel radians). */
+  setSteer(angle: number): void {
+    // ~8:1 steering ratio. Seen from the seat (+z forward, +x left), a positive
+    // z rotation moves the top of the rim right: clockwise, i.e. a right turn.
+    this.wheelPivot.rotation.z = angle * 8;
   }
 
   update(car: { p: THREE.Vector3; q: THREE.Quaternion }, wheels?: Vehicle['wheels']): void {

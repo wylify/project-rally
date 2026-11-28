@@ -26,6 +26,7 @@ export interface Settings {
   padCurve: number; // steering response exponent (1 = linear)
   rumble: boolean;
   driftAssist: boolean;
+  camera: string;
   padMappings: Record<string, PadMapping>;
 }
 
@@ -39,6 +40,7 @@ const defaults: Settings = {
   padCurve: 1.35,
   rumble: true,
   driftAssist: true,
+  camera: 'chase',
   padMappings: {},
 };
 
