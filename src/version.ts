@@ -15,6 +15,14 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.11.0',
+    date: '2026-11-29',
+    title: 'No more catapults off cliffs and cuttings',
+    notes: [
+      'Fixed: crashing into a cliff, a rock cutting, a sea cliff or the side of a bridge could throw the car back or fling it up and over to the other side. Steep faces now stop the car like a wall.',
+    ],
+  },
+  {
     version: '0.10.0',
     date: '2026-11-29',
     title: 'Solid scenery, a new chase camera and richer textures',
