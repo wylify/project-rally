@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, Stage } from './stage';
+import { forestEdgeAt } from './scenery';
 import type { Biome } from './biomes';
 import { retroMaterial, skyMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
@@ -207,7 +208,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const z = stage.oz + rng() * H;
     const f = stage.forestAt(x, z);
     if (rng() > f * 0.98 + 0.006) continue;
-    if (stage.distanceToRoad(x, z) < 13) continue;
+    if (stage.distanceToRoad(x, z) < forestEdgeAt(b.seed, x, z)) continue;
     stage.normalAt(x, z, nrm);
     if (nrm.y < 0.8 || !dry(x, z)) continue;
     const r = rng();
@@ -544,7 +545,8 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       const cols = [-(half + jl), -(hw + jl * 0.35), -hw * 0.45, 0, hw * 0.45, hw + jr * 0.35, half + jr];
       const town = inTown(i);
       const bridge = onBridge(i);
-      const lane = !legacy && rural && hw < 3.15 && !town && !bridge;
+      // Grass up the middle of narrow lanes, fading in as the road tightens.
+      const lane = !legacy && rural && !town && !bridge ? smoothstep(3.3, 2.9, hw) : 0;
       const rough = stage.rough[i];
       for (let c = 0; c < C; c++) {
         const x = px + sx * cols[c];
@@ -563,7 +565,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
           // Broken, patched stretches and fallen leaves / dust.
           if (rough > 0.4) tmp.lerp(brokenCol, (rough - 0.4) * 0.9 * (fbm(x / 3, z / 3, b.seed + 13, 2) * 0.5 + 0.5));
           if ((b.leaves ?? 0) > 0) tmp.lerp(leafCol, (b.leaves ?? 0) * 0.45 * smoothstep(0.05, 0.5, fbm(x / 5, z / 5, b.seed + 17, 2)) * (c === 3 ? 0.4 : 1));
-          if (lane && c === 3) tmp.lerp(grassCol, 0.6); // grass growing up the middle
+          if (lane && c === 3) tmp.lerp(grassCol, 0.6 * lane);
         }
         tmp.multiplyScalar(shadeAt(x, z));
         col.push(tmp.r, tmp.g, tmp.b);
@@ -625,9 +627,9 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       });
     }
     // Small undergrowth bushes along forest edges.
-    if (b.species.leafy || b.species.pine) {
+    if (b.species.leafy || b.species.pine || stage.rails.some((rl) => rl.kind === 'hedge')) {
       const list: Inst[] = [];
-      const n = Math.round(1800 * quality * (b.groundKind === 'snow' ? 0.4 : 1));
+      const n = b.species.leafy || b.species.pine ? Math.round(1800 * quality * (b.groundKind === 'snow' ? 0.4 : 1)) : 0;
       for (let k = 0; k < n; k++) {
         const i = Math.floor(rng() * stage.length);
         const side = rng() < 0.5 ? -1 : 1;

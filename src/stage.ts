@@ -10,6 +10,7 @@
 
 import type { Barrier, Biome, Season, Surface } from './biomes';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
+import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
 
 export const ROAD_HALF = 3.7;
@@ -47,7 +48,7 @@ export interface TrackSpec {
   /** Fixed conditions (championships); otherwise the menu decides. */
   time?: TimeOfDay;
   weather?: Weather;
-  /** The original three stages: same road as before so records stay valid. */
+  /** The original three stages: same line and heights as before (width and scenery vary). */
   legacy?: boolean;
 }
 
@@ -55,7 +56,7 @@ export interface Obstacle {
   x: number;
   z: number;
   r: number;
-  kind: 'tree' | 'rock' | 'bale' | 'person' | 'house' | 'wall' | 'post';
+  kind: 'tree' | 'rock' | 'bale' | 'person' | 'house' | 'wall' | 'post' | 'hedge';
   scale: number;
 }
 
@@ -214,7 +215,7 @@ export function legacySpec(b: Biome): TrackSpec {
     twist: 0.5,
     elevation: 0.5,
     climb: 0,
-    width: [ROAD_HALF, ROAD_HALF],
+    width: [3.3, 4.1],
     town: -1,
     farms: b.id === 'forest' ? 0.25 : 0,
     bridges: 0,
@@ -298,6 +299,7 @@ export class Stage implements Track {
     this.checkpoints = [0.25, 0.5, 0.75].map((f) => Math.round(this.startIndex + span * f));
     this.computeWidths();
     if (!legacy) this.pickFeatures();
+    this.callNarrows();
     if (!legacy && spec.climb) {
       const i0 = this.startIndex;
       const i1 = this.finishIndex;
@@ -323,9 +325,16 @@ export class Stage implements Track {
   /** Background forest density 0..1 (dense patches with clearings; none in fields and villages). */
   forestAt(x: number, z: number): number {
     const f = forestAtFor(this.biome, x, z);
-    if (f <= 0) return 0;
-    if (this.fieldAt(x, z) || this.inTown(x, z, 50)) return 0;
+    if (f <= 0 || this.cleared(x, z, 46)) return 0;
     return f;
+  }
+
+  /** Kept free of trees: in or near a field or the village. The margin is
+   *  ragged so the woods don't stop along a straight line. */
+  private cleared(x: number, z: number, townMargin: number): boolean {
+    if (!this.town && !this.fields.length) return false;
+    const rag = ragAt(this.biome.seed, x, z);
+    return !!this.fieldAt(x, z, rag * 16) || this.inTown(x, z, townMargin + rag * 22 - 6);
   }
 
   /** Height of the distant landscape: the base terrain plus mountain ranges
@@ -661,16 +670,14 @@ export class Stage implements Track {
     for (let i = 0; i < n; i++) {
       // Rough, broken stretches of road.
       this.rough[i] = smoothstep(0.25, 0.6, fbm(i / 90, 3.7, seed + 61, 2));
+      let w = roadHalfAt(i, seed, w0, w1);
+      for (const mark of [this.finishIndex, ...this.checkpoints]) w = easeToGantry(w, i, mark);
+      w = easeFromStart(w, i, this.startIndex);
+      this.hw[i] = w;
       if (s.legacy) continue;
-      const k = fbm(i / 260, 1.3, seed + 51, 2) * 0.5 + 0.5;
-      this.hw[i] = lerp(w0, w1, smoothstep(0.2, 0.8, k));
       // Ditches come and go: deep in places, nearly none in others.
       const dk = smoothstep(-0.25, 0.45, fbm(i / 140, 7.1, seed + 53, 2));
       this.ditchD[i] = s.ditch * (0.15 + dk * 1.15);
-    }
-    if (!s.legacy) {
-      // Narrow wooden bridges and the start/finish areas are set apart.
-      for (let i = 0; i < Math.min(n, this.startIndex + 60); i++) this.hw[i] = Math.max(this.hw[i], 3.6);
     }
   }
 
@@ -727,13 +734,6 @@ export class Stage implements Track {
       this.notes.push({ index: i - 16, dir: 1, severity: 0, length: 30, kind: 'bridge' });
       for (let k = i - 30; k <= i + 30; k++) this.ditchD[k] = 0;
     }
-    // Calls where the road narrows a lot.
-    let wasNarrow = false;
-    for (let i = lo; i < hi; i += 5) {
-      const narrow = this.hw[i] < 3.05;
-      if (narrow && !wasNarrow && free(i - 5, i + 5)) this.notes.push({ index: i - 10, dir: 1, severity: 0, length: 40, kind: 'narrows' });
-      wasNarrow = narrow;
-    }
     // "Don't cut": a deep ditch on the inside of a corner.
     for (const nt of this.notes) {
       if (nt.kind || nt.severity > 4) continue;
@@ -742,6 +742,19 @@ export class Stage implements Track {
     }
   }
   private bridgeAt: number[] = [];
+
+  /** Calls where the road narrows a lot. */
+  private callNarrows(): void {
+    let armed = false; // only after a stretch that was clearly wider
+    for (let i = this.startIndex + 60; i < this.finishIndex - 100; i += 5) {
+      if (this.hw[i] > 3.55) armed = true;
+      else if (armed && this.hw[i] < 2.85) {
+        armed = false;
+        const busy = this.inTownIdx(i) || this.bridgeAt.some((b) => Math.abs(b - i) < 60) || this.jumpAt.some((j) => Math.abs(j - i) < 50);
+        if (!busy) this.notes.push({ index: i - 10, dir: 1, severity: 0, length: 40, kind: 'narrows' });
+      }
+    }
+  }
 
   terrainRaw(x: number, z: number): number {
     let h = terrainRawFor(this.biome, x, z);
@@ -816,8 +829,8 @@ export class Stage implements Track {
         floor: Math.min(y0, y1) - 6.5,
       });
       // The deck is narrower than the road.
-      for (let k = i - half - 8; k <= i + half + 8; k++) {
-        const t = smoothstep(half + 8, half, Math.abs(k - i));
+      for (let k = i - half - 24; k <= i + half + 24; k++) {
+        const t = smoothstep(half + 24, half, Math.abs(k - i));
         this.hw[k] = lerp(this.hw[k], 2.7, t);
       }
     }
@@ -907,8 +920,8 @@ export class Stage implements Track {
           this.dist[idx] = d;
           if (legacy) {
             // Raise/lower terrain smoothly toward the road; shallow ditch beside it.
-            const w = smoothstep(ROAD_HALF + 2.5, STAMP_RADIUS - 6, d);
-            const ditch = -0.55 * Math.exp(-(((d - (ROAD_HALF + 2.6)) / 1.3) ** 2));
+            const w = smoothstep(this.hw[n] + 2.5, STAMP_RADIUS - 6, d);
+            const ditch = -0.55 * Math.exp(-(((d - (this.hw[n] + 2.6)) / 1.3) ** 2));
             t = lerp(ry, t, w) + ditch * (1 - w);
           } else {
             const hw = this.hw[n];
@@ -1192,7 +1205,7 @@ export class Stage implements Track {
 
   private addField(f: Field): void {
     this.fields.push(f);
-    const r = Math.hypot(f.hl, f.hd);
+    const r = Math.hypot(f.hl, f.hd) + 24; // covers the margins asked of fieldAt
     for (let i = Math.floor((f.cx - r) / 100); i <= Math.floor((f.cx + r) / 100); i++)
       for (let j = Math.floor((f.cz - r) / 100); j <= Math.floor((f.cz + r) / 100); j++) {
         const k = this.obsKey(i, j);
@@ -1202,15 +1215,15 @@ export class Stage implements Track {
       }
   }
 
-  /** The field at (x, z), if any. */
-  fieldAt(x: number, z: number): Field | null {
+  /** The field at (x, z), if any (`margin` ≤ 16 m widens them). */
+  fieldAt(x: number, z: number, margin = 0): Field | null {
     if (!this.fields.length) return null;
     const l = this.fieldGrid.get(this.obsKey(Math.floor(x / 100), Math.floor(z / 100)));
     if (!l) return null;
     for (const f of l) {
       const ex = x - f.cx;
       const ez = z - f.cz;
-      if (Math.abs(ex * f.ux + ez * f.uz) <= f.hl && Math.abs(-ex * f.uz + ez * f.ux) <= f.hd) return f;
+      if (Math.abs(ex * f.ux + ez * f.uz) <= f.hl + margin && Math.abs(-ex * f.uz + ez * f.ux) <= f.hd + margin) return f;
     }
     return null;
   }
@@ -1226,7 +1239,7 @@ export class Stage implements Track {
       const n = Math.max(1, Math.round(len / step));
       for (let m = 0; m < n; m++) {
         const t = m / n;
-        this.addObstacle({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, r: radius, kind: r.kind === 'hedge' ? 'tree' : 'wall', scale: 1 });
+        this.addObstacle({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, r: radius, kind: r.kind === 'hedge' ? 'hedge' : 'wall', scale: 1 });
       }
     }
   }
@@ -1350,24 +1363,18 @@ export class Stage implements Track {
     const rng = mulberry32(this.biome.seed * 7 + 3);
     const b = this.biome;
     const spacing = 10 / Math.max(0.05, b.treeDensity);
-    const open = (x: number, z: number) => !this.fieldAt(x, z) && !this.inTown(x, z, 40);
-    for (let s = 0; s < this.length; s += spacing * (0.5 + rng())) {
-      const i = Math.floor(s);
-      for (const side of [-1, 1]) {
-        if (rng() > 0.85) continue;
-        // Cluster close to the road with a long tail outward.
-        const off = this.hw[i] + 4.5 + Math.pow(rng(), 1.8) * 34;
-        const nxp = -this.dzs[i] * side;
-        const nzp = this.dxs[i] * side;
-        const x = this.xs[i] + nxp * off + (rng() - 0.5) * 4;
-        const z = this.zs[i] + nzp * off + (rng() - 0.5) * 4;
-        if (this.clearance(x, z) < 4) continue;
-        if (!this.freeSpot(x, z, 2.2) || !open(x, z)) continue;
-        const isRock = rng() < (b.id === 'desert' ? 0.55 : b.id === 'moor' ? 0.4 : 0.12);
-        const scale = 0.7 + rng() * 0.8;
-        this.addObstacle({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale });
-      }
-    }
+    const open = (x: number, z: number) => !this.cleared(x, z, 36);
+    scatterRoadside(rng, b.seed, spacing, 0, this.length, (s, side, beyond) => {
+      const i = clamp(Math.floor(s), 0, this.length - 1);
+      const off = this.hw[i] + beyond;
+      const x = this.xs[i] - this.dzs[i] * side * off + (rng() - 0.5) * 3;
+      const z = this.zs[i] + this.dxs[i] * side * off + (rng() - 0.5) * 3;
+      if (this.clearance(x, z) < 4) return;
+      if (!this.freeSpot(x, z, 1.8) || !open(x, z)) return;
+      const isRock = rng() < (b.id === 'desert' ? 0.55 : b.id === 'moor' ? 0.4 : 0.12);
+      const scale = 0.6 + rng() * 0.95;
+      this.addObstacle({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale });
+    });
     // Background scenery (no collision importance, but registered anyway).
     for (let k = 0; k < 900 * b.treeDensity; k++) {
       const i = Math.floor(rng() * this.length);

@@ -322,7 +322,7 @@ export class EndlessView {
   }
 
   // ---------------------------------------------------------------- shading
-  private groundAt(p: Pal, x: number, z: number, y: number, ny: number, d: number, out: THREE.Color): [number, number] {
+  private groundAt(p: Pal, x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw: number): [number, number] {
     const b = this.track.base;
     const water = this.track.waterLevel;
     const n = fbm(x / 30, z / 30, b.seed + 5, 2) * 0.5 + 0.5;
@@ -335,8 +335,8 @@ export class EndlessView {
     if (y > b.snowLine) out.lerp(p.white, smoothstep(b.snowLine, b.snowLine + 50, y) * (1 - steep * 0.45));
     if (water !== null && y < water + 1.5) out.lerp(p.shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
     let dirt = smoothstep(0.25, 0.6, fbm(x / 14, z / 14, b.seed + 41, 2)) * 0.35;
-    if (d < ROAD_HALF + 4) {
-      const v = smoothstep(ROAD_HALF + 4, ROAD_HALF + 1, d);
+    if (d < hw + 4) {
+      const v = smoothstep(hw + 4, hw + 1, d);
       out.lerp(p.verge, v);
       dirt = Math.max(dirt, v * 0.95);
     }
@@ -461,7 +461,7 @@ export class EndlessView {
         nor[k + 2] = nrm.z;
         const near = t.nearest[idx];
         const p = near >= 0 ? this.palAt(near) : repPal;
-        const [m0, m1] = this.groundAt(p, x, z, y, nrm.y, t.pdist[idx], tmp);
+        const [m0, m1] = this.groundAt(p, x, z, y, nrm.y, t.pdist[idx], tmp, t.nearest[idx] < 0 ? ROAD_HALF : tr.halfAt(t.nearest[idx]));
         tmp.multiplyScalar(shade[idx]);
         col[k] = tmp.r;
         col[k + 1] = tmp.g;
@@ -559,12 +559,10 @@ export class EndlessView {
 
     // ---- road ribbon
     {
-      const half = ROAD_HALF + 0.9;
-      const cols = [-half, -ROAD_HALF, -ROAD_HALF * 0.45, 0, ROAD_HALF * 0.45, ROAD_HALF, half];
+      const C = 7;
       const rows: number[] = [];
       for (let i = pc.a; i <= pc.b; i += 2) rows.push(i);
       if (rows[rows.length - 1] !== pc.b) rows.push(pc.b);
-      const C = cols.length;
       const pos = new Float32Array(rows.length * C * 3);
       const nor = new Float32Array(rows.length * C * 3);
       const col = new Float32Array(rows.length * C * 3);
@@ -578,6 +576,9 @@ export class EndlessView {
         const pz = tr.zs[i];
         const sx = -tr.dzs[i];
         const sz = tr.dxs[i];
+        const hw = tr.halfAt(i);
+        const half = hw + 0.9;
+        const cols = [-half, -hw, -hw * 0.45, 0, hw * 0.45, hw, half];
         for (let c = 0; c < C; c++) {
           const x = px + sx * cols[c];
           const z = pz + sz * cols[c];
@@ -624,8 +625,8 @@ export class EndlessView {
       const list: Inst[] = [];
       for (let i = Math.ceil((pc.a - 10) / 16) * 16 + 10; i < pc.b; i += 16)
         for (const side of [-1, 1]) {
-          const x = tr.xs[i] - tr.dzs[i] * side * (ROAD_HALF + 1.4);
-          const z = tr.zs[i] + tr.dxs[i] * side * (ROAD_HALF + 1.4);
+          const x = tr.xs[i] - tr.dzs[i] * side * (tr.halfAt(i) + 1.4);
+          const z = tr.zs[i] + tr.dxs[i] * side * (tr.halfAt(i) + 1.4);
           list.push({ x, z, y: tr.heightAt(x, z), rot: 0, s: 1 });
         }
       if (list.length) instanced(group, kit.poleGeo, kit.plainMat, list, 1e6);
@@ -648,10 +649,10 @@ export class EndlessView {
       for (let k = 0; k < ns; k++) {
         const i = pc.a + Math.floor(rng() * (pc.b - pc.a));
         const side = rng() < 0.5 ? -1 : 1;
-        const off = ROAD_HALF + 1.2 + rng() * 9;
+        const off = tr.halfAt(i) + 1.2 + rng() * 9;
         const x = tr.xs[i] - tr.dzs[i] * side * off;
         const z = tr.zs[i] + tr.dxs[i] * side * off;
-        if (tr.distanceToRoad(x, z) < ROAD_HALF + 1) continue;
+        if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 1) continue;
         small.push({ x, z, y: tr.heightAt(x, z) - 0.2, rot: rng() * 6.28, s: 0.12 + rng() * 0.25, bright: 0.8 + rng() * 0.4 });
       }
       const r0 = rocks.filter((_, i) => i % 2 === 0);
@@ -667,10 +668,10 @@ export class EndlessView {
         for (let k = 0; k < n; k++) {
           const i = pc.a + Math.floor(rng() * (pc.b - pc.a));
           const side = rng() < 0.5 ? -1 : 1;
-          const off = ROAD_HALF + 3 + Math.pow(rng(), 1.3) * 40;
+          const off = tr.halfAt(i) + 3 + Math.pow(rng(), 1.3) * 40;
           const x = tr.xs[i] - tr.dzs[i] * side * off + (rng() - 0.5) * 3;
           const z = tr.zs[i] + tr.dxs[i] * side * off + (rng() - 0.5) * 3;
-          if (tr.distanceToRoad(x, z) < ROAD_HALF + 2.5 || !dry(x, z)) continue;
+          if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 2.5 || !dry(x, z)) continue;
           list.push({ x, z, y: tr.heightAt(x, z) - 0.1, rot: rng() * 6.28, s: 0.6 + rng() * 0.7, bright: 0.75 + rng() * 0.35 });
         }
         if (list.length) instanced(group, kit.bushGeo, kit.bushMat, list, 1e6);
@@ -685,10 +686,10 @@ export class EndlessView {
         const i = pc.a + Math.floor(rng() * (pc.b - pc.a));
         const side = rng() < 0.5 ? -1 : 1;
         const far = rng() < 0.3;
-        const off = ROAD_HALF + 0.8 + (far ? 10 + rng() * 50 : Math.pow(rng(), 1.7) * 14);
+        const off = tr.halfAt(i) + 0.8 + (far ? 10 + rng() * 50 : Math.pow(rng(), 1.7) * 14);
         const x = tr.xs[i] - tr.dzs[i] * side * off + (rng() - 0.5) * 2;
         const z = tr.zs[i] + tr.dxs[i] * side * off + (rng() - 0.5) * 2;
-        if (tr.distanceToRoad(x, z) < ROAD_HALF + 0.6 || !dry(x, z, 0.2)) continue;
+        if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 0.6 || !dry(x, z, 0.2)) continue;
         tr.normalAt(x, z, nrm);
         if (nrm.y < 0.75) continue;
         if (rng() < tr.forestAt(x, z) * 0.6) continue;
@@ -843,7 +844,7 @@ export class EndlessView {
         nor[k] = nv.x;
         nor[k + 1] = nv.y;
         nor[k + 2] = nv.z;
-        const [m0, m1] = this.groundAt(pal, x, z, y, nv.y, 1e9, tmp);
+        const [m0, m1] = this.groundAt(pal, x, z, y, nv.y, 1e9, tmp, ROAD_HALF);
         const f = tr.forestAt(x, z);
         if (f > 0) tmp.lerp(pal.tree, f * 0.7 * (b.groundKind === 'snow' ? 0.6 : 1));
         col[k] = tmp.r;

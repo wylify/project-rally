@@ -11,7 +11,8 @@
 
 import type { Biome, Surface } from './biomes';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
-import { ROAD_HALF, forestAtFor, iceAtFor, terrainRawFor } from './stage';
+import { forestAtFor, iceAtFor, terrainRawFor } from './stage';
+import { easeFromStart, easeToGantry, forestEdgeAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { Obstacle, PaceNote, Prop, SurfaceSample, Track } from './stage';
 import { TIMES, applyConditions, conditionsFor } from './weather';
 import type { Conditions, TimeOfDay, Weather } from './weather';
@@ -201,6 +202,23 @@ export class EndlessTrack implements Track {
   /** Has the whole (finite) road been generated? */
   get complete(): boolean {
     return this.xs.length >= this.maxSamples;
+  }
+
+  // ---------------------------------------------------------------- width
+  private widths: number[] = [];
+  /** Road half width at sample `i` (depends on the index only). */
+  halfAt(i: number): number {
+    let w = this.widths[i];
+    if (w === undefined) {
+      w = roadHalfAt(i, this.base.seed, 3.15, 4.05);
+      // Gantries stand at the start, each sector boundary and the finish.
+      const k = Math.max(0, Math.round((i - START) / this.sectorLen));
+      if (k > 0) w = easeToGantry(w, i, START + k * this.sectorLen);
+      w = easeToGantry(w, i, this.finishIndex);
+      w = easeFromStart(w, i, START);
+      this.widths[i] = w;
+    }
+    return w;
   }
 
   // ---------------------------------------------------------------- sectors & conditions
@@ -581,8 +599,9 @@ export class EndlessTrack implements Track {
         const ry = n2 === nn ? this.ys[nn] : lerp(this.ys[nn], this.ys[n2], Math.min(1, Math.abs(along)));
         const d = Math.min(t.dist[idx], perp);
         t.pdist[idx] = d;
-        const w = smoothstep(ROAD_HALF + 2.5, STAMP_RADIUS - 6, d);
-        const ditch = -0.55 * Math.exp(-(((d - (ROAD_HALF + 2.6)) / 1.3) ** 2));
+        const hw = this.halfAt(nn);
+        const w = smoothstep(hw + 2.5, STAMP_RADIUS - 6, d);
+        const ditch = -0.55 * Math.exp(-(((d - (hw + 2.6)) / 1.3) ** 2));
         t.height[idx] = lerp(ry, t.raw[idx], w) + ditch * (1 - w);
       }
   }
@@ -648,8 +667,8 @@ export class EndlessTrack implements Track {
 
   surfaceAt(x: number, z: number): SurfaceSample {
     const d = this.distanceToRoad(x, z);
-    const onRoad = d < ROAD_HALF + 0.3;
     const idx = this.nearestIndex(x, z);
+    const onRoad = d < this.halfAt(idx < 0 ? this.lastIdx : idx) + 0.3;
     const s = this.surfacesAt(idx < 0 ? this.lastIdx : idx);
     if (idx >= 0) this.lastIdx = idx;
     if (onRoad && s.ice > 0 && iceAtFor(this.base.seed, s.ice, x, z)) {
@@ -755,7 +774,7 @@ export class EndlessTrack implements Track {
     const clearOf = (x: number, z: number, min: number) => this.distanceToRoad(x, z) >= min;
     const crowd = (i: number, side: number, count: number) => {
       const span = 9 + count * 0.5;
-      const tapeOff = ROAD_HALF + 5.5;
+      const tapeOff = this.halfAt(i) + 5.5;
       let prev: { x: number; z: number } | null = null;
       for (let k = -span; k <= span; k += 3) {
         const j = clamp(Math.round(i + k), 0, n - 1);
@@ -791,8 +810,8 @@ export class EndlessTrack implements Track {
       if (note.severity <= 3) {
         for (const k of [-10, 0, 10]) {
           const i = clamp(mid + k, 0, n - 1);
-          const pt = sideOf(i, outside, ROAD_HALF + 2.4);
-          if (!clearOf(pt.x, pt.z, ROAD_HALF + 1.8)) continue;
+          const pt = sideOf(i, outside, this.halfAt(i) + 2.4);
+          if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.8)) continue;
           const back = clamp(i - 28, 0, n - 1);
           piece.props.push({ kind: 'chevron', ...pt, rot: headingTo(pt.x, pt.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
         }
@@ -800,8 +819,8 @@ export class EndlessTrack implements Track {
       if (note.severity <= 2) {
         for (let k = -12; k <= 12; k += 2.4) {
           const i = clamp(Math.round(mid + k), 0, n - 1);
-          const pt = sideOf(i, outside, ROAD_HALF + 1.5);
-          if (!clearOf(pt.x, pt.z, ROAD_HALF + 1.0)) continue;
+          const pt = sideOf(i, outside, this.halfAt(i) + 1.5);
+          if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.0)) continue;
           piece.props.push({ kind: 'bale', ...pt, rot: Math.atan2(this.dxs[i], this.dzs[i]), seed: i });
           add({ ...pt, r: 0.6, kind: 'bale', scale: 1 });
         }
@@ -820,29 +839,26 @@ export class EndlessTrack implements Track {
     if (START >= a && START < b)
       for (let i = START + 18; i < START + 70; i += 9)
         for (const side of [-1, 1]) {
-          const pt = sideOf(i, side, ROAD_HALF + 3.2);
-          if (!clearOf(pt.x, pt.z, ROAD_HALF + 2.5)) continue;
+          const pt = sideOf(i, side, this.halfAt(i) + 3.2);
+          if (!clearOf(pt.x, pt.z, this.halfAt(i) + 2.5)) continue;
           piece.props.push({ kind: 'board', ...pt, rot: Math.atan2(this.xs[i] - pt.x, this.zs[i] - pt.z), seed: i });
         }
 
     // Roadside trees and rocks.
     const bm = this.base;
     const spacing = 10 / Math.max(0.05, bm.treeDensity);
-    for (let s = a + rng() * spacing; s < b; s += spacing * (0.5 + rng())) {
-      const i = Math.floor(s);
-      for (const side of [-1, 1]) {
-        if (rng() > 0.85) continue;
-        const off = ROAD_HALF + 4.5 + Math.pow(rng(), 1.8) * 34;
-        const x = this.xs[i] - this.dzs[i] * side * off + (rng() - 0.5) * 4;
-        const z = this.zs[i] + this.dxs[i] * side * off + (rng() - 0.5) * 4;
-        if (this.distanceToRoad(x, z) < ROAD_HALF + 4) continue;
-        if (!this.freeSpot(x, z, 2.2)) continue;
-        const isRock = rng() < (bm.id === 'desert' ? 0.55 : 0.12);
-        const scale = 0.7 + rng() * 0.8;
-        const h = rng();
-        add({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale, sp: this.pickSpecies(h), bright: 0.85 + h * 0.3 });
-      }
-    }
+    scatterRoadside(rng, bm.seed, spacing, a, b, (s, side, beyond) => {
+      const i = clamp(Math.floor(s), 0, n - 1);
+      const off = this.halfAt(i) + beyond;
+      const x = this.xs[i] - this.dzs[i] * side * off + (rng() - 0.5) * 3;
+      const z = this.zs[i] + this.dxs[i] * side * off + (rng() - 0.5) * 3;
+      if (this.distanceToRoad(x, z) < this.halfAt(i) + 4) return;
+      if (!this.freeSpot(x, z, 1.8)) return;
+      const isRock = rng() < (bm.id === 'desert' ? 0.55 : 0.12);
+      const scale = 0.6 + rng() * 0.95;
+      const h = rng();
+      add({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale, sp: this.pickSpecies(h), bright: 0.85 + h * 0.3 });
+    });
   }
 
   /** Background forest and scrub of a tile (once its surroundings are settled). */
@@ -862,7 +878,7 @@ export class EndlessTrack implements Track {
         const f = forestAtFor(b, x, z);
         const r = rng();
         if (rng() > f * 0.98 + 0.006) continue;
-        if (this.distanceToRoad(x, z) < 13) continue;
+        if (this.distanceToRoad(x, z) < forestEdgeAt(b.seed, x, z)) continue;
         this.normalAt(x, z, nrm);
         if (nrm.y < 0.8 || !dry(x, z)) continue;
         const sp: Species = b.species.pine ? (r < 0.8 ? 'pine' : this.pickSpecies(rng())) : this.pickSpecies(r);
@@ -877,7 +893,7 @@ export class EndlessTrack implements Track {
       for (let k = 0; k < n; k++) {
         const x = t.x0 + rng() * TILE_M;
         const z = t.z0 + rng() * TILE_M;
-        if (this.distanceToRoad(x, z) < ROAD_HALF + 5 || !dry(x, z)) continue;
+        if (this.distanceToRoad(x, z) < this.halfAt(this.nearestIndex(x, z)) + 5 || !dry(x, z)) continue;
         t.scrub.push({ x, z, s: 0.7 + rng() * 0.7, r: rng() });
       }
     }
