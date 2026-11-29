@@ -15,6 +15,20 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.10.0',
+    date: '2026-11-29',
+    title: 'Solid scenery, a new chase camera and richer textures',
+    notes: [
+      'The car hits things with its real shape: corners and sides count, buildings have solid walls, and every tree, cactus and palm in the background is now solid too.',
+      'New chase camera: no lag on hills, it rises to show the road over brows and banks, and keeps the whole car in view. Phones in portrait get a wider view.',
+      'Tunnels now run through proper hills, entered along rock cuttings, instead of sitting on flat ground. Stages with a tunnel have changed shape around it.',
+      'Rougher, more detailed ground, road, rock and building textures, muddier cars and ragged road edges.',
+      'Redesigned minimap: a round pixel-art disc.',
+      'Tail lights glow softly with the lights on and brightly under braking.',
+      'Fixed: swiping back again on the home screen no longer closes the game.',
+    ],
+  },
+  {
     version: '0.9.0',
     date: '2026-11-29',
     title: 'Coast roads, set pieces and new sound',
