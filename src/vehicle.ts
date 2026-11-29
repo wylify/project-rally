@@ -104,6 +104,40 @@ const BODY_HALF_L = 2.05;
 /** Rock meshes bulge past their placement radius. */
 const ROCK_REACH = 1.2;
 
+/** Deepest the body-vs-ground spring counts a contact point as buried (m). */
+const BODY_MAX_DEPTH = 0.3;
+
+const ESCAPE_STEPS = [0.08, 0.16, 0.3, 0.5, 0.75, 1.1, 1.6, 2.3, 3.2];
+const ESCAPE_DIRS = Array.from({ length: 8 }, (_, k) => [Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4)]);
+
+/**
+ * Shortest level distance (below `limit`) from a point buried in the ground
+ * to where the ground is lower than it, with that direction in `dir`;
+ * Infinity if there is none that close.
+ */
+function horizontalEscape(stage: Stage, x: number, y: number, z: number, limit: number, dir: THREE.Vector3): number {
+  for (const r of ESCAPE_STEPS) {
+    if (r >= limit) break;
+    let best = Infinity;
+    for (const [dx, dz] of ESCAPE_DIRS) {
+      const clear = y - stage.heightAt(x + dx * r, z + dz * r);
+      if (clear > 0 && -clear < best) {
+        best = -clear;
+        dir.set(dx, 0, dz);
+      }
+    }
+    if (best < Infinity) return r;
+  }
+  return Infinity;
+}
+
+/** Ground normal at (x, z) from height differences `e` metres apart. */
+function groundNormal(stage: Stage, x: number, z: number, e: number, out: THREE.Vector3): THREE.Vector3 {
+  const nx = stage.heightAt(x - e, z) - stage.heightAt(x + e, z);
+  const nz = stage.heightAt(x, z - e) - stage.heightAt(x, z + e);
+  return out.set(nx, 2 * e, nz).normalize();
+}
+
 /** How high an obstacle stands above the ground at its centre. */
 function obstacleTop(o: Obstacle): number {
   if (o.h !== undefined) return o.h;
@@ -368,6 +402,10 @@ export class Vehicle {
         // distance along ray where y hits gh, assuming locally flat
         t = (mountW.y - gh) / Math.max(0.2, -down.y);
       }
+      // Ground above the wheel's own mount is a wall the car ran into, not
+      // something to stand on: the body meets it. (Its springs, maxed out
+      // against the face, would hoist the car up and over.)
+      if (t < 0) t = Infinity;
       const comp = rayLen - t;
       wh.prevCompression = wh.compression;
       // Slamming onto the bump stops can bend things.
@@ -522,15 +560,39 @@ export class Vehicle {
       const gh = stage.heightAt(bp.x, bp.z);
       const pen = gh - bp.y;
       if (pen <= 0) continue;
-      stage.normalAt(bp.x, bp.z, tmp.n);
-      const n = tmp.c.set(tmp.n.x, tmp.n.y, tmp.n.z);
+      // Ground normal, sampled wider the deeper the point is buried: a nose
+      // driven into a cliff or a bridge deck's edge then feels the face it
+      // hit, not the flat top beyond it (which would launch the car upward).
+      const n = groundNormal(stage, bp.x, bp.z, 0.6 + Math.min(pen, 3), tmp.c);
       this.pointVelocity(bp, vb);
+      // Depth below the local ground plane (on a steep face the height
+      // difference is many times the real depth).
+      const depth = pen * n.y;
+      // A face too steep to drive up (a cutting, a cliff, the side of a deck)
+      // is a wall: when the point is closer to open air sideways than
+      // upwards, it is pushed back level. Pushed up the face instead, the
+      // car's speed would turn into a leap up and over it.
+      // It is met like a solid obstacle (pushed out, impact impulse) so a
+      // fast car can't sink past the edge before a soft spring stops it.
+      const side = horizontalEscape(stage, bp.x, bp.y, bp.z, depth, tmp.g);
+      if (side < depth) {
+        const h = Math.hypot(n.x, n.z);
+        // The face's own direction where the slope gives one, else the way out found.
+        if (h > 0.05 && (n.x * tmp.g.x + n.z * tmp.g.z) / h > 0.5) n.set(n.x / h, 0, n.z / h);
+        else n.copy(tmp.g);
+        this.contact(bp, n, side, 'ground');
+        continue;
+      }
       const vn = vb.dot(n);
       if (vn < -5) {
         const nl = tmp.f.copy(n).applyQuaternion(tmp.q.copy(this.q).invert());
         this.hit(lp, nl.x, nl.y, nl.z, -vn, 'ground');
       }
-      const fn = Math.max(0, pen * 120000 - vn * 9000);
+      // The spring counts only so much depth, and stops pushing once the
+      // point already moves out: a deep dig into a bank or a step then eases
+      // the car out instead of firing it back.
+      const spring = Math.min(depth, BODY_MAX_DEPTH) * 120000 * (1 - smoothstep(1, 3, vn));
+      const fn = Math.max(0, spring - vn * 9000);
       const vt = tmp.e.copy(vb).addScaledVector(n, -vn);
       const vtl = vt.length();
       const ff = tmp.f.copy(n).multiplyScalar(fn);
