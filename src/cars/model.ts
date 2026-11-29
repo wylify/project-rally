@@ -804,6 +804,9 @@ export class CarModel {
   /** Left and right lamp glows, and whether each bulb still works. */
   private head: (THREE.Mesh | null)[] = [];
   private tail: (THREE.Mesh | null)[] = [];
+  /** Tail glow geometry: bright for the brake lights, dim for the night running lights. */
+  private tailBright: (THREE.BufferGeometry | null)[] = [];
+  private tailDim: (THREE.BufferGeometry | null)[] = [];
   private working = [true, true, true, true];
   private lit = false;
   private stopping = false;
@@ -882,7 +885,9 @@ export class CarModel {
       return mesh;
     };
     this.head = [glow('headL', lampGlow(spec.face.head, 1, 1, 0xfff4c8, surface)), glow('headR', lampGlow(spec.face.head, -1, 1, 0xfff4c8, surface))];
-    this.tail = [glow('tailL', lampGlow([spec.face.tail], 1, -1, 0xff3020, surface)), glow('tailR', lampGlow([spec.face.tail], -1, -1, 0xff3020, surface))];
+    this.tailBright = [lampGlow([spec.face.tail], 1, -1, 0xff3020, surface), lampGlow([spec.face.tail], -1, -1, 0xff3020, surface)];
+    this.tailDim = [lampGlow([spec.face.tail], 1, -1, 0x8a1208, surface), lampGlow([spec.face.tail], -1, -1, 0x8a1208, surface)];
+    this.tail = [glow('tailL', this.tailBright[0]), glow('tailR', this.tailBright[1])];
     this.root.add(this.body);
 
     // Wheels: one geometry, turned round for the right-hand side.
@@ -979,7 +984,13 @@ export class CarModel {
 
   private glowState(): void {
     this.head.forEach((m, i) => m && (m.visible = this.lit && this.working[i]));
-    this.tail.forEach((m, i) => m && (m.visible = this.stopping && this.working[i + 2]));
+    // Tail lamps: dim whenever the lights are on, bright under braking.
+    this.tail.forEach((m, i) => {
+      if (!m) return;
+      m.visible = (this.stopping || this.lit) && this.working[i + 2];
+      const g = this.stopping ? this.tailBright[i] : this.tailDim[i];
+      if (g && m.geometry !== g) m.geometry = g;
+    });
   }
 }
 
