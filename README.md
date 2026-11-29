@@ -96,6 +96,7 @@ of a stage. If tilt gets no data, the game says so after the start.
 - `src/stageMesh.ts`: terrain with distant mountains, lakes, forests, grass, rocks, chevrons, bales, spectators, gantries.
 - `src/minimap.ts`: heading-up map of the next stretch of road, top middle, with edges that fade out.
 - `src/carMesh.ts`: the rally sedan (lofted body, flared arches, rear wing, liveries, multi-spoke wheels, drop shadow).
+- `garage.html` + `src/garage.ts`: dev-only model viewer (`/garage.html`, `?sheet` for all cars); not part of the build.
 - `src/weather.ts`, `src/precip.ts`: time of day (morning, midday, golden hour, sunset, night with headlights) and weather (clear, overcast, fog, rain/snow). Temperature decides rain vs snow and ice; wet gravel, mud, fresh snow, slush and icy patches change grip and braking. Pick them (or RANDOM) in the main menu.
 - Settings → GRAPHICS switches between HIGH (448p, full scenery) and LOW (320p, lighter scenery; the default on phones).
 - `src/input.ts` merges keyboard, `src/gamepad.ts` (analog, remapping, rumble) and `src/touch.ts`; `src/settings.ts` stores preferences.
