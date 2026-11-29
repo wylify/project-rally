@@ -47,8 +47,15 @@
       .note { font-size: 30px; display: flex; align-items: center; gap: 12px; }
       .note .arrow { font-size: 40px; color: var(--accent); }
       .note .dist { font-size: 16px; opacity: 0.85; }
-      /* Top middle: a round pixel-art disc, drawn by src/minimap.ts. */
-      .minimap { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); width: 140px; height: 140px; image-rendering: pixelated; }
+      /* A round pixel-art disc drawn by src/minimap.ts; size, spot and opacity come from Settings → Minimap. */
+      .minimap { --mm: 140px; position: absolute; top: 6px; left: 50%; transform: translateX(-50%); width: calc(var(--mm) * var(--mm-scale, 1)); height: calc(var(--mm) * var(--mm-scale, 1)); image-rendering: pixelated; }
+      /* Other spots (Settings → Minimap), clear of the timer, stage name, pace notes and speed. */
+      .minimap[data-pos='top-left'] { top: 84px; left: 22px; transform: none; }
+      .minimap[data-pos='top-right'] { top: 74px; left: auto; right: 22px; transform: none; }
+      .minimap[data-pos='bottom'] { top: auto; bottom: 12px; }
+      .minimap[data-pos='bottom-left'] { top: auto; bottom: 76px; left: 22px; transform: none; }
+      .minimap[data-pos='bottom-right'] { top: auto; bottom: 120px; left: auto; right: 24px; transform: none; }
+      body:has(#damage:not(.hidden)) .minimap[data-pos='bottom-right'] { bottom: 190px; }
       /* Messages drop below the map while driving. */
       body:has(#hud:not(.hidden)) .toast { top: 58%; }
       .center { position: absolute; left: 0; right: 0; top: 34%; text-align: center; font-size: 72px; }
@@ -122,7 +129,7 @@
       body.touch .hud .br .speed { font-size: 36px; }
       body.touch .hud .bl { bottom: auto; top: 110px; left: 22px; }
       body.touch .hud .note { font-size: 20px; }
-      body.touch .hud .minimap { width: 80px; height: 80px; }
+      body.touch .hud .minimap { --mm: 80px; }
       /* The touch buttons move down to make room for the map. */
       #touch .t-top { top: max(122px, env(safe-area-inset-top)); }
       body.touch .hud .note .arrow { font-size: 26px; }
@@ -135,14 +142,16 @@
         .center { font-size: 52px; }
         #touch .t-steer-btns .t-btn { width: 80px; height: 80px; }
         #touch .t-pedals { transform: scale(0.85); transform-origin: bottom right; }
-        body.touch .hud .minimap { top: 2px; width: 66px; height: 66px; }
+        body.touch .hud .minimap { --mm: 66px; }
+        body.touch .hud .minimap[data-pos='top'] { top: 2px; }
         #touch .t-top { top: 92px; }
       }
       @media (orientation: portrait) {
         #touch .t-steer-zone { top: 45%; }
         /* No room between the timer and stage name: the map goes under the buttons. */
         #touch .t-top { top: max(64px, env(safe-area-inset-top)); }
-        body.touch .hud .minimap { top: 150px; width: 90px; height: 90px; }
+        body.touch .hud .minimap { --mm: 90px; }
+        body.touch .hud .minimap[data-pos='top'] { top: 150px; }
       }
       #debug { position: fixed; left: 8px; top: 110px; font-size: 11px; line-height: 1.4; white-space: pre; text-shadow: 1px 1px 0 #000; pointer-events: none; }
     </style>

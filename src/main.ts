@@ -39,7 +39,7 @@ import { TIMES, TIME_LABEL, WEATHERS, WEATHER_LABEL, applyConditions, conditions
 import type { Conditions, TimeOfDay, Weather } from './weather';
 import { GhostRecorder, loadBest, sampleGhost, saveBest, BestRun } from './ghost';
 import { BindingDetector, REMAP_STEPS, clearMapping, describeBinding, firstPad, padName, saveMapping } from './gamepad';
-import { PadMapping, saveSettings, settings, TouchSteer } from './settings';
+import { MinimapPos, PadMapping, saveSettings, settings, TouchSteer } from './settings';
 import { canInstall, install, onInstallChange } from './install';
 import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from './update';
 import { exportSave, importSave, isPersisted, requestPersistence } from './save';
@@ -601,11 +601,13 @@ function addSlider(row: HTMLElement, label: string, slider: NonNullable<MenuItem
   range.step = '5';
   range.value = String(Math.round(slider.get() * 100));
   range.tabIndex = -1;
-  range.setAttribute('aria-label', `${label} volume`);
+  range.setAttribute('aria-label', label);
   const value = document.createElement('span');
   value.textContent = `${range.value}%`;
   range.oninput = () => {
     slider.set(Number(range.value) / 100);
+    // The setting may clamp (minimap opacity stops at 20%).
+    range.value = String(Math.round(slider.get() * 100));
     value.textContent = `${range.value}%`;
   };
   // Dragging it isn't a press on the row; arrows are handled by the menu.
@@ -1232,6 +1234,78 @@ function openSound(back: () => void): void {
 }
 const cycle = <T,>(list: T[], cur: T): T => list[(list.indexOf(cur) + 1) % list.length];
 
+const MINIMAP_SIZES: [number, string][] = [
+  [0.7, 'SMALL'],
+  [1, 'MEDIUM'],
+  [1.3, 'LARGE'],
+  [1.6, 'EXTRA LARGE'],
+];
+const MINIMAP_POS: [MinimapPos, string][] = [
+  ['top', 'TOP'],
+  ['top-left', 'TOP LEFT'],
+  ['top-right', 'TOP RIGHT'],
+  ['bottom', 'BOTTOM'],
+  ['bottom-left', 'BOTTOM LEFT'],
+  ['bottom-right', 'BOTTOM RIGHT'],
+];
+const sizeLabel = () => MINIMAP_SIZES.find(([v]) => v === settings.minimapSize)?.[1] ?? `${Math.round(settings.minimapSize * 100)}%`;
+const posLabel = () => MINIMAP_POS.find(([v]) => v === settings.minimapPos)?.[1] ?? 'TOP';
+
+/** Size, spot and opacity of the minimap from the settings. */
+function applyMinimap(): void {
+  const c = $('minimap');
+  c.style.setProperty('--mm-scale', String(settings.minimapSize));
+  c.style.opacity = String(settings.minimapOpacity);
+  c.dataset.pos = settings.minimapPos;
+}
+applyMinimap();
+
+function openMinimapSettings(back: () => void, sel: number | string = 0): void {
+  const toSettings = () => openSettings(back, 'MINIMAP');
+  const reopen = (label: string) => () => openMinimapSettings(back, label);
+  menuBack = toSettings;
+  showOverlay('settings');
+  const setOpacity = (v: number) => {
+    settings.minimapOpacity = Math.round(Math.min(1, Math.max(0.2, v)) * 20) / 20;
+    saveSettings();
+    applyMinimap();
+  };
+  const items: MenuItem[] = [
+    {
+      label: 'SIZE',
+      sub: sizeLabel(),
+      action: () => {
+        const sizes = MINIMAP_SIZES.map(([v]) => v);
+        settings.minimapSize = sizes[(sizes.indexOf(settings.minimapSize) + 1) % sizes.length];
+        saveSettings();
+        applyMinimap();
+        reopen('SIZE')();
+      },
+    },
+    {
+      label: 'POSITION',
+      sub: posLabel(),
+      action: () => {
+        settings.minimapPos = cycle(MINIMAP_POS.map(([v]) => v), settings.minimapPos);
+        saveSettings();
+        applyMinimap();
+        reopen('POSITION')();
+      },
+    },
+    {
+      label: 'OPACITY',
+      slider: { get: () => settings.minimapOpacity, set: setOpacity },
+      // Select steps up and wraps, for buttons without left and right.
+      action: () => {
+        setOpacity(settings.minimapOpacity >= 1 ? 0.2 : settings.minimapOpacity + 0.1);
+        renderMenu();
+      },
+    },
+    { label: 'BACK', action: toSettings },
+  ];
+  setMenu($('settingsList'), items, typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel);
+}
+
 function openSettings(back: () => void, sel: number | string = 0): void {
   menuBack = back;
   showOverlay('settings');
@@ -1239,6 +1313,11 @@ function openSettings(back: () => void, sel: number | string = 0): void {
   const reopen = (label: string) => () => openSettings(back, label);
   const items: MenuItem[] = [
     { label: 'SOUND', sub: settings.volume ? `${Math.round(settings.volume * 100)}%` : 'OFF', action: () => openSound(back) },
+    {
+      label: 'MINIMAP',
+      sub: `${sizeLabel()} · ${posLabel()} · ${Math.round(settings.minimapOpacity * 100)}%`,
+      action: () => openMinimapSettings(back),
+    },
     {
       label: 'CAMERA',
       sub: CAM_LABEL[chase.mode],

@@ -55,7 +55,13 @@ export interface Settings {
   engineVolume: number;
   effectsVolume: number;
   voiceVolume: number;
+  /** Minimap size multiplier, screen spot and opacity (0..1). */
+  minimapSize: number;
+  minimapPos: MinimapPos;
+  minimapOpacity: number;
 }
+
+export type MinimapPos = 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
 
 const KEY = 'retro-rally:settings';
 
@@ -89,6 +95,9 @@ const defaults: Settings = {
   engineVolume: 1,
   effectsVolume: 1,
   voiceVolume: 1,
+  minimapSize: 1,
+  minimapPos: 'top',
+  minimapOpacity: 1,
 };
 
 function load(): Settings {
