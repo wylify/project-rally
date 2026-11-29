@@ -75,6 +75,21 @@ export interface Obstacle {
   r: number;
   kind: 'tree' | 'rock' | 'bale' | 'person' | 'house' | 'wall' | 'post' | 'hedge';
   scale: number;
+  /** Height of its top above the ground, where the kind's default won't do. */
+  h?: number;
+  /** Rectangular footprint (buildings). The car collides with this instead of
+   *  the circle; every circle of one building shares the same box. */
+  box?: ObstacleBox;
+}
+
+/** An oriented rectangle on the ground: centre, unit x axis, half extents along x and z. */
+export interface ObstacleBox {
+  cx: number;
+  cz: number;
+  ux: number;
+  uz: number;
+  hw: number;
+  hd: number;
 }
 
 /** Non-physical (or simple) trackside dressing placed by the stage. */
@@ -332,6 +347,8 @@ export class Stage implements Track {
   tapes: [number, number, number, number][] = [];
   waterLevel: number | null = null;
   private obsGrid = new Map<number, Obstacle[]>();
+  /** Colliders for the scenery the mesh builder scatters (background forest, scrub, palms). */
+  private sceneryGrid = new Map<number, Obstacle[]>();
   private fieldGrid = new Map<number, Field[]>();
   private puddleGrid = new Map<number, Puddle[]>();
   private ramp: { x: number; z: number; ux: number; uz: number; len: number } | null = null;
@@ -1048,13 +1065,15 @@ export class Stage implements Track {
       for (let i = t.a - 2; i <= t.b + 2; i++)
         for (const side of [-1, 1]) {
           const p = this.sideOf(i, side, this.hw[i] + TUNNEL_WALL + 0.45);
-          this.addObstacle({ ...p, r: 0.5, kind: 'wall', scale: 1 });
+          this.addObstacle({ ...p, r: 0.5, kind: 'wall', scale: 1, h: 9 });
         }
+    // Arch feet: a cluster of big boulders, so a few wide circles (one used to leave the inner rocks soft).
     for (const i of this.arches)
-      for (const side of [-1, 1]) {
-        const p = this.sideOf(i, side, this.hw[i] + 4.2);
-        this.addObstacle({ ...p, r: 1.4, kind: 'wall', scale: 1 });
-      }
+      for (const side of [-1, 1])
+        for (const along of [-1.6, 0, 1.6]) {
+          const p = this.sideOf(i, side, this.hw[i] + 3.6);
+          this.addObstacle({ x: p.x + this.dxs[i] * along, z: p.z + this.dzs[i] * along, r: 2.4, kind: 'wall', scale: 1, h: 9 });
+        }
     const sw = this.switchbacks;
     if (!sw) return;
     for (const leg of sw.legs) {
@@ -1658,9 +1677,11 @@ export class Stage implements Track {
     const ax = bd.w >= bd.d ? Math.cos(bd.rot) : Math.sin(bd.rot);
     const az = bd.w >= bd.d ? -Math.sin(bd.rot) : Math.cos(bd.rot);
     const n = Math.max(1, Math.ceil(long / short));
+    // The circles keep placement around the building as it was; the car hits the real walls.
+    const box = bd.kind === 'silo' ? undefined : { cx: bd.x, cz: bd.z, ux: Math.cos(bd.rot), uz: -Math.sin(bd.rot), hw: bd.w / 2, hd: bd.d / 2 };
     for (let k = 0; k < n; k++) {
       const t = n === 1 ? 0 : (k / (n - 1) - 0.5) * (long - short);
-      this.addObstacle({ x: bd.x + ax * t, z: bd.z + az * t, r: r * 1.05, kind: 'house', scale: 1 });
+      this.addObstacle({ x: bd.x + ax * t, z: bd.z + az * t, r: r * 1.05, kind: 'house', scale: 1, box });
     }
   }
 
@@ -2031,9 +2052,23 @@ export class Stage implements Track {
     const cj = Math.floor(z / 10);
     for (let i = -1; i <= 1; i++)
       for (let j = -1; j <= 1; j++) {
-        const l = this.obsGrid.get(this.obsKey(ci + i, cj + j));
+        const k = this.obsKey(ci + i, cj + j);
+        const l = this.obsGrid.get(k);
         if (l) for (const o of l) out.push(o);
+        const s = this.sceneryGrid.get(k);
+        if (s) for (const o of s) out.push(o);
       }
     return out;
+  }
+
+  /** Replaces the colliders of the mesh-scattered scenery (it depends on the graphics quality). */
+  setSceneryColliders(list: Obstacle[]): void {
+    this.sceneryGrid.clear();
+    for (const o of list) {
+      const k = this.obsKey(Math.floor(o.x / 10), Math.floor(o.z / 10));
+      let l = this.sceneryGrid.get(k);
+      if (!l) this.sceneryGrid.set(k, (l = []));
+      l.push(o);
+    }
   }
 }

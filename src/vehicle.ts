@@ -5,7 +5,7 @@
 // Car local axes: +z forward, +y up, -x right.
 
 import * as THREE from 'three';
-import type { Track as Stage, Obstacle } from './stage';
+import type { Track as Stage, Obstacle, ObstacleBox } from './stage';
 import { Surface } from './biomes';
 import { noEffects } from './damage';
 import type { DriveEffects, Hit } from './damage';
@@ -95,7 +95,37 @@ const tmp = {
   rot: new THREE.Matrix3(),
   q: new THREE.Quaternion(),
   obs: [] as Obstacle[],
+  boxes: [] as ObstacleBox[],
 };
+
+/** Half extents of the body's footprint (matches the body contact points). */
+const BODY_HALF_W = 0.88;
+const BODY_HALF_L = 2.05;
+/** Rock meshes bulge past their placement radius. */
+const ROCK_REACH = 1.2;
+
+/** How high an obstacle stands above the ground at its centre. */
+function obstacleTop(o: Obstacle): number {
+  if (o.h !== undefined) return o.h;
+  switch (o.kind) {
+    case 'tree':
+      return 8 * o.scale;
+    case 'rock':
+      return 1.5 * o.scale - 0.3;
+    case 'house':
+      return 8;
+    case 'post':
+      return 6;
+    case 'person':
+      return 1.8;
+    case 'bale':
+      return 1.4;
+    case 'hedge':
+      return 1.8;
+    default:
+      return 1.3;
+  }
+}
 
 export class Vehicle {
   params: VehicleParams = { ...defaultParams };
@@ -741,45 +771,160 @@ export class Vehicle {
   private collideObstacles(stage: Stage): void {
     const list = stage.obstaclesNear(this.p.x, this.p.z, tmp.obs);
     if (!list.length) return;
-    const carR = 0.92;
-    for (const zOff of [-1.35, 0, 1.35]) {
-      const c = tmp.a.set(0, 0, zOff).applyQuaternion(this.q).add(this.p);
-      for (const o of list) {
-        const dx = c.x - o.x;
-        const dz = c.z - o.z;
-        const rr = carR + o.r;
-        const d2 = dx * dx + dz * dz;
-        if (d2 >= rr * rr || d2 < 1e-6) continue;
-        const groundY = stage.heightAt(o.x, o.z);
-        if (c.y > groundY + (o.kind === 'tree' || o.kind === 'person' || o.kind === 'house' || o.kind === 'post' ? 7 : 1.6)) continue;
-        const d = Math.sqrt(d2);
-        const n = tmp.b.set(dx / d, 0, dz / d);
-        const pen = rr - d;
-        this.p.addScaledVector(n, pen);
-        // Impulse at the contact point.
-        const cp = tmp.c.set(o.x, c.y, o.z).addScaledVector(n, o.r);
-        const r = tmp.d.subVectors(cp, this.p);
-        const vp = this.pointVelocity(cp, tmp.e);
-        const vn = vp.dot(n);
-        if (vn >= 0) continue;
-        if (vn < -2.5) {
-          const inv = tmp.q.copy(this.q).invert();
-          const local = this.hitPoint.copy(cp).sub(this.p).applyQuaternion(inv);
-          const push = this.hitDir.copy(n).applyQuaternion(inv);
-          this.hit(local, push.x, push.y, push.z, -vn, o.kind);
+    // The body's footprint as a box on the ground plane: the heading flattened,
+    // shorter as the nose points up or down (a car on its side keeps its length).
+    const f = tmp.a.set(0, 0, 1).applyQuaternion(this.q);
+    const flat = Math.hypot(f.x, f.z);
+    let fx = 0;
+    let fz = 1;
+    if (flat > 0.05) {
+      fx = f.x / flat;
+      fz = f.z / flat;
+    } else {
+      const rt = tmp.a.set(1, 0, 0).applyQuaternion(this.q);
+      const rl = Math.hypot(rt.x, rt.z) || 1;
+      fx = -rt.z / rl;
+      fz = rt.x / rl;
+    }
+    const hz = BODY_HALF_W + (BODY_HALF_L - BODY_HALF_W) * Math.min(1, flat);
+    const hx = BODY_HALF_W;
+    // Lowest point of the body (it clears low things when it flies over them).
+    const bottom = this.p.y - 0.3 - 0.6 * (1 - Math.abs(this.up.y));
+    const boxes = tmp.boxes;
+    boxes.length = 0;
+    for (const o of list) {
+      if (o.box) {
+        // A building: test its walls once, whichever of its circles came up.
+        if (boxes.includes(o.box)) continue;
+        boxes.push(o.box);
+        if (bottom > stage.heightAt(o.box.cx, o.box.cz) + obstacleTop(o)) continue;
+        this.collideBox(o.box, fx, fz, hz, hx, o.kind);
+        continue;
+      }
+      const orad = o.kind === 'rock' ? o.r * ROCK_REACH : o.r;
+      const dx = o.x - this.p.x;
+      const dz = o.z - this.p.z;
+      const reach = orad + hz + hx;
+      if (dx * dx + dz * dz >= reach * reach) continue;
+      if (bottom > stage.heightAt(o.x, o.z) + obstacleTop(o)) continue;
+      // Obstacle centre in the footprint's axes (a along the nose, b across).
+      const a = dx * fx + dz * fz;
+      const b = dx * fz - dz * fx;
+      const ca = clamp(a, -hz, hz);
+      const cb = clamp(b, -hx, hx);
+      let nA: number;
+      let nB: number;
+      let pen: number;
+      if (ca === a && cb === b) {
+        // Centre inside the footprint: out along the shallower side.
+        const pa = hz - Math.abs(a);
+        const pb = hx - Math.abs(b);
+        if (pa < pb) {
+          nA = -Math.sign(a) || -1;
+          nB = 0;
+          pen = pa + orad;
+        } else {
+          nA = 0;
+          nB = -Math.sign(b) || -1;
+          pen = pb + orad;
         }
-        const rxn = tmp.f.crossVectors(r, n);
-        const ang = this.applyInvInertia(rxn, tmp.g).cross(r).dot(n);
-        const j = (-(1 + 0.25) * vn) / (1 / this.params.mass + ang);
-        const J = tmp.f.copy(n).multiplyScalar(j);
-        // Tangential friction impulse.
-        const vt = tmp.e.addScaledVector(n, -vn);
-        J.addScaledVector(vt, -this.params.mass * 0.25);
-        this.v.addScaledVector(J, 1 / this.params.mass);
-        this.w.add(this.applyInvInertia(r.cross(J), tmp.g));
-        this.impact = Math.max(this.impact, -vn);
+      } else {
+        const ea = ca - a;
+        const eb = cb - b;
+        const d = Math.hypot(ea, eb);
+        if (d >= orad) continue;
+        nA = ea / d;
+        nB = eb / d;
+        pen = orad - d;
+      }
+      // Back to world: normal from the obstacle towards the car.
+      const n = tmp.b.set(nA * fx + nB * fz, 0, nA * fz - nB * fx);
+      // Contact on the obstacle's surface, at the body's centre height.
+      const cp = tmp.c.set(o.x, this.p.y, o.z).addScaledVector(n, orad);
+      this.contact(cp, n, pen, o.kind);
+    }
+  }
+
+  /** Car footprint (heading fx, fz; half extents hz along it, hx across) against a box. */
+  private collideBox(bx: ObstacleBox, fx: number, fz: number, hz: number, hx: number, kind: Hit['kind']): void {
+    // Separating axes: the car's two and the box's two.
+    const dx = this.p.x - bx.cx;
+    const dz = this.p.z - bx.cz;
+    const vx = -bx.uz; // box z axis
+    const vz = bx.ux;
+    const axes = [fx, fz, fz, -fx, bx.ux, bx.uz, vx, vz];
+    let best = Infinity;
+    let bi = 0;
+    for (let k = 0; k < 4; k++) {
+      const lx = axes[k * 2];
+      const lz = axes[k * 2 + 1];
+      const rc = hz * Math.abs(fx * lx + fz * lz) + hx * Math.abs(fz * lx - fx * lz);
+      const rb = bx.hw * Math.abs(bx.ux * lx + bx.uz * lz) + bx.hd * Math.abs(vx * lx + vz * lz);
+      const over = rc + rb - Math.abs(dx * lx + dz * lz);
+      if (over <= 0) return;
+      if (over < best) {
+        best = over;
+        bi = k;
       }
     }
+    let nx = axes[bi * 2];
+    let nz = axes[bi * 2 + 1];
+    if (dx * nx + dz * nz < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+    // Contact: on a box face, the car's corner deepest into it; on a car face,
+    // the box's corner poking furthest into the car.
+    let cx = 0;
+    let cz = 0;
+    let ext = bi < 2 ? -Infinity : Infinity;
+    for (const sa of [-1, 1])
+      for (const sb of [-1, 1]) {
+        let px: number;
+        let pz: number;
+        if (bi < 2) {
+          px = bx.cx + bx.ux * bx.hw * sa + vx * bx.hd * sb;
+          pz = bx.cz + bx.uz * bx.hw * sa + vz * bx.hd * sb;
+        } else {
+          px = this.p.x + fx * hz * sa + fz * hx * sb;
+          pz = this.p.z + fz * hz * sa - fx * hx * sb;
+        }
+        const t = px * nx + pz * nz;
+        if (bi < 2 ? t > ext : t < ext) {
+          ext = t;
+          cx = px;
+          cz = pz;
+        }
+      }
+    const n = tmp.b.set(nx, 0, nz);
+    // The contact point moves with the car as it is pushed out (when it is the car's corner).
+    const cp = tmp.c.set(cx + (bi < 2 ? 0 : nx * best), this.p.y, cz + (bi < 2 ? 0 : nz * best));
+    this.contact(cp, n, best, kind);
+  }
+
+  /** Pushes the car out along `n` by `pen` and applies the impact at `cp`. */
+  private contact(cp: THREE.Vector3, n: THREE.Vector3, pen: number, kind: Hit['kind']): void {
+    this.p.addScaledVector(n, pen);
+    const r = tmp.d.subVectors(cp, this.p);
+    const vp = this.pointVelocity(cp, tmp.e);
+    const vn = vp.dot(n);
+    if (vn >= 0) return;
+    if (vn < -2.5) {
+      const inv = tmp.q.copy(this.q).invert();
+      const local = this.hitPoint.copy(cp).sub(this.p).applyQuaternion(inv);
+      const push = this.hitDir.copy(n).applyQuaternion(inv);
+      this.hit(local, push.x, push.y, push.z, -vn, kind);
+    }
+    const rxn = tmp.f.crossVectors(r, n);
+    const ang = this.applyInvInertia(rxn, tmp.g).cross(r).dot(n);
+    const j = (-(1 + 0.25) * vn) / (1 / this.params.mass + ang);
+    const J = tmp.f.copy(n).multiplyScalar(j);
+    // Tangential friction impulse.
+    const vt = tmp.e.addScaledVector(n, -vn);
+    J.addScaledVector(vt, -this.params.mass * 0.25);
+    this.v.addScaledVector(J, 1 / this.params.mass);
+    this.w.add(this.applyInvInertia(r.cross(J), tmp.g));
+    this.impact = Math.max(this.impact, -vn);
   }
 
   get kmh(): number {

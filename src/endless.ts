@@ -1282,8 +1282,14 @@ export class EndlessTrack implements Track {
     const { a, b } = piece;
     const at = (i: number, side: number, off: number) => ({ x: this.xs[i] - this.dzs[i] * side * off, z: this.zs[i] + this.dxs[i] * side * off });
     for (const t of this.tunnels)
-      for (let i = Math.max(a, t.a - 2); i <= Math.min(b - 1, t.b + 2); i++) for (const side of [-1, 1]) add({ ...at(i, side, this.halfAt(i) + TUNNEL_WALL + 0.45), r: 0.5, kind: 'wall', scale: 1 });
-    for (const i of this.arches) if (i >= a && i < b) for (const side of [-1, 1]) add({ ...at(i, side, this.halfAt(i) + 4.2), r: 1.4, kind: 'wall', scale: 1 });
+      for (let i = Math.max(a, t.a - 2); i <= Math.min(b - 1, t.b + 2); i++) for (const side of [-1, 1]) add({ ...at(i, side, this.halfAt(i) + TUNNEL_WALL + 0.45), r: 0.5, kind: 'wall', scale: 1, h: 9 });
+    for (const i of this.arches)
+      if (i >= a && i < b)
+        for (const side of [-1, 1])
+          for (const along of [-1.6, 0, 1.6]) {
+            const p = at(i, side, this.halfAt(i) + 3.6);
+            add({ x: p.x + this.dxs[i] * along, z: p.z + this.dzs[i] * along, r: 2.4, kind: 'wall', scale: 1, h: 9 });
+          }
     for (const sw of this.switchbacks)
       for (const leg of sw.legs) {
         const mid = (leg.a + leg.b) >> 1;
@@ -1402,7 +1408,16 @@ export class EndlessTrack implements Track {
         const x = t.x0 + rng() * TILE_M;
         const z = t.z0 + rng() * TILE_M;
         if (this.distanceToRoad(x, z) < this.halfAt(this.nearestIndex(x, z)) + 5 || !dry(x, z) || (coast && coast.sandAt(x, z) > 0.5) || this.clearSpot(x, z)) continue;
-        t.scrub.push({ x, z, s: 0.7 + rng() * 0.7, r: rng() });
+        const s = 0.7 + rng() * 0.7;
+        const r = rng();
+        const sp = this.pickSpecies(r);
+        if (sp === 'shrub') t.scrub.push({ x, z, s, r });
+        else {
+          // Cacti and the odd tree among the scrub: solid, like the forest.
+          const o: EObstacle = { x, z, r: 0.35 * s, kind: 'tree', scale: s, sp, bright: 0.8 + r * 0.3, owner: -1 - t.key };
+          t.trees.push(o);
+          this.addObstacle(o);
+        }
       }
     }
   }

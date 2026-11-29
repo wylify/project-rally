@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, Stage } from './stage';
-import type { Bridge } from './stage';
+import type { Bridge, Obstacle } from './stage';
 import { forestEdgeAt } from './scenery';
 import type { Biome } from './biomes';
 import { retroMaterial, skyMaterial } from './retro';
@@ -239,7 +239,12 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     }
     return stage.landmarks.some((m) => (x - m.x) ** 2 + (z - m.z) ** 2 < (m.kind === 'harbour' ? 26 : m.kind === 'ruin' ? 13 : 6) ** 2);
   };
-  // Background forest: dense patches with clearings, no collision.
+  // Everything with a trunk scattered below gets a collider too (bushes stay soft).
+  const solids: Obstacle[] = [];
+  const solid = (x: number, z: number, s: number, sp: Species) => {
+    if (sp !== 'shrub') solids.push({ x, z, r: 0.35 * s, kind: 'tree', scale: s });
+  };
+  // Background forest: dense patches with clearings.
   const W = (stage.nx - 1) * CELL;
   const H = (stage.nz - 1) * CELL;
   const bgCount = Math.round(12000 * b.forest * quality);
@@ -254,7 +259,9 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     if (nrm.y < 0.8 || !dry(x, z)) continue;
     const r = rng();
     const sp: Species = b.species.pine ? (r < 0.8 ? 'pine' : pick(rng())) : pick(r);
-    trees.push({ x, z, y: stage.heightAt(x, z) - 0.15, rot: rng() * 6.28, s: 0.85 + rng() * 0.75, sp, bright: 0.75 + rng() * 0.35 });
+    const s = 0.85 + rng() * 0.75;
+    trees.push({ x, z, y: stage.heightAt(x, z) - 0.15, rot: rng() * 6.28, s, sp, bright: 0.75 + rng() * 0.35 });
+    solid(x, z, s, sp);
     placed++;
   }
   // Desert / open scrub scattered everywhere.
@@ -264,7 +271,9 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       const x = stage.ox + rng() * W;
       const z = stage.oz + rng() * H;
       if (stage.clearance(x, z) < 5 || !dry(x, z) || stage.fieldAt(x, z) || stage.inTown(x, z, 40) || sandAt(x, z) > 0.5 || clearSpot(x, z)) continue;
-      trees.push({ x, z, y: stage.heightAt(x, z) - 0.1, rot: rng() * 6.28, s: 0.7 + rng() * 0.7, sp: pick(rng()), bright: 0.8 + rng() * 0.3 });
+      const it = { x, z, y: stage.heightAt(x, z) - 0.1, rot: rng() * 6.28, s: 0.7 + rng() * 0.7, sp: pick(rng()), bright: 0.8 + rng() * 0.3 };
+      trees.push(it);
+      solid(x, z, it.s, it.sp);
     }
   }
 
@@ -274,9 +283,12 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       if (rng() > 0.3 * quality) continue;
       const x = coast.shoreX(z) - coast.side * (13 + rng() * 34);
       if (x < stage.ox || x > stage.ox + W || coast.cliffAt(z) > 0.35 || stage.clearance(x, z) < 6 || !dry(x, z) || stage.inTown(x, z, 30)) continue;
-      trees.push({ x, z, y: stage.heightAt(x, z) - 0.15, rot: rng() * 6.28, s: 0.75 + rng() * 0.6, sp: 'palm', bright: 0.85 + rng() * 0.3 });
+      const it = { x, z, y: stage.heightAt(x, z) - 0.15, rot: rng() * 6.28, s: 0.75 + rng() * 0.6, sp: 'palm' as const, bright: 0.85 + rng() * 0.3 };
+      trees.push(it);
+      solid(x, z, it.s, 'palm');
     }
   }
+  stage.setSceneryColliders(solids);
 
   // ---------------------------------------------------------------- shadow field
   // Soft tree/prop shadows baked into the ground colour.
