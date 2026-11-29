@@ -42,6 +42,8 @@ export interface Settings {
   endlessChanging: boolean;
   /** Season for endless runs ('native' = the biome's usual one). */
   endlessSeason: string;
+  /** Ultra hilly endless routes. */
+  endlessUltra: boolean;
   /** Last seed used for STAGE FROM SEED. */
   stageSeed: number;
   /** Selected car id. */
@@ -79,6 +81,7 @@ const defaults: Settings = {
   endlessSector: 2,
   endlessChanging: true,
   endlessSeason: 'native',
+  endlessUltra: false,
   stageSeed: 1234,
   car: 'kestrel',
   damage: 'full',

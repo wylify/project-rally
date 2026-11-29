@@ -73,6 +73,9 @@
       .results div { display: flex; justify-content: space-between; font-size: 18px; padding: 3px 0; }
       .record { color: var(--good); font-size: 22px; margin: 6px 0 10px; }
       .standings { margin-bottom: 10px; }
+      /* Stage map and height profile. */
+      .standings canvas.preview, canvas.preview { display: block; width: min(420px, 82vw); height: 210px; margin: 6px auto 8px; background: rgba(0, 0, 0, 0.35); border: 2px solid rgba(255, 255, 255, 0.4); }
+      @media (max-height: 500px) { canvas.preview { height: 128px; } }
       .standings div { font-size: 14px; padding: 2px 0; gap: 18px; }
       .standings .me { color: var(--accent); }
       .standings .head { opacity: 0.6; font-size: 12px; }

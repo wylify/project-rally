@@ -9,6 +9,10 @@
 // any seed gives a repeatable stage: see tracks.ts.
 
 import type { Barrier, Biome, Season, Surface } from './biomes';
+import { Coast, SEA_LEVEL, SHORE_KEEP, reliefFor, ultraOf } from './coast';
+import type { CoastSpec } from './coast';
+import { FORD_HALF, FORD_REACH, FORD_WATER, SURF_WATER, TUNNEL_CUT, TUNNEL_TOP, TUNNEL_VAULT, TUNNEL_WALL, legHeight, roadSurface } from './features';
+import type { Ford, Landmark, RoadKind, Span, SurfaceChange, Switchbacks } from './features';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
@@ -28,7 +32,8 @@ export interface TrackSpec {
   length: number;
   /** 0 = long straights and fast sweepers, 1 = hairpins and tight twisty stuff. */
   twist: number;
-  /** 0 = gentle rolling, 1 = steep mountain road with crests. */
+  /** 0 = gentle rolling, 1 = steep mountain road with crests; above 1 (to 1.6)
+   *  is ultra hilly: big ridges, long steep pitches and blind crests. */
   elevation: number;
   /** Net height gain start→finish in metres (negative = downhill). */
   climb: number;
@@ -45,6 +50,17 @@ export interface TrackSpec {
   /** 0..1: depth of the roadside ditches. */
   ditch: number;
   barrier?: Barrier;
+  /** A road along the sea. */
+  coast?: CoastSpec;
+  /** Changes of surface along the way (ignored where snow covers the road). */
+  surfaces?: SurfaceChange[];
+  /** Streams to splash through. */
+  fords?: number;
+  tunnels?: number;
+  /** Natural rock arches over the road. */
+  arches?: number;
+  /** Where a stack of switchback hairpins starts (0..1). */
+  switchbacks?: number;
   /** Fixed conditions (championships); otherwise the menu decides. */
   time?: TimeOfDay;
   weather?: Weather;
@@ -62,7 +78,7 @@ export interface Obstacle {
 
 /** Non-physical (or simple) trackside dressing placed by the stage. */
 export interface Prop {
-  kind: 'chevron' | 'bale' | 'spectator' | 'tapePost' | 'board' | 'lamp' | 'roundBale' | 'block' | 'sign';
+  kind: 'chevron' | 'bale' | 'spectator' | 'tapePost' | 'board' | 'lamp' | 'roundBale' | 'block' | 'sign' | 'umbrella';
   x: number;
   z: number;
   rot: number; // yaw: the prop's +z faces this heading
@@ -156,7 +172,7 @@ export interface PaceNote {
   severity: number; // 1 (hairpin) .. 6 (flat-out kink); 0 for non-corner calls
   length: number;
   /** Non-corner calls: jump, crest, bridge, village, narrows. */
-  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows';
+  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | RoadKind;
   /** Extra call after a corner, e.g. "DON'T CUT". */
   extra?: string;
 }
@@ -183,6 +199,12 @@ export interface Track {
   finishIndex: number;
   checkpoints: number[];
   waterLevel: number | null;
+  /** The sea beside the road, if any. */
+  readonly coast?: Coast | null;
+  fords?: Ford[];
+  tunnels?: Span[];
+  /** Height of a tunnel roof over (x, z), if under one. */
+  ceilingAt?(x: number, z: number): number;
   heightAt(x: number, z: number): number;
   physicsHeightAt(x: number, z: number, bumpiness: number): number;
   normalAt(x: number, z: number, out: { x: number; y: number; z: number }): void;
@@ -227,6 +249,12 @@ export function farHeightFor(b: Biome, x: number, z: number, out: number, base =
     h += (r * r * 0.9 + 0.1) * m * b.mountains * k;
   }
   return h;
+}
+
+/** The distant landscape over `base`: mountains only rise well inland. */
+export function farLandFor(b: Biome, x: number, z: number, out: number, base: number, coast: Coast | null): number {
+  const h = farHeightFor(b, x, z, out, base);
+  return coast ? base + (h - base) * smoothstep(90, 420, coast.inland(x, z)) : h;
 }
 
 /** Icy patch on the road here? (`amount` 0 = none) */
@@ -309,6 +337,21 @@ export class Stage implements Track {
   private roughRoad: Surface;
   private puddleSurf: Surface;
   private townSurf: Surface;
+  /** The sea beside the road, if any. */
+  readonly coast: Coast | null;
+  /** 0..1: how far beyond ordinary hills. */
+  readonly ultra: number;
+  /** Where the lighthouse stands. */
+  lighthouse: { x: number; z: number } | null = null;
+  fords: Ford[] = [];
+  tunnels: Span[] = [];
+  /** Road samples with a rock arch over them. */
+  arches: number[] = [];
+  switchbacks: Switchbacks | null = null;
+  landmarks: Landmark[] = [];
+  /** Surface changes as road samples, in order; empty = the biome's road all the way. */
+  paving: { from: number; kind: RoadKind }[] = [];
+  private pavingSurf: Surface[] = [];
 
   startIndex = 25;
   finishIndex = 0;
@@ -318,7 +361,10 @@ export class Stage implements Track {
     this.spec = spec;
     const legacy = !!spec.legacy;
     // Elevation scales the landscape itself (and with it the far ranges).
-    this.biome = legacy ? biome : { ...biome, seed: spec.seed, hilliness: biome.hilliness * lerp(0.45, 2.0, spec.elevation), mountains: biome.mountains * lerp(0.8, 1.35, spec.elevation) };
+    const e = Math.min(1, spec.elevation);
+    const ultra = (this.ultra = legacy ? 0 : ultraOf(spec.elevation));
+    this.biome = legacy ? biome : { ...biome, seed: spec.seed, hilliness: biome.hilliness * lerp(0.45, 2.0, e) * (1 + 0.3 * ultra), mountains: biome.mountains * lerp(0.8, 1.35, e) * (1 + 0.25 * ultra) };
+    this.coast = spec.coast ? new Coast(spec.seed, spec.coast.side, spec.coast.cliffs) : null;
     const b = this.biome;
     this.roughRoad = { ...b.road, bumpiness: b.road.bumpiness * 2.6 + 0.015, grip: b.road.grip * 0.97, name: b.road.name + ' (broken)' };
     this.puddleSurf = { name: 'puddle', grip: b.road.grip * 0.72, rolling: 0.07, slipPeak: b.road.slipPeak, falloff: b.road.falloff * 0.95, bumpiness: 0.01 };
@@ -331,6 +377,12 @@ export class Stage implements Track {
     this.checkpoints = [0.25, 0.5, 0.75].map((f) => Math.round(this.startIndex + span * f));
     this.computeWidths();
     if (!legacy) this.pickFeatures();
+    this.pave();
+    // A seaside village on a low coast gets a cove to sit in.
+    if (this.coast && this.town && (spec.coast?.cliffs ?? 1) < 0.4) {
+      const mid = (this.town[0] + this.town[1]) >> 1;
+      this.coast.cove = { z: this.zs[mid], half: 150 };
+    }
     this.callNarrows();
     if (!legacy && spec.climb) {
       const i0 = this.startIndex;
@@ -341,6 +393,8 @@ export class Stage implements Track {
       this.ramp = { x: this.xs[i0], z: this.zs[i0], ux: ux / len, uz: uz / len, len };
     }
     this.computeRoadHeights();
+    this.sinkFords();
+    if (this.ultra > 0) this.fitLandToRoad();
     if (!legacy) this.makeBridges();
     this.buildHeightfield();
     this.computeWater();
@@ -348,8 +402,12 @@ export class Stage implements Track {
     if (this.town) this.buildTown(rng);
     if (spec.farms > 0) this.placeFarms(rng);
     this.placeRails(rng);
+    this.placeSetPieces();
     this.placeProps();
+    if (this.coast) this.placeSeaside(mulberry32(spec.seed * 11 + 3));
     this.placeObstacles();
+    // Last, clearing their own ground: everything else stays where it was.
+    if (!legacy) this.placeLandmarks(mulberry32(spec.seed * 23 + 7));
     this.placePuddles(rng);
     this.notes.sort((a, c) => a.index - c.index);
   }
@@ -357,7 +415,7 @@ export class Stage implements Track {
   /** Background forest density 0..1 (dense patches with clearings; none in fields and villages). */
   forestAt(x: number, z: number): number {
     const f = forestAtFor(this.biome, x, z);
-    if (f <= 0 || this.cleared(x, z, 46)) return 0;
+    if (f <= 0 || this.cleared(x, z, 46) || (this.coast && this.coast.inland(x, z) < 46)) return 0;
     return f;
   }
 
@@ -372,7 +430,7 @@ export class Stage implements Track {
   /** Height of the distant landscape: the base terrain plus mountain ranges
    *  that grow with the distance `out` beyond the playable area. */
   farHeight(x: number, z: number, out: number): number {
-    return farHeightFor(this.biome, x, z, out, this.terrainRaw(x, z));
+    return farLandFor(this.biome, x, z, out, this.terrainRaw(x, z), this.coast);
   }
 
   /** Road half width at sample i. */
@@ -399,6 +457,10 @@ export class Stage implements Track {
 
   // ---------------------------------------------------------------- water
   private computeWater(): void {
+    if (this.coast) {
+      this.waterLevel = SEA_LEVEL;
+      return;
+    }
     if (!this.biome.water) return;
     const hs: number[] = [];
     for (let k = 0; k < this.height.length; k += 37) hs.push(this.height[k]);
@@ -507,7 +569,7 @@ export class Stage implements Track {
   private blockedByStructure(x: number, z: number): boolean {
     for (const o of this.obstaclesNear(x, z, this.tmpObs)) if ((o.kind === 'house' || o.kind === 'wall') && (o.x - x) ** 2 + (o.z - z) ** 2 < (o.r + 0.8) ** 2) return true;
     for (const br of this.bridges) if ((x - br.cx) ** 2 + (z - br.cz) ** 2 < (br.half + 6) ** 2) return true;
-    return false;
+    return this.nearTunnel(x, z) || (this.fords.length > 0 && this.inFord(x, z));
   }
 
   // ---------------------------------------------------------------- centreline
@@ -535,6 +597,7 @@ export class Stage implements Track {
     const xs = this.xs;
     const zs = this.zs;
     const headings: number[] = [];
+    const coast = this.coast;
 
     const conflicts = (px: number, pz: number, idx: number): boolean => {
       const cx = Math.floor(px / 50);
@@ -545,6 +608,9 @@ export class Stage implements Track {
           if (!list) continue;
           for (const k of list) {
             if (k > idx - 160) continue;
+            // Leaving the top of the switchbacks, their legs are close by on purpose.
+            const sw = this.switchbacks;
+            if (sw && idx < sw.b + 220 && k >= sw.a - 120 && k <= sw.b) continue;
             const ddx = xs[k] - px;
             const ddz = zs[k] - pz;
             if (ddx * ddx + ddz * ddz < conflictR * conflictR) return true;
@@ -552,6 +618,8 @@ export class Stage implements Track {
         }
       return false;
     };
+    /** Too close to itself, or to the sea. */
+    const blocked = (px: number, pz: number, idx: number) => conflicts(px, pz, idx) || (!!coast && coast.inland(px, pz) < SHORE_KEEP);
 
     const push = (px: number, pz: number, ph: number) => {
       const idx = xs.length;
@@ -587,7 +655,83 @@ export class Stage implements Track {
     // Accepted segments, so a road that has boxed itself in can back up.
     const stack: { len: number; x: number; z: number; h: number; notes: number }[] = [];
     let backtracks = 0;
+    // Where the switchbacks should start, if the stage has any.
+    let switchAt = !legacy && spec.switchbacks !== undefined && !coast ? 80 + Math.round(spec.length * spec.switchbacks) : Infinity;
+
+    /** A ladder of hairpins from here: legs run across the heading, each one higher. */
+    const buildSwitchbacks = (): boolean => {
+      const start = xs.length;
+      const saved = { x, z, h, notes: this.notes.length };
+      const h0 = h;
+      const side = rng() < 0.5 ? 1 : -1;
+      const R = 18;
+      const LEG = 85;
+      const turns: number[] = []; // sample at the middle of each hairpin
+      let ok = true;
+      const go = (steps: number, turn: number) => {
+        for (let s = 0; s < steps && ok; s++) {
+          push(x, z, h);
+          h += turn / steps;
+          x += Math.sin(h);
+          z += Math.cos(h);
+          // The road may run close to itself here, but not to anything earlier.
+          if (s % 3 === 0 && conflicts(x, z, start)) ok = false;
+        }
+      };
+      const corner = (radius: number, angle: number, severity: number, dir: number) => {
+        this.notes.push({ index: xs.length, dir: -dir as -1 | 1, severity, length: Math.round(Math.abs(angle) * radius) });
+        go(Math.round(Math.abs(angle) * radius), angle * dir);
+      };
+      corner(26, Math.PI / 2, 3, side);
+      go(LEG / 2, 0);
+      for (let k = 0; k < 4; k++) {
+        const mid = xs.length + Math.round((Math.PI * R) / 2);
+        corner(R, Math.PI, 1, k % 2 ? side : -side);
+        turns.push(mid);
+        go(k === 3 ? LEG / 2 : LEG, 0);
+      }
+      corner(26, Math.PI / 2, 3, -side);
+      // A run straight on, away from the slope.
+      go(110, 0);
+      if (!ok) {
+        popTo(start);
+        ({ x, z, h } = saved);
+        this.notes.length = saved.notes;
+        return false;
+      }
+      const ux = Math.sin(h0);
+      const uz = Math.cos(h0);
+      const legs: Span[] = [];
+      let from = start;
+      for (const t of turns) {
+        legs.push({ a: from, b: t });
+        from = t + 1;
+      }
+      legs.push({ a: from, b: xs.length - 1 });
+      const depth = (xs[xs.length - 1] - xs[start]) * ux + (zs[zs.length - 1] - zs[start]) * uz;
+      this.switchbacks = {
+        a: start,
+        b: xs.length - 1,
+        legs,
+        x: xs[start] + ux * depth * 0.5,
+        z: zs[start] + uz * depth * 0.5,
+        ux,
+        uz,
+        rise: (xs.length - start) * 0.075,
+        depth,
+      };
+      return true;
+    };
+
     while (xs.length < target && fails < 400) {
+      if (xs.length >= switchAt && Math.abs(Math.atan2(Math.sin(h - meanDir), Math.cos(h - meanDir))) < 1) {
+        if (buildSwitchbacks()) {
+          switchAt = Infinity;
+          // Nothing before this may be torn up again.
+          stack.length = 0;
+          fails = 0;
+        } else switchAt = xs.length + 120 > target - 750 ? Infinity : xs.length + 120;
+      }
       if (!legacy && fails >= 40 && stack.length > 0 && backtracks < 400) {
         const k = Math.min(stack.length, 1 + Math.floor(rng() * 3));
         const e = stack[stack.length - k];
@@ -607,7 +751,8 @@ export class Stage implements Track {
       const sh = h;
 
       // Pick a segment: straight then corner.
-      const straight = (rng() < 0.25 ? 10 + rng() * 30 : 30 + rng() * 140) * sMul;
+      // (Shorter on the coast, so the road can follow the shore's wanderings.)
+      const straight = (rng() < 0.25 ? 10 + rng() * 30 : 30 + rng() * 140) * sMul * (coast ? 0.65 : 1);
       const roll = rng();
       let radius: number;
       let angle: number;
@@ -626,17 +771,25 @@ export class Stage implements Track {
       }
       // Bias turning back toward the mean direction so the stage travels outward.
       let dir: number;
-      const drift = h - meanDir;
-      if (Math.abs(drift) > 1.2) dir = drift > 0 ? -1 : 1;
+      // A coast road is steered to stay within sight of the shore instead.
+      // It aims at a point ahead, so it turns before it gets there.
+      let drift = h - meanDir;
+      if (coast) {
+        const aim = Math.atan2(coast.roadX(z + 120) - x, 120);
+        drift = Math.atan2(Math.sin(h - aim), Math.cos(h - aim));
+      }
+      if (Math.abs(drift) > (coast ? 0.45 : 1.2)) dir = drift > 0 ? -1 : 1;
       else dir = rng() < 0.5 + (lastDir === 1 ? -0.15 : 0.15) ? 1 : -1;
       if (fails > 0 && fails % 2 === 1) dir = -dir;
+      // On the coast no corner turns further than is needed to line up again.
+      if (coast && radius >= 20) angle = Math.min(angle, Math.max(0.25, Math.abs(drift) + 0.6));
 
       let ok = true;
       for (let s = 0; s < straight && ok; s++) {
         push(x, z, h);
         x += Math.sin(h);
         z += Math.cos(h);
-        if (conflicts(x, z, xs.length)) ok = false;
+        if (blocked(x, z, xs.length)) ok = false;
       }
       const cornerStart = xs.length;
       const steps = Math.round(angle * radius);
@@ -645,7 +798,7 @@ export class Stage implements Track {
         h += dir / radius;
         x += Math.sin(h);
         z += Math.cos(h);
-        if (conflicts(x, z, xs.length)) ok = false;
+        if (blocked(x, z, xs.length)) ok = false;
       }
       if (!ok) {
         popTo(startLen);
@@ -666,6 +819,8 @@ export class Stage implements Track {
     }
     // Run-out straight.
     for (let i = 0; i < 90; i++) {
+      // Bend back along the shore rather than running into the sea.
+      if (coast) h -= clamp(Math.atan2(Math.sin(h), Math.cos(h)), -0.025, 0.025);
       push(x, z, h);
       x += Math.sin(h);
       z += Math.cos(h);
@@ -721,6 +876,7 @@ export class Stage implements Track {
     const hi = this.finishIndex - 140;
     if (hi <= lo) return;
     const taken: [number, number][] = [];
+    if (this.switchbacks) taken.push([this.switchbacks.a - 90, this.switchbacks.b + 90]);
     const free = (a: number, b: number) => taken.every(([x, y]) => b < x || a > y);
     // Village: the straightest 260 m stretch near the asked place.
     if (s.town >= 0) {
@@ -766,6 +922,27 @@ export class Stage implements Track {
       this.notes.push({ index: i - 16, dir: 1, severity: 0, length: 30, kind: 'bridge' });
       for (let k = i - 30; k <= i + 30; k++) this.ditchD[k] = 0;
     }
+    // Set pieces, picked after everything older so that stages without them stay as they were.
+    for (const i of pick(s.tunnels ?? 0, 60, 60, 150, 0.006)) {
+      if (this.coast && this.coast.inland(this.xs[i], this.zs[i]) < 60) continue;
+      const half = 38 + Math.floor(rng() * 22);
+      this.tunnels.push({ a: i - half, b: i + half });
+      this.notes.push({ index: i - half - 14, dir: 1, severity: 0, length: half * 2, kind: 'tunnel' });
+      for (let k = i - half - 20; k <= i + half + 20; k++) {
+        this.ditchD[k] = 0;
+        this.rough[k] = 0;
+        // Room to drive: a tunnel is never a narrow bit.
+        this.hw[k] = lerp(this.hw[k], 3.7, smoothstep(half + 20, half, Math.abs(k - i)));
+      }
+    }
+    for (const i of pick(s.fords ?? 0, 30, 30, 120, 0.009)) {
+      this.fords.push({ i, cx: this.xs[i], cz: this.zs[i], dx: this.dxs[i], dz: this.dzs[i], level: 0, floor: 0 });
+      this.notes.push({ index: i - 14, dir: 1, severity: 0, length: 24, kind: 'ford' });
+      for (let k = i - 30; k <= i + 30; k++) this.ditchD[k] *= smoothstep(14, 30, Math.abs(k - i));
+    }
+    this.arches = pick(s.arches ?? 0, 20, 20, 90, 0.02);
+    const sw = this.switchbacks;
+    if (sw) for (let k = sw.a - 30; k <= Math.min(this.length - 1, sw.b + 30); k++) this.ditchD[k] = 0;
     // "Don't cut": a deep ditch on the inside of a corner.
     for (const nt of this.notes) {
       if (nt.kind || nt.severity > 4) continue;
@@ -774,6 +951,174 @@ export class Stage implements Track {
     }
   }
   private bridgeAt: number[] = [];
+
+  // ---------------------------------------------------------------- surfaces
+  /** Turns the spec's surface changes into road samples and calls them. */
+  private pave(): void {
+    const changes = this.spec.surfaces;
+    // Snow lies over everything alike.
+    if (!changes?.length || this.biome.roadKind === 'snow') return;
+    const span = this.finishIndex - this.startIndex;
+    for (const [at, kind] of changes) {
+      const from = at <= 0 ? 0 : Math.round(this.startIndex + span * at);
+      if (from > 0) this.notes.push({ index: from - 12, dir: 1, severity: 0, length: 20, kind });
+      this.paving.push({ from, kind });
+    }
+    this.pavingSurf = this.paving.map((p) => roadSurface(p.kind, this.biome));
+  }
+
+  /** Index into `paving` at sample i, or -1 for the biome's own road. */
+  private pavingIndex(i: number): number {
+    let k = -1;
+    while (k + 1 < this.paving.length && this.paving[k + 1].from <= i) k++;
+    return k;
+  }
+
+  /** What the road is made of at sample i, where it has surface changes. */
+  roadKindAt(i: number): RoadKind | null {
+    const k = this.pavingIndex(i);
+    return k < 0 ? null : this.paving[k].kind;
+  }
+
+  /** The dry, unbroken road surface at sample i. */
+  roadSurfaceAt(i: number): Surface {
+    const k = this.pavingIndex(i);
+    return k < 0 ? this.biome.road : this.pavingSurf[k];
+  }
+
+  // ---------------------------------------------------------------- set pieces
+  /** Dips the road into each stream. */
+  private sinkFords(): void {
+    for (const f of this.fords) {
+      this.levelProfile(f.i - 10, f.i + 10, 30);
+      for (let k = Math.max(0, f.i - 30); k <= Math.min(this.length - 1, f.i + 30); k++) this.ys[k] -= 0.95 * smoothstep(28, 6, Math.abs(k - f.i));
+      f.floor = this.ys[f.i] - 0.04;
+      f.level = this.ys[f.i] + 0.3;
+    }
+  }
+
+  /** Tunnel at sample i (within `pad` samples of one)? */
+  tunnelIdx(i: number, pad = 0): boolean {
+    for (const t of this.tunnels) if (i >= t.a - pad && i <= t.b + pad) return true;
+    return false;
+  }
+
+  /** In or right beside a tunnel's cutting. */
+  private nearTunnel(x: number, z: number): boolean {
+    if (!this.tunnels.length) return false;
+    const i = this.nearestIndex(x, z);
+    return i >= 0 && this.tunnelIdx(i, 4) && this.distanceToRoad(x, z) < 26;
+  }
+
+  ceilingAt(x: number, z: number): number {
+    if (!this.tunnels.length) return Infinity;
+    const i = this.nearestIndex(x, z);
+    if (i < 0 || !this.tunnelIdx(i, 2) || this.distanceToRoad(x, z) > this.hw[i] + TUNNEL_WALL + 0.5) return Infinity;
+    return this.ys[i] + TUNNEL_VAULT - 0.7;
+  }
+
+  /** Colliders for tunnel walls and arch feet, and guard rails on the switchbacks. */
+  private placeSetPieces(): void {
+    for (const t of this.tunnels)
+      for (let i = t.a - 2; i <= t.b + 2; i++)
+        for (const side of [-1, 1]) {
+          const p = this.sideOf(i, side, this.hw[i] + TUNNEL_WALL + 0.45);
+          this.addObstacle({ ...p, r: 0.5, kind: 'wall', scale: 1 });
+        }
+    for (const i of this.arches)
+      for (const side of [-1, 1]) {
+        const p = this.sideOf(i, side, this.hw[i] + 4.2);
+        this.addObstacle({ ...p, r: 1.4, kind: 'wall', scale: 1 });
+      }
+    const sw = this.switchbacks;
+    if (!sw) return;
+    for (const leg of sw.legs) {
+      // The downhill side of this leg.
+      const mid = (leg.a + leg.b) >> 1;
+      const side = -this.dzs[mid] * -sw.ux + this.dxs[mid] * -sw.uz > 0 ? 1 : -1;
+      if (Math.abs(this.dxs[mid] * sw.ux + this.dzs[mid] * sw.uz) < 0.35) this.railAlong('armco', leg.a + 22, leg.b - 22, side, 1.5, 0.3);
+    }
+  }
+
+  // ---------------------------------------------------------------- landmarks
+  /** Windmills, a ruined castle, piers and a harbour: things to see. */
+  private placeLandmarks(rng: () => number): void {
+    const id = this.biome.id;
+    const n = this.length;
+    const heading = (fx: number, fz: number, tx: number, tz: number) => Math.atan2(tx - fx, tz - fz);
+    /** A clear, dry, fairly level spot `from`..`to` m off the road. */
+    const spot = (from: number, to: number, room: number, score: (y: number, i: number) => number): { x: number; z: number; i: number } | null => {
+      let best: { x: number; z: number; i: number } | null = null;
+      let bs = -Infinity;
+      for (let k = 0; k < 40; k++) {
+        const i = Math.floor(this.startIndex + 120 + rng() * Math.max(1, this.finishIndex - this.startIndex - 220));
+        const p = this.sideOf(i, rng() < 0.5 ? -1 : 1, from + rng() * (to - from));
+        if (this.clearance(p.x, p.z) < from - 8 || this.distanceToRoad(p.x, p.z) > 1e8 || !this.dryAt(p.x, p.z)) continue;
+        if (this.inTown(p.x, p.z, 50) || this.fieldAt(p.x, p.z, 8) || this.nearTunnel(p.x, p.z) || (this.coast && this.coast.inland(p.x, p.z) < 30)) continue;
+        const y = this.groundAt(p.x, p.z);
+        if (Math.abs(this.groundAt(p.x + room, p.z) - y) > room * 0.45 || Math.abs(this.groundAt(p.x, p.z + room) - y) > room * 0.45) continue;
+        if (this.landmarks.some((m) => (m.x - p.x) ** 2 + (m.z - p.z) ** 2 < 90 * 90)) continue;
+        const s = score(y - this.ys[i], i);
+        if (s > bs) {
+          bs = s;
+          best = { ...p, i };
+        }
+      }
+      return best;
+    };
+    const add = (kind: Landmark['kind'], x: number, z: number, rot: number) => this.landmarks.push({ kind, x, z, rot, seed: Math.floor(rng() * 1e6) });
+
+    if ((id === 'farmland' || id === 'moor' || id === 'coast' || id === 'beach' || id === 'lakes') && rng() < 0.85) {
+      for (let k = 1 + Math.floor(rng() * 2); k > 0; k--) {
+        const p = spot(30, 70, 4, (rise) => rise);
+        if (!p) break;
+        add('windmill', p.x, p.z, heading(p.x, p.z, this.xs[p.i], this.zs[p.i]));
+        this.clearAround(p.x, p.z, 7);
+        this.addObstacle({ x: p.x, z: p.z, r: 2.4, kind: 'house', scale: 1 });
+      }
+    }
+    if (id !== 'desert' && id !== 'beach' && rng() < (id === 'moor' || id === 'alpine' || id === 'coast' ? 0.85 : 0.4)) {
+      // Castles stand where they can look down.
+      const p = spot(38, 95, 9, (rise) => rise * 2);
+      if (p) {
+        add('ruin', p.x, p.z, heading(p.x, p.z, this.xs[p.i], this.zs[p.i]));
+        this.clearAround(p.x, p.z, 13);
+        for (let a = 0; a < 6.28; a += 0.4) this.addObstacle({ x: p.x + Math.cos(a) * 9, z: p.z + Math.sin(a) * 9, r: 1.2, kind: 'house', scale: 1 });
+      }
+    }
+    const coast = this.coast;
+    if (!coast) return;
+    const seaward = coast.side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    /** The lowest bit of shore near sample `i`, away from the road. */
+    const shoreNear = (i: number, reach: number): { x: number; z: number; cliff: number } | null => {
+      let best: { x: number; z: number; cliff: number } | null = null;
+      // Outward from `i`, so equally good spots go to the nearest.
+      for (let step = 0; step <= (reach / 12) * 2; step++) {
+        const k = (step % 2 ? -1 : 1) * Math.ceil(step / 2) * 12;
+        const j = clamp(i + k, 0, n - 1);
+        const z = this.zs[j];
+        const x = coast.shoreX(z) - coast.side * 1;
+        const cliff = coast.cliffAt(z);
+        if (this.clearance(x, z) < 14 || this.distanceToRoad(x, z) > 1e8 || (best && cliff >= best.cliff)) continue;
+        best = { x, z, cliff };
+      }
+      return best && best.cliff < 0.35 ? best : null;
+    };
+    if (this.town && this.ys[(this.town[0] + this.town[1]) >> 1] < 9) {
+      const p = shoreNear((this.town[0] + this.town[1]) >> 1, 260);
+      if (p) {
+        add('harbour', p.x, p.z, seaward);
+        this.clearAround(p.x, p.z, 26);
+      }
+    }
+    for (let k = 0, made = 0; k < 6 && made < 2; k++) {
+      const p = shoreNear(Math.floor(this.startIndex + 150 + rng() * (this.finishIndex - this.startIndex - 250)), 120);
+      if (!p || this.landmarks.some((m) => Math.abs(m.z - p.z) < 220 && (m.kind === 'pier' || m.kind === 'harbour'))) continue;
+      add('pier', p.x, p.z, seaward);
+      this.clearAround(p.x, p.z, 6);
+      made++;
+    }
+  }
 
   /** Calls where the road narrows a lot. */
   private callNarrows(): void {
@@ -789,19 +1134,71 @@ export class Stage implements Track {
   }
 
   terrainRaw(x: number, z: number): number {
-    let h = terrainRawFor(this.biome, x, z);
-    const r = this.ramp;
-    if (r) {
-      const t = ((x - r.x) * r.ux + (z - r.z) * r.uz) / r.len;
-      h += this.spec.climb * smoothstep(-0.12, 1.12, t);
+    const b = this.biome;
+    let h = terrainRawFor(b, x, z);
+    if (this.ultra > 0) h += this.ultra * reliefFor(b.seed, b.hilliness, x, z);
+    const sw = this.switchbacks;
+    if (sw) {
+      // An even slope where the hairpins climb it, the ground higher from there on.
+      const d = Math.hypot(x - sw.x, z - sw.z);
+      if (this.switchBase === null) this.switchBase = terrainRawFor(b, sw.x, sw.z) + (this.ultra > 0 ? this.ultra * reliefFor(b.seed, b.hilliness, sw.x, sw.z) : 0);
+      h = lerp(h, this.switchBase, smoothstep(210, 100, d));
+      h += sw.rise * smoothstep(-sw.depth / 2 - 10, sw.depth / 2 + 10, (x - sw.x) * sw.ux + (z - sw.z) * sw.uz);
     }
-    return h;
+    const r = this.ramp;
+    const climb = r ? this.spec.climb * smoothstep(-0.12, 1.12, ((x - r.x) * r.ux + (z - r.z) * r.uz) / r.len) : 0;
+    return this.coast ? this.coast.height(x, z, h, b.hilliness, climb) : h + climb + (this.landFit ? this.landFit(x, z) : 0);
+  }
+
+  private switchBase: number | null = null;
+
+  /** Broad correction of the landscape toward the road (ultra hilly only). */
+  private landFit: ((x: number, z: number) => number) | null = null;
+
+  /**
+   * A steep road cannot follow every ridge of an ultra hilly landscape. Where
+   * it would end up deep in a trench or high on an embankment, raise or lower
+   * the land around it, broadly enough that it still reads as natural hills.
+   */
+  private fitLandToRoad(): void {
+    const G = 20;
+    const R = 220;
+    const sum = new Map<number, [number, number]>();
+    const key = (i: number, j: number) => (i + 5000) * 10000 + (j + 5000);
+    for (let s = 0; s < this.length; s += 6) {
+      const x = this.xs[s];
+      const z = this.zs[s];
+      const off = this.ys[s] - this.terrainRaw(x, z);
+      for (let j = Math.floor((z - R) / G); j <= Math.ceil((z + R) / G); j++)
+        for (let i = Math.floor((x - R) / G); i <= Math.ceil((x + R) / G); i++) {
+          const d2 = (i * G - x) ** 2 + (j * G - z) ** 2;
+          if (d2 > R * R) continue;
+          const w = Math.exp(-d2 / (75 * 75));
+          let c = sum.get(key(i, j));
+          if (!c) sum.set(key(i, j), (c = [0, 0]));
+          c[0] += w * off;
+          c[1] += w;
+        }
+    }
+    const strength = Math.min(1, this.ultra * 2) * 0.9;
+    const at = (i: number, j: number) => {
+      const c = sum.get(key(i, j));
+      return c ? (c[0] / (c[1] + 0.3)) * strength : 0;
+    };
+    this.landFit = (x, z) => {
+      const i = Math.floor(x / G);
+      const j = Math.floor(z / G);
+      const tx = x / G - i;
+      const tz = z / G - j;
+      return lerp(lerp(at(i, j), at(i + 1, j), tx), lerp(at(i, j + 1), at(i + 1, j + 1), tx), tz);
+    };
   }
 
   private computeRoadHeights(): void {
     const n = this.length;
     const legacy = !!this.spec.legacy;
-    const e = this.spec.elevation;
+    const e = Math.min(1, this.spec.elevation);
+    const ultra = this.ultra;
     let ys = new Array<number>(n);
     for (let i = 0; i < n; i++) ys[i] = this.terrainRaw(this.xs[i], this.zs[i]);
     // Smooth along the road (box blur x3 ≈ gaussian).
@@ -818,13 +1215,17 @@ export class Stage implements Track {
       }
       return out;
     };
-    const R = (a: number, b: number) => (legacy ? a : Math.round(lerp(a * 1.15, b, e)));
+    const R = (a: number, b: number) => (legacy ? a : Math.round(lerp(a * 1.15, b, e) * (1 - 0.2 * ultra)));
     ys = blur(blur(blur(ys, R(22, 12)), R(22, 12)), R(12, 7));
     // Limit grade so it stays drivable (steeper on mountain stages), then re-smooth for crests.
-    const maxGrade = legacy ? 0.09 : lerp(0.065, 0.17, e);
+    const maxGrade = legacy ? 0.09 : lerp(0.065, 0.17, e) + 0.06 * ultra;
     for (let i = 1; i < n; i++) ys[i] = clamp(ys[i], ys[i - 1] - maxGrade, ys[i - 1] + maxGrade);
     for (let i = n - 2; i >= 0; i--) ys[i] = clamp(ys[i], ys[i + 1] - maxGrade, ys[i + 1] + maxGrade);
     ys = blur(blur(blur(ys, R(28, 14)), R(28, 14)), R(20, 9));
+    // Ultra hilly: short rises and dips on top of the long climbs.
+    if (ultra > 0) for (let i = 0; i < n; i++) ys[i] += ultra * 3.2 * fbm(i / 55, 9.3, this.spec.seed + 505, 2);
+    // The coast road stays clear of the water.
+    if (this.coast) ys = blur(ys.map((y) => Math.max(y, SEA_LEVEL + 2.4)), 10).map((y) => Math.max(y, SEA_LEVEL + 2.2));
     // Jumps: a kicker that steepens to the lip, then the ground falls away.
     const jr = mulberry32(this.spec.seed * 3 + 9);
     for (const j of this.jumpAt) {
@@ -842,6 +1243,22 @@ export class Stage implements Track {
     for (let i = 0; i < this.startIndex + 70; i++) ys[i] = lerp(s0, ys[i], smoothstep(this.startIndex, this.startIndex + 70, i));
     this.joinRunOff(ys);
     this.ys = ys;
+    if (this.switchbacks) this.levelProfile(this.switchbacks.a, this.switchbacks.b, 60);
+    if (ultra > 0) this.callCrests();
+  }
+
+  /** Calls for crests that hide what comes next. */
+  private callCrests(): void {
+    const ys = this.ys;
+    const rise = (i: number) => ys[i] - (ys[i - 25] + ys[i + 25]) / 2;
+    let last = -Infinity;
+    for (let i = this.startIndex + 90; i < this.finishIndex - 80; i += 4) {
+      const r = rise(i);
+      if (r < 1.3 || r < rise(i - 4) || r < rise(i + 4) || i - last < 180) continue;
+      if (this.inTownIdx(i) || this.jumpAt.some((j) => Math.abs(j - i) < 60)) continue;
+      last = i;
+      this.notes.push({ index: i - 10, dir: 1, severity: 0, length: 20, kind: 'crest' });
+    }
   }
 
   /**
@@ -981,7 +1398,10 @@ export class Stage implements Track {
           const along = ex * this.dxs[n] + ez * this.dzs[n];
           const perp = Math.abs(ex * this.dzs[n] - ez * this.dxs[n]);
           const n2 = clamp(n + (along >= 0 ? 1 : -1), 0, this.length - 1);
-          const ry = n2 === n ? this.ys[n] : lerp(this.ys[n], this.ys[n2], Math.min(1, Math.abs(along)));
+          let ry = n2 === n ? this.ys[n] : lerp(this.ys[n], this.ys[n2], Math.min(1, Math.abs(along)));
+          const sw = this.switchbacks;
+          // (Not right at the ends, where the road is simply the nearest one.)
+          if (sw && n >= sw.a + 25 && n <= sw.b - 25) ry = legHeight(this, sw.legs, x, z, ry);
           const d = Math.min(this.dist[idx], perp + 0.0);
           this.dist[idx] = d;
           if (legacy) {
@@ -994,7 +1414,10 @@ export class Stage implements Track {
             // Villages sit on a level shelf beside the road.
             const tk = town ? smoothstep(town[0] - 40, town[0], n) * (1 - smoothstep(town[1], town[1] + 40, n)) : 0;
             const flat = lerp(hw + 2.2, hw + 16, tk);
-            const w = smoothstep(flat, STAMP_RADIUS - 4, d);
+            let w = smoothstep(flat, STAMP_RADIUS - 4, d);
+            // The road's embankment stops short of the shore, so beaches stay
+            // low and cliffs stay sheer.
+            if (this.coast) w = Math.max(w, smoothstep(26, 10, this.coast.inland(x, z)) * smoothstep(hw + 3, hw + 12, d));
             const dd = this.ditchD[n];
             const dw = 1.1 + dd * 0.5;
             let side = -dd * Math.exp(-(((d - (hw + 1.6 + dw)) / dw) ** 2));
@@ -1004,6 +1427,24 @@ export class Stage implements Track {
             if (banks > 0) side = Math.max(side * (1 - banks), 0) + banks * (0.75 + 0.35 * (fbm(n / 40, 2.2, this.spec.seed, 2) * 0.5 + 0.5)) * Math.exp(-(((d - (hw + 2.1)) / 1.35) ** 2));
             t = lerp(ry, t, w) + side * (1 - w) * (1 - tk);
           }
+        }
+        // Tunnels: the ground stands high on both sides of the cutting.
+        if (n >= 0 && this.tunnels.length && this.tunnelIdx(n) && this.dist[idx] > this.hw[n] + TUNNEL_CUT) {
+          t = lerp(Math.max(t, this.ys[n] + TUNNEL_TOP), t, smoothstep(22, 36, this.dist[idx]));
+        }
+        // Stream beds of the fords.
+        for (const f of this.fords) {
+          const ex = x - f.cx;
+          const ez = z - f.cz;
+          if (Math.abs(ex) > FORD_REACH + FORD_HALF || Math.abs(ez) > FORD_REACH + FORD_HALF) continue;
+          const across = ex * f.dz - ez * f.dx;
+          // The stream wanders; it is no ruled trench.
+          const along = Math.abs(ex * f.dx + ez * f.dz + fbm(across / 17, 0.4, f.i + 3, 2) * 7 * smoothstep(4, 16, Math.abs(across)));
+          const perp = Math.abs(across);
+          if (n >= 0 && Math.abs(n - f.i) > 60 && this.dist[idx] < 20) continue;
+          // The road has its own dip; the bed is dug beside it.
+          const k = smoothstep(11, 5, along) * smoothstep(FORD_REACH, FORD_REACH - 16, perp) * smoothstep(3.5, 7, perp);
+          if (k > 0) t = lerp(t, f.floor + fbm(x / 4, z / 4, f.i, 2) * 0.12, k);
         }
         // Ravines under the bridges. They stay well inside the deck, so the
         // ground meets both ends of it at road height.
@@ -1093,15 +1534,31 @@ export class Stage implements Track {
     const hw = ni >= 0 ? this.hw[ni] : ROAD_HALF;
     const onRoad = d < hw + 0.3;
     const b = this.biome;
+    // Wheels in a stream or in the sea.
+    if (this.fords.length && this.inFord(x, z)) return { surface: FORD_WATER, onRoad, dist: d };
+    if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06) return { surface: SURF_WATER, onRoad, dist: d };
     if (onRoad) {
       if (this.puddles.length && this.puddleAt(x, z)) return { surface: this.puddleSurf, onRoad, dist: d };
       const ice = b.ice;
       if (ice && this.iceAt(x, z)) return { surface: ice.surface, onRoad, dist: d };
       if (this.town && ni >= this.town[0] && ni <= this.town[1]) return { surface: this.townSurf, onRoad, dist: d };
+      const own = this.paving.length && ni >= 0 ? this.roadSurfaceAt(ni) : null;
+      if (own) return { surface: own, onRoad, dist: d };
       if (ni >= 0 && this.rough[ni] > 0.55) return { surface: this.roughRoad, onRoad, dist: d };
       return { surface: b.road, onRoad, dist: d };
     }
     return { surface: b.verge, onRoad, dist: d };
+  }
+
+  /** Under the water of a ford? */
+  inFord(x: number, z: number): boolean {
+    for (const f of this.fords) {
+      const ex = x - f.cx;
+      const ez = z - f.cz;
+      if (Math.abs(ex) > FORD_REACH + FORD_HALF || Math.abs(ez) > FORD_REACH + FORD_HALF) continue;
+      if (Math.abs(ex * f.dx + ez * f.dz) < FORD_HALF && Math.abs(ex * f.dz - ez * f.dx) < FORD_REACH && this.heightAt(x, z) < f.level - 0.02) return true;
+    }
+    return false;
   }
 
   /** Icy patch on the road here? (only when it freezes) */
@@ -1136,7 +1593,7 @@ export class Stage implements Track {
           const p = this.sideOf(ci, side, off);
           // Faces the road.
           const rot = Math.atan2(this.xs[ci] - p.x, this.zs[ci] - p.z);
-          if (this.clearance(p.x, p.z) > bd / 2 + 2) {
+          if (this.clearance(p.x, p.z) > bd / 2 + 2 && this.dryAt(p.x, p.z)) {
             this.addBuilding({ kind, x: p.x, z: p.z, rot, w: bw, d: bd, h: kind === 'church' ? 7 : big ? 5.6 : 3.4 + rng() * 2.4, seed: Math.floor(rng() * 1e6) });
             if (kind === 'church') churchDone = true;
             // Garden wall / fence in front of some houses.
@@ -1268,7 +1725,10 @@ export class Stage implements Track {
         const x = f.cx + f.ux * f.hl * a + nxs * f.hd * c;
         const z = f.cz + f.uz * f.hl * a + nzs * f.hd * c;
         if (this.clearance(x, z) < 3.5) return false;
-        if (this.fieldAt(x, z) || !this.dryAt(x, z)) return false;
+        if (this.fieldAt(x, z) || !this.dryAt(x, z) || (this.coast && this.coast.sandAt(x, z) > 0.2)) return false;
+        if (this.nearTunnel(x, z) || this.fords.some((fd) => (x - fd.cx) ** 2 + (z - fd.cz) ** 2 < 55 * 55)) return false;
+        const sw = this.switchbacks;
+        if (sw && (x - sw.x) ** 2 + (z - sw.z) ** 2 < 150 * 150) return false;
         if (this.bridges.some((br) => (x - br.cx) ** 2 + (z - br.cz) ** 2 < 60 * 60)) return false;
       }
     return true;
@@ -1326,7 +1786,7 @@ export class Stage implements Track {
     for (let i = Math.max(1, i0); i <= Math.min(this.length - 2, i1); i += step) {
       const p = this.sideOf(i, side, this.hw[i] + off);
       // Stop where another part of the road (or a building) is too close.
-      if (this.distanceToRoad(p.x, p.z) < this.hw[i] + off - 0.7 || this.blockedByStructure(p.x, p.z) || this.inTownIdx(i) || this.nearBridge(i, kind)) {
+      if (this.distanceToRoad(p.x, p.z) < this.hw[i] + off - 0.7 || this.blockedByStructure(p.x, p.z) || this.inTownIdx(i) || this.nearBridge(i, kind) || this.tunnelIdx(i, 6) || this.fords.some((f) => Math.abs(f.i - i) < 16)) {
         flush();
         continue;
       }
@@ -1352,6 +1812,7 @@ export class Stage implements Track {
         this.addRail({ kind: 'parapet', pts }, 0.25);
       }
     }
+    if (this.coast && barrier !== 'none') this.railCliffs(barrier === 'wall' ? 'wall' : 'armco', lo, hi);
     if (this.spec.legacy && barrier !== 'armco') return;
     // Guard rails on the outside of corners with a drop (and some others).
     if (barrier === 'armco' || barrier === 'mixed') {
@@ -1379,6 +1840,21 @@ export class Stage implements Track {
     }
   }
 
+  /** A barrier on the sea side wherever the road runs near a cliff edge. */
+  private railCliffs(kind: Rail['kind'], lo: number, hi: number): void {
+    const coast = this.coast!;
+    let from = lo;
+    let side = 0;
+    for (let i = lo; i <= hi + 6; i += 6) {
+      const near = i <= hi && coast.cliffAt(this.zs[i]) > 0.6 && coast.inland(this.xs[i], this.zs[i]) < 44 && Math.abs(this.dzs[i]) > 0.4;
+      const s = near ? (this.dzs[i] > 0 ? -coast.side : coast.side) : 0;
+      if (s === side) continue;
+      if (side !== 0 && i - from > 12) this.railAlong(kind, from, i - 6, side, 1.9, kind === 'wall' ? 0.4 : 0.3);
+      side = s;
+      from = i;
+    }
+  }
+
   // ---------------------------------------------------------------- puddles
   private placePuddles(rng: () => number): void {
     const b = this.biome;
@@ -1396,6 +1872,7 @@ export class Stage implements Track {
         i = j;
       }
       if (this.inTownIdx(i) || this.bridges.some((br) => Math.abs(br.i - i) < br.half + 3)) continue;
+      if (this.tunnelIdx(i, 5) || this.fords.some((f) => Math.abs(f.i - i) < 20) || (this.paving.length && this.roadKindAt(i) === 'sand')) continue;
       const hw = this.hw[i];
       const lat = (rng() * 2 - 1) * Math.max(0.3, hw - 1.2);
       const p = this.sideOf(i, 1, lat);
@@ -1444,6 +1921,8 @@ export class Stage implements Track {
       if (!this.freeSpot(x, z, 1.8) || !open(x, z)) return;
       const isRock = rng() < (b.id === 'desert' ? 0.55 : b.id === 'moor' ? 0.4 : 0.12);
       const scale = 0.6 + rng() * 0.95;
+      // Only palms grow on the sand.
+      if (!isRock && !b.species.palm && this.coast && this.coast.sandAt(x, z) > 0.4) return;
       this.addObstacle({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale });
     });
     // Background scenery (no collision importance, but registered anyway).
@@ -1457,7 +1936,46 @@ export class Stage implements Track {
       if (!this.freeSpot(x, z, 2) || !open(x, z)) continue;
       const scale = 0.8 + rng() * 1.0;
       const isRock = rng() < (b.id === 'desert' ? 0.5 : b.id === 'moor' ? 0.35 : 0.08);
+      if (!isRock && !b.species.palm && this.coast && this.coast.sandAt(x, z) > 0.4) continue;
       this.addObstacle({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale });
+    }
+  }
+
+  /** Fells the trees and rocks within `r` of (x, z). */
+  private clearAround(x: number, z: number, r: number): void {
+    const gone = (o: Obstacle) => (o.kind === 'tree' || o.kind === 'rock') && (o.x - x) ** 2 + (o.z - z) ** 2 < r * r;
+    this.obstacles = this.obstacles.filter((o) => !gone(o));
+    for (const [k, list] of this.obsGrid) if (list.some(gone)) this.obsGrid.set(k, list.filter((o) => !gone(o)));
+  }
+
+  // ---------------------------------------------------------------- seaside
+  /** A lighthouse on the shore, and parasols on the warm beaches. */
+  private placeSeaside(rng: () => number): void {
+    const coast = this.coast!;
+    const shoreAt = (i: number, d: number) => ({ x: coast.shoreX(this.zs[i]) - coast.side * d, z: this.zs[i] });
+    // The lighthouse: on high shore near the road, past half way.
+    let best = -Infinity;
+    for (let i = Math.round(this.length * 0.35); i < this.finishIndex; i += 25) {
+      const p = shoreAt(i, 9);
+      if (this.clearance(p.x, p.z) < 18 || !this.dryAt(p.x, p.z)) continue;
+      const score = this.groundAt(p.x, p.z) - coast.inland(this.xs[i], this.zs[i]) * 0.2;
+      if (score > best) {
+        best = score;
+        this.lighthouse = p;
+      }
+    }
+    if (this.lighthouse) this.addObstacle({ ...this.lighthouse, r: 2.4, kind: 'house', scale: 1 });
+    if (this.biome.season !== 'summer' && this.biome.season !== 'spring') return;
+    for (let i = this.startIndex + 50; i < this.finishIndex; i += 90 + Math.floor(rng() * 160)) {
+      if (coast.cliffAt(this.zs[i]) > 0.2) continue;
+      const count = 2 + Math.floor(rng() * 5);
+      for (let k = 0; k < count; k++) {
+        const j = clamp(i + Math.round((rng() - 0.5) * 50), 0, this.length - 1);
+        const p = shoreAt(j, 6 + rng() * 14);
+        if (this.clearance(p.x, p.z) < 7 || !this.freeSpot(p.x, p.z, 1.5) || this.groundAt(p.x, p.z) < SEA_LEVEL + 0.25) continue;
+        this.props.push({ kind: 'umbrella', ...p, rot: rng() * 6.28, seed: Math.floor(rng() * 1e6) });
+        this.addObstacle({ ...p, r: 0.15, kind: 'post', scale: 1 });
+      }
     }
   }
 
@@ -1466,6 +1984,7 @@ export class Stage implements Track {
     if (this.waterLevel !== null && this.heightAt(x, z) < this.waterLevel + 0.4) return false;
     for (const o of this.obstaclesNear(x, z, this.tmpObs)) if ((o.x - x) ** 2 + (o.z - z) ** 2 < (r + o.r) ** 2) return false;
     for (const br of this.bridges) if ((x - br.cx) ** 2 + (z - br.cz) ** 2 < (br.half + 3) ** 2) return false;
+    if (this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z))) return false;
     return true;
   }
   private tmpObs: Obstacle[] = [];

@@ -634,6 +634,67 @@ export function shrubCard(seed: number, col: number, dry: boolean): THREE.Textur
   return cardTexture(c);
 }
 
+/** A palm: leaning ringed trunk and a crown of drooping, feathered fronds. */
+export function palmCard(seed: number, leaf: number, trunk: number): THREE.Texture {
+  const W = 256;
+  const H = 352;
+  const [c, ctx] = makeCanvas(W, H);
+  const rnd = mulberry32(seed);
+  const t = hex(trunk);
+  const g = hex(leaf);
+  const lean = (rnd() - 0.5) * 50;
+  const top = { x: W / 2 + lean, y: 96 };
+  // Trunk, in short rings that taper toward the crown.
+  for (let k = 0; k <= 40; k++) {
+    const u = k / 40;
+    const x = W / 2 + lean * u * u;
+    const y = H - (H - top.y) * u;
+    const w = 17 - u * 8;
+    ctx.fillStyle = shade(t, 0.75 + (k % 2) * 0.3 + rnd() * 0.15);
+    ctx.fillRect(x - w / 2, y - 8, w, 8);
+  }
+  ctx.lineCap = 'round';
+  const fronds = 11;
+  for (let f = 0; f < fronds; f++) {
+    const a = -Math.PI * 1.15 + (f / (fronds - 1)) * Math.PI * 1.3 + (rnd() - 0.5) * 0.25;
+    const len = 78 + rnd() * 38;
+    const droop = 34 + rnd() * 50;
+    const tone = 0.7 + rnd() * 0.55;
+    const at = (u: number) => ({ x: top.x + Math.cos(a) * len * u, y: top.y + Math.sin(a) * len * u * 0.8 + droop * u * u });
+    for (let k = 1; k <= 22; k++) {
+      const u = k / 22;
+      const q = at(u);
+      const prev = at(u - 1 / 22);
+      const dx = q.x - prev.x;
+      const dy = q.y - prev.y;
+      const l = Math.hypot(dx, dy) || 1;
+      const leaflet = 26 * (1 - u * 0.65);
+      ctx.strokeStyle = shade(g, tone * (0.85 + rnd() * 0.3));
+      ctx.lineWidth = 3.4;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(q.x, q.y);
+        ctx.lineTo(q.x + (dx / l) * leaflet * 0.6 - (dy / l) * side * leaflet * 0.7, q.y + (dy / l) * leaflet * 0.6 + (dx / l) * side * leaflet * 0.7 + leaflet * 0.25);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = shade(g, tone * 0.75);
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(prev.x, prev.y);
+      ctx.lineTo(q.x, q.y);
+      ctx.stroke();
+    }
+  }
+  // Coconuts under the crown.
+  ctx.fillStyle = shade(t, 0.7);
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.arc(top.x + (rnd() - 0.5) * 16, top.y + 4 + rnd() * 10, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return thinCardTexture(c);
+}
+
 /** Grass tuft card: a fan of blades, optionally with flowers. */
 export function tuftCard(seed: number, col: number, flowers: boolean, flowerColors?: number[], snow = false): THREE.Texture {
   if (snow) return dryStalkCard(seed, col);

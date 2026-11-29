@@ -12,7 +12,14 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Biome } from './biomes';
 import { CELL, CORRIDOR, EndlessTrack, PIECE, TILE, TILE_M, Tile } from './endless';
 import type { EObstacle, Piece, Species } from './endless';
-import { ROAD_HALF, farHeightFor } from './stage';
+import { SEA_LEVEL } from './coast';
+import { addArches, addFords, addTunnels } from './featureMesh';
+import type { RoadLike } from './features';
+import { addLandmarks } from './landmarkMesh';
+import { GB, addRail } from './structures';
+import type { Stage } from './stage';
+import { fleet, surfGeometry, surfMaterial } from './coastMesh';
+import { ROAD_HALF, farLandFor } from './stage';
 import { TREE_DIM, colorGeo, crossCard, gantryGroup, instanced, placeMerged, rockGeometry } from './stageMesh';
 import type { Inst } from './stageMesh';
 import { retroMaterial } from './retro';
@@ -142,7 +149,7 @@ class Kit {
     };
     this.terrainMat = s(retroMaterial(ground));
     this.vergeMat = s(onGround(retroMaterial(ground), 1));
-    for (const sp of ['pine', 'leafy', 'birch', 'cactus', 'shrub'] as Species[]) {
+    for (const sp of ['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm'] as Species[]) {
       const [w, h] = TREE_DIM[sp];
       this.treeGeo.set(sp, s(crossCard(w, h, sp === 'shrub' ? 2 : 3)));
     }
@@ -230,12 +237,14 @@ class Kit {
           ? [T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, snow), T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, snow)]
           : sp === 'leafy' || sp === 'birch'
             ? T.broadleafCards(b, sp === 'birch')
+              : sp === 'palm'
+                ? [T.palmCard(b.seed + 10, b.treeColor, b.trunkColor), T.palmCard(b.seed + 11, b.treeColor2, b.trunkColor)]
               : sp === 'cactus'
                 ? [T.cactusCard(b.seed + 6)]
                 : [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)];
       list = texs.map((tex) => {
         this.shared.add(tex);
-        const m = retroMaterial({ map: tex, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: sp === 'cactus' ? 0 : 0.35 });
+        const m = retroMaterial({ map: tex, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: sp === 'cactus' ? 0 : sp === 'palm' ? 0.55 : 0.35 });
         this.shared.add(m);
         return m;
       });
@@ -281,6 +290,11 @@ export class EndlessView {
   private farVersion = 0;
   private palCache = new Map<number, Pal>();
   private water: THREE.Mesh | null = null;
+  private sand = new THREE.Color();
+  private wetSand = new THREE.Color();
+  /** Surf and boats, in stretches of coast `SHORE_M` long. */
+  private shores = new Map<number, THREE.Group>();
+  private surfMat = surfMaterial(0.72);
   private firstPiece = 0;
   readonly ahead: number;
   private readonly farR: number;
@@ -294,6 +308,9 @@ export class EndlessView {
     public quality: number,
   ) {
     this.kit = new Kit(track.base);
+    this.sand.setHex(track.base.sandColor ?? 0xd0bc8c).multiplyScalar(1.2);
+    if (track.base.groundKind === 'snow') this.sand.lerp(new THREE.Color(0xdee4ec), 0.6);
+    this.wetSand.copy(this.sand).multiplyScalar(0.7);
     this.ahead = Math.round(Math.min(1800, track.base.fogFar * 1.35));
     this.farR = track.base.fogFar * 2;
     if (track.waterLevel !== null && this.kit.waterMat && track.base.water) {
@@ -335,8 +352,15 @@ export class EndlessView {
     const steep = smoothstep(0.86, 0.64, ny);
     out.lerp(p.rock, steep);
     if (y > b.snowLine) out.lerp(p.white, smoothstep(b.snowLine, b.snowLine + 50, y) * (1 - steep * 0.45));
-    if (water !== null && y < water + 1.5) out.lerp(p.shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
+    const coast = this.track.coast;
+    if (!coast && water !== null && y < water + 1.5) out.lerp(p.shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
     let dirt = smoothstep(0.25, 0.6, fbm(x / 14, z / 14, b.seed + 41, 2)) * 0.35;
+    if (coast) {
+      const k = coast.sandAt(x, z) * (1 - steep) * smoothstep(SEA_LEVEL + 5.5, SEA_LEVEL + 3, y);
+      out.lerp(this.sand, k);
+      out.lerp(this.wetSand, smoothstep(SEA_LEVEL + 0.55, SEA_LEVEL + 0.15, y) * (1 - steep * 0.6));
+      dirt += (0.9 - dirt) * k;
+    }
     if (d < hw + 4) {
       const v = smoothstep(hw + 4, hw + 1, d);
       out.lerp(p.verge, v);
@@ -623,6 +647,7 @@ export class EndlessView {
           if (e) tmp.lerp(p.edge, 0.7);
           else if (tr.iceAt(i, x, z)) tmp.lerp(iceCol, 0.5);
           if (c === 2 || c === 4) tmp.multiplyScalar(rut);
+          if (tr.tunnelIdx(i)) tmp.multiplyScalar(0.45);
           tmp.multiplyScalar(this.shadeAt(x, z, p));
           verts.push({ x, z, a: [tmp.r, tmp.g, tmp.b, (cols[c] + half) / (2 * half), i / 18] });
         }
@@ -656,7 +681,7 @@ export class EndlessView {
         for (let i = pc.a; i < pc.b; i += 2) {
           if ((i - pc.a) % 24 === 0) yield;
           const next = section(Math.min(pc.b, i + 2), side);
-          strip(drape, prev, next);
+          if (!tr.tunnelIdx(i)) strip(drape, prev, next);
           prev = next;
         }
       }
@@ -669,6 +694,7 @@ export class EndlessView {
       const list: Inst[] = [];
       for (let i = Math.ceil((pc.a - 10) / 16) * 16 + 10; i < pc.b; i += 16)
         for (const side of [-1, 1]) {
+          if (tr.tunnelIdx(i, 4)) continue;
           const x = tr.xs[i] - tr.dzs[i] * side * (tr.halfAt(i) + 1.4);
           const z = tr.zs[i] + tr.dxs[i] * side * (tr.halfAt(i) + 1.4);
           list.push({ x, z, y: tr.heightAt(x, z), rot: 0, s: 1 });
@@ -696,7 +722,7 @@ export class EndlessView {
         const off = tr.halfAt(i) + 1.2 + rng() * 9;
         const x = tr.xs[i] - tr.dzs[i] * side * off;
         const z = tr.zs[i] + tr.dxs[i] * side * off;
-        if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 1) continue;
+        if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 1 || tr.tunnelIdx(i, 3)) continue;
         small.push({ x, z, y: tr.heightAt(x, z) - 0.2, rot: rng() * 6.28, s: 0.12 + rng() * 0.25, bright: 0.8 + rng() * 0.4 });
       }
       const r0 = rocks.filter((_, i) => i % 2 === 0);
@@ -715,7 +741,7 @@ export class EndlessView {
           const off = tr.halfAt(i) + 3 + Math.pow(rng(), 1.3) * 40;
           const x = tr.xs[i] - tr.dzs[i] * side * off + (rng() - 0.5) * 3;
           const z = tr.zs[i] + tr.dxs[i] * side * off + (rng() - 0.5) * 3;
-          if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 2.5 || !dry(x, z)) continue;
+          if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 2.5 || !dry(x, z) || (tr.coast && tr.coast.sandAt(x, z) > 0.3) || tr.clearSpot(x, z)) continue;
           list.push({ x, z, y: tr.heightAt(x, z) - 0.1, rot: rng() * 6.28, s: 0.6 + rng() * 0.7, bright: 0.75 + rng() * 0.35 });
         }
         if (list.length) instanced(group, kit.bushGeo, kit.bushMat, list, 1e6);
@@ -733,7 +759,7 @@ export class EndlessView {
         const off = tr.halfAt(i) + 0.8 + (far ? 10 + rng() * 50 : Math.pow(rng(), 1.7) * 14);
         const x = tr.xs[i] - tr.dzs[i] * side * off + (rng() - 0.5) * 2;
         const z = tr.zs[i] + tr.dxs[i] * side * off + (rng() - 0.5) * 2;
-        if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 0.6 || !dry(x, z, 0.2)) continue;
+        if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 0.6 || !dry(x, z, 0.2) || (tr.coast && rng() < tr.coast.sandAt(x, z) * 0.95) || tr.clearSpot(x, z)) continue;
         tr.normalAt(x, z, nrm);
         if (nrm.y < 0.75) continue;
         if (rng() < tr.forestAt(x, z) * 0.6) continue;
@@ -820,6 +846,30 @@ export class EndlessView {
       }
     }
 
+    // ---- set pieces and landmarks (a piece draws those that start within it)
+    {
+      const mine = (i: number) => i >= pc.a && i < pc.b;
+      const road: RoadLike = { biome: tr.biome, xs: tr.xs, zs: tr.zs, ys: tr.ys, dxs: tr.dxs, dzs: tr.dzs, halfAt: (i) => tr.halfAt(i), groundAt: (x, z) => tr.heightAt(x, z) };
+      addFords(group, road, tr.fords.filter((f) => mine(f.i)));
+      addTunnels(group, road, tr.tunnels.filter((t) => mine(t.a)));
+      const arches = tr.arches.filter(mine);
+      if (arches.length) addArches(group, road, arches, rockGeometry, retroMaterial({ map: T.rockTexture(b.seed + 52), texGain: 1.6 }), b);
+      if (pc.rails.length) {
+        const gb = new GB();
+        const metal = new GB();
+        // Only the heights are asked of the track by these.
+        pc.rails.forEach((rl, k) => addRail(gb, metal, rl, tr as unknown as Stage, tr.biome, k * 31 + pc.index));
+        for (const [g, mat] of [
+          [gb, retroMaterial({ side: THREE.DoubleSide })],
+          [metal, retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30 })],
+        ] as const) {
+          const geo = g.geometry();
+          if (geo) group.add(new THREE.Mesh(geo, mat));
+        }
+      }
+      if (pc.landmarks.length) group.userData.spinners = addLandmarks(group, road, pc.landmarks);
+    }
+
     // ---- gantries
     const gantry = (i: number, color: number, label: string) => {
       if (i < pc.a || i >= pc.b || i >= tr.final) return;
@@ -857,7 +907,7 @@ export class EndlessView {
         if (t && this.tileViews.has(t.key)) {
           h = tr.heightAt(x, z) - 3;
           if (i >= 0 && j >= 0 && i < V && j < V) inside[j * V + i] = 1;
-        } else h = farHeightFor(b, x, z, Math.abs(x - tr.guideX(z)) - CORRIDOR);
+        } else h = farLandFor(b, x, z, Math.abs(x - tr.guideX(z)) - CORRIDOR, tr.land(x, z), tr.coast);
         hs[(j + 1) * (V + 2) + (i + 1)] = h;
       }
     const idx: number[] = [];
@@ -1086,7 +1136,49 @@ export class EndlessView {
       this.water.position.x = Math.round(camX / 50) * 50;
       this.water.position.z = Math.round(camZ / 50) * 50;
     }
+    this.updateShores(camZ);
     return done;
+  }
+
+  /** Surf and boats for the coast near the camera. */
+  private updateShores(camZ: number): void {
+    const tr = this.track;
+    const coast = tr.coast;
+    if (!coast) return;
+    const SHORE_M = 240;
+    const mid = Math.floor(camZ / SHORE_M);
+    for (const [k, g] of this.shores)
+      if (Math.abs(k - mid) > 6) {
+        this.dropShore(g);
+        this.shores.delete(k);
+      }
+    // One new stretch per frame, nearest first.
+    for (let n = 0; n <= 10; n++) {
+      const k = mid + (n % 2 ? (n + 1) >> 1 : -(n >> 1));
+      if (this.shores.has(k)) continue;
+      const g = new THREE.Group();
+      const geo = surfGeometry(coast, (x, z) => tr.heightAt(x, z), k * SHORE_M, (k + 1) * SHORE_M);
+      if (geo) g.add(new THREE.Mesh(geo, this.surfMat));
+      fleet(g, coast, tr.base.seed + 91 + k * 37, k * SHORE_M, (k + 1) * SHORE_M);
+      this.shores.set(k, g);
+      this.root.add(g);
+      break;
+    }
+  }
+
+  private dropShore(g: THREE.Group): void {
+    g.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.geometry) return;
+      m.geometry.dispose();
+      if (m.material !== this.surfMat) (m.material as THREE.Material).dispose();
+    });
+    g.removeFromParent();
+  }
+
+  /** Turns the windmill sails. */
+  animate(dt: number): void {
+    for (const view of this.pieceViews.values()) for (const wheel of (view.userData.spinners as THREE.Object3D[] | undefined) ?? []) wheel.rotation.z += dt * 0.7;
   }
 
   /** Builds everything needed around the start (blocking). */
@@ -1104,6 +1196,8 @@ export class EndlessView {
     for (const v of this.tileViews.values()) this.disposeObj(v.obj);
     for (const v of this.farViews.values()) this.disposeObj(v.obj);
     for (const t of this.track.tiles.values()) this.track.unpopulateTile(t);
+    for (const g of this.shores.values()) this.dropShore(g);
+    this.shores.clear();
     this.pieceViews.clear();
     this.tileViews.clear();
     this.farViews.clear();
@@ -1116,6 +1210,7 @@ export class EndlessView {
       this.water.geometry.dispose();
       this.water.removeFromParent();
     }
+    this.surfMat.dispose();
     this.kit.dispose();
   }
 

@@ -33,6 +33,7 @@ export function applySeason(b: Biome, s: Season): Biome {
   const o: Biome = { ...b, species: { ...b.species }, water: b.water ? { ...b.water } : null, season: s, bareTrees: false, leaves: 0, snowbanks: 0, damp: 0 };
   if (b.groundKind === 'snow') return alpine(o, s);
   if (b.groundKind === 'sand') return desert(o, s);
+  if (b.tropical) return tropical(o, s);
   switch (s) {
     case 'spring':
       o.groundColor = mix(b.groundColor, 0x5c9a36, 0.4);
@@ -215,6 +216,35 @@ function desert(o: Biome, s: Season): Biome {
       o.cloudiness = Math.min(1, b.cloudiness + 0.3);
       o.damp = 0.35;
       o.snowLine = 120; // dusting on the far mesas
+      break;
+  }
+  return o;
+}
+
+/** Warm all year: winter brings grey skies and rain, not snow. */
+function tropical(o: Biome, s: Season): Biome {
+  const b = { ...o };
+  switch (s) {
+    case 'spring':
+      o.flowers = true;
+      o.grass = b.grass * 1.2;
+      o.damp = 0.25;
+      break;
+    case 'summer':
+      o.leaves = 0.25; // blown sand
+      break;
+    case 'autumn':
+      o.groundColor3 = mix(b.groundColor3, 0xa89050, 0.4);
+      o.cloudiness = Math.min(1, b.cloudiness + 0.2);
+      o.damp = 0.35;
+      break;
+    case 'winter':
+      o.skyHorizon = mix(b.skyHorizon, 0xcfd6da, 0.6);
+      o.fog = mix(b.fog, 0xc4ccd0, 0.6);
+      o.sun = mix(b.sun, 0xeeeae4, 0.5);
+      o.cloudiness = Math.min(1, b.cloudiness + 0.4);
+      o.flowers = false;
+      o.damp = 0.5;
       break;
   }
   return o;

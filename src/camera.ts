@@ -175,6 +175,9 @@ export class ChaseCamera {
       const desired = this.tmp.set(cp.x - sy * rig.dist, this.height + h, cp.z - cy * rig.dist);
       const ground = stage.heightAt(desired.x, desired.z) + 0.8;
       if (desired.y < ground) desired.y = ground;
+      // Under a tunnel roof the camera ducks.
+      const ceiling = Math.min(stage.ceilingAt?.(desired.x, desired.z) ?? Infinity, stage.ceilingAt?.(cp.x, cp.z) ?? Infinity);
+      if (desired.y > ceiling) desired.y = ceiling;
       if (!this.initialised) this.pos.copy(desired);
       // Horizontal follow is tight; vertical is soft so bumps don't shake the view.
       const kx = 1 - Math.exp(-dt * 9);
@@ -183,6 +186,8 @@ export class ChaseCamera {
       this.pos.z += (desired.z - this.pos.z) * kx;
       this.pos.y += (desired.y - this.pos.y) * ky;
       if (this.pos.y < ground) this.pos.y = ground;
+      const over = stage.ceilingAt?.(this.pos.x, this.pos.z) ?? Infinity;
+      if (this.pos.y > over) this.pos.y = over;
       cam.position.copy(this.pos);
       // Aim at the road ahead (not the car), further ahead at speed.
       const ahead = rig.ahead + rig.aheadFast * sf;

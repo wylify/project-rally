@@ -11,9 +11,9 @@ works offline after the first visit.
 
 ## Modes
 
-- **Stages**: twelve point-to-point stages across seven biomes and all four seasons, with ghosts and records.
+- **Stages**: sixteen point-to-point stages across eight biomes and all four seasons, with ghosts and records, including coast and beach roads beside the sea and two ultra hilly stages. Picking one shows its map and height profile first. Some have surface changes, water splashes, tunnels, rock arches or a stack of switchback hairpins; windmills, ruined castles, harbours and piers stand by the road, with sheep, gulls and a helicopter.
   The first three (forest, alpine, desert) are the original stages; their route and hills are unchanged (road width and scenery vary), so old records are kept.
-- **Championship**: the Four Seasons Rally, five rounds with fixed conditions. Times add up; fictional rivals get
+- **Championship**: the Four Seasons Rally (five rounds) and the Coast Trophy (three rounds by the sea), with fixed conditions. Times add up; fictional rivals get
   times from a reference pace computed for each stage (corner radii, grip, slopes), and the standings update after
   each round. Progress is saved; a championship is defined in `CHAMPIONSHIPS` in `src/tracks.ts`, so another one is
   just a new list of rounds.
@@ -22,6 +22,9 @@ works offline after the first visit.
   Pick the biome, the starting time of day and weather, the total length (2–50 km or forever)
   and the sector length. Time and weather change from sector to sector (or stay fixed);
   the biome stays. Records are kept per biome and length (longest distance for forever runs).
+  HILLS: ULTRA makes the route much steeper (separate records); coast and beach biomes run beside the sea.
+  Tunnels, fords, rock arches and landmarks turn up along the way, and switchbacks on ultra hilly and mountain runs
+  (no villages or surface changes in endless).
   Code: `src/endless.ts` (road, ground tiles, sectors) and `src/endlessMesh.ts` (streamed scenery).
 
 ## Cars and damage
@@ -98,6 +101,10 @@ of a stage. If tilt gets no data, the game says so after the start.
 - `src/vehicle.ts`: physics. A **turn assist** adds arcade cornering beyond tyre grip and keeps the front biting at full lock (tune under "Handling" in the tuning panel). Includes an **oversteer assist**: the handbrake or a brake tap with steering kicks the rear out; while sliding, steering into the corner tightens the line, centring lets the slide settle and countersteer opens the line. Toggle in Settings, tune under "Oversteer assist" in the tuning panel.
 - `src/stage.ts`: procedural point-to-point stage built from a `TrackSpec` (seed, length, twistiness, elevation, net climb, width range, village, farms, bridges, jumps, puddles, ditch depth, barriers): arcs + straights with no self-overlap (backs up when it boxes itself in), heightfield with the road, ditches, snow banks and ravines carved in, bridge decks, surfaces, buildings, fences/walls/guard rails, trees/rocks, pace notes.
 - `src/scenery.ts`: how road width varies along a road and where trees stand (shared with endless).
+- `src/coast.ts` and `src/coastMesh.ts`: the coastline (beaches and cliffs, shared with endless), the extra relief of ultra hilly roads, and surf, parasols, boats and the lighthouse. A spec is coastal when it has `coast`, and ultra hilly when `elevation` is above 1.
+- `src/features.ts`, `src/featureMesh.ts`: surface changes, fords, tunnels, arches and switchbacks (placed by `src/stage.ts`; a spec asks for them with `surfaces`, `fords`, `tunnels`, `arches`, `switchbacks`).
+- `src/landmarkMesh.ts`: windmills, castle ruins, piers and harbours. `src/life.ts`: sheep, gulls and the helicopter.
+- `src/preview.ts`: the stage map and height profile in the menus.
 - `src/tracks.ts`: the stage list, `specFromSeed`, championships, rivals and the reference pace.
 - `src/biomes.ts`: biome data (grip, colours, fog, scenery, house style, barriers). Add a biome here.
 - `src/seasons.ts`: dresses a biome for spring / summer / autumn / winter (colours, crops, leaves, mud, snow, grip).

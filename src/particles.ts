@@ -58,14 +58,15 @@ export class Dust {
     (this.points.material as THREE.ShaderMaterial).uniforms.uScale.value = verticalRes;
   }
 
-  emit(p: THREE.Vector3, v: THREE.Vector3, amount: number): void {
+  /** `lift` > 1 throws it higher (water). */
+  emit(p: THREE.Vector3, v: THREE.Vector3, amount: number, lift = 1): void {
     const i = this.next;
     this.next = (this.next + 1) % MAX;
     this.pos[i * 3] = p.x + (Math.random() - 0.5) * 0.4;
     this.pos[i * 3 + 1] = p.y + 0.1;
     this.pos[i * 3 + 2] = p.z + (Math.random() - 0.5) * 0.4;
     this.vel[i * 3] = v.x * 0.25 + (Math.random() - 0.5) * 2;
-    this.vel[i * 3 + 1] = 0.8 + Math.random() * 1.6;
+    this.vel[i * 3 + 1] = (0.8 + Math.random() * 1.6) * lift;
     this.vel[i * 3 + 2] = v.z * 0.25 + (Math.random() - 0.5) * 2;
     this.life[i] = 1;
     this.size[i] = 0.3 + amount * 0.5;

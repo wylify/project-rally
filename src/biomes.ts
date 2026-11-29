@@ -50,7 +50,7 @@ export interface Biome {
   grassColor: number;
   flowers: boolean;
   /** Mix of roadside species (weights). */
-  species: { pine?: number; leafy?: number; birch?: number; cactus?: number; shrub?: number };
+  species: { pine?: number; leafy?: number; birch?: number; cactus?: number; shrub?: number; palm?: number };
   /** Background forest density (0..1) and patchiness. */
   forest: number;
   grass: number; // tuft density multiplier
@@ -73,6 +73,12 @@ export interface Biome {
   /** Crop colour of the fields (set per season). */
   fieldColor: number;
   fieldColor2: number;
+  /** Always beside the sea, also in endless mode (how much of it is cliff). */
+  shore?: { cliffs: number };
+  /** Sand colour of its beaches. */
+  sandColor?: number;
+  /** No snow: winter is only cooler and greyer. */
+  tropical?: boolean;
   // ---- set by seasons.ts
   season?: Season;
   /** Leaves / dust / mud on the road (0..1), from the season. */
@@ -343,6 +349,8 @@ export const BIOMES: Biome[] = [
     barrier: 'armco',
     fieldColor: 0x7a8a3c,
     fieldColor2: 0x5e6e34,
+    shore: { cliffs: 0.75 },
+    sandColor: 0xcbb488,
   },
   {
     id: 'moor',
@@ -444,5 +452,59 @@ export const BIOMES: Biome[] = [
     barrier: 'none',
     fieldColor: 0x7a9a3c,
     fieldColor2: 0x5e7e2e,
+  },
+  {
+    id: 'beach',
+    name: 'Palm Beach',
+    seed: 3131,
+    road: { name: 'sandy hardpack', grip: 0.86, rolling: 0.018, slipPeak: 0.17, falloff: 0.84, bumpiness: 0.018 },
+    verge: { name: 'soft sand', grip: 0.52, rolling: 0.1, slipPeak: 0.23, falloff: 0.8, bumpiness: 0.04 },
+    skyTop: 0x1e78d0,
+    skyHorizon: 0xd4ecf2,
+    fog: 0xc8e0e6,
+    fogNear: 60,
+    fogFar: 1450,
+    sun: 0xfff2d8,
+    ambient: 0x6c86a8,
+    roadColor: 0xc0a47a,
+    roadColor2: 0xa68a62,
+    groundColor: 0x6e9a42,
+    groundColor2: 0x8a9a4c,
+    rockColor: 0xa89880,
+    treeColor: 0x2f6a34,
+    treeColor2: 0x255628,
+    trunkColor: 0x7a6248,
+    treeDensity: 0.6,
+    hilliness: 20,
+    treeShape: 'round',
+    snowCaps: false,
+    groundColor3: 0xb8a866,
+    groundAmb: 0x7a6c4c,
+    sunDir: [-0.35, 0.72, 0.38],
+    cloudiness: 0.24,
+    cloudColor: 0xfcf8f0,
+    groundKind: 'grass',
+    roadKind: 'hardpack',
+    grassColor: 0x8aa04a,
+    flowers: true,
+    flowerColors: [0xf04a6a, 0xf2a020, 0xf8f0f4],
+    species: { palm: 0.6, shrub: 0.25, leafy: 0.15 },
+    forest: 0.22,
+    grass: 0.7,
+    mountains: 220,
+    mesas: false,
+    snowLine: Infinity,
+    water: { color: 0x14848e, ice: false, level: 0.22 },
+    baseTemp: 26,
+    leafColor: 0x4a8a34,
+    leafColor2: 0x367028,
+    birchLeaf: 0x7a9a3a,
+    houseStyle: 'med',
+    barrier: 'none',
+    fieldColor: 0x7a9a3c,
+    fieldColor2: 0x5e7e2e,
+    shore: { cliffs: 0.08 },
+    sandColor: 0xeee0bc,
+    tropical: true,
   },
 ];

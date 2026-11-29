@@ -11,6 +11,7 @@
 
 import { BIOMES } from './biomes';
 import type { Biome, Season } from './biomes';
+import type { RoadKind } from './features';
 import { mulberry32 } from './noise';
 import { SEASONS, SEASON_LABEL } from './seasons';
 import { ROAD_HALF, legacySpec } from './stage';
@@ -42,7 +43,8 @@ export const TRACKS: TrackSpec[] = [
   legacySpec(biomeById('alpine')),
   legacySpec(biomeById('desert')),
   base({ id: 'farm-spring', name: 'Meadow Lanes', biome: 'farmland', season: 'spring', seed: 31013, twist: 0.45, elevation: 0.3, width: [2.85, 3.6], town: 0.55, farms: 0.85, bridges: 1, jumps: 1, puddles: 1, ditch: 0.85, length: 3200 }),
-  base({ id: 'coast-summer', name: 'Cliffside Tarmac', biome: 'coast', season: 'summer', seed: 52021, twist: 0.72, elevation: 0.85, climb: 120, width: [3.0, 3.8], town: 0.3, farms: 0.12, bridges: 1, puddles: 0.3, ditch: 0.3, barrier: 'armco', length: 3400 }),
+  // 'coast-sea' replaces 'coast-summer', which had no sea: a new id starts new records.
+  base({ id: 'coast-sea', name: 'Cliffside Tarmac', biome: 'coast', season: 'summer', seed: 52021, twist: 0.72, elevation: 0.75, climb: 45, width: [3.0, 3.8], town: 0.3, farms: 0.12, bridges: 1, puddles: 0.3, ditch: 0.3, barrier: 'armco', coast: { side: 1, cliffs: 0.75 }, tunnels: 1, arches: 2, length: 3400 }),
   base({ id: 'forest-autumn', name: 'Autumn Woods', biome: 'forest', season: 'autumn', seed: 70711, twist: 0.58, elevation: 0.55, width: [2.8, 3.7], farms: 0.25, bridges: 2, jumps: 1, puddles: 1, ditch: 1, length: 3300 }),
   base({ id: 'lakes-summer', name: 'Thousand Crests', biome: 'lakes', season: 'summer', seed: 11235, twist: 0.25, elevation: 0.45, width: [3.5, 4.2], town: 0.7, farms: 0.3, bridges: 1, jumps: 5, ditch: 0.5, length: 3600 }),
   base({ id: 'lakes-winter', name: 'Frozen Lakes', biome: 'lakes', season: 'winter', seed: 27182, twist: 0.35, elevation: 0.4, width: [3.3, 4.0], town: 0.4, farms: 0.3, bridges: 1, jumps: 3, ditch: 0.4, length: 3500 }),
@@ -50,21 +52,54 @@ export const TRACKS: TrackSpec[] = [
   base({ id: 'alpine-summer', name: 'Alpine Pass', biome: 'alpine', season: 'summer', seed: 14142, twist: 0.82, elevation: 1, climb: 200, width: [3.0, 3.7], town: 0.15, farms: 0.1, puddles: 0.4, ditch: 0.4, barrier: 'armco', length: 3000 }),
   base({ id: 'desert-spring', name: 'Canyon Bloom', biome: 'desert', season: 'spring', seed: 17320, twist: 0.3, elevation: 0.6, climb: -90, width: [3.4, 4.3], town: 0.6, farms: 0.05, bridges: 1, jumps: 3, ditch: 0.2, length: 3400 }),
   base({ id: 'farm-winter', name: 'Snowy Farmland', biome: 'farmland', season: 'winter', seed: 22360, twist: 0.5, elevation: 0.3, width: [3.1, 3.7], town: 0.5, farms: 0.9, bridges: 1, jumps: 1, ditch: 0.6, length: 3000 }),
+  base({ id: 'beach-summer', name: 'Sandy Shores', biome: 'beach', season: 'summer', seed: 33550, twist: 0.38, elevation: 0.25, width: [3.2, 4.1], town: 0.6, farms: 0.05, jumps: 2, puddles: 0.3, ditch: 0.2, coast: { side: -1, cliffs: 0.1 }, fords: 1, surfaces: [[0, 'tarmac'], [0.27, 'sand'], [0.7, 'gravel']], length: 3300 }),
+  base({ id: 'forest-ultra', name: 'Rollercoaster Ridge', biome: 'forest', season: 'summer', seed: 46368, twist: 0.4, elevation: 1.45, width: [3.1, 3.8], farms: 0.1, jumps: 2, puddles: 0.5, ditch: 0.4, fords: 2, surfaces: [[0, 'gravel'], [0.4, 'tarmac'], [0.66, 'gravel']], length: 3300 }),
+  base({ id: 'alpine-ultra', name: 'Summit Stairs', biome: 'alpine', season: 'autumn', seed: 75025, twist: 0.78, elevation: 1.6, climb: 40, width: [3.0, 3.7], farms: 0, puddles: 0.4, ditch: 0.3, barrier: 'armco', switchbacks: 0.45, tunnels: 1, arches: 1, length: 3000 }),
+  base({ id: 'harbour-autumn', name: 'Harbour Run', biome: 'coast', season: 'autumn', seed: 98765, twist: 0.55, elevation: 0.4, width: [3.1, 3.9], town: 0.45, farms: 0.25, bridges: 1, jumps: 1, puddles: 0.8, ditch: 0.5, coast: { side: -1, cliffs: 0.25 }, arches: 1, surfaces: [[0, 'tarmac'], [0.62, 'gravel']], length: 3200 }),
 ];
 
-const FARMS: Record<string, number> = { farmland: 0.85, forest: 0.3, lakes: 0.3, moor: 0.3, coast: 0.2, alpine: 0.15, desert: 0.05 };
+const FARMS: Record<string, number> = { farmland: 0.85, forest: 0.3, lakes: 0.3, moor: 0.3, coast: 0.2, beach: 0.05, alpine: 0.15, desert: 0.05 };
 const ADJ_TWIST = ['FLOWING', 'FAST', 'MIXED', 'TWISTY', 'VERY TWISTY'];
 const ADJ_HILLS = ['FLAT', 'ROLLING', 'HILLY', 'MOUNTAIN'];
+
+/** Set pieces of a seeded stage, rolled apart so other seeds are unaffected. */
+function setPieces(seed: number, b: Biome, elevation: number, coastal: boolean): Partial<TrackSpec> {
+  const r = mulberry32(seed ^ 0x7f4a7c15);
+  const out: Partial<TrackSpec> = {};
+  if (r() < 0.14 && b.id !== 'desert') out.fords = r() < 0.3 ? 2 : 1;
+  if (r() < 0.12 && (elevation > 0.5 || coastal)) out.tunnels = 1;
+  if (r() < 0.14 && (b.id === 'desert' || b.id === 'coast' || b.id === 'alpine' || b.id === 'moor')) out.arches = 1 + Math.floor(r() * 2);
+  if (r() < 0.16) {
+    const kinds: RoadKind[] = b.roadKind === 'tarmac' ? ['tarmac', 'gravel'] : coastal ? ['tarmac', 'sand'] : ['gravel', 'tarmac'];
+    const a = 0.25 + r() * 0.2;
+    out.surfaces = [[0, kinds[0]], [a, kinds[1]], [a + 0.25 + r() * 0.15, kinds[0]]];
+  }
+  if (r() < 0.6 && elevation > 1.15 && !coastal) out.switchbacks = 0.3 + r() * 0.3;
+  return out;
+}
 
 /** A complete stage from any seed. */
 export function specFromSeed(seed: number): TrackSpec {
   seed = seed >>> 0;
   const r = mulberry32(seed ^ 0x5bd1e995);
-  const b = BIOMES[Math.floor(r() * BIOMES.length)];
+  // Beaches and ultra hills are rolled separately, so that most seeds keep
+  // building the stage they did before these existed.
+  const extra = mulberry32(seed ^ 0x9e3779b9);
+  const beach = extra() < 0.1;
+  const ultraRoll = extra();
+  const ultra = ultraRoll < 0.13 ? 1.15 + extra() * 0.45 : 0;
+  const side: 1 | -1 = extra() < 0.5 ? 1 : -1;
+  const cliffShare = extra();
+  const rolled = BIOMES[Math.floor(r() * 7)]; // the seven inland and cliff biomes
+  const b = beach ? biomeById('beach') : rolled;
   const season: Season = SEASONS[Math.floor(r() * SEASONS.length)];
   const twist = r();
-  const elevation = Math.pow(r(), 0.8);
-  const climb = r() < 0.4 ? Math.round((r() < 0.6 ? 1 : -1) * (50 + r() * 160) * elevation) : 0;
+  const hills = Math.pow(r(), 0.8);
+  let climb = r() < 0.4 ? Math.round((r() < 0.6 ? 1 : -1) * (50 + r() * 160) * hills) : 0;
+  const elevation = !b.shore && ultra ? ultra : beach ? hills * 0.5 : hills;
+  // Coast roads climb onto the cliffs, never below the sea; beaches stay low.
+  if (b.shore) climb = beach ? 0 : Math.round(Math.max(0, climb) * 0.35);
+  const coast = b.shore ? { side, cliffs: beach ? cliffShare * 0.25 : 0.55 + cliffShare * 0.4 } : undefined;
   const w = 2.95 + r() * 0.9;
   const width: [number, number] = [Math.max(2.65, w - r() * 0.45), Math.min(4.3, w + r() * 0.4)];
   const town = r() < 0.5 ? 0.15 + r() * 0.7 : -1;
@@ -88,13 +123,20 @@ export function specFromSeed(seed: number): TrackSpec {
     jumps,
     puddles: 0.3 + r() * 0.7,
     ditch: r(),
+    coast,
+    ...setPieces(seed, b, elevation, !!coast),
   };
 }
 
 /** One line describing a spec, e.g. "SPRING · 3.2 KM · TWISTY · HILLY · NARROW". */
 export function describeSpec(s: TrackSpec): string {
   if (s.legacy) return `${SEASON_LABEL[s.season]} · CLASSIC`;
-  const parts = [SEASON_LABEL[s.season], `${(s.length / 1000).toFixed(1)} KM`, ADJ_TWIST[Math.min(4, Math.floor(s.twist * 5))], ADJ_HILLS[Math.min(3, Math.floor(s.elevation * 4))]];
+  const parts = [SEASON_LABEL[s.season], `${(s.length / 1000).toFixed(1)} KM`, ADJ_TWIST[Math.min(4, Math.floor(s.twist * 5))], s.elevation > 1 ? 'ULTRA HILLY' : ADJ_HILLS[Math.min(3, Math.floor(s.elevation * 4))]];
+  if (s.coast) parts.push(s.coast.cliffs < 0.4 ? 'BEACH' : 'COASTAL');
+  if (s.switchbacks !== undefined) parts.push('HAIRPINS');
+  if (s.surfaces) parts.push('MIXED SURFACE');
+  if (s.fords) parts.push('FORDS');
+  if (s.tunnels) parts.push('TUNNEL');
   if (s.climb > 40) parts.push('UPHILL');
   else if (s.climb < -40) parts.push('DOWNHILL');
   const avg = (s.width[0] + s.width[1]) / 2;
@@ -128,10 +170,20 @@ export const CHAMPIONSHIPS: Championship[] = [
     blurb: 'five stages through the year · lowest total time wins',
     stages: [
       { spec: 'farm-spring', time: 'morning', weather: 'cloudy', title: 'SPRING' },
-      { spec: 'coast-summer', time: 'golden', weather: 'clear', title: 'SUMMER' },
+      { spec: 'coast-sea', time: 'golden', weather: 'clear', title: 'SUMMER' },
       { spec: 'forest-autumn', time: 'noon', weather: 'fog', title: 'AUTUMN' },
       { spec: 'lakes-winter', time: 'night', weather: 'clear', title: 'WINTER' },
       { spec: 'moor-autumn', time: 'golden', weather: 'clear', title: 'FINALE' },
+    ],
+  },
+  {
+    id: 'coast-trophy',
+    name: 'Coast Trophy',
+    blurb: 'three rounds by the sea · lowest total time wins',
+    stages: [
+      { spec: 'beach-summer', time: 'noon', weather: 'clear', title: 'BEACH' },
+      { spec: 'harbour-autumn', time: 'morning', weather: 'cloudy', title: 'HARBOUR' },
+      { spec: 'coast-sea', time: 'sunset', weather: 'clear', title: 'CLIFFS' },
     ],
   },
 ];
@@ -164,28 +216,29 @@ export function rivalTime(ref: number, rival: number, champ: string, stage: numb
 export function referenceTime(st: Stage): number {
   const n = st.length;
   const g = 9.81;
-  const mu = st.biome.road.grip;
+  const muAt = (i: number) => st.roadSurfaceAt(i).grip;
   const vmax = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const k = st.curvature(i, 5);
-    const lat = mu * g * 1.15;
+    const lat = muAt(i) * g * 1.15;
     vmax[i] = Math.min(47, k > 1e-4 ? Math.sqrt(lat / k) : 47);
     // Narrow bits and jumps are taken a little slower.
     if (st.hw[i] < 3) vmax[i] *= 0.95;
   }
   for (const j of st.jumpAt) for (let i = j - 20; i < j + 10; i++) if (i >= 0 && i < n) vmax[i] = Math.min(vmax[i], 31);
+  for (const f of st.fords) for (let i = f.i - 12; i < f.i + 12; i++) if (i >= 0 && i < n) vmax[i] = Math.min(vmax[i], 22);
   const a = st.startIndex;
   const b = st.finishIndex;
   const v = new Float64Array(n);
   v[a] = 0.5;
   for (let i = a; i < b; i++) {
     const slope = st.ys[i + 1] - st.ys[i];
-    const acc = Math.max(0.5, 4.6 * (1 - v[i] / 52)) * Math.min(1, mu / 0.7) - g * slope;
+    const acc = Math.max(0.5, 4.6 * (1 - v[i] / 52)) * Math.min(1, muAt(i) / 0.7) - g * slope;
     v[i + 1] = Math.min(vmax[i + 1], Math.sqrt(Math.max(0.25, v[i] * v[i] + 2 * acc)));
   }
   for (let i = b - 1; i >= a; i--) {
     const slope = st.ys[i + 1] - st.ys[i];
-    const brk = Math.max(1.5, mu * g * 0.85 + g * slope);
+    const brk = Math.max(1.5, muAt(i) * g * 0.85 + g * slope);
     v[i] = Math.min(v[i], Math.sqrt(v[i + 1] * v[i + 1] + 2 * brk));
   }
   let t = 0;

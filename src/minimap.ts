@@ -48,6 +48,16 @@ export class Minimap {
       g.stroke();
     };
     g.lineCap = g.lineJoin = 'round';
+    const coast = track.coast;
+    if (coast) {
+      // The sea, out from the shoreline to well past the edge of the map.
+      g.beginPath();
+      for (let z = car.p.z - 360; z <= car.p.z + 360; z += 18) g.lineTo(px(coast.shoreX(z), z), py(coast.shoreX(z), z));
+      for (let z = car.p.z + 360; z >= car.p.z - 360; z -= 90) g.lineTo(px(coast.shoreX(z) + coast.side * 900, z), py(coast.shoreX(z) + coast.side * 900, z));
+      g.closePath();
+      g.fillStyle = 'rgba(46, 128, 190, 0.75)';
+      g.fill();
+    }
     road(8, '#000');
     road(4, '#fff');
 
@@ -65,6 +75,11 @@ export class Minimap {
       g.strokeStyle = colour;
       g.stroke();
     };
+    for (const f of track.fords ?? []) bar(f.i, '#4ac8ff');
+    for (const t of track.tunnels ?? []) {
+      bar(t.a, '#7a7a8a');
+      bar(t.b, '#7a7a8a');
+    }
     for (const i of track.checkpoints) bar(i, '#8ad');
     bar(track.finishIndex, '#ff5a4a');
 

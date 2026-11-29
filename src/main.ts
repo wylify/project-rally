@@ -17,6 +17,8 @@ import { EndlessView } from './endlessMesh';
 import { RetroPipeline, retroMaterial, retroUniforms } from './retro';
 import { Vehicle, defaultParams, DriveInput } from './vehicle';
 import { Minimap } from './minimap';
+import { Life } from './life';
+import { drawPreview } from './preview';
 import { CarModel } from './cars/model';
 import { CARS, carById } from './cars/specs';
 import type { CarSpec } from './cars/specs';
@@ -84,6 +86,7 @@ function resize(): void {
   chase.camera.updateProjectionMatrix();
   dust.setScale(pipeline.verticalRes * 0.85);
   smoke.setScale(pipeline.verticalRes * 0.85);
+  spray.setScale(pipeline.verticalRes * 0.85);
   precip.setScale(pipeline.verticalRes);
 }
 
@@ -97,9 +100,14 @@ let sky: THREE.Mesh | null = null;
 const car = new Vehicle();
 const dust = new Dust(0xc8b090);
 const smoke = new Dust(0x3c3c42);
+/** Water thrown up by the wheels. */
+const spray = new Dust(0xe2f0f4);
+/** Gulls, sheep and the helicopter of the loaded world. */
+let life: Life | null = null;
+let wasRoofed = false;
 const precip = new Precip();
 const debris = new Debris();
-scene.add(dust.points, smoke.points, precip.points, debris.root);
+scene.add(dust.points, spray.points, smoke.points, precip.points, debris.root);
 
 // ------------------------------------------------------------------ cars
 // Models are built when first needed and then kept.
@@ -153,6 +161,7 @@ function repairCar(): void {
   car.effects = noEffects();
   debris.clear();
   smoke.clear();
+  spray.clear();
   updateDamageHud();
 }
 
@@ -251,6 +260,8 @@ function pickConditions(b: Biome): Conditions {
 
 /** Removes the current stage or endless run from the scene. */
 function unloadWorld(): void {
+  life?.dispose();
+  life = null;
   if (stageGroup) {
     scene.remove(stageGroup);
     disposeGroup(stageGroup);
@@ -379,6 +390,8 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   stage = st;
   stageGroup = buildStageScene(st, GFX[settings.graphics].density);
   scene.add(stageGroup);
+  life = new Life(st, b, spec.seed);
+  scene.add(life.root);
   sky = buildSky(b);
   scene.add(sky);
   applyLook(b);
@@ -417,6 +430,7 @@ function endlessConfig(seed: number): EndlessConfig {
     lengthKm: settings.endlessLength,
     sectorKm: settings.endlessSector,
     changing: settings.endlessChanging,
+    ultra: settings.endlessUltra,
   };
 }
 
@@ -424,7 +438,8 @@ function endlessConfig(seed: number): EndlessConfig {
 function endlessKey(cfg: EndlessConfig): string {
   const b = cfg.biome;
   const ss = b.season && b.season !== nativeSeason(biomeById(b.id)) ? `:${b.season}` : '';
-  return cfg.lengthKm > 0 ? `endless:${b.id}:${cfg.lengthKm}${ss}` : `endless-dist:${b.id}${ss}`;
+  const hs = cfg.ultra ? ':ultra' : '';
+  return cfg.lengthKm > 0 ? `endless:${b.id}:${cfg.lengthKm}${ss}${hs}` : `endless-dist:${b.id}${ss}${hs}`;
 }
 
 function loadEndless(cfg: EndlessConfig): void {
@@ -437,6 +452,8 @@ function loadEndless(cfg: EndlessConfig): void {
   scene.add(view.root);
   view.prime(track.startIndex, track.xs[track.startIndex], track.zs[track.startIndex]);
   const b = track.dressedFor(0);
+  life = new Life(track, b, cfg.seed % 100003);
+  scene.add(life.root);
   sky = buildSky(b);
   scene.add(sky);
   precipKind = undefined;
@@ -634,12 +651,10 @@ function openMainMenu(sel: number | string = 0): void {
   $('hud').classList.add('hidden');
   showOverlay('menu');
   updateHelp();
-  const champ = CHAMPIONSHIPS[0];
-  const cs = loadChamp(champ);
   const stages: MenuItem[] = [
     { label: 'CAR', sub: carSpec.name, action: () => openCarMenu() },
     { label: 'STAGES', sub: `${TRACKS.length} stages · every season`, action: () => openStageList() },
-    { label: 'CHAMPIONSHIP', sub: `${champ.name.toUpperCase()} · ${cs.times.length ? `round ${Math.min(cs.times.length + 1, champ.stages.length)}/${champ.stages.length}` : `${champ.stages.length} rounds`}`, action: () => openChampMenu(champ) },
+    { label: 'CHAMPIONSHIP', sub: CHAMPIONSHIPS.map((c) => c.name.toUpperCase()).join(' · '), action: () => openChampList() },
     { label: 'STAGE FROM SEED', sub: 'any number makes a new stage', action: () => openSeedMenu() },
   ];
   stages.push(
@@ -716,11 +731,40 @@ function openStageList(sel: number | string = 0): void {
     return {
       label: t.name.toUpperCase(),
       sub: `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : forecast(seasoned(t))}`,
-      action: () => startStage(t),
+      action: () => openStagePage(t),
     };
   });
   items.push({ label: 'BACK', action: () => openMainMenu('STAGES') });
   openList('STAGES', 'conditions from TIME OF DAY and WEATHER in the main menu', '', items, () => openMainMenu('STAGES'), sel);
+}
+
+const previewCanvas = '<canvas class="preview"></canvas>';
+/** Stages built for the preview, kept so that going back and forth is quick. */
+const previews = new Map<string, Stage>();
+function showPreview(spec: TrackSpec): void {
+  const canvas = $('listBody').querySelector<HTMLCanvasElement>('canvas.preview');
+  if (!canvas) return;
+  // After the menu has appeared: building the stage takes a moment.
+  setTimeout(() => {
+    if (!canvas.isConnected) return;
+    let st = previews.get(spec.id);
+    if (!st) {
+      if (previews.size > 24) previews.clear();
+      previews.set(spec.id, (st = new Stage(seasoned(spec), spec)));
+    }
+    drawPreview(canvas, st);
+  }, 30);
+}
+
+/** One stage before starting it: what it is like, and its map. */
+function openStagePage(t: TrackSpec): void {
+  const bst = loadBest(t.id);
+  const back = () => openStageList(t.name.toUpperCase());
+  openList(t.name.toUpperCase(), `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : 'no record yet'}`, previewCanvas, [
+    { label: 'START', sub: forecast(seasoned(t)), action: () => startStage(t) },
+    { label: 'BACK', action: back },
+  ], back);
+  showPreview(t);
 }
 
 function openSeedMenu(sel: number | string = 0): void {
@@ -739,6 +783,7 @@ function openSeedMenu(sel: number | string = 0): void {
     row('CLIMB', `${spec.climb > 0 ? '+' : ''}${spec.climb} M`),
     row('VILLAGE · BRIDGES · JUMPS', `${yes(spec.town >= 0)} · ${spec.bridges} · ${spec.jumps}`),
     row('BEST', bst ? fmt(bst.time) : '—'),
+    previewCanvas,
   ].join('');
   const reopen = (label: string) => openSeedMenu(label);
   openList('STAGE FROM SEED', 'the same seed always builds the same stage · share it with friends', body, [
@@ -766,6 +811,7 @@ function openSeedMenu(sel: number | string = 0): void {
     },
     { label: 'BACK', action: () => openMainMenu('STAGE FROM SEED') },
   ], () => openMainMenu('STAGE FROM SEED'), sel);
+  showPreview(spec);
 }
 
 // ------------------------------------------------------------------ car picker
@@ -969,6 +1015,20 @@ function standingsHtml(c: Championship, cs: ChampSave, leaderGap = true): string
   );
 }
 
+function openChampList(sel: number | string = 0): void {
+  champRun = null;
+  const items: MenuItem[] = CHAMPIONSHIPS.map((c) => {
+    const cs = loadChamp(c);
+    return {
+      label: c.name.toUpperCase(),
+      sub: cs.times.length >= c.stages.length ? 'finished' : cs.times.length ? `round ${cs.times.length + 1}/${c.stages.length}` : `${c.stages.length} rounds`,
+      action: () => openChampMenu(c),
+    };
+  });
+  items.push({ label: 'BACK', action: () => openMainMenu('CHAMPIONSHIP') });
+  openList('CHAMPIONSHIPS', 'times add up across the rounds', '', items, () => openMainMenu('CHAMPIONSHIP'), sel);
+}
+
 function openChampMenu(c: Championship, sel: number | string = 0): void {
   champRun = null;
   const cs = loadChamp(c);
@@ -982,7 +1042,7 @@ function openChampMenu(c: Championship, sel: number | string = 0): void {
       return `<div class="${i === cs.times.length ? 'me' : ''}"><span>${i + 1}. ${r.title} · ${spec.name.toUpperCase()} <small>${TIME_LABEL[r.time]} · ${WEATHER_LABEL[r.weather]}</small></span><span>${t !== undefined ? fmt(t) : '—'}</span></div>`;
     })
     .join('');
-  const body = rounds + (cs.times.length ? `<br>${standingsHtml(c, cs)}` : '');
+  const body = rounds + (done ? '' : previewCanvas) + (cs.times.length ? `<br>${standingsHtml(c, cs)}` : '');
   const items: MenuItem[] = [];
   if (!done) {
     const r = c.stages[next];
@@ -998,8 +1058,10 @@ function openChampMenu(c: Championship, sel: number | string = 0): void {
         openChampMenu(c);
       },
     });
-  items.push({ label: 'BACK', action: () => openMainMenu('CHAMPIONSHIP') });
-  openList(c.name.toUpperCase(), `${c.blurb} · record ${rec ? fmt(rec.time) : '—'}`, body, items, () => openMainMenu('CHAMPIONSHIP'), sel);
+  const back = () => openChampList(c.name.toUpperCase());
+  items.push({ label: 'BACK', action: back });
+  openList(c.name.toUpperCase(), `${c.blurb} · record ${rec ? fmt(rec.time) : '—'}`, body, items, back, sel);
+  if (!done) showPreview(specById(c.stages[next].spec));
 }
 
 function startChampRound(c: Championship, round: number): void {
@@ -1048,6 +1110,15 @@ function openEndlessMenu(sel: number | string = 0): void {
         settings.endlessSeason = cycle<string>(['native', ...SEASONS], settings.endlessSeason);
         saveSettings();
         reopen('SEASON');
+      },
+    },
+    {
+      label: 'HILLS',
+      sub: settings.endlessUltra ? 'ULTRA' : 'NORMAL',
+      action: () => {
+        settings.endlessUltra = !settings.endlessUltra;
+        saveSettings();
+        reopen('HILLS');
       },
     },
     {
@@ -1567,7 +1638,7 @@ function goBack(): void {
 
 // ------------------------------------------------------------------ co-driver
 const SEV = ['', 'HAIRPIN', '2', '3', '4', '5', '6'];
-const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS' };
+const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS', ford: 'WATER SPLASH', tunnel: 'TUNNEL', tarmac: 'ONTO TARMAC', gravel: 'ONTO GRAVEL', sand: 'ONTO SAND' };
 function noteText(n: PaceNote): string {
   if (n.kind) return KIND_CALL[n.kind];
   const base = n.severity === 1 ? `${n.dir < 0 ? 'LEFT' : 'RIGHT'} HAIRPIN` : `${n.dir < 0 ? 'LEFT' : 'RIGHT'} ${SEV[n.severity]}`;
@@ -1846,12 +1917,22 @@ function frame(now: number): void {
           rough += w.surface.bumpiness;
           if (!w.onRoad) soft = true;
           const loose = w.onRoad ? 0.5 : 1;
+          if (w.surface.name === 'puddle') {
+            // Two sheets of spray from each wheel, more the faster it goes.
+            if (car.speed > 2 && Math.random() < Math.min(1, car.speed / 18) * 0.7) spray.emit(w.contactPoint, car.v, Math.random() * 0.35 * Math.min(1, car.speed / 22), 1.2 + Math.min(2.4, car.speed / 9));
+            continue;
+          }
           // Wet ground throws far less dust.
           const rate = (w.slide * 1.4 + Math.min(1, car.speed / 30) * 0.35 * loose) * dt * 60 * (1 - 0.75 * (world.wet ?? 0));
           if (Math.random() < rate) dust.emit(w.contactPoint, car.v, w.slide);
         }
       }
       dust.update(dt);
+      spray.update(dt);
+      if (life) life.update(dt, progress, renderP, chase.camera.position);
+      // Windmill sails.
+      endless?.view.animate(dt);
+      for (const wheel of (stageGroup?.userData.spinners as THREE.Object3D[] | undefined) ?? []) wheel.rotation.z += dt * 0.7;
       audio.update(dt, car, {
         trackside: {
           stage,
@@ -1905,7 +1986,19 @@ function frame(now: number): void {
     precip.update(chase.camera.position);
     // Headlights: a cone from the front of the drawn car, angled slightly down.
     // Each broken headlamp takes some of the beam with it.
-    const hl = (world.headlights ?? 0) * (1 - (damage.headL ? 0.35 : 0) - (damage.headR ? 0.35 : 0));
+    const inTunnel = Number.isFinite(stage.ceilingAt?.(car.p.x, car.p.z) ?? Infinity);
+    // No rain or snow under a tunnel roof.
+    const roofed = Number.isFinite(stage.ceilingAt?.(chase.camera.position.x, chase.camera.position.z) ?? Infinity);
+    if (roofed) {
+      precip.points.visible = false;
+      wasRoofed = true;
+    } else if (wasRoofed) {
+      // Out of the tunnel: the weather is back.
+      precip.points.visible = !!(endless ? precipKind : world.precip);
+      wasRoofed = false;
+    }
+    carMesh.lightsOn = inTunnel || (world.headlights ?? 0) > 0;
+    const hl = Math.max(world.headlights ?? 0, inTunnel ? 0.8 : 0) * (1 - (damage.headL ? 0.35 : 0) - (damage.headR ? 0.35 : 0));
     retroUniforms.uHead.value = hl;
     if (hl > 0) {
       const f = tmpV.set(0, -0.08, 1).applyQuaternion(renderQ).normalize();

@@ -14,6 +14,11 @@ import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
 import { BLOCK, Drape, RUT, blockStep, blockTriangles, onGround, sampleGrid, strip, vergeSection } from './ground';
 import type { DV } from './ground';
+import { SEA_LEVEL } from './coast';
+import { fleet, lighthouse, parasol, surfGeometry, surfMaterial } from './coastMesh';
+import { ROAD_LOOK } from './features';
+import { addArches, addFords, addTunnels } from './featureMesh';
+import { addLandmarks } from './landmarkMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footY, paletteFor } from './structures';
 
 const CHUNK = 48; // cells per terrain chunk side (a multiple of BLOCK)
@@ -122,7 +127,7 @@ export function placeMerged(geo: THREE.BufferGeometry, xs: { x: number; y: numbe
   return mergeGeometries(parts);
 }
 
-export type Species = 'pine' | 'leafy' | 'birch' | 'cactus' | 'shrub';
+export type Species = 'pine' | 'leafy' | 'birch' | 'cactus' | 'shrub' | 'palm';
 
 export const TREE_DIM: Record<Species, [number, number]> = {
   pine: [5.2, 9.8],
@@ -130,6 +135,7 @@ export const TREE_DIM: Record<Species, [number, number]> = {
   birch: [4.6, 9.0],
   cactus: [2.6, 5.4],
   shrub: [2.6, 1.7],
+  palm: [6.6, 9.4],
 };
 
 /** A lumpy boulder (unit-ish size, base at y≈0). */
@@ -214,12 +220,24 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     }
     return speciesList[speciesList.length - 1];
   };
+  const coast = stage.coast;
+  const sandAt = (x: number, z: number) => (coast ? coast.sandAt(x, z) : 0);
   const trees: (Inst & { sp: Species })[] = [];
   for (const o of stage.obstacles) {
     if (o.kind !== 'tree') continue;
     const h = ((o.x * 13.1 + o.z * 7.7) % 1 + 1) % 1;
-    trees.push({ x: o.x, z: o.z, y: stage.heightAt(o.x, o.z) - 0.15, rot: h * 6.28, s: o.scale, sp: pick(h), bright: 0.85 + h * 0.3 });
+    const sp = b.species.palm && sandAt(o.x, o.z) > 0.4 ? 'palm' : pick(h);
+    trees.push({ x: o.x, z: o.z, y: stage.heightAt(o.x, o.z) - 0.15, rot: h * 6.28, s: o.scale, sp, bright: 0.85 + h * 0.3 });
   }
+  /** Inside a tunnel cutting, a stream or a landmark: nothing grows here. */
+  const clearSpot = (x: number, z: number): boolean => {
+    if (stage.fords.length && stage.inFord(x, z)) return true;
+    if (stage.tunnels.length) {
+      const i = stage.nearestIndex(x, z);
+      if (i >= 0 && stage.tunnelIdx(i, 4) && stage.distanceToRoad(x, z) < 24) return true;
+    }
+    return stage.landmarks.some((m) => (x - m.x) ** 2 + (z - m.z) ** 2 < (m.kind === 'harbour' ? 26 : m.kind === 'ruin' ? 13 : 6) ** 2);
+  };
   // Background forest: dense patches with clearings, no collision.
   const W = (stage.nx - 1) * CELL;
   const H = (stage.nz - 1) * CELL;
@@ -230,7 +248,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const z = stage.oz + rng() * H;
     const f = stage.forestAt(x, z);
     if (rng() > f * 0.98 + 0.006) continue;
-    if (stage.distanceToRoad(x, z) < forestEdgeAt(b.seed, x, z)) continue;
+    if (stage.distanceToRoad(x, z) < forestEdgeAt(b.seed, x, z) || clearSpot(x, z)) continue;
     stage.normalAt(x, z, nrm);
     if (nrm.y < 0.8 || !dry(x, z)) continue;
     const r = rng();
@@ -244,8 +262,18 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     for (let k = 0; k < n; k++) {
       const x = stage.ox + rng() * W;
       const z = stage.oz + rng() * H;
-      if (stage.clearance(x, z) < 5 || !dry(x, z) || stage.fieldAt(x, z) || stage.inTown(x, z, 40)) continue;
+      if (stage.clearance(x, z) < 5 || !dry(x, z) || stage.fieldAt(x, z) || stage.inTown(x, z, 40) || sandAt(x, z) > 0.5 || clearSpot(x, z)) continue;
       trees.push({ x, z, y: stage.heightAt(x, z) - 0.1, rot: rng() * 6.28, s: 0.7 + rng() * 0.7, sp: pick(rng()), bright: 0.8 + rng() * 0.3 });
+    }
+  }
+
+  // Palms dotted along the back of the beaches.
+  if (coast && b.species.palm) {
+    for (let z = stage.oz; z < stage.oz + H; z += 3) {
+      if (rng() > 0.3 * quality) continue;
+      const x = coast.shoreX(z) - coast.side * (13 + rng() * 34);
+      if (x < stage.ox || x > stage.ox + W || coast.cliffAt(z) > 0.35 || stage.clearance(x, z) < 6 || !dry(x, z) || stage.inTown(x, z, 30)) continue;
+      trees.push({ x, z, y: stage.heightAt(x, z) - 0.15, rot: rng() * 6.28, s: 0.75 + rng() * 0.6, sp: 'palm', bright: 0.85 + rng() * 0.3 });
     }
   }
 
@@ -295,6 +323,10 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   const floor = b.groundKind === 'snow' ? ca.clone().multiplyScalar(0.88) : new THREE.Color(b.treeColor2).lerp(ca, 0.45).multiplyScalar(0.85);
   const white = new THREE.Color(0xf4f7fa);
   const shore = new THREE.Color(b.roadColor).lerp(ca, 0.3);
+  // Pale and bright, so a beach reads apart from the earth of the road.
+  const sand = new THREE.Color(b.sandColor ?? 0xd0bc8c).multiplyScalar(1.2);
+  if (b.groundKind === 'snow') sand.lerp(new THREE.Color(0xdee4ec), 0.6);
+  const wetSand = sand.clone().multiplyScalar(0.7);
   const fc1 = new THREE.Color(b.fieldColor);
   const fc2 = new THREE.Color(b.fieldColor2);
   // Second crop: rapeseed in spring, green fodder in summer.
@@ -302,6 +334,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   const pasture = new THREE.Color(b.grassColor).lerp(ca, 0.5);
   const yard = new THREE.Color(b.groundKind === 'snow' ? 0xd8dde4 : 0x8e8676);
   const pave = new THREE.Color(b.groundKind === 'snow' ? 0xc8ced6 : 0x9a968e);
+  const lerpN = (a: number, c: number, t: number) => a + (c - a) * t;
   /** Writes the ground colour into `out` and returns [rockMix, dirtMix]. */
   const groundAt = (x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw = ROAD_HALF): [number, number] => {
     const n = fbm(x / 30, z / 30, b.seed + 5, 2) * 0.5 + 0.5;
@@ -312,8 +345,16 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const steep = smoothstep(0.86, 0.64, ny);
     out.lerp(rock, steep);
     if (y > b.snowLine) out.lerp(white, smoothstep(b.snowLine, b.snowLine + 50, y) * (1 - steep * 0.45));
-    if (water !== null && y < water + 1.5) out.lerp(shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
+    if (!coast && water !== null && y < water + 1.5) out.lerp(shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
     let dirt = smoothstep(0.25, 0.6, fbm(x / 14, z / 14, b.seed + 41, 2)) * 0.35;
+    if (coast) {
+      // Sand on the beaches and the sea bed, dark where the waves reach.
+      const k = coast.sandAt(x, z) * (1 - steep) * smoothstep(SEA_LEVEL + 5.5, SEA_LEVEL + 3, y);
+      out.lerp(sand, k);
+      out.lerp(wetSand, smoothstep(SEA_LEVEL + 0.55, SEA_LEVEL + 0.15, y) * (1 - steep * 0.6));
+      // The dirt texture is neutral: the grass one would turn sand olive.
+      dirt = lerpN(dirt, 0.9, k);
+    }
     const fld = d < 200 ? stage.fieldAt(x, z) : null;
     if (fld) {
       // Strips of crop (or furrows) running along the field.
@@ -563,6 +604,9 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const tarmacCol = new THREE.Color(b.roadKind === 'snow' ? b.roadColor : 0x5c5c60);
     const leafCol = new THREE.Color(b.season === 'autumn' ? 0xa0582a : 0xd8c8a0);
     const pal = paletteFor(b);
+    const surfA = new THREE.Color();
+    const surfB = new THREE.Color();
+    const blend = new THREE.Color();
     const deckCol = new THREE.Color(b.houseStyle === 'nordic' || b.houseStyle === 'farm' || b.houseStyle === 'chalet' ? 0x7a6450 : 0x8a8884);
     const rural = b.roadKind === 'gravel' || b.roadKind === 'hardpack';
     const legacy = !!stage.spec.legacy;
@@ -586,6 +630,19 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       const cols = [-(half + jl), -(hw + jl * 0.35), -hw * 0.45, 0, hw * 0.45, hw + jr * 0.35, half + jr];
       const town = inTown(i);
       const bridge = onBridge(i);
+      // Surface changes: blend the colour over a few metres either side.
+      const kind = stage.roadKindAt(i);
+      if (kind) {
+        surfA.setHex(0);
+        surfB.setHex(0);
+        for (const d of [-6, -2, 2, 6]) {
+          const look = ROAD_LOOK[stage.roadKindAt(Math.max(0, i + d)) ?? kind];
+          const dim = b.road.grip < 0.75 ? 0.82 : 1;
+          surfA.add(blend.setHex(look.color).multiplyScalar(0.25 * dim));
+          surfB.add(blend.setHex(look.color2).multiplyScalar(0.25 * dim));
+        }
+      }
+      const tunnel = stage.tunnelIdx(i);
       // Grass up the middle of narrow lanes, fading in as the road tightens.
       const lane = !legacy && rural && !town && !bridge ? smoothstep(3.3, 2.9, hw) : 0;
       const rough = stage.rough[i];
@@ -597,7 +654,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         const z = pz + sz * cols[c];
         const edge = c === 0 || c === C - 1;
         const n = fbm(x / 12, z / 12, b.seed + 11, 2) * 0.5 + 0.5;
-        tmp.copy(rc).lerp(rc2, n);
+        tmp.copy(kind ? surfA : rc).lerp(kind ? surfB : rc2, n);
         if (town) tmp.lerp(tarmacCol, 0.85);
         if (bridge) tmp.lerp(deckCol, 0.75);
         if (edge) tmp.lerp(verge, 0.7);
@@ -608,7 +665,8 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
           if ((b.leaves ?? 0) > 0) tmp.lerp(leafCol, (b.leaves ?? 0) * 0.45 * smoothstep(0.05, 0.5, fbm(x / 5, z / 5, b.seed + 17, 2)) * (c === 3 ? 0.4 : 1));
           if (lane && c === 3) tmp.lerp(grassCol, 0.6 * lane);
         }
-        if ((c === 2 || c === 4) && !town && !bridge) tmp.multiplyScalar(rut);
+        if ((c === 2 || c === 4) && !town && !bridge) tmp.multiplyScalar(kind === 'tarmac' ? 1 : rut);
+        if (tunnel) tmp.multiplyScalar(0.45);
         tmp.multiplyScalar(shadeAt(x, z));
         verts.push({ x, z, a: [tmp.r, tmp.g, tmp.b, (cols[c] + half) / (2 * half), i / 18] });
       }
@@ -619,8 +677,24 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const roadMat = onGround(retroMaterial({ map: T.roadTexture(b.seed + 1, b.roadKind), texGain: 1.65, reflect: sheen, spec: sheen * 1.4 + (tarmac ? 0.1 : 0), gloss: 40 }), 2);
     const townMat = stage.town && !tarmac && b.roadKind !== 'snow' ? onGround(retroMaterial({ map: T.roadTexture(b.seed + 2, 'tarmac'), texGain: 1.65, reflect: Math.max(0.05, (b.wet ?? 0) * 0.5), spec: 0.12 + (b.wet ?? 0) * 0.6, gloss: 40 }), 2) : roadMat;
     const piece = 30;
-    for (let r0 = 0; r0 < rows - 1; r0 += piece) {
-      const r1 = Math.min(rows - 1, r0 + piece);
+    const kindMats = new Map<string, THREE.Material>();
+    const kindMat = (k: keyof typeof ROAD_LOOK) => {
+      let m = kindMats.get(k);
+      if (!m) {
+        const paved = k === 'tarmac';
+        const wet = (b.wet ?? 0) * (paved ? 0.5 : 0.3);
+        kindMats.set(k, (m = onGround(retroMaterial({ map: T.roadTexture(b.seed + 3, ROAD_LOOK[k].texture), texGain: 1.65, reflect: Math.max(wet, paved ? 0.05 : 0.0001), spec: wet * 1.4 + (paved ? 0.12 : 0.0001), gloss: 40 }), 2)));
+      }
+      return m;
+    };
+    // Pieces of the ribbon end where the surface changes.
+    const cuts = new Set<number>([0, rows - 1]);
+    for (let r = piece; r < rows - 1; r += piece) cuts.add(r);
+    for (const pv of stage.paving) cuts.add(Math.max(0, Math.min(rows - 1, Math.round(pv.from / step))));
+    const ends = [...cuts].sort((p, q) => p - q);
+    for (let e = 0; e < ends.length - 1; e++) {
+      const r0 = ends[e];
+      const r1 = ends[e + 1];
       const drape = new Drape(stage, 0.03, [3, 2], 0.018);
       for (let r = r0; r < r1; r++) {
         // Over the gap the road rides the deck; at the ends the ground carries it.
@@ -641,7 +715,9 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
           }
         }
       }
-      root.add(new THREE.Mesh(drape.geometry(['color', 'uv']), inTown(((r0 + r1) >> 1) * step) ? townMat : roadMat));
+      const midI = ((r0 + r1) >> 1) * step;
+      const mk = stage.roadKindAt(midI);
+      root.add(new THREE.Mesh(drape.geometry(['color', 'uv']), inTown(midI) ? townMat : mk ? kindMat(mk) : roadMat));
     }
 
     // ---- verge: a band that follows the road edge, through the ditch and into
@@ -668,7 +744,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         for (let r = r0; r < Math.min(rows - 1, r0 + piece); r++) {
           const next = vergeRow(r + 1, side);
           const i = r * step;
-          if (!onBridge(i) && !onBridge(i + step) && !inTown(i)) strip(drape, prev, next);
+          if (!onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i)) strip(drape, prev, next);
           prev = next;
         }
         if (drape.idx.length) root.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), vergeMat));
@@ -686,6 +762,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       leafy: () => T.broadleafCards(b, false),
       birch: () => T.broadleafCards(b, true),
       cactus: () => [T.cactusCard(b.seed + 6)],
+      palm: () => [T.palmCard(b.seed + 10, b.treeColor, b.trunkColor), T.palmCard(b.seed + 11, b.treeColor2, b.trunkColor)],
       shrub: () => [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)],
     };
     for (const sp of Object.keys(cards) as Species[]) {
@@ -695,7 +772,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       const [w, h] = TREE_DIM[sp];
       const geo = crossCard(w, h, sp === 'shrub' ? 2 : 3);
       texs.forEach((tex, vi) => {
-        const mat = retroMaterial({ map: tex, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: sp === 'cactus' ? 0 : 0.35 });
+        const mat = retroMaterial({ map: tex, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: sp === 'cactus' ? 0 : sp === 'palm' ? 0.55 : 0.35 });
         instanced(root, geo, mat, list.filter((_, i) => i % texs.length === vi));
       });
     }
@@ -709,7 +786,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         const off = stage.halfAt(i) + 3 + Math.pow(rng(), 1.3) * 40;
         const x = stage.xs[i] - stage.dzs[i] * side * off + (rng() - 0.5) * 3;
         const z = stage.zs[i] + stage.dxs[i] * side * off + (rng() - 0.5) * 3;
-        if (stage.clearance(x, z) < 2.5 || !dry(x, z) || stage.fieldAt(x, z) || stage.inTown(x, z, 20)) continue;
+        if (stage.clearance(x, z) < 2.5 || !dry(x, z) || stage.fieldAt(x, z) || stage.inTown(x, z, 20) || sandAt(x, z) > 0.3 || clearSpot(x, z)) continue;
         list.push({ x, z, y: stage.heightAt(x, z) - 0.1, rot: rng() * 6.28, s: 0.6 + rng() * 0.7, bright: 0.75 + rng() * 0.35 });
       }
       // Hedgerows along some field edges.
@@ -737,7 +814,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       const off = stage.halfAt(i) + 0.8 + (far ? 10 + rng() * 50 : Math.pow(rng(), 1.7) * 14);
       const x = stage.xs[i] - stage.dzs[i] * side * off + (rng() - 0.5) * 2;
       const z = stage.zs[i] + stage.dxs[i] * side * off + (rng() - 0.5) * 2;
-      if (stage.clearance(x, z) < 0.6 || !dry(x, z, 0.2)) continue;
+      if (stage.clearance(x, z) < 0.6 || !dry(x, z, 0.2) || rng() < sandAt(x, z) * 0.95 || clearSpot(x, z)) continue;
       const fld = stage.fieldAt(x, z);
       if (fld && fld.kind !== 2) continue;
       if (stage.town && stage.inTown(x, z, stage.halfAt(i) + 4)) continue;
@@ -797,7 +874,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       const off = stage.halfAt(i) + 1.2 + rng() * 9;
       const x = stage.xs[i] - stage.dzs[i] * side * off;
       const z = stage.zs[i] + stage.dxs[i] * side * off;
-      if (stage.clearance(x, z) < 1) continue;
+      if (stage.clearance(x, z) < 1 || stage.tunnelIdx(i, 3)) continue;
       small.push({ x, z, y: stage.heightAt(x, z) - 0.2, rot: rng() * 6.28, s: 0.12 + rng() * 0.25, bright: 0.8 + rng() * 0.4 });
     }
     instanced(root, rockGeo(1), mat, big.filter((_, i) => i % 2 === 0));
@@ -814,7 +891,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const list: Inst[] = [];
     for (let i = 10; i < stage.length; i += 16) {
       if (stage.town && i > stage.town[0] - 10 && i < stage.town[1] + 10) continue;
-      if (stage.bridges.some((br) => Math.abs(br.i - i) < br.half + 4)) continue;
+      if (stage.bridges.some((br) => Math.abs(br.i - i) < br.half + 4) || stage.tunnelIdx(i, 4)) continue;
       for (const side of [-1, 1]) {
         const off = stage.hw[i] + 1.4;
         const x = stage.xs[i] - stage.dzs[i] * side * off;
@@ -1000,6 +1077,40 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       if (posts) root.add(new THREE.Mesh(posts, retroMaterial()));
     }
   }
+
+  // ---------------------------------------------------------------- seaside
+  if (coast) {
+    const surfMat = surfMaterial(0.72);
+    for (let z = stage.oz; z < stage.oz + H - 4; z += 240) {
+      const geo = surfGeometry(coast, (x, zz) => stage.groundAt(x, zz), z, Math.min(z + 240, stage.oz + H - 4));
+      if (geo) root.add(new THREE.Mesh(geo, surfMat));
+    }
+    fleet(root, coast, b.seed + 91, stage.oz, stage.oz + H);
+    const mat = retroMaterial({ side: THREE.DoubleSide });
+    for (const p of stage.props) {
+      if (p.kind !== 'umbrella') continue;
+      const m = new THREE.Mesh(parasol(p.seed), mat);
+      m.position.set(p.x, stage.heightAt(p.x, p.z), p.z);
+      m.rotation.y = p.rot;
+      root.add(m);
+    }
+    const lh = stage.lighthouse;
+    if (lh) {
+      const { body, lamp } = lighthouse();
+      const y = stage.heightAt(lh.x, lh.z);
+      for (const m of [new THREE.Mesh(body, retroMaterial()), new THREE.Mesh(lamp, retroMaterial({ unlit: true }))]) {
+        m.position.set(lh.x, y, lh.z);
+        root.add(m);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- set pieces and landmarks
+  addFords(root, stage, stage.fords);
+  addTunnels(root, stage, stage.tunnels);
+  addArches(root, stage, stage.arches, rockGeometry, retroMaterial({ map: T.rockTexture(b.seed + 52), texGain: 1.6 }), b);
+  // Things that move (windmill sails) are listed for the game loop to turn.
+  root.userData.spinners = addLandmarks(root, stage, stage.landmarks);
 
   // ---------------------------------------------------------------- gantries
   const gantry = (index: number, color: number, label: string) => {
