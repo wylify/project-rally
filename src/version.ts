@@ -15,6 +15,21 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.9.0',
+    date: '2026-11-29',
+    title: 'Coast roads, set pieces and new sound',
+    notes: [
+      'Sixteen stages across eight biomes: new coast and beach roads beside the sea, and two ultra hilly stages. Picking a stage shows its map and height profile.',
+      'New championship: the Coast Trophy, three rounds by the sea.',
+      'On some stages: surface changes, water splashes, tunnels, rock arches and switchback hairpins, with new co-driver calls.',
+      'Windmills, castle ruins, harbours and piers by the road, plus sheep, gulls and a helicopter.',
+      'Endless rally: new HILLS: ULTRA setting with its own records.',
+      'All-new sound: an engine for each car, surface, slide and crash effects, trackside sounds and exhaust flames. Volumes under Settings → SOUND.',
+      'Smoother roads and ground, fixed bridges and better shadows under the car.',
+      'Cliffside Tarmac now runs beside the sea and starts new records. Bridge stages and many endless routes have changed shape.',
+    ],
+  },
+  {
     version: '0.8.0',
     date: '2026-11-29',
     title: 'Six cars, crash damage and a minimap',
