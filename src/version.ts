@@ -15,6 +15,21 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.8.0',
+    date: '2026-11-29',
+    title: 'Six cars, crash damage and a minimap',
+    notes: [
+      'Six new rally cars in turn-of-the-millennium console style. Pick yours under CAR in the main menu. They all drive the same for now.',
+      'Crash damage: bodywork dents and scuffs, glass cracks and shatters, lamps break, and bumpers, mirrors and wings come off.',
+      'Damage affects driving a little: less power after front hits, a pull in the steering, less grip with bent suspension. Set Settings → DAMAGE to looks and handling, looks only, or off. Restarting repairs the car.',
+      'Sharper handling: more steering lock, extra cornering bite and slides that start from lower speeds.',
+      'Minimap at the top of the screen shows the road ahead.',
+      'Roads swell and pinch more naturally, and the trees stand in looser groves.',
+      'Winter trees are bare, with dry stalks poking out of the snow.',
+      'The back gesture now pauses or goes up a menu, and closing the game during a run asks first.',
+    ],
+  },
+  {
     version: '0.7.0',
     date: '2026-11-28',
     title: 'Seasons, championship and living roadsides',
