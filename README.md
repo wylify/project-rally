@@ -24,6 +24,11 @@ works offline after the first visit.
   the biome stays. Records are kept per biome and length (longest distance for forever runs).
   Code: `src/endless.ts` (road, ground tiles, sectors) and `src/endlessMesh.ts` (streamed scenery).
 
+## Cars
+
+Pick one of six cars under **CAR** in the main menu (the choice is saved). All drive the same today; each
+spec has an empty `tuning` slot for handling of its own, merged over `defaultParams` when the car is selected.
+
 **Auto reset** (Settings, on by default) puts the car back on the road when it is far off it,
 on its roof or stuck; endless runs also reset when you drive back the wrong way.
 
@@ -95,7 +100,7 @@ of a stage. If tilt gets no data, the game says so after the start.
 - `src/textures.ts`: procedural canvas textures (ground, road, rock, tree and grass cards, props).
 - `src/stageMesh.ts`: terrain with distant mountains, lakes, forests, grass, rocks, chevrons, bales, spectators, gantries.
 - `src/minimap.ts`: heading-up map of the next stretch of road, top middle, with edges that fade out.
-- `src/carMesh.ts`: the rally sedan (lofted body, flared arches, rear wing, liveries, multi-spoke wheels, drop shadow).
+- `src/cars/`: the six rally cars, all original names and liveries. `specs.ts` (shape, colours, face, wing; bonnet and roof heights for the whole garage are constants near the bottom), `shape.ts` (body curves), `model.ts` (body, glass, cabin, wheels, separate breakable parts), `paint.ts` (one painted texture per car), `geom.ts` (helpers).
 - `garage.html` + `src/garage.ts`: dev-only model viewer (`/garage.html`, `?sheet` for all cars); not part of the build.
 - `src/weather.ts`, `src/precip.ts`: time of day (morning, midday, golden hour, sunset, night with headlights) and weather (clear, overcast, fog, rain/snow). Temperature decides rain vs snow and ice; wet gravel, mud, fresh snow, slush and icy patches change grip and braking. Pick them (or RANDOM) in the main menu.
 - Settings → GRAPHICS switches between HIGH (448p, full scenery) and LOW (320p, lighter scenery; the default on phones).

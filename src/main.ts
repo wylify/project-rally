@@ -14,10 +14,13 @@ import { buildSky, buildStageScene } from './stageMesh';
 import { EndlessTrack } from './endless';
 import type { EndlessConfig } from './endless';
 import { EndlessView } from './endlessMesh';
-import { RetroPipeline, retroUniforms } from './retro';
+import { RetroPipeline, retroMaterial, retroUniforms } from './retro';
 import { Vehicle, defaultParams, DriveInput } from './vehicle';
 import { Minimap } from './minimap';
-import { CarMesh, LIVERIES } from './carMesh';
+import { CarModel } from './cars/model';
+import { CARS, carById } from './cars/specs';
+import type { CarSpec } from './cars/specs';
+import { colorGeo } from './stageMesh';
 import { CAM_LABEL, CAM_MODES, CamMode, ChaseCamera } from './camera';
 import { Input } from './input';
 import { CarAudio } from './audio';
@@ -82,19 +85,62 @@ let endless: { track: EndlessTrack; view: EndlessView; cfg: EndlessConfig } | nu
 let stageGroup: THREE.Group | null = null;
 let sky: THREE.Mesh | null = null;
 const car = new Vehicle();
-// One mesh per livery so each biome can use a colour that stands out.
-const carMeshes = LIVERIES.map((l) => new CarMesh(l));
-let carMesh = carMeshes[0];
-const BIOME_LIVERY: Record<string, number> = { forest: 0, alpine: 2, desert: 1, farmland: 1, coast: 2, moor: 0, lakes: 1 };
-const ghostMesh = new CarMesh({ body: 0x8fe0ff, stripe: 0xffffff, accent: 0x8fe0ff }, 0.4);
-ghostMesh.root.visible = false;
 const dust = new Dust(0xc8b090);
-for (const m of carMeshes) {
-  m.root.visible = false;
-  scene.add(m.root);
-}
 const precip = new Precip();
-scene.add(ghostMesh.root, dust.points, precip.points);
+scene.add(dust.points, precip.points);
+
+// ------------------------------------------------------------------ cars
+// Models are built when first needed and then kept.
+const garageCars = new Map<string, CarModel>();
+function garageCar(spec: CarSpec): CarModel {
+  let c = garageCars.get(spec.id);
+  if (!c) garageCars.set(spec.id, (c = new CarModel(spec)));
+  return c;
+}
+
+/** The ghost: the same body shape, washed out to a pale blue. */
+function ghostOf(spec: CarSpec): CarModel {
+  const pale = 0x8fe0ff;
+  return new CarModel({ ...spec, colors: { body: pale, second: 0xffffff, third: pale, roof: pale, wheel: 0xffffff, flap: pale } }, 0.4);
+}
+
+let carSpec = carById(settings.car);
+let carMesh = garageCar(carSpec);
+let ghostMesh = ghostOf(carSpec);
+const ghostMats: THREE.ShaderMaterial[] = [];
+let ghostOpacity = -1;
+carMesh.root.visible = false;
+ghostMesh.root.visible = false;
+scene.add(carMesh.root, ghostMesh.root);
+collectGhostMats();
+
+function collectGhostMats(): void {
+  ghostMats.length = 0;
+  ghostOpacity = -1;
+  ghostMesh.root.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (m && m.uniforms?.uOpacity && m.transparent) ghostMats.push(m);
+  });
+}
+
+/** Puts a car in the scene in place of the current one. */
+function showCar(spec: CarSpec): void {
+  if (spec === carSpec) return;
+  scene.remove(carMesh.root, ghostMesh.root);
+  ghostMesh.root.traverse((o) => ((o as THREE.Mesh).material as THREE.ShaderMaterial | undefined)?.uniforms?.uMap?.value?.dispose());
+  disposeGroup(ghostMesh.root);
+  // Per-car handling: put back what the old car changed, then apply the new.
+  for (const k of Object.keys(carSpec.tuning) as (keyof typeof defaultParams)[]) car.params[k] = defaultParams[k];
+  Object.assign(car.params, spec.tuning);
+  car.updateInertia();
+  carSpec = spec;
+  carMesh = garageCar(spec);
+  ghostMesh = ghostOf(spec);
+  ghostMesh.root.visible = false;
+  carMesh.root.visible = false;
+  scene.add(carMesh.root, ghostMesh.root);
+  collectGhostMats();
+}
 let cond: Conditions | null = null;
 let world: Biome = BIOMES[0]; // the current biome as dressed for the conditions
 
@@ -205,7 +251,7 @@ function applyLook(b: Biome): void {
     chase.camera.far = b.fogFar * 2.4;
     chase.camera.updateProjectionMatrix();
   }
-  carMeshes.forEach((m) => (m.lightsOn = (b.headlights ?? 0) > 0));
+  carMesh.lightsOn = (b.headlights ?? 0) > 0;
   if (sky) {
     const u = (sky.material as THREE.ShaderMaterial).uniforms;
     u.uCloud.value = b.cloudiness;
@@ -270,12 +316,6 @@ function updateEndlessLook(): void {
   precip.setAmount(amount);
 }
 
-const ghostMats: THREE.ShaderMaterial[] = [];
-ghostMesh.root.traverse((o) => {
-  const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
-  if (m && m.uniforms?.uOpacity && m.transparent) ghostMats.push(m);
-});
-let ghostOpacity = -1;
 function setGhostOpacity(a: number): void {
   if (Math.abs(a - ghostOpacity) < 0.01) return;
   ghostOpacity = a;
@@ -286,12 +326,6 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-function useLivery(b: Biome): void {
-  carMesh.root.visible = false;
-  carMesh = carMeshes[BIOME_LIVERY[b.id] ?? 0];
-  carMesh.root.visible = true;
-}
-
 /** The biome of a spec, dressed for its season. */
 function seasoned(spec: TrackSpec): Biome {
   return applySeason(biomeById(spec.biome), spec.season);
@@ -301,7 +335,7 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   unloadWorld();
   currentSpec = spec;
   const base = seasoned(spec);
-  useLivery(base);
+  carMesh.root.visible = true;
   cond = fixed ? conditionsFor(base, fixed.time, fixed.weather) : spec.time && spec.weather ? conditionsFor(base, spec.time, spec.weather) : pickConditions(base);
   const b = applyConditions(base, cond);
   const st = new Stage(b, spec);
@@ -358,7 +392,7 @@ function endlessKey(cfg: EndlessConfig): string {
 
 function loadEndless(cfg: EndlessConfig): void {
   unloadWorld();
-  useLivery(cfg.biome);
+  carMesh.root.visible = true;
   const track = new EndlessTrack(cfg);
   const view = new EndlessView(track, GFX[settings.graphics].density);
   endless = { track, view, cfg };
@@ -463,9 +497,10 @@ let menuItems: MenuItem[] = [];
 let menuSel = 0;
 let menuEl: HTMLElement | null = null;
 
-type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'remap' | 'whatsnew' | 'endless' | 'list';
-const OVERLAYS: OverlayId[] = ['menu', 'pause', 'results', 'settings', 'remap', 'whatsnew', 'endless', 'list'];
+type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'remap' | 'whatsnew' | 'endless' | 'list' | 'cars';
+const OVERLAYS: OverlayId[] = ['menu', 'pause', 'results', 'settings', 'remap', 'whatsnew', 'endless', 'list', 'cars'];
 function showOverlay(id: OverlayId | null): void {
+  if (id !== 'cars') closeShowroom();
   for (const o of OVERLAYS) $(o).classList.toggle('hidden', o !== id);
   updateTouchVisibility();
 }
@@ -536,6 +571,7 @@ function openMainMenu(sel: number | string = 0): void {
   const champ = CHAMPIONSHIPS[0];
   const cs = loadChamp(champ);
   const stages: MenuItem[] = [
+    { label: 'CAR', sub: carSpec.name, action: () => openCarMenu() },
     { label: 'STAGES', sub: `${TRACKS.length} stages · every season`, action: () => openStageList() },
     { label: 'CHAMPIONSHIP', sub: `${champ.name.toUpperCase()} · ${cs.times.length ? `round ${Math.min(cs.times.length + 1, champ.stages.length)}/${champ.stages.length}` : `${champ.stages.length} rounds`}`, action: () => openChampMenu(champ) },
     { label: 'STAGE FROM SEED', sub: 'any number makes a new stage', action: () => openSeedMenu() },
@@ -665,6 +701,118 @@ function openSeedMenu(sel: number | string = 0): void {
     { label: 'BACK', action: () => openMainMenu('STAGE FROM SEED') },
   ], () => openMainMenu('STAGE FROM SEED'), sel);
 }
+
+// ------------------------------------------------------------------ car picker
+/** A turntable with its own scene, drawn instead of the world while choosing. */
+const showroom = {
+  scene: new THREE.Scene(),
+  camera: new THREE.PerspectiveCamera(30, 1, 0.1, 400),
+  open: false,
+  index: 0,
+  angle: 0.6,
+  /** The light to give back when leaving. */
+  previous: null as Biome | null,
+};
+showroom.scene.add(buildSky(BIOMES[0]));
+{
+  const floor = new THREE.Mesh(colorGeo(new THREE.CircleGeometry(60, 48).rotateX(-Math.PI / 2), 0x6d6a66), retroMaterial());
+  floor.position.y = -0.58;
+  showroom.scene.add(floor);
+}
+
+function showroomCar(): CarModel {
+  return garageCar(CARS[showroom.index]);
+}
+
+function previewCar(index: number): void {
+  if (showroom.open) {
+    const old = showroomCar();
+    showroom.scene.remove(old.root);
+    if (old === carMesh) scene.add(old.root);
+  }
+  showroom.index = (index + CARS.length) % CARS.length;
+  const spec = CARS[showroom.index];
+  const model = garageCar(spec);
+  model.updateRigid(new THREE.Vector3(), new THREE.Quaternion(), 0);
+  if (model.shadow) {
+    model.shadow.position.set(0, -0.56, 0);
+    model.shadow.quaternion.identity();
+    model.shadow.visible = true;
+  }
+  model.lightsOn = false;
+  model.braking = false;
+  model.root.visible = true;
+  showroom.scene.add(model.root);
+  showroom.open = true;
+  $('carName').textContent = spec.name;
+  $('carBlurb').textContent = `${showroom.index + 1}/${CARS.length} · ${spec.blurb} · ${spec.driver}`;
+}
+
+function openCarMenu(sel = 0): void {
+  state = 'menu';
+  menuBack = () => openMainMenu('CAR');
+  showOverlay('cars');
+  if (!showroom.open) {
+    showroom.previous = world;
+    applyLook(BIOMES[0]);
+    retroUniforms.uHead.value = 0;
+    previewCar(CARS.indexOf(carSpec));
+  }
+  const step = (d: number, again: number) => () => {
+    previewCar(showroom.index + d);
+    openCarMenu(again);
+  };
+  setMenu($('carList'), [
+    {
+      label: 'DRIVE THIS CAR',
+      sub: CARS[showroom.index] === carSpec ? 'selected' : '',
+      action: () => {
+        const spec = CARS[showroom.index];
+        closeShowroom();
+        // A run left behind the menu belongs to the old car: clear it away.
+        if (spec !== carSpec) unloadWorld();
+        if (spec !== carSpec) stage = null;
+        showCar(spec);
+        settings.car = spec.id;
+        saveSettings();
+        openMainMenu('CAR');
+      },
+    },
+    { label: 'NEXT CAR ▶', action: step(1, 1) },
+    { label: '◀ PREVIOUS CAR', action: step(-1, 2) },
+    { label: 'BACK', action: () => openMainMenu('CAR') },
+  ], sel);
+}
+
+function closeShowroom(): void {
+  if (!showroom.open) return;
+  showroom.open = false;
+  const shown = showroomCar();
+  showroom.scene.remove(shown.root);
+  if (shown === carMesh) {
+    // It now sits at the turntable's origin: hidden until the next run loads.
+    shown.root.visible = false;
+    scene.add(shown.root);
+  }
+  if (showroom.previous) applyLook(showroom.previous);
+}
+
+function renderShowroom(dt: number): void {
+  showroom.angle += dt * 0.5;
+  const aspect = innerWidth / innerHeight;
+  const cam = showroom.camera;
+  const dist = Math.max(10, 13 / Math.min(aspect, 1.5));
+  cam.aspect = aspect;
+  cam.position.set(Math.sin(showroom.angle) * dist, dist * 0.22, Math.cos(showroom.angle) * dist);
+  // Aim low so the car sits above the panel.
+  cam.lookAt(0, aspect < 1 ? -1.1 : -0.55, 0);
+  // Wide screens: slide the picture right, clear of the panel.
+  if (aspect > 1.2) cam.setViewOffset(innerWidth, innerHeight, -innerWidth * 0.17, 0, innerWidth, innerHeight);
+  else cam.clearViewOffset();
+  cam.updateProjectionMatrix();
+  pipeline.render(renderer, showroom.scene, cam);
+}
+
 
 // ------------------------------------------------------------------ championship
 interface ChampSave {
@@ -1572,7 +1720,8 @@ function frame(now: number): void {
     }
   }
 
-  if (stage) pipeline.render(renderer, scene, chase.camera);
+  if (showroom.open) renderShowroom(dt);
+  else if (stage) pipeline.render(renderer, scene, chase.camera);
   else {
     renderer.setClearColor(0x101420);
     renderer.clear();

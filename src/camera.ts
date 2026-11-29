@@ -30,7 +30,7 @@ const RIGS: Record<'far' | 'chase' | 'close', ChaseRig> = {
 };
 
 // Camera mount relative to the centre of mass (car local: +x left, +z forward).
-const BONNET_EYE = new THREE.Vector3(0, 0.5, 1.25);
+const BONNET_EYE = new THREE.Vector3(0, 0.64, 1.2);
 
 export class ChaseCamera {
   camera: THREE.PerspectiveCamera;

@@ -44,6 +44,8 @@ export interface Settings {
   endlessSeason: string;
   /** Last seed used for STAGE FROM SEED. */
   stageSeed: number;
+  /** Selected car id. */
+  car: string;
 }
 
 const KEY = 'retro-rally:settings';
@@ -71,6 +73,7 @@ const defaults: Settings = {
   endlessChanging: true,
   endlessSeason: 'native',
   stageSeed: 1234,
+  car: 'kestrel',
 };
 
 function load(): Settings {
