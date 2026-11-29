@@ -1,13 +1,35 @@
 // Heading-up minimap: the car sits low, the road ahead runs upward.
+// Drawn on a coarse grid and scaled up with hard pixel edges to match the
+// game's retro look; the road's faded ends are ordered-dithered.
 
 import type { Track } from './stage';
 import type { Vehicle } from './vehicle';
 
 const AHEAD = 180; // m of road drawn in front of the car (one sample ≈ 1 m)
 const BEHIND = 40;
+const GRID = 70; // map pixels across the disc
+
+// 4×4 Bayer matrix, as thresholds in (0, 1).
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
+
+const BG: [number, number, number, number] = [8, 8, 10, 184];
+const SEA: [number, number, number, number] = [30, 78, 118, 205];
+
+type Layer = { canvas: HTMLCanvasElement; g: CanvasRenderingContext2D };
+
+function layer(): Layer {
+  const canvas = document.createElement('canvas');
+  return { canvas, g: canvas.getContext('2d', { willReadFrequently: true })! };
+}
 
 export class Minimap {
   private readonly ctx: CanvasRenderingContext2D;
+  // Sea, road (fade encoded in its colour) and markers/car, composited by hand.
+  private readonly sea = layer();
+  private readonly road = layer();
+  private readonly top = layer();
+  private readonly out = layer();
+  private img?: ImageData;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -20,17 +42,26 @@ export class Minimap {
     const h = c.clientHeight;
     if (!w || !h) return;
     const dpr = Math.min(2, devicePixelRatio || 1);
-    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
-      c.width = Math.round(w * dpr);
-      c.height = Math.round(h * dpr);
+    const W = Math.round(w * dpr);
+    const H = Math.round(h * dpr);
+    if (c.width !== W || c.height !== H) {
+      c.width = W;
+      c.height = H;
     }
-    const g = this.ctx;
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, w, h);
+    // Whole device pixels per map pixel, so every map pixel is the same size.
+    const P = Math.max(2, Math.round(Math.min(W, H) / GRID));
+    const N = Math.floor(Math.min(W, H) / P);
+    for (const l of [this.sea, this.road, this.top, this.out]) {
+      if (l.canvas.width !== N) l.canvas.width = l.canvas.height = N;
+      l.g.setTransform(1, 0, 0, 1, 0, 0);
+      l.g.clearRect(0, 0, N, N);
+    }
+    if (!this.img || this.img.width !== N) this.img = this.out.g.createImageData(N, N);
 
-    const cx = w / 2;
-    const cy = h * 0.74; // low, but inside the solid part of the faded edge
-    const scale = (cy - 8) / (AHEAD * 0.85);
+    const r = N / 2;
+    const cx = N / 2;
+    const cy = N * 0.66;
+    const scale = cy / (AHEAD * 0.8);
     const fl = Math.hypot(car.forward.x, car.forward.z) || 1;
     const fx = car.forward.x / fl;
     const fz = car.forward.z / fl;
@@ -39,61 +70,105 @@ export class Minimap {
 
     const a = Math.max(0, progress - BEHIND);
     const b = Math.min(track.length - 1, progress + AHEAD);
-    const road = (width: number, colour: string) => {
-      g.beginPath();
-      for (let i = a; i <= b; i += 3) g.lineTo(px(track.xs[i], track.zs[i]), py(track.xs[i], track.zs[i]));
-      g.lineTo(px(track.xs[b], track.zs[b]), py(track.xs[b], track.zs[b]));
-      g.lineWidth = width;
-      g.strokeStyle = colour;
-      g.stroke();
-    };
-    g.lineCap = g.lineJoin = 'round';
+
     const coast = track.coast;
     if (coast) {
       // The sea, out from the shoreline to well past the edge of the map.
+      const g = this.sea.g;
       g.beginPath();
       for (let z = car.p.z - 360; z <= car.p.z + 360; z += 18) g.lineTo(px(coast.shoreX(z), z), py(coast.shoreX(z), z));
       for (let z = car.p.z + 360; z >= car.p.z - 360; z -= 90) g.lineTo(px(coast.shoreX(z) + coast.side * 900, z), py(coast.shoreX(z) + coast.side * 900, z));
       g.closePath();
-      g.fillStyle = 'rgba(46, 128, 190, 0.75)';
+      g.fillStyle = '#fff';
       g.fill();
     }
-    road(8, '#000');
-    road(4, '#fff');
 
-    // Checkpoints and finish: a bar across the road.
-    const bar = (i: number, colour: string) => {
-      if (i < a || i > b) return;
-      const x = track.xs[i];
-      const z = track.zs[i];
-      const ox = track.dzs[i] * 9;
-      const oz = -track.dxs[i] * 9;
-      g.beginPath();
-      g.moveTo(px(x + ox, z + oz), py(x + ox, z + oz));
-      g.lineTo(px(x - ox, z - oz), py(x - ox, z - oz));
-      g.lineWidth = 4;
-      g.strokeStyle = colour;
-      g.stroke();
+    // Fade along the road at both ends, and towards the rim of the disc.
+    const alphaAt = (i: number) => {
+      const along = Math.min((i - (progress - BEHIND)) / (BEHIND * 0.9), (progress + AHEAD - i) / (AHEAD * 0.4));
+      const d = Math.hypot(px(track.xs[i], track.zs[i]) - r, py(track.xs[i], track.zs[i]) - r) / r;
+      return Math.max(0, Math.min(1, along, (0.92 - d) / 0.3));
     };
-    for (const f of track.fords ?? []) bar(f.i, '#4ac8ff');
-    for (const t of track.tunnels ?? []) {
-      bar(t.a, '#7a7a8a');
-      bar(t.b, '#7a7a8a');
-    }
-    for (const i of track.checkpoints) bar(i, '#8ad');
-    bar(track.finishIndex, '#ff5a4a');
 
-    // The car: an arrow pointing up.
+    // The road, drawn opaque with its fade in the red channel.
+    {
+      const g = this.road.g;
+      g.lineWidth = 1.5;
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      const STEP = 3;
+      for (let i = a; i < b; i += STEP) {
+        const j = Math.min(b, i + STEP);
+        const f = alphaAt(Math.round((i + j) / 2));
+        if (f <= 0.02) continue;
+        g.strokeStyle = `rgb(${Math.round(f * 255)},0,0)`;
+        g.beginPath();
+        g.moveTo(px(track.xs[i], track.zs[i]), py(track.xs[i], track.zs[i]));
+        g.lineTo(px(track.xs[j], track.zs[j]), py(track.xs[j], track.zs[j]));
+        g.stroke();
+      }
+    }
+
+    // Checkpoints, fords, tunnels and the finish: small blocks on the road.
+    const g = this.top.g;
+    const dot = (i: number, colour: string) => {
+      if (i < a || i > b || alphaAt(i) < 0.5) return;
+      const x = Math.round(px(track.xs[i], track.zs[i]));
+      const y = Math.round(py(track.xs[i], track.zs[i]));
+      g.fillStyle = colour;
+      g.fillRect(x - 1, y - 1, 2, 2);
+    };
+    for (const f of track.fords ?? []) dot(f.i, '#4ac8ff');
+    for (const t of track.tunnels ?? []) {
+      dot(t.a, '#9a9aaa');
+      dot(t.b, '#9a9aaa');
+    }
+    for (const i of track.checkpoints) dot(i, '#e8e8e8');
+    dot(track.finishIndex, '#ff5a4a');
+
+    // The car: a blue arrow pointing up.
+    const s = N / 48;
+    const ax = Math.round(cx);
+    const ay = Math.round(cy);
     g.beginPath();
-    g.moveTo(cx, cy - 8);
-    g.lineTo(cx + 6, cy + 6);
-    g.lineTo(cx, cy + 3);
-    g.lineTo(cx - 6, cy + 6);
+    g.moveTo(ax, ay - 4 * s);
+    g.lineTo(ax + 3.5 * s, ay + 3.5 * s);
+    g.lineTo(ax, ay + 1.5 * s);
+    g.lineTo(ax - 3.5 * s, ay + 3.5 * s);
     g.closePath();
-    g.lineWidth = 3;
-    g.strokeStyle = '#000';
-    g.stroke();
-    g.fillStyle = '#ffd23a';
+    g.fillStyle = '#3d9bff';
     g.fill();
+
+    // Composite: hard-edged disc, thresholded shapes, dithered road fade.
+    const sea = this.sea.g.getImageData(0, 0, N, N).data;
+    const road = this.road.g.getImageData(0, 0, N, N).data;
+    const top = this.top.g.getImageData(0, 0, N, N).data;
+    const o = this.img.data;
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const k = (y * N + x) * 4;
+        const dx = x + 0.5 - r;
+        const dy = y + 0.5 - r;
+        if (dx * dx + dy * dy > r * r) {
+          o[k + 3] = 0;
+          continue;
+        }
+        let col: ArrayLike<number> = BG;
+        if (top[k + 3] > 110) col = [top[k], top[k + 1], top[k + 2], 255];
+        else if (road[k + 3] > 90 && road[k] / 255 > BAYER[(x & 3) + (y & 3) * 4]) col = [255, 255, 255, 255];
+        else if (sea[k + 3] > 127) col = SEA;
+        o[k] = col[0];
+        o[k + 1] = col[1];
+        o[k + 2] = col[2];
+        o[k + 3] = col[3];
+      }
+    }
+    this.out.g.putImageData(this.img, 0, 0);
+
+    const m = this.ctx;
+    m.setTransform(1, 0, 0, 1, 0, 0);
+    m.clearRect(0, 0, W, H);
+    m.imageSmoothingEnabled = false;
+    m.drawImage(this.out.canvas, Math.floor((W - N * P) / 2), Math.floor((H - N * P) / 2), N * P, N * P);
   }
 }
