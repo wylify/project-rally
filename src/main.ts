@@ -16,6 +16,7 @@ import type { EndlessConfig } from './endless';
 import { EndlessView } from './endlessMesh';
 import { RetroPipeline, retroUniforms } from './retro';
 import { Vehicle, defaultParams, DriveInput } from './vehicle';
+import { Minimap } from './minimap';
 import { CarMesh, LIVERIES } from './carMesh';
 import { CAM_LABEL, CAM_MODES, CamMode, ChaseCamera } from './camera';
 import { Input } from './input';
@@ -1600,10 +1601,12 @@ function upcomingNote(): PaceNote | undefined {
   return n && n.index < progress + 150 ? n : undefined;
 }
 
+const minimap = new Minimap($('minimap') as HTMLCanvasElement);
 let lastKm = -1;
 function updateHud(dt: number): void {
   if (!stage) return;
   $('time').textContent = fmt(raceTime);
+  minimap.draw(stage, car, progress);
   $('speed').textContent = String(Math.round(car.kmh));
   $('gear').textContent = car.gearLabel;
   $('rpm').style.width = `${Math.min(100, (car.rpm / car.params.redline) * 100)}%`;

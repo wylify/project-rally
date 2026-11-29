@@ -94,6 +94,7 @@ of a stage. If tilt gets no data, the game says so after the start.
 - `src/retro.ts`: the late-90s console look. Per-pixel sun and sky lighting, glossy paint reflecting the sky, swaying alpha-cut foliage, blended terrain textures, distance haze, a cloud sky dome, and a low-res target upscaled with dither and a soft glow. PS1 vertex snapping and affine textures are still in the tuning panel (T).
 - `src/textures.ts`: procedural canvas textures (ground, road, rock, tree and grass cards, props).
 - `src/stageMesh.ts`: terrain with distant mountains, lakes, forests, grass, rocks, chevrons, bales, spectators, gantries.
+- `src/minimap.ts`: heading-up map of the next stretch of road, top middle, with edges that fade out.
 - `src/carMesh.ts`: the rally sedan (lofted body, flared arches, rear wing, liveries, multi-spoke wheels, drop shadow).
 - `src/weather.ts`, `src/precip.ts`: time of day (morning, midday, golden hour, sunset, night with headlights) and weather (clear, overcast, fog, rain/snow). Temperature decides rain vs snow and ice; wet gravel, mud, fresh snow, slush and icy patches change grip and braking. Pick them (or RANDOM) in the main menu.
 - Settings → GRAPHICS switches between HIGH (448p, full scenery) and LOW (320p, lighter scenery; the default on phones).
