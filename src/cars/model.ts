@@ -728,7 +728,8 @@ function wheelGeometry(spec: CarSpec): THREE.BufferGeometry {
     for (let k = 0; k < prof.length - 1; k++) {
       const tread = k >= 2 && k <= 4;
       const r = (j: number) => (j >= 3 && j <= 4 && i % 2 ? prof[j][0] - 0.009 : prof[j][0]);
-      const hex = tread ? (i % 2 ? 0x0f0f10 : 0x222224) : 0x1c1c1e;
+      // Dusty rubber: the tread blocks pick up the road, the grooves stay dark.
+      const hex = tread ? (i % 2 ? 0x121110 : 0x35312c) : 0x24221f;
       m.quad([at(i, k, r(k)), at(i, k + 1, r(k + 1)), at(i + 1, k, r(k)), at(i + 1, k + 1, r(k + 1))], null, v((prof[k][1] + prof[k + 1][1]) / 2, 0, 0), hex);
     }
   const face = (g: THREE.BufferGeometry, x: number) => g.rotateY(Math.PI / 2).translate(x, 0, 0);

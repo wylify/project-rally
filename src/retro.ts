@@ -6,6 +6,7 @@
 // PS1 tricks (vertex snapping, affine textures) remain as options.
 
 import * as THREE from 'three';
+import { ATLAS_CELLS, ATLAS_INSET, ATLAS_SPAN } from './atlas';
 
 export const retroUniforms = {
   uSnapRes: { value: new THREE.Vector2(320, 240) },
@@ -76,11 +77,18 @@ const vertex = /* glsl */ `
     attribute vec2 aMix;
     varying vec2 vMix;
   #endif
+  #ifdef ATLAS
+    attribute float aCell;
+    varying float vCell;
+  #endif
   varying vec3 vColor;
   varying vec3 vNormal;
   varying vec3 vWorld;
   varying vec3 vUvw;
   void main() {
+    #ifdef ATLAS
+      vCell = aCell;
+    #endif
     vec4 local = vec4(position, 1.0);
     vec3 n = normal;
     #ifdef USE_INSTANCING
@@ -143,13 +151,55 @@ const fragment = /* glsl */ `
   #ifdef TERRAIN
     varying vec2 vMix;
   #endif
+  #ifdef ATLAS
+    varying float vCell;
+  #endif
   varying vec3 vColor;
   varying vec3 vNormal;
   varying vec3 vWorld;
   varying vec3 vUvw;
+  #if defined(ROAD_EDGE) || defined(TERRAIN)
+    float rhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float rnoise(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(rhash(i), rhash(i + vec2(1, 0)), f.x), mix(rhash(i + vec2(0, 1)), rhash(i + vec2(1, 1)), f.x), f.y);
+    }
+  #endif
   void main() {
     vec3 base = vColor;
     vec2 uv = vUvw.xy / vUvw.z;
+    #ifdef ROAD_EDGE
+      // The road doesn't stop on a line: its loose edge is eaten away in
+      // bays and scattered stones, letting the verge underneath show through.
+      // u runs 0..1 across the ribbon, its outer metre or so being the edge.
+      float rim = 0.0;
+      {
+        float e = min(uv.x, 1.0 - uv.x);
+        vec2 q = vWorld.xz;
+        float n = rnoise(q * 0.3) * 0.5 + rnoise(q * 1.3) * 0.3 + rnoise(q * 5.0) * 0.12 + rhash(floor(q * 12.0)) * 0.08;
+        float cut = 0.012 + n * 0.11;
+        if (e < cut) discard;
+        // Beyond the solid edge, a fringe of loose stones thins out into the
+        // verge: each little cell of ground either has a stone or doesn't.
+        float fringe = smoothstep(cut + 0.09, cut, e);
+        if (rnoise(q * 13.0 + 0.37) * 0.75 + rhash(floor(q * 24.0)) * 0.25 < fringe * 0.9) discard;
+        rim = fringe;
+      }
+    #endif
+    #ifdef ATLAS
+      // A seamless tile from the surface atlas: uv is in repeats, the cell
+      // picks the tile. Gradients come from the unwrapped uv so mip selection
+      // doesn't jump at the tile seams.
+      {
+        float cell = floor(vCell + 0.5);
+        vec2 cxy = vec2(mod(cell, ATLAS_N), floor(cell / ATLAS_N));
+        vec2 auv = (cxy + ATLAS_INSET + fract(uv) * ATLAS_SPAN) / ATLAS_N;
+        float k = ATLAS_SPAN / ATLAS_N;
+        vec3 at = textureGrad(uMap, auv, dFdx(uv) * k, dFdy(uv) * k).rgb;
+        base *= at * uTexGain;
+      }
+    #endif
     #ifdef MAP
       vec4 t = texture2D(uMap, uv);
       #ifdef ALPHATEST
@@ -157,14 +207,29 @@ const fragment = /* glsl */ `
       #endif
       base *= t.rgb * uTexGain;
     #endif
+    #ifdef ROAD_EDGE
+      // Loose, shadowed stones along the broken edge.
+      base *= 1.0 - rim * 0.18;
+    #endif
     #ifdef TERRAIN
       vec2 p = vWorld.xz;
       vec3 g = texture2D(uMap, p * 0.16).rgb;
       // Break up tiling with a much larger sample of the same texture.
       g *= 0.7 + 0.6 * texture2D(uMap, p * 0.011).g;
       vec3 d = texture2D(uMap2, p * 0.2).rgb;
+      d *= 0.75 + 0.5 * texture2D(uMap, p * 0.017 + 0.5).g;
+      // Rock: the side projection plus a second, rotated one so slabs don't
+      // line up in stripes along the slope.
       vec3 r = texture2D(uMap3, vec2(p.x + p.y, vWorld.y * 1.6) * 0.09).rgb;
-      vec3 tex = mix(mix(g, d, vMix.y), r, vMix.x);
+      r *= 0.7 + 0.55 * texture2D(uMap3, vec2(p.x - p.y, vWorld.y) * 0.031 + 0.3).g;
+      // Patchy transitions: grass grows into the dirt in tufts and the dirt
+      // spreads into the grass in tongues, instead of a smooth gradient.
+      float pn = rnoise(p * 0.45) * 0.55 + rnoise(p * 1.7) * 0.3 + rnoise(p * 6.0) * 0.15;
+      float dm = smoothstep(0.0, 1.0, clamp((vMix.y - 0.5) * 1.6 + 0.5 + (pn - 0.5) * 0.9 * (1.0 - abs(vMix.y - 0.5)), 0.0, 1.0));
+      vec3 tex = mix(mix(g, d, dm), r, vMix.x);
+      // Close-up grit: a fine sample of the verge dirt, gone in the distance
+      // with the mipmaps (it averages to 1).
+      tex *= mix(1.0, 0.86 + 0.25 * texture2D(uMap2, p * 0.93 + 0.21).g, 1.0 - vMix.x);
       base *= tex * uTexGain;
     #endif
 
@@ -252,6 +317,10 @@ export interface RetroOptions {
   /** Terrain blend: uMap ground, map2 verge dirt, map3 rock, mix weights in `aMix`. */
   terrain?: { map2: THREE.Texture; map3: THREE.Texture };
   water?: boolean;
+  /** Road ribbon (u 0..1 across): break up its outer edge. */
+  roadEdge?: boolean;
+  /** Surface atlas (see atlas.ts): geometry carries `aCell` and UVs in repeats. */
+  atlas?: THREE.Texture;
 }
 
 export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
@@ -266,12 +335,19 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.wind) defines.WIND = '';
   if (opts.terrain) defines.TERRAIN = '';
   if (opts.water) defines.WATER = '';
+  if (opts.roadEdge) defines.ROAD_EDGE = '';
+  if (opts.atlas) {
+    defines.ATLAS = '';
+    defines.ATLAS_N = ATLAS_CELLS.toFixed(1);
+    defines.ATLAS_INSET = ATLAS_INSET.toFixed(6);
+    defines.ATLAS_SPAN = ATLAS_SPAN.toFixed(6);
+  }
   if (opts.side === THREE.DoubleSide) defines.DOUBLE_SIDED = '';
   const opacity = opts.opacity ?? 1;
   return new THREE.ShaderMaterial({
     uniforms: {
       ...retroUniforms,
-      uMap: { value: opts.terrain ? opts.map : (opts.map ?? null) },
+      uMap: { value: opts.atlas ?? (opts.terrain ? opts.map : (opts.map ?? null)) },
       uMap2: { value: opts.terrain?.map2 ?? null },
       uMap3: { value: opts.terrain?.map3 ?? null },
       uUvScale: { value: opts.uvScale ?? 1 },
@@ -372,10 +448,10 @@ export class RetroPipeline {
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private material: THREE.ShaderMaterial;
-  verticalRes = 448;
+  verticalRes = 320;
   dither = true;
   colorDepth = 64; // levels per channel
-  glow = 0.35;
+  glow = 0.3;
   /** Strength of the colour grade (0 = off). */
   grade = 1;
 
@@ -391,7 +467,7 @@ export class RetroPipeline {
         uRes: { value: new THREE.Vector2(320, 240) },
         uDither: { value: 1 },
         uLevels: { value: 64 },
-        uGlow: { value: 0.35 },
+        uGlow: { value: 0.3 },
         uShadowTint: { value: new THREE.Vector3(1, 1, 1) },
         uHighTint: { value: new THREE.Vector3(1, 1, 1) },
         uGrade: { value: 1 },

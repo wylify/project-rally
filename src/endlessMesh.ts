@@ -17,6 +17,7 @@ import { addArches, addFords, addTunnels } from './featureMesh';
 import type { RoadLike } from './features';
 import { addLandmarks } from './landmarkMesh';
 import { GB, addRail } from './structures';
+import { surfaceAtlas } from './atlas';
 import type { Stage } from './stage';
 import { fleet, surfGeometry, surfMaterial } from './coastMesh';
 import { ROAD_HALF, farLandFor } from './stage';
@@ -214,7 +215,7 @@ class Kit {
     let m = this.roadMats.get(k);
     if (!m) {
       const sh = k / 40;
-      m = onGround(retroMaterial({ map: this.roadTex(), texGain: 1.65, reflect: Math.max(sh, 0.0001), spec: Math.max(sh * 1.4, 0.0001), gloss: 40 }), 2);
+      m = onGround(retroMaterial({ map: this.roadTex(), texGain: 1.65, roadEdge: true, reflect: Math.max(sh, 0.0001), spec: Math.max(sh * 1.4, 0.0001), gloss: 40 }), 2);
       this.shared.add(m);
       this.roadMats.set(k, m);
     }
@@ -646,6 +647,8 @@ export class EndlessView {
           tmp.copy(p.road).lerp(p.road2, n);
           if (e) tmp.lerp(p.edge, 0.7);
           else if (tr.iceAt(i, x, z)) tmp.lerp(iceCol, 0.5);
+          // The loose edge darkens toward the verge.
+          if (!e && (c === 1 || c === C - 2)) tmp.lerp(p.edge, 0.22);
           if (c === 2 || c === 4) tmp.multiplyScalar(rut);
           if (tr.tunnelIdx(i)) tmp.multiplyScalar(0.45);
           tmp.multiplyScalar(this.shadeAt(x, z, p));
@@ -860,8 +863,8 @@ export class EndlessView {
         // Only the heights are asked of the track by these.
         pc.rails.forEach((rl, k) => addRail(gb, metal, rl, tr as unknown as Stage, tr.biome, k * 31 + pc.index));
         for (const [g, mat] of [
-          [gb, retroMaterial({ side: THREE.DoubleSide })],
-          [metal, retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30 })],
+          [gb, retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas() })],
+          [metal, retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30, atlas: surfaceAtlas() })],
         ] as const) {
           const geo = g.geometry();
           if (geo) group.add(new THREE.Mesh(geo, mat));
@@ -975,7 +978,8 @@ export class EndlessView {
       if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose();
       const mat = m.material as THREE.ShaderMaterial | undefined;
       if (mat && !shared.has(mat)) {
-        (mat.uniforms?.uMap?.value as THREE.Texture | null)?.dispose();
+        const tex = mat.uniforms?.uMap?.value as THREE.Texture | null;
+        if (tex && !tex.userData.keep) tex.dispose();
         mat.dispose();
       }
     });

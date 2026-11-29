@@ -8,14 +8,14 @@ import { clamp, mulberry32 } from './noise';
 
 type Ctx = CanvasRenderingContext2D;
 
-function makeCanvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
+export function makeCanvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   return [c, c.getContext('2d')!];
 }
 
-function toTexture(c: HTMLCanvasElement, repeat = true): THREE.CanvasTexture {
+export function toTexture(c: HTMLCanvasElement, repeat = true): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   t.magFilter = THREE.LinearFilter;
@@ -26,15 +26,16 @@ function toTexture(c: HTMLCanvasElement, repeat = true): THREE.CanvasTexture {
   return t;
 }
 
-/** Periodic value noise in [0,1] (tiles every `period` cells). */
-function pnoise(x: number, y: number, period: number, seed: number): number {
-  const h = (i: number, j: number) => {
-    i = ((i % period) + period) % period;
-    j = ((j % period) + period) % period;
-    let n = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(seed, 2246822519);
-    n = Math.imul(n ^ (n >>> 13), 1274126177);
-    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
-  };
+/** Integer hash in [0,1). */
+export function hash(i: number, j: number, seed: number): number {
+  let n = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(seed, 2246822519);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Periodic value noise in [0,1] (tiles every `period` cells, or `py` along y). */
+export function pnoise(x: number, y: number, period: number, seed: number, py = period): number {
+  const h = (i: number, j: number) => hash(((i % period) + period) % period, ((j % py) + py) % py, seed);
   const xi = Math.floor(x);
   const yi = Math.floor(y);
   let xf = x - xi;
@@ -48,7 +49,7 @@ function pnoise(x: number, y: number, period: number, seed: number): number {
   return a + (b - a) * xf + (c - a) * yf + (a - b - c + d) * xf * yf;
 }
 
-function pfbm(u: number, v: number, base: number, seed: number, oct = 4): number {
+export function pfbm(u: number, v: number, base: number, seed: number, oct = 4): number {
   let s = 0;
   let a = 0.5;
   let p = base;
@@ -60,8 +61,61 @@ function pfbm(u: number, v: number, base: number, seed: number, oct = 4): number
   return s / (1 - Math.pow(0.5, oct));
 }
 
+/** Ridged fBm: sharp creases where the noise crosses its midpoint. */
+export function ridged(u: number, v: number, base: number, seed: number, oct = 4): number {
+  let s = 0;
+  let a = 0.5;
+  let p = base;
+  for (let i = 0; i < oct; i++) {
+    s += (1 - Math.abs(pnoise(u * p, v * p, p, seed + i * 17) * 2 - 1)) * a;
+    a *= 0.5;
+    p *= 2;
+  }
+  return s / (1 - Math.pow(0.5, oct));
+}
+
+/**
+ * Periodic cellular noise over an n×n grid: distance to the nearest and the
+ * second-nearest feature point (in cells), and a random id for the nearest cell.
+ */
+export function worley(u: number, v: number, n: number, seed: number, out: number[] = [0, 0, 0]): number[] {
+  const x = u * n;
+  const y = v * n;
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  let f1 = 9;
+  let f2 = 9;
+  let id = 0;
+  for (let dj = -1; dj <= 1; dj++)
+    for (let di = -1; di <= 1; di++) {
+      const ci = xi + di;
+      const cj = yi + dj;
+      const wi = ((ci % n) + n) % n;
+      const wj = ((cj % n) + n) % n;
+      const px = ci + 0.1 + hash(wi, wj, seed) * 0.8;
+      const py = cj + 0.1 + hash(wi, wj, seed + 1) * 0.8;
+      const d = Math.hypot(px - x, py - y);
+      if (d < f1) {
+        f2 = f1;
+        f1 = d;
+        id = hash(wi, wj, seed + 2);
+      } else if (d < f2) f2 = d;
+    }
+  out[0] = f1;
+  out[1] = f2;
+  out[2] = id;
+  return out;
+}
+
+export const smoothstep = (a: number, b: number, x: number): number => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+
 /** Fills a size×size image from a per-pixel function returning rgb 0..1. */
-function paint(size: number, h: number, f: (u: number, v: number, x: number, y: number) => [number, number, number]): [HTMLCanvasElement, Ctx] {
+export function paint(size: number, h: number, f: (u: number, v: number, x: number, y: number) => [number, number, number]): [HTMLCanvasElement, Ctx] {
   const [c, ctx] = makeCanvas(size, h);
   const img = ctx.createImageData(size, h);
   for (let y = 0; y < h; y++)
@@ -77,281 +131,476 @@ function paint(size: number, h: number, f: (u: number, v: number, x: number, y: 
   return [c, ctx];
 }
 
+/**
+ * Scales each channel so the image averages `target`: a texture can be as
+ * rough as it likes without changing how bright the surface looks overall.
+ */
+export function normalizeMean(c: HTMLCanvasElement, target: [number, number, number]): void {
+  const ctx = c.getContext('2d')!;
+  const img = ctx.getImageData(0, 0, c.width, c.height);
+  const d = img.data;
+  const s = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) {
+    s[0] += d[i];
+    s[1] += d[i + 1];
+    s[2] += d[i + 2];
+  }
+  const n = d.length / 4;
+  const k = s.map((v, ch) => (target[ch] * 255) / Math.max(1, v / n));
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = Math.min(255, d[i] * k[0]);
+    d[i + 1] = Math.min(255, d[i + 1] * k[1]);
+    d[i + 2] = Math.min(255, d[i + 2] * k[2]);
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 /** Draws `fn` at (x,y) and its wrapped copies so strokes tile seamlessly. */
-function wrapped(w: number, h: number, x: number, y: number, fn: (x: number, y: number) => void): void {
+export function wrapped(w: number, h: number, x: number, y: number, fn: (x: number, y: number) => void): void {
   for (const dx of [-w, 0, w])
     for (const dy of [-h, 0, h]) {
       const px = x + dx;
       const py = y + dy;
-      if (px > -24 && px < w + 24 && py > -24 && py < h + 24) fn(px, py);
+      if (px > -40 && px < w + 40 && py > -40 && py < h + 40) fn(px, py);
     }
 }
 
-const rgb = (r: number, g: number, b: number, a = 1) =>
-  `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a})`;
+export const rgb = (r: number, g: number, b: number, a = 1) =>
+  `rgba(${Math.round(clamp(r, 0, 1) * 255)},${Math.round(clamp(g, 0, 1) * 255)},${Math.round(clamp(b, 0, 1) * 255)},${a})`;
+
+/** A short stroke from (x,y) at angle `a`, drawn wrapped. */
+function stroke(ctx: Ctx, w: number, h: number, x: number, y: number, a: number, len: number, bend = 0): void {
+  wrapped(w, h, x, y, (px, py) => {
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    const ex = px + Math.cos(a) * len;
+    const ey = py + Math.sin(a) * len;
+    if (bend) ctx.quadraticCurveTo((px + ex) / 2 + Math.cos(a + Math.PI / 2) * bend, (py + ey) / 2 + Math.sin(a + Math.PI / 2) * bend, ex, ey);
+    else ctx.lineTo(ex, ey);
+    ctx.stroke();
+  });
+}
+
+/** A meandering crack: a jagged polyline that thins out, with the odd branch. */
+function crack(ctx: Ctx, w: number, h: number, rnd: () => number, x: number, y: number, dir: number, steps: number, step: number, colour: string, width: number): void {
+  let a = dir;
+  for (let k = 0; k < steps; k++) {
+    a += (rnd() - 0.5) * 1.1;
+    const nx = x + Math.cos(a) * step * (0.5 + rnd());
+    const ny = y + Math.sin(a) * step * (0.5 + rnd());
+    const x0 = x;
+    const y0 = y;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = Math.max(0.6, width * (1 - k / steps));
+    wrapped(w, h, x0, y0, (px, py) => {
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + nx - x0, py + ny - y0);
+      ctx.stroke();
+    });
+    if (rnd() < 0.12 && steps - k > 3) crack(ctx, w, h, rnd, nx, ny, a + (rnd() < 0.5 ? -1 : 1) * (0.6 + rnd() * 0.6), Math.floor((steps - k) * 0.5), step * 0.8, colour, width * 0.6);
+    x = nx;
+    y = ny;
+  }
+}
 
 export type GroundKind = 'grass' | 'snow' | 'sand';
 
 /** Main ground texture. Near-neutral so the biome colour comes from vertex tint. */
 export function groundTexture(kind: GroundKind, seed: number): THREE.Texture {
+  if (kind === 'snow') return snowGround(seed);
+  if (kind === 'sand') return sandGround(seed);
+  return grassGround(seed);
+}
+
+function grassGround(seed: number): THREE.Texture {
+  const S = 512;
+  const rnd = mulberry32(seed);
+  const [c, ctx] = paint(S, S, (u, v, x, y) => {
+    const n = pfbm(u, v, 4, seed, 5);
+    const m = pfbm(u, v, 16, seed + 5, 3);
+    const clump = pfbm(u, v, 32, seed + 17, 2);
+    const dry = pfbm(u, v, 3, seed + 9, 3);
+    // Bare, trampled soil showing through in places.
+    const soil = smoothstep(0.63, 0.8, pfbm(u, v, 5, seed + 13, 4)) * 0.85;
+    const gr = hash(x, y, seed) - 0.5;
+    const l = 0.5 + (n - 0.5) * 0.38 + (m - 0.5) * 0.2 + (clump - 0.5) * 0.26 + gr * 0.12;
+    const s = 0.42 + (m - 0.5) * 0.3 + gr * 0.22;
+    return [mix(l * (0.93 + dry * 0.18), s * 1.2, soil), mix(l, s * 0.9, soil), mix(l * (0.78 - dry * 0.1), s * 0.68, soil)];
+  });
+  ctx.lineCap = 'round';
+  // Blades: shadowed gaps first, then lit blades over them.
+  for (let pass = 0; pass < 2; pass++)
+    for (let i = 0; i < 6500; i++) {
+      const l = pass ? 0.48 + rnd() * 0.42 : 0.16 + rnd() * 0.16;
+      ctx.strokeStyle = rgb(l * 0.9, l, l * 0.62, pass ? 0.75 : 0.55);
+      ctx.lineWidth = pass ? 0.8 + rnd() * 0.8 : 1.2 + rnd();
+      stroke(ctx, S, S, rnd() * S, rnd() * S, -Math.PI / 2 + (rnd() - 0.5) * 1.5, 2 + rnd() * 7, (rnd() - 0.5) * 2);
+    }
+  // Dead grass and leaf litter in all directions.
+  for (let i = 0; i < 1400; i++) {
+    const l = 0.55 + rnd() * 0.3;
+    ctx.strokeStyle = rgb(l * 1.16, l * 0.98, l * 0.66, 0.65);
+    ctx.lineWidth = 0.7 + rnd() * 0.6;
+    stroke(ctx, S, S, rnd() * S, rnd() * S, rnd() * Math.PI * 2, 2 + rnd() * 4);
+  }
+  pebbles(ctx, S, S, rnd, 140, 0.8, 2, undefined, 0.8);
+  for (let i = 0; i < 240; i++) {
+    ctx.fillStyle = rnd() < 0.6 ? rgb(0.9, 0.9, 0.78, 0.85) : rgb(0.95, 0.86, 0.45, 0.85);
+    wrapped(S, S, rnd() * S, rnd() * S, (px, py) => ctx.fillRect(px, py, 1.5, 1.5));
+  }
+  normalizeMean(c, [0.517, 0.516, 0.401]);
+  return toTexture(c);
+}
+
+function snowGround(seed: number): THREE.Texture {
+  const S = 512;
+  const rnd = mulberry32(seed);
+  const [c, ctx] = paint(S, S, (u, v, x, y) => {
+    const n = pfbm(u, v, 4, seed, 5);
+    const warp = pfbm(u, v, 2, seed + 3, 3);
+    // Wind-carved ridges (sastrugi) with a lit and a shaded face.
+    const ph = (u * 7 + v * 2 + warp * 3.2) * Math.PI * 2;
+    const ridge = Math.sin(ph);
+    const face = Math.cos(ph) * smoothstep(0.3, 0.7, pfbm(u, v, 3, seed + 6, 3));
+    const crust = pfbm(u, v, 32, seed + 8, 2);
+    const hollow = smoothstep(0.52, 0.32, n);
+    const gr = hash(x, y, seed) - 0.5;
+    const l = 0.6 + (n - 0.5) * 0.12 + ridge * 0.012 + face * 0.03 + (crust - 0.5) * 0.06 + gr * 0.05;
+    return [l * (0.98 - hollow * 0.03), l, l * (1.02 + hollow * 0.04)];
+  });
+  // Glints, wind streaks, then grit and the odd twig.
+  for (let i = 0; i < 1800; i++) {
+    ctx.fillStyle = rgb(1, 1, 1, 0.6 + rnd() * 0.4);
+    wrapped(S, S, rnd() * S, rnd() * S, (px, py) => ctx.fillRect(px, py, 1, 1));
+  }
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 400; i++) {
+    ctx.strokeStyle = rgb(0.75, 0.78, 0.84, 0.35);
+    stroke(ctx, S, S, rnd() * S, rnd() * S, 0.25 + (rnd() - 0.5) * 0.3, 6 + rnd() * 14);
+  }
+  for (let i = 0; i < 260; i++) {
+    ctx.fillStyle = rgb(0.38, 0.36, 0.34, 0.45 + rnd() * 0.3);
+    wrapped(S, S, rnd() * S, rnd() * S, (px, py) => ctx.fillRect(px, py, 1 + Math.floor(rnd() * 2), 1));
+  }
+  for (let i = 0; i < 30; i++) {
+    ctx.strokeStyle = rgb(0.3, 0.26, 0.22, 0.6);
+    ctx.lineWidth = 0.8;
+    stroke(ctx, S, S, rnd() * S, rnd() * S, rnd() * Math.PI * 2, 4 + rnd() * 8, (rnd() - 0.5) * 3);
+  }
+  normalizeMean(c, [0.605, 0.618, 0.636]);
+  return toTexture(c);
+}
+
+function sandGround(seed: number): THREE.Texture {
+  const S = 512;
+  const rnd = mulberry32(seed);
+  const [c, ctx] = paint(S, S, (u, v, x, y) => {
+    const n = pfbm(u, v, 4, seed, 5);
+    const w = pfbm(u, v, 2, seed + 7, 3);
+    // Ripples: a gentle windward slope and a steep, shaded lee.
+    const ph = (v * 14 + u * 3 + w * 4) * Math.PI * 2;
+    const lit = Math.cos(ph) * 0.5 + Math.max(0, Math.sin(ph)) * 0.35;
+    const strength = smoothstep(0.25, 0.65, pfbm(u, v, 3, seed + 11, 3));
+    const damp = smoothstep(0.6, 0.75, pfbm(u, v, 3, seed + 4, 4));
+    const gr = hash(x, y, seed) - 0.5;
+    const gr2 = hash(x >> 1, y >> 1, seed + 1) - 0.5;
+    const l = (0.6 + (n - 0.5) * 0.2 + lit * 0.07 * strength + gr * 0.14 + gr2 * 0.08) * (1 - damp * 0.12);
+    return [l * 1.02, l, l * (0.94 - damp * 0.03)];
+  });
+  for (let i = 0; i < 5000; i++) {
+    const l = rnd() < 0.5 ? 0.3 + rnd() * 0.2 : 0.75 + rnd() * 0.25;
+    ctx.fillStyle = rgb(l, l * 0.95, l * 0.86, 0.6);
+    wrapped(S, S, rnd() * S, rnd() * S, (px, py) => ctx.fillRect(px, py, 1, 1));
+  }
+  pebbles(ctx, S, S, rnd, 160, 0.6, 1.6, undefined, 1.2);
+  // Dry twigs and grass blown across.
+  for (let i = 0; i < 50; i++) {
+    const l = 0.45 + rnd() * 0.2;
+    ctx.strokeStyle = rgb(l * 1.1, l * 0.95, l * 0.75, 0.7);
+    ctx.lineWidth = 0.8;
+    stroke(ctx, S, S, rnd() * S, rnd() * S, rnd() * Math.PI * 2, 4 + rnd() * 8, (rnd() - 0.5) * 3);
+  }
+  normalizeMean(c, [0.615, 0.602, 0.566]);
+  return toTexture(c);
+}
+
+/** Loose dirt / pebbles used along the verge: cracked, clodded earth. */
+export function dirtTexture(seed: number): THREE.Texture {
   const S = 256;
   const rnd = mulberry32(seed);
-  if (kind === 'grass') {
-    const [c, ctx] = paint(S, S, (u, v) => {
-      const n = pfbm(u, v, 4, seed);
-      const m = pfbm(u, v, 16, seed + 5);
-      const l = 0.5 + (n - 0.5) * 0.25 + (m - 0.5) * 0.18;
-      const dry = pfbm(u, v, 3, seed + 9);
-      return [l * (0.95 + dry * 0.12), l, l * (0.82 - dry * 0.05)];
-    });
-    for (let i = 0; i < 2600; i++) {
-      const x = rnd() * S;
-      const y = rnd() * S;
-      const len = 2 + rnd() * 5;
-      const a = -Math.PI / 2 + (rnd() - 0.5) * 1.6;
-      const l = 0.38 + rnd() * 0.38;
-      ctx.strokeStyle = rgb(l * 0.92, l, l * 0.7, 0.8);
-      ctx.lineWidth = 1;
-      wrapped(S, S, x, y, (px, py) => {
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len);
-        ctx.stroke();
-      });
-    }
-    // A few pale specks (flowers / seed heads)
-    for (let i = 0; i < 120; i++) {
-      ctx.fillStyle = rgb(0.85, 0.85, 0.7, 0.8);
-      const x = rnd() * S;
-      const y = rnd() * S;
-      wrapped(S, S, x, y, (px, py) => ctx.fillRect(px, py, 1, 1));
-    }
-    return toTexture(c);
-  }
-  if (kind === 'snow') {
-    const [c, ctx] = paint(S, S, (u, v) => {
-      const n = pfbm(u, v, 4, seed);
-      const rip = Math.sin((u * 6 + pfbm(u, v, 2, seed + 3) * 2.5) * Math.PI * 2) * 0.5 + 0.5;
-      const l = 0.6 + (n - 0.5) * 0.08 + rip * 0.03;
-      return [l * 0.98, l, l * 1.03];
-    });
-    for (let i = 0; i < 500; i++) {
-      ctx.fillStyle = rgb(0.72, 0.74, 0.76);
-      const x = rnd() * S;
-      const y = rnd() * S;
-      wrapped(S, S, x, y, (px, py) => ctx.fillRect(px, py, 1, 1));
-    }
-    for (let i = 0; i < 160; i++) {
-      ctx.fillStyle = rgb(0.5, 0.52, 0.56, 0.5);
-      const x = rnd() * S;
-      const y = rnd() * S;
-      wrapped(S, S, x, y, (px, py) => ctx.fillRect(px, py, 1 + Math.floor(rnd() * 2), 1));
-    }
-    return toTexture(c);
-  }
-  // sand
-  const [c, ctx] = paint(S, S, (u, v) => {
-    const n = pfbm(u, v, 4, seed);
-    const w = pfbm(u, v, 2, seed + 7);
-    const rip = Math.sin((v * 10 + u * 2 + w * 3) * Math.PI * 2);
-    const l = 0.6 + (n - 0.5) * 0.16 + rip * 0.035;
-    return [l * 1.02, l, l * 0.94];
+  const cell = [0, 0, 0];
+  const [c, ctx] = paint(S, S, (u, v, x, y) => {
+    const n = pfbm(u, v, 4, seed, 5);
+    const m = pfbm(u, v, 16, seed + 1, 3);
+    worley(u, v, 10, seed + 3, cell);
+    const dryMask = smoothstep(0.55, 0.7, pfbm(u, v, 3, seed + 6, 3)) * smoothstep(0.3, 0.6, pfbm(u, v, 12, seed + 8, 3));
+    const crackK = smoothstep(0.035, 0.0, cell[1] - cell[0]) * dryMask * 0.45;
+    const gr = hash(x, y, seed) - 0.5;
+    const l = 0.55 + (n - 0.5) * 0.3 + (m - 0.5) * 0.2 + (cell[2] - 0.5) * 0.1 * dryMask + cell[0] * -0.06 * dryMask + gr * 0.16 - crackK * 0.3;
+    return [l * 1.05, l, l * 0.88];
   });
-  for (let i = 0; i < 1400; i++) {
-    const l = 0.4 + rnd() * 0.35;
-    ctx.fillStyle = rgb(l, l * 0.95, l * 0.88, 0.7);
-    const x = rnd() * S;
-    const y = rnd() * S;
-    wrapped(S, S, x, y, (px, py) => ctx.fillRect(px, py, 1, 1));
+  pebbles(ctx, S, S, rnd, 520, 0.6, 2.4, undefined, 1.1);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 40; i++) {
+    ctx.strokeStyle = rgb(0.25, 0.2, 0.16, 0.7);
+    ctx.lineWidth = 0.8 + rnd() * 0.8;
+    stroke(ctx, S, S, rnd() * S, rnd() * S, rnd() * Math.PI * 2, 5 + rnd() * 10, (rnd() - 0.5) * 6);
   }
+  normalizeMean(c, [0.581, 0.56, 0.509]);
   return toTexture(c);
 }
 
-/** Loose dirt / pebbles used along the verge. */
-export function dirtTexture(seed: number): THREE.Texture {
-  const S = 128;
-  const rnd = mulberry32(seed);
-  const [c, ctx] = paint(S, S, (u, v) => {
-    const n = pfbm(u, v, 4, seed);
-    const m = pfbm(u, v, 16, seed + 1);
-    const l = 0.55 + (n - 0.5) * 0.25 + (m - 0.5) * 0.2;
-    return [l * 1.04, l, l * 0.9];
-  });
-  pebbles(ctx, S, S, rnd, 420, 0.6, 2.2);
-  return toTexture(c);
-}
-
+/** Pebbles and stones: irregular polygons with a shadow, a body and a lit facet. */
 function pebbles(ctx: Ctx, w: number, h: number, rnd: () => number, count: number, size: number, sizeVar: number, region?: (x: number) => number, contrast = 1): void {
   for (let i = 0; i < count; i++) {
     const x = rnd() * w;
     const y = rnd() * h;
     if (region && rnd() > region(x / w)) continue;
-    const r = size + rnd() * sizeVar;
-    const l = 0.6 + (rnd() * 0.4 - 0.15) * contrast;
+    const r = size + Math.pow(rnd(), 1.6) * sizeVar;
+    const l = 0.6 + (rnd() * 0.42 - 0.17) * contrast;
+    // Stones aren't all the same colour: some warm, some cold grey.
+    const hue = (rnd() - 0.5) * 0.14;
+    const sides = 5 + Math.floor(rnd() * 3);
+    const rot = rnd() * Math.PI;
+    const radii = Array.from({ length: sides }, () => 0.7 + rnd() * 0.45);
+    const shape = (px: number, py: number, k: number) => {
+      ctx.beginPath();
+      for (let s = 0; s < sides; s++) {
+        const a = rot + (s / sides) * Math.PI * 2;
+        const rr = r * radii[s] * k;
+        const qx = px + Math.cos(a) * rr;
+        const qy = py + Math.sin(a) * rr * 0.8;
+        if (s) ctx.lineTo(qx, qy);
+        else ctx.moveTo(qx, qy);
+      }
+      ctx.closePath();
+      ctx.fill();
+    };
     wrapped(w, h, x, y, (px, py) => {
-      ctx.fillStyle = rgb(0.18, 0.16, 0.14, 0.5);
-      ctx.beginPath();
-      ctx.ellipse(px + 0.7, py + 0.8, r, r * 0.75, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = rgb(l, l * 0.97, l * 0.92);
-      ctx.beginPath();
-      ctx.ellipse(px, py, r, r * 0.75, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = rgb(Math.min(1, l + 0.2), Math.min(1, l + 0.18), Math.min(1, l + 0.14), 0.7);
-      ctx.fillRect(px - r * 0.5, py - r * 0.5, Math.max(1, r * 0.6), Math.max(1, r * 0.4));
+      ctx.fillStyle = rgb(0.14, 0.12, 0.1, 0.55);
+      shape(px + r * 0.3 + 0.4, py + r * 0.35 + 0.5, 1.08);
+      ctx.fillStyle = rgb(l * (1 + hue), l * 0.97, l * (0.92 - hue));
+      shape(px, py, 1);
+      if (r > 1.1) {
+        ctx.fillStyle = rgb(Math.min(1, l + 0.2), Math.min(1, l + 0.18), Math.min(1, l + 0.14), 0.65);
+        shape(px - r * 0.25, py - r * 0.25, 0.45);
+      }
     });
   }
 }
 
-/** Layered rock for steep slopes, sampled with a side projection. */
+/** Layered, fractured rock for steep slopes, sampled with a side projection. */
 export function rockTexture(seed: number): THREE.Texture {
-  const S = 256;
+  const S = 512;
   const rnd = mulberry32(seed);
-  const [c, ctx] = paint(S, S, (u, v) => {
-    const n = pfbm(u, v, 4, seed);
-    const strata = Math.sin((v * 9 + n * 1.6) * Math.PI * 2) * 0.5 + 0.5;
-    const fine = pfbm(u, v, 32, seed + 3);
-    const l = 0.46 + strata * 0.12 + (n - 0.5) * 0.22 + (fine - 0.5) * 0.14;
-    return [l * 1.02, l, l * 0.96];
+  const cell = [0, 0, 0];
+  const [c, ctx] = paint(S, S, (u, v, x, y) => {
+    const n = pfbm(u, v, 4, seed, 5);
+    const strata = Math.sin((v * 9 + n * 1.8) * Math.PI * 2) * 0.5 + 0.5;
+    const fine = pfbm(u, v, 48, seed + 3, 3);
+    const rid = ridged(u, v, 6, seed + 21, 4);
+    // Fractured blocks: each its own tone, lit from one side, darker at the joints.
+    // Warped so the blocks are irregular slabs, not paving.
+    const wu = u + (pfbm(u, v, 3, seed + 41, 3) - 0.5) * 0.22;
+    const wv = v + (pfbm(u, v, 3, seed + 43, 3) - 0.5) * 0.22;
+    worley(wu, wv, 5, seed + 5, cell);
+    const joint = smoothstep(0.05, 0.0, cell[1] - cell[0]) * smoothstep(0.35, 0.55, pfbm(u, v, 4, seed + 45, 3));
+    const facet = (cell[2] - 0.5) * 0.14 - cell[0] * 0.08;
+    // Rain streaks running down the face.
+    const stain = smoothstep(0.6, 0.9, pnoise(u * 48, v * 3, 48, seed + 31, 3)) * 0.08;
+    const gr = hash(x, y, seed) - 0.5;
+    const l = 0.5 + strata * 0.12 + (n - 0.5) * 0.26 + (fine - 0.5) * 0.16 + (rid - 0.5) * 0.16 + facet - joint * 0.22 - stain + gr * 0.09;
+    const warm = (hash(Math.floor(cell[2] * 997), 0, seed) - 0.5) * 0.08;
+    return [l * (1.02 + warm), l, l * (0.96 - warm)];
   });
-  // Cracks
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 60; i++) {
-    let x = rnd() * S;
-    let y = rnd() * S;
-    ctx.strokeStyle = rgb(0.2, 0.19, 0.18, 0.7);
-    for (let k = 0; k < 12; k++) {
-      const nx = x + (rnd() - 0.5) * 10;
-      const ny = y + rnd() * 8;
-      const x0 = x;
-      const y0 = y;
-      wrapped(S, S, x0, y0, (px, py) => {
+  // Cracks running mostly down the face.
+  for (let i = 0; i < 70; i++) crack(ctx, S, S, rnd, rnd() * S, rnd() * S, Math.PI / 2 + (rnd() - 0.5) * 1.2, 10 + Math.floor(rnd() * 10), 8, rgb(0.14, 0.13, 0.12, 0.75), 1.6);
+  // Lichen and pale weathered patches, in clusters.
+  for (let k = 0; k < 40; k++) {
+    const cx = rnd() * S;
+    const cy = rnd() * S;
+    const yellow = rnd() < 0.4;
+    for (let i = 0; i < 14; i++) {
+      const l = 0.68 + rnd() * 0.2;
+      ctx.fillStyle = yellow ? rgb(l * 1.02, l * 1.0, l * 0.7, 0.4) : rgb(l, l, l * 0.92, 0.38);
+      wrapped(S, S, cx + (rnd() - 0.5) * 22, cy + (rnd() - 0.5) * 16, (px, py) => {
         ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px + nx - x0, py + ny - y0);
-        ctx.stroke();
+        ctx.arc(px, py, 1 + rnd() * 3, 0, Math.PI * 2);
+        ctx.fill();
       });
-      x = nx;
-      y = ny;
     }
   }
-  // Lichen / light patches
-  for (let i = 0; i < 200; i++) {
-    const x = rnd() * S;
-    const y = rnd() * S;
-    const l = 0.65 + rnd() * 0.15;
-    ctx.fillStyle = rgb(l, l, l * 0.9, 0.35);
-    wrapped(S, S, x, y, (px, py) => ctx.fillRect(px, py, 2 + rnd() * 3, 1 + rnd() * 2));
-  }
+  normalizeMean(c, [0.521, 0.511, 0.49]);
   return toTexture(c);
 }
+
+const ROAD_MEAN: Record<'gravel' | 'snow' | 'hardpack' | 'tarmac', [number, number, number]> = {
+  gravel: [0.555, 0.538, 0.497],
+  hardpack: [0.552, 0.536, 0.494],
+  snow: [0.566, 0.583, 0.605],
+  tarmac: [0.517, 0.516, 0.524],
+};
 
 /** Gravel/dirt road: u runs across (0..1), v along. Worn tyre lines and loose stones. */
 export function roadTexture(seed: number, kind: 'gravel' | 'snow' | 'hardpack' | 'tarmac'): THREE.Texture {
   if (kind === 'tarmac') return tarmacTexture(seed);
-  const W = 128;
-  const H = 256;
+  const W = 256;
+  const H = 512;
   const rnd = mulberry32(seed);
   const ruts = (u: number) => Math.exp(-(((u - 0.3) / 0.075) ** 2)) + Math.exp(-(((u - 0.7) / 0.075) ** 2));
-  const [c, ctx] = paint(W, H, (u, v) => {
-    const n = pfbm(u, v * 2, 4, seed);
+  const cell = [0, 0, 0];
+  const [c, ctx] = paint(W, H, (u, v, x, y) => {
+    const n = pfbm(u, v * 2, 4, seed, 5);
     const m = pfbm(u * 2, v * 4, 8, seed + 2);
     const fine = pfbm(u * 4, v * 8, 16, seed + 3);
-    // Washboard corrugations across the road and damp, darker patches.
-    const wash = Math.sin(v * Math.PI * 2 * 22 + n * 3) * 0.035 * (1 - ruts(u) * 0.5);
-    const damp = Math.max(0, pfbm(u, v, 3, seed + 4) - 0.58) * 0.5;
-    let l = 0.58 + (n - 0.5) * 0.3 + (m - 0.5) * 0.2 + (fine - 0.5) * 0.16 + wash - damp;
     const r = ruts(u);
+    const gr = hash(x, y, seed) - 0.5;
+    const gr2 = hash(x >> 1, y >> 1, seed + 1) - 0.5;
     if (kind === 'snow') {
-      l = 0.6 + (n - 0.5) * 0.06 - r * 0.07;
-      // Compacted tyre tracks are slightly darker and bluer.
-      return [l * 0.97, l, l * 1.04];
+      // Packed snow, polished to a glaze in the tyre tracks with grit showing through.
+      const l = 0.6 + (n - 0.5) * 0.08 + (fine - 0.5) * 0.05 - r * 0.08 + gr * 0.05 * (1 - r * 0.5);
+      return [l * (0.97 - r * 0.02), l, l * (1.04 + r * 0.04)];
     }
-    l -= r * 0.12;
+    // Washboard corrugations across the road and damp, darker patches.
+    const wash = Math.sin(v * Math.PI * 2 * 22 + n * 3) * 0.035 * (1 - r * 0.5);
+    const damp = Math.max(0, pfbm(u, v, 3, seed + 4) - 0.58) * 0.5;
+    // Loose aggregate everywhere, packed smoother in the tyre lines.
+    const agg = (gr * 0.2 + gr2 * 0.14) * (1 - r * 0.55);
+    let l = 0.58 + (n - 0.5) * 0.3 + (m - 0.5) * 0.2 + (fine - 0.5) * 0.16 + wash - damp + agg;
+    l -= r * 0.13;
+    // Faint tread pattern pressed into the ruts.
+    const off = Math.abs(u - (u < 0.5 ? 0.3 : 0.7)) * W;
+    if (Math.sin(y * 0.9 + off * 0.7) > 0.55) l -= r * 0.035;
+    if (kind === 'hardpack') {
+      // Dry, sun-baked crust that crazes into plates.
+      worley(u, v * 2, 12, seed + 7, cell);
+      l -= smoothstep(0.06, 0.0, cell[1] - cell[0]) * 0.18 * (1 - r * 0.6) * smoothstep(0.4, 0.55, n);
+    }
     // Edges fade toward loose material.
     const edge = Math.min(u, 1 - u);
-    l += (1 - Math.min(1, edge / 0.08)) * 0.05;
-    return [l * 1.03, l, l * 0.92];
+    l += (1 - Math.min(1, edge / 0.08)) * 0.06;
+    const warm = (pfbm(u, v, 6, seed + 9, 2) - 0.5) * 0.08;
+    return [l * (1.03 + warm), l, l * (0.92 - warm)];
   });
-  // Stones: dense on the crown and edges, sparse in the tyre lines.
-  const count = kind === 'snow' ? 250 : kind === 'hardpack' ? 500 : 1100;
-  // Potholes: dark hollows with a lighter, broken rim.
+  // Potholes: dark hollows with a lighter, broken rim and stones in the bottom.
   if (kind !== 'snow')
-    for (let i = 0; i < (kind === 'gravel' ? 10 : 6); i++) {
+    for (let i = 0; i < (kind === 'gravel' ? 7 : 4); i++) {
       const x = W * (0.15 + rnd() * 0.7);
       const y = rnd() * H;
-      const r = 3 + rnd() * 5;
+      const r = 8 + rnd() * 12;
       wrapped(W, H, x, y, (px, py) => {
-        ctx.fillStyle = rgb(0.72, 0.68, 0.6, 0.6);
+        ctx.fillStyle = rgb(0.74, 0.7, 0.62, 0.35);
         ctx.beginPath();
-        ctx.ellipse(px - 0.8, py - 1, r * 1.15, r * 0.8, 0, 0, Math.PI * 2);
+        ctx.ellipse(px - 1.5, py - 2, r * 1.12, r * 0.78, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = rgb(0.26, 0.23, 0.2, 0.85);
+        const g = ctx.createRadialGradient(px + r * 0.15, py + r * 0.15, 0, px, py, r);
+        g.addColorStop(0, rgb(0.24, 0.21, 0.18, 0.75));
+        g.addColorStop(0.7, rgb(0.32, 0.28, 0.24, 0.6));
+        g.addColorStop(1, rgb(0.4, 0.36, 0.3, 0));
+        ctx.fillStyle = g;
         ctx.beginPath();
         ctx.ellipse(px, py, r, r * 0.68, 0, 0, Math.PI * 2);
         ctx.fill();
       });
+      pebbles(ctx, W, H, rnd, 6, 0.8, 1.6, undefined, 0.6);
     }
-  pebbles(ctx, W, H, rnd, Math.round(count * 1.3), 0.5, kind === 'gravel' ? 1.4 : 0.9, (u) => 1 - ruts(u) * 0.7, 1.1);
+  // Stones: dense on the crown and edges (loose berms), sparse in the tyre lines.
+  const count = kind === 'snow' ? 700 : kind === 'hardpack' ? 1800 : 4200;
+  pebbles(ctx, W, H, rnd, count, 0.5, kind === 'gravel' ? 1.5 : 1.0, (u) => 1 - ruts(u) * 0.8, 1.15);
+  // A few bigger rocks thrown up onto the crown and the edges.
+  if (kind === 'gravel') pebbles(ctx, W, H, rnd, 60, 1.6, 1.6, (u) => Math.max(0, 1 - ruts(u) * 1.5), 1);
   if (kind === 'snow') {
-    // Tread imprints in the tracks.
-    ctx.fillStyle = rgb(0.5, 0.52, 0.58, 0.45);
-    for (let y = 0; y < H; y += 4)
+    // Tread imprints in the tracks, and scattered grit.
+    ctx.fillStyle = rgb(0.48, 0.5, 0.56, 0.45);
+    for (let y = 0; y < H; y += 6)
       for (const uc of [0.3, 0.7]) {
-        ctx.fillRect(uc * W - 4 + (y % 8 ? 1 : 0), y, 3, 1);
-        ctx.fillRect(uc * W + 1 - (y % 8 ? 1 : 0), y + 2, 3, 1);
+        ctx.fillRect(uc * W - 8 + (y % 12 ? 2 : 0), y, 6, 2);
+        ctx.fillRect(uc * W + 2 - (y % 12 ? 2 : 0), y + 3, 6, 2);
       }
+    for (let i = 0; i < 900; i++) {
+      const x = W * (0.2 + rnd() * 0.6);
+      ctx.fillStyle = rgb(0.3, 0.28, 0.26, 0.4 + rnd() * 0.3);
+      wrapped(W, H, x, rnd() * H, (px, py) => ctx.fillRect(px, py, 1, 1));
+    }
   }
+  normalizeMean(c, ROAD_MEAN[kind]);
   return toTexture(c);
 }
 
 /** Old country tarmac: aggregate, patched repairs, cracks, worn centre line. */
 function tarmacTexture(seed: number): THREE.Texture {
-  const W = 128;
-  const H = 256;
+  const W = 256;
+  const H = 512;
   const rnd = mulberry32(seed);
   const lines = (u: number) => Math.exp(-(((u - 0.3) / 0.09) ** 2)) + Math.exp(-(((u - 0.7) / 0.09) ** 2));
-  const [c, ctx] = paint(W, H, (u, v) => {
-    const n = pfbm(u, v * 2, 4, seed);
+  const cell = [0, 0, 0];
+  const [c, ctx] = paint(W, H, (u, v, x, y) => {
+    const n = pfbm(u, v * 2, 4, seed, 5);
     const fine = pfbm(u * 4, v * 8, 32, seed + 3);
-    // Polished, darker wheel lines; lighter, dusty crown and edges.
-    let l = 0.52 + (n - 0.5) * 0.12 + (fine - 0.5) * 0.14 - lines(u) * 0.05;
-    const edge = Math.min(u, 1 - u);
-    l += (1 - Math.min(1, edge / 0.07)) * 0.06;
-    return [l, l, l * 1.02];
+    const ln = lines(u);
+    // Aggregate: grey chips in black binder, worn smooth in the wheel lines.
+    const a = hash(x, y, seed);
+    const a2 = hash(x >> 1, y >> 1, seed + 1);
+    let agg = (a - 0.5) * 0.16 + (a2 - 0.5) * 0.16;
+    if (a2 > 0.97) agg += 0.18;
+    if (a2 < 0.03) agg -= 0.12;
+    agg *= 1 - ln * 0.5;
+    let l = 0.52 + (n - 0.5) * 0.14 + (fine - 0.5) * 0.12 - ln * 0.06 + agg;
+    // Crazed, crocodile-skin cracking in old patches.
+    const old = smoothstep(0.6, 0.7, pfbm(u, v * 2, 3, seed + 8, 3));
+    if (old > 0) {
+      worley(u, v * 2, 26, seed + 4, cell);
+      l -= smoothstep(0.08, 0.0, cell[1] - cell[0]) * 0.22 * old;
+    }
+    // Crumbling, gravelly edges.
+    const edge = Math.min(u, 1 - u) + (pfbm(u, v * 2, 8, seed + 6, 3) - 0.5) * 0.05;
+    const rag = 1 - smoothstep(0.02, 0.075, edge);
+    l += rag * (0.07 + (a - 0.5) * 0.25);
+    return [l * (1 + rag * 0.04), l, l * (1.02 - rag * 0.05)];
   });
-  // Repair patches.
-  for (let i = 0; i < 7; i++) {
+  // Repair patches: newer, darker tar or old pale ones, with a sealed seam.
+  for (let i = 0; i < 9; i++) {
     const x = W * (0.05 + rnd() * 0.6);
     const y = rnd() * H;
-    const w = 12 + rnd() * 40;
-    const h = 10 + rnd() * 40;
-    const l = rnd() < 0.5 ? 0.38 + rnd() * 0.06 : 0.6 + rnd() * 0.06;
-    ctx.fillStyle = rgb(l, l, l * 1.02, 0.6);
+    const w = 24 + rnd() * 80;
+    const h = 20 + rnd() * 80;
+    const l = rnd() < 0.5 ? 0.36 + rnd() * 0.06 : 0.6 + rnd() * 0.06;
+    ctx.fillStyle = rgb(l, l, l * 1.02, 0.35);
     wrapped(W, H, x, y, (px, py) => ctx.fillRect(px, py, w, h));
+    ctx.strokeStyle = rgb(0.18, 0.18, 0.19, 0.4);
+    ctx.lineWidth = 1.5;
+    wrapped(W, H, x, y, (px, py) => ctx.strokeRect(px, py, w, h));
   }
-  // Cracks.
-  ctx.strokeStyle = rgb(0.22, 0.22, 0.23, 0.7);
-  for (let i = 0; i < 14; i++) {
-    let x = rnd() * W;
-    let y = rnd() * H;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    for (let k = 0; k < 6; k++) {
-      x += (rnd() - 0.5) * 14;
-      y += (rnd() - 0.3) * 12;
-      ctx.lineTo(x, y);
-    }
-    ctx.stroke();
+  // Cracks, and long glossy tar snakes where they were sealed.
+  for (let i = 0; i < 22; i++) crack(ctx, W, H, rnd, rnd() * W, rnd() * H, Math.PI / 2 + (rnd() - 0.5) * 2, 8 + Math.floor(rnd() * 8), 12, rgb(0.2, 0.2, 0.21, 0.75), 1.6);
+  for (let i = 0; i < 8; i++) crack(ctx, W, H, rnd, rnd() * W, rnd() * H, Math.PI / 2 + (rnd() - 0.5) * 0.6, 14, 16, rgb(0.1, 0.1, 0.11, 0.65), 3.2);
+  // Oil drips down the middle of each lane.
+  for (let i = 0; i < 16; i++) {
+    const x = W * (rnd() < 0.5 ? 0.5 : rnd() < 0.5 ? 0.15 : 0.85) + (rnd() - 0.5) * 14;
+    const y = rnd() * H;
+    const r = 3 + rnd() * 8;
+    wrapped(W, H, x, y, (px, py) => {
+      const g = ctx.createRadialGradient(px, py, 0, px, py, r);
+      g.addColorStop(0, 'rgba(10,10,12,0.4)');
+      g.addColorStop(1, 'rgba(10,10,12,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(px - r, py - r, r * 2, r * 2);
+    });
   }
-  pebbles(ctx, W, H, rnd, 900, 0.35, 0.5, undefined, 0.6);
-  // Faded, broken centre line.
-  for (let y = 0; y < H; y += 32) {
-    const a = 0.35 + rnd() * 0.35;
+  pebbles(ctx, W, H, rnd, 500, 0.5, 0.9, (u) => 0.25 + (1 - Math.min(1, Math.min(u, 1 - u) / 0.06)) * 0.75, 0.7);
+  // Faded, broken centre line with the aggregate showing through.
+  for (let y = 0; y < H; y += 64) {
+    const a = 0.4 + rnd() * 0.35;
     ctx.fillStyle = rgb(0.92, 0.9, 0.82, a);
-    ctx.fillRect(W / 2 - 1.5, y, 3, 16);
+    ctx.fillRect(W / 2 - 3, y, 6, 32);
   }
+  for (let i = 0; i < 1600; i++) {
+    const l = 0.3 + rnd() * 0.2;
+    ctx.fillStyle = rgb(l, l, l, 0.6);
+    ctx.fillRect(W / 2 - 3 + rnd() * 6, rnd() * H, 1, 1);
+  }
+  normalizeMean(c, ROAD_MEAN.tarmac);
   return toTexture(c);
 }
 
@@ -363,6 +612,16 @@ function hex(c: number): [number, number, number] {
 
 function shade(c: [number, number, number], k: number, a = 1): string {
   return rgb(Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k), a);
+}
+
+/** Furrowed bark down a trunk rectangle: dark fissures, lit ridges. */
+function bark(ctx: Ctx, rnd: () => number, x: number, y: number, w: number, h: number, col: [number, number, number]): void {
+  for (let i = 0; i < h / 3; i++) {
+    const bx = x + rnd() * w;
+    const by = y + rnd() * h;
+    ctx.fillStyle = rnd() < 0.6 ? shade(col, 0.5, 0.8) : shade(col, 1.3, 0.7);
+    ctx.fillRect(bx, by, 1, 3 + rnd() * 9);
+  }
 }
 
 function cardTexture(c: HTMLCanvasElement): THREE.CanvasTexture {
@@ -384,6 +643,7 @@ export function pineCard(seed: number, col: number, col2: number, trunk: number,
   ctx.fillRect(W / 2 - 4, 150, 8, H - 150);
   ctx.fillStyle = shade(tr, 0.7);
   ctx.fillRect(W / 2 + 1, 150, 3, H - 150);
+  bark(ctx, rnd, W / 2 - 4, 150, 8, H - 150, tr);
   const top = 8;
   const bottom = 222;
   const tiers = 7;
@@ -436,6 +696,7 @@ export function leafyCard(seed: number, col: number, col2: number, trunk: number
   const tr = birch ? hex(0xd8d4c8) : hex(trunk);
   ctx.fillStyle = shade(tr, 1);
   ctx.fillRect(W / 2 - 4, 110, 8, H - 110);
+  if (!birch) bark(ctx, rnd, W / 2 - 4, 110, 8, H - 110, tr);
   if (birch) {
     ctx.fillStyle = rgb(0.15, 0.15, 0.15);
     for (let y = 115; y < H; y += 6 + rnd() * 8) ctx.fillRect(W / 2 - 4 + rnd() * 3, y, 3 + rnd() * 3, 1.5);
@@ -449,15 +710,19 @@ export function leafyCard(seed: number, col: number, col2: number, trunk: number
   ctx.lineTo(W / 2 + 24, 90);
   ctx.stroke();
   const clusters: [number, number, number][] = [];
-  for (let i = 0; i < 9; i++) clusters.push([W / 2 + (rnd() - 0.5) * 70, 40 + rnd() * 100, 16 + rnd() * 16]);
-  ctx.fillStyle = shade(b, 0.5);
+  for (let i = 0; i < 12; i++) clusters.push([W / 2 + (rnd() - 0.5) * 72, 36 + rnd() * 104, 13 + rnd() * 15]);
+  // Shadowed core, darkest low and inside the crown.
   for (const [cx, cy, r] of clusters) {
+    const g = ctx.createRadialGradient(cx - r * 0.2, cy - r * 0.3, r * 0.1, cx, cy, r);
+    g.addColorStop(0, shade(b, 0.62));
+    g.addColorStop(1, shade(b, 0.36));
+    ctx.fillStyle = g;
     ctx.beginPath();
     ctx.ellipse(cx, cy, r * 0.85, r * 0.72, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   for (const [cx, cy, r] of clusters) {
-    for (let i = 0; i < 280; i++) {
+    for (let i = 0; i < 300; i++) {
       const ang = rnd() * Math.PI * 2;
       const rr = r * Math.sqrt(rnd());
       const x = cx + Math.cos(ang) * rr;
@@ -751,22 +1016,21 @@ function dryStalkCard(seed: number, col: number): THREE.Texture {
 // ------------------------------------------------------------------ props
 
 export function strawTexture(seed: number): THREE.Texture {
+  const S = 128;
   const rnd = mulberry32(seed);
-  const [c, ctx] = paint(64, 64, (u, v) => {
+  const [c, ctx] = paint(S, S, (u, v, x, y) => {
     const n = pfbm(u, v, 8, seed);
-    const l = 0.62 + (n - 0.5) * 0.2;
+    const l = 0.6 + (n - 0.5) * 0.24 + (hash(x, y, seed) - 0.5) * 0.1;
     return [l * 1.1, l, l * 0.6];
   });
-  for (let i = 0; i < 300; i++) {
-    const l = 0.5 + rnd() * 0.5;
+  // Stalks, mostly lying one way, a few darker damp ones.
+  for (let i = 0; i < 1400; i++) {
+    const l = rnd() < 0.15 ? 0.3 + rnd() * 0.15 : 0.5 + rnd() * 0.5;
     ctx.strokeStyle = rgb(l * 1.1, l, l * 0.55, 0.8);
-    const x = rnd() * 64;
-    const y = rnd() * 64;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + (rnd() - 0.5) * 8, y + (rnd() - 0.5) * 3);
-    ctx.stroke();
+    ctx.lineWidth = 0.6 + rnd() * 0.8;
+    stroke(ctx, S, S, rnd() * S, rnd() * S, (rnd() - 0.5) * 0.7, 4 + rnd() * 12, (rnd() - 0.5) * 2);
   }
+  normalizeMean(c, [0.698, 0.636, 0.376]);
   return toTexture(c);
 }
 
@@ -791,7 +1055,34 @@ export function chevronTexture(): THREE.Texture {
   ctx.strokeStyle = '#222';
   ctx.lineWidth = 3;
   ctx.strokeRect(1.5, 1.5, 125, 61);
+  grime(ctx, 128, 64, 31);
   return toTexture(c, false);
+}
+
+/** Road dirt and wear on a painted sign: splashes low down, rust spots, chips. */
+function grime(ctx: Ctx, w: number, h: number, seed: number, rust = true): void {
+  const rnd = mulberry32(seed);
+  const g = ctx.createLinearGradient(0, h * 0.5, 0, h);
+  g.addColorStop(0, 'rgba(110,92,68,0)');
+  g.addColorStop(1, 'rgba(110,92,68,0.35)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < (w * h) / 40; i++) {
+    const low = Math.pow(rnd(), 0.6);
+    ctx.fillStyle = rnd() < 0.7 ? `rgba(96,78,56,${0.15 + rnd() * 0.3})` : `rgba(255,255,255,${0.1 + rnd() * 0.15})`;
+    ctx.fillRect(rnd() * w, low * h, 0.6 + rnd() * 1.4, 0.6 + rnd());
+  }
+  for (let i = 0; i < (rust ? 6 : 0); i++) {
+    const x = rnd() * w;
+    const y = rnd() * h;
+    const r = 1 + rnd() * 2.5;
+    ctx.fillStyle = 'rgba(120,64,30,0.55)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(120,64,30,0.25)';
+    ctx.fillRect(x - 0.5, y, 1, 3 + rnd() * 8);
+  }
 }
 
 /** Banner text texture (gantries and roadside boards). */
@@ -806,5 +1097,6 @@ export function bannerTexture(label: string, bg: string, fg = '#fff', w = 256, h
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, w / 2, h / 2 + 1);
+  grime(ctx, w, h, label.length * 13 + w, false);
   return toTexture(c, false);
 }

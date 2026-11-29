@@ -20,6 +20,7 @@ import { ROAD_LOOK } from './features';
 import { addArches, addFords, addTunnels } from './featureMesh';
 import { addLandmarks } from './landmarkMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footY, paletteFor } from './structures';
+import { surfaceAtlas } from './atlas';
 
 const CHUNK = 48; // cells per terrain chunk side (a multiple of BLOCK)
 const CELL = 2.5;
@@ -665,6 +666,8 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
           if ((b.leaves ?? 0) > 0) tmp.lerp(leafCol, (b.leaves ?? 0) * 0.45 * smoothstep(0.05, 0.5, fbm(x / 5, z / 5, b.seed + 17, 2)) * (c === 3 ? 0.4 : 1));
           if (lane && c === 3) tmp.lerp(grassCol, 0.6 * lane);
         }
+        // The loose edge darkens toward the verge.
+        if (!edge && (c === 1 || c === C - 2)) tmp.lerp(verge, 0.22);
         if ((c === 2 || c === 4) && !town && !bridge) tmp.multiplyScalar(kind === 'tarmac' ? 1 : rut);
         if (tunnel) tmp.multiplyScalar(0.45);
         tmp.multiplyScalar(shadeAt(x, z));
@@ -674,8 +677,8 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     // Wet roads (and ice) pick up sky reflections; tarmac most of all.
     const tarmac = b.roadKind === 'tarmac';
     const sheen = Math.max((b.wet ?? 0) * (tarmac ? 0.5 : 0.35), b.ice ? 0.12 : 0, tarmac ? 0.05 : 0);
-    const roadMat = onGround(retroMaterial({ map: T.roadTexture(b.seed + 1, b.roadKind), texGain: 1.65, reflect: sheen, spec: sheen * 1.4 + (tarmac ? 0.1 : 0), gloss: 40 }), 2);
-    const townMat = stage.town && !tarmac && b.roadKind !== 'snow' ? onGround(retroMaterial({ map: T.roadTexture(b.seed + 2, 'tarmac'), texGain: 1.65, reflect: Math.max(0.05, (b.wet ?? 0) * 0.5), spec: 0.12 + (b.wet ?? 0) * 0.6, gloss: 40 }), 2) : roadMat;
+    const roadMat = onGround(retroMaterial({ map: T.roadTexture(b.seed + 1, b.roadKind), texGain: 1.65, roadEdge: true, reflect: sheen, spec: sheen * 1.4 + (tarmac ? 0.1 : 0), gloss: 40 }), 2);
+    const townMat = stage.town && !tarmac && b.roadKind !== 'snow' ? onGround(retroMaterial({ map: T.roadTexture(b.seed + 2, 'tarmac'), texGain: 1.65, roadEdge: true, reflect: Math.max(0.05, (b.wet ?? 0) * 0.5), spec: 0.12 + (b.wet ?? 0) * 0.6, gloss: 40 }), 2) : roadMat;
     const piece = 30;
     const kindMats = new Map<string, THREE.Material>();
     const kindMat = (k: keyof typeof ROAD_LOOK) => {
@@ -683,7 +686,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       if (!m) {
         const paved = k === 'tarmac';
         const wet = (b.wet ?? 0) * (paved ? 0.5 : 0.3);
-        kindMats.set(k, (m = onGround(retroMaterial({ map: T.roadTexture(b.seed + 3, ROAD_LOOK[k].texture), texGain: 1.65, reflect: Math.max(wet, paved ? 0.05 : 0.0001), spec: wet * 1.4 + (paved ? 0.12 : 0.0001), gloss: 40 }), 2)));
+        kindMats.set(k, (m = onGround(retroMaterial({ map: T.roadTexture(b.seed + 3, ROAD_LOOK[k].texture), texGain: 1.65, roadEdge: true, reflect: Math.max(wet, paved ? 0.05 : 0.0001), spec: wet * 1.4 + (paved ? 0.12 : 0.0001), gloss: 40 }), 2)));
       }
       return m;
     };
@@ -1025,9 +1028,10 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       const geo = g.geometry();
       if (geo) root.add(new THREE.Mesh(geo, mat));
     };
-    add(gb, retroMaterial({ side: THREE.DoubleSide }));
-    add(win, retroMaterial({ unlit: true, side: THREE.DoubleSide }));
-    add(metal, retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30 }));
+    const atlas = surfaceAtlas();
+    add(gb, retroMaterial({ side: THREE.DoubleSide, atlas }));
+    add(win, retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: night ? 1.6 : 1.9 }));
+    add(metal, retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30, atlas }));
     // Streams under the bridges: water only where the ravine is below its level,
     // so every shore runs into the ground.
     if (b.water)

@@ -228,7 +228,7 @@ function disposeGroup(g: THREE.Object3D): void {
 
 // Graphics presets: render height, scenery density and glow.
 const GFX = {
-  high: { res: 448, density: 1, glow: 0.35, label: 'HIGH' },
+  high: { res: 320, density: 1, glow: 0.3, label: 'HIGH' },
   low: { res: 320, density: 0.45, glow: 0, label: 'LOW (faster)' },
 } as const;
 
@@ -1697,7 +1697,7 @@ fE.add(P, 'finalDrive', 3, 6.5, 0.05);
 fE.add(P, 'drag', 0.1, 1, 0.01);
 fE.add(P, 'downforce', 0, 3, 0.05);
 fE.close();
-const retroCfg = { resolution: 448, vertexSnap: false, affineTextures: true, dither: true, colorDepth: 64, glow: 0.35, grade: 1, camera: 'chase' };
+const retroCfg = { resolution: 320, vertexSnap: false, affineTextures: true, dither: true, colorDepth: 64, glow: 0.3, grade: 1, camera: 'chase' };
 const fR = gui.addFolder('Retro look');
 fR.add(retroCfg, 'resolution', { '240p (PS1)': 240, '320p': 320, '448p (PS2)': 448, native: 0 }).onChange((v: number) => {
   pipeline.verticalRes = v === 0 ? innerHeight : v;

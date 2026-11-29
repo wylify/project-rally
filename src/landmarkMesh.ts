@@ -8,6 +8,7 @@ import type { Landmark, RoadLike } from './features';
 import { mulberry32 } from './noise';
 import { retroMaterial } from './retro';
 import { GB } from './structures';
+import { SURF, surfaceAtlas } from './atlas';
 
 function windmill(root: THREE.Object3D, gb: GB, stage: Pick<RoadLike, 'biome' | 'groundAt'>, m: Landmark): THREE.Object3D {
   const b = stage.biome;
@@ -22,25 +23,43 @@ function windmill(root: THREE.Object3D, gb: GB, stage: Pick<RoadLike, 'biome' | 
   const tip = ring(1.85, 9);
   for (let k = 0; k < 8; k++) {
     const n = (k + 1) % 8;
+    gb.surf = b.houseStyle === 'stone' ? SURF.STONE : SURF.PLASTER;
     gb.quad(low[k], low[n], high[n], high[k], white, 0.86 + (k % 3) * 0.07);
+    gb.surf = SURF.SHINGLE;
     gb.tri(tip[k], tip[n], [0, 11.6, 0], cap, 0.85 + (k % 2) * 0.15);
   }
+  gb.surf = SURF.STONE;
+  gb.cylinder(0, 0, 2.7, -0.6, 0.5, 0x8a867e, 0, 0x8a867e, 8);
+  gb.surf = SURF.BOARDS;
   gb.box(0, 1.1, 2.42, 1.1, 2.2, 0.16, 0x5a4030);
+  gb.surf = SURF.GLASS;
   gb.box(0, 5.4, 1.95, 0.6, 0.8, 0.2, 0x2a3440);
+  gb.surf = SURF.GRAIN;
+  gb.box(0, 4.92, 2.0, 0.8, 0.08, 0.3, white);
+  // Gallery round the cap.
+  gb.surf = SURF.TIMBER;
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    gb.box(Math.cos(a) * 2.05, 8.3, Math.sin(a) * 2.05, 0.08, 0.9, 0.08, 0x4a3a30);
+  }
   // Sails on their own so they can turn.
   const sails = new GB();
   sails.at(0, 0, 0, 0);
+  sails.surf = SURF.TIMBER;
   sails.box(0, 0, 0, 0.6, 0.6, 0.5, 0x3a2e26);
   for (let k = 0; k < 4; k++) {
     const a = (k * Math.PI) / 2;
     const c = Math.cos(a);
     const s = Math.sin(a);
     const at = (along: number, across: number): [number, number, number] => [c * along - s * across, s * along + c * across, 0.1];
+    sails.surf = SURF.TIMBER;
     sails.quad(at(0.2, -0.08), at(6.4, -0.08), at(6.4, 0.08), at(0.2, 0.08), 0x5a4636);
+    sails.surf = SURF.PLASTER;
     sails.quad(at(1.5, 0.08), at(6.3, 0.08), at(6.3, 1.25), at(1.5, 1.25), 0xe2d8c4, 0.95);
+    sails.surf = SURF.TIMBER;
     for (let r = 1.9; r < 6.3; r += 1.1) sails.quad(at(r, 0.08), at(r + 0.09, 0.08), at(r + 0.09, 1.25), at(r, 1.25), 0x5a4636);
   }
-  const wheel = new THREE.Mesh(sails.geometry()!, retroMaterial({ side: THREE.DoubleSide }));
+  const wheel = new THREE.Mesh(sails.geometry()!, retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas() }));
   wheel.position.set(m.x + Math.sin(m.rot) * 2.25, y + 8.6, m.z + Math.cos(m.rot) * 2.25);
   wheel.rotation.order = 'YXZ';
   wheel.rotation.y = m.rot;
@@ -60,6 +79,7 @@ function ruin(gb: GB, stage: Pick<RoadLike, 'biome' | 'groundAt'>, m: Landmark):
     const x = m.x + lx * c + lz * s;
     const z = m.z - lx * s + lz * c;
     gb.at(x, stage.groundAt(x, z) - 0.8, z, m.rot);
+    gb.surf = SURF.STONE;
     gb.box(0, (h + 0.8) / 2, 0, w, h + 0.8, d, stone, snow);
   };
   // Broken curtain walls of a square keep, each block a different height.
@@ -91,6 +111,7 @@ function ruin(gb: GB, stage: Pick<RoadLike, 'biome' | 'groundAt'>, m: Landmark):
 function pier(gb: GB, stage: Pick<RoadLike, 'biome' | 'groundAt'>, x: number, z: number, rot: number, len: number): void {
   const deck = SEA_LEVEL + 0.9;
   gb.at(x, 0, z, rot);
+  gb.surf = SURF.TIMBER;
   const s = Math.sin(rot);
   const c = Math.cos(rot);
   for (let t = -4; t < len; t += 1.4) gb.box(0, deck, t + 0.7, 2.6, 0.18, 1.3, 0x8a6e4e, 0x9a7e5a);
@@ -110,7 +131,9 @@ function harbour(root: THREE.Object3D, gb: GB, stage: Pick<RoadLike, 'biome' | '
   const at = (u: number, v: number) => ({ x: m.x + u * c + v * s, z: m.z - u * s + v * c });
   // Stone quay along the waterfront.
   gb.at(m.x, 0, m.z, m.rot);
+  gb.surf = SURF.STONE;
   gb.box(0, SEA_LEVEL - 0.3, 0, 36, 2.6, 3.4, 0x8e887c, 0xa8a294);
+  gb.surf = SURF.STEEL;
   for (let u = -16; u <= 16; u += 4) gb.box(u, SEA_LEVEL + 1.25, 1.4, 0.35, 0.5, 0.35, 0x2a2a30);
   for (const u of [-14, 2, 15]) {
     const p = at(u, 1.5);
@@ -118,6 +141,7 @@ function harbour(root: THREE.Object3D, gb: GB, stage: Pick<RoadLike, 'biome' | '
   }
   // A crane at one end.
   gb.at(m.x, 0, m.z, m.rot);
+  gb.surf = SURF.STEEL;
   gb.box(-17, SEA_LEVEL + 4, -0.5, 0.6, 6.2, 0.6, 0xd8a020);
   gb.box(-17, SEA_LEVEL + 7, 2, 0.45, 0.45, 6.4, 0xd8a020);
   gb.box(-17, SEA_LEVEL + 5.6, 5, 0.08, 2.4, 0.08, 0x2a2a30);
@@ -128,10 +152,14 @@ function harbour(root: THREE.Object3D, gb: GB, stage: Pick<RoadLike, 'biome' | '
     const y = stage.groundAt(p.x, p.z) - 0.3;
     gb.at(p.x, y, p.z, m.rot);
     const h = 3 + rng() * 1.2;
-    gb.box(0, h / 2, 0, 5.4, h, 5, walls[Math.floor(rng() * walls.length)]);
-    gb.roof(5.4, 5, h, 0.55, 0.3, 0x4a3a34, 0xe8e2d4);
+    const wc = walls[Math.floor(rng() * walls.length)];
+    gb.surf = SURF.BOARDS;
+    gb.box(0, h / 2, 0, 5.4, h, 5, wc);
+    gb.roof(5.4, 5, h, 0.55, 0.3, 0x4a3a34, wc, { roof: SURF.METAL, gable: SURF.BOARDS, fascia: 0xe8e2d4 });
+    gb.box(0, 1.5, 2.52, 3.2, 3, 0.08, 0x3a3430);
   }
   gb.at(m.x, 0, m.z, m.rot);
+  gb.surf = SURF.BOARDS;
   for (let k = 0; k < 9; k++) {
     const w = 0.6 + rng() * 0.5;
     gb.box(-10 + rng() * 22, SEA_LEVEL + 1 + w / 2, -0.8 + rng() * 1.4, w, w, w, 0x9a7a4e);
@@ -161,6 +189,6 @@ export function addLandmarks(root: THREE.Object3D, stage: Pick<RoadLike, 'biome'
     }
   }
   const geo = gb.geometry();
-  if (geo) root.add(new THREE.Mesh(geo, retroMaterial({ side: THREE.DoubleSide })));
+  if (geo) root.add(new THREE.Mesh(geo, retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas() })));
   return spinners;
 }

@@ -68,11 +68,19 @@ function path(ctx: Ctx, to: ToPx, pts: P2[]): void {
   });
 }
 
+/** When set, livery shapes get a thin keyline round them, like cut vinyl. */
+let keyline: string | null = null;
+
 function poly(ctx: Ctx, to: ToPx, pts: P2[], fill: string | CanvasGradient): void {
   path(ctx, to, pts);
   ctx.closePath();
   ctx.fillStyle = fill;
   ctx.fill();
+  if (keyline) {
+    ctx.strokeStyle = keyline;
+    ctx.lineWidth = 0.45;
+    ctx.stroke();
+  }
 }
 
 function line(ctx: Ctx, to: ToPx, pts: P2[], colour: string, width = 0.5, close = false): void {
@@ -244,7 +252,9 @@ function paintSide(ctx: Ctx, to: ToPx, s: CarSpec, ext: Extents, r: Box): void {
   rect(ctx, to, ext.zMin, SIDE_Y.min, ext.zMax, SIDE_Y.max, css(body));
   // Roof and pillars above the belt.
   if (roof !== body) rect(ctx, to, ext.zMin, 0.72, ext.zMax, SIDE_Y.max, css(roof));
+  keyline = 'rgba(8,8,12,0.4)';
   sideLivery(ctx, to, s, ext);
+  keyline = null;
 
   // Baked light: a shoulder highlight, a darker lower body and a sill shadow.
   const [, yTop] = to(0, 0.39);
@@ -341,7 +351,9 @@ function paintTop(ctx: Ctx, to: ToPx, s: CarSpec, ext: Extents): void {
   const g = s.cabin;
   const [cab0, cab1] = cabinRange(s);
   rect(ctx, to, ext.zMin, -HALF, ext.zMax, HALF, css(body));
+  keyline = 'rgba(8,8,12,0.4)';
   topLivery(ctx, to, s, ext);
+  keyline = null;
 
   // Roof panel and number (read from behind, like a helicopter shot).
   const r0 = g.backlight[1];
@@ -562,25 +574,152 @@ function toTexture(c: HTMLCanvasElement): THREE.CanvasTexture {
   return t;
 }
 
-/** Film grain over every view and road dirt along the lower flanks and tail. */
-function weather(ctx: Ctx, seed: number): void {
-  let n = seed * 7919 + 1;
+/** Mud, dust and wear: what a stage does to a car. Colours of wet and dry dirt. */
+const mud = (a: number) => `rgba(84,66,46,${a.toFixed(3)})`;
+const dust = (a: number) => `rgba(156,136,106,${a.toFixed(3)})`;
+
+function weather(ctx: Ctx, s: CarSpec, ext: Extents, to: Record<Region, ToPx>): void {
+  let n = s.number * 7919 + 1;
   const rnd = () => (n = (n * 16807) % 2147483647) / 2147483647;
-  const speckle = (r: Box, from: number, count: number, colour: string, size: number) => {
+  const len = ext.zMax - ext.zMin;
+  const blob = (x: number, y: number, w: number, h: number, colour: string) => {
     ctx.fillStyle = colour;
+    ctx.beginPath();
+    ctx.ellipse(x, y, w, h, (rnd() - 0.5) * 0.6, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  const speckle = (r: Box, count: number, colour: string, size: number) => {
+    ctx.fillStyle = colour;
+    for (let i = 0; i < count; i++) ctx.fillRect(r.x + rnd() * r.w, r.y + rnd() * r.h, size * (0.4 + rnd()), size * (0.4 + rnd()) * 0.6);
+  };
+  const vgrad = (r: Box, y0: number, y1: number, stops: [number, string][]) => {
+    const g = ctx.createLinearGradient(0, y0, 0, y1);
+    for (const [t, c] of stops) g.addColorStop(t, c);
+    ctx.fillStyle = g;
+    ctx.fillRect(r.x, Math.min(y0, y1), r.w, Math.abs(y1 - y0));
+  };
+  const scratches = (r: Box, count: number, horizontal: boolean) => {
     for (let i = 0; i < count; i++) {
-      // Denser towards the bottom of the strip.
-      const t = 1 - (1 - from) * Math.pow(rnd(), 1.8);
-      ctx.fillRect(r.x + rnd() * r.w, r.y + t * r.h, size * (0.4 + rnd()), size * (0.4 + rnd()) * 0.6);
+      const x = r.x + rnd() * r.w;
+      const y = r.y + rnd() * r.h;
+      const l = 2 + rnd() * 12;
+      const a = (horizontal ? 0 : Math.PI / 2) + (rnd() - 0.5) * 0.5;
+      ctx.strokeStyle = rnd() < 0.7 ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.25)';
+      ctx.lineWidth = 0.25 + rnd() * 0.25;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+      ctx.stroke();
     }
   };
-  for (const r of [RECT.sideL, RECT.sideR]) speckle(r, 0.68, 900, 'rgba(112,92,66,0.4)', 0.9);
-  speckle(RECT.rear, 0.5, 600, 'rgba(112,92,66,0.35)', 0.9);
-  speckle(RECT.front, 0.6, 250, 'rgba(112,92,66,0.3)', 0.7);
-  for (const r of [RECT.sideL, RECT.sideR, RECT.top, RECT.front, RECT.rear]) {
-    speckle(r, 0, (r.w * r.h) / 10, 'rgba(0,0,0,0.09)', 0.8);
-    speckle(r, 0, (r.w * r.h) / 14, 'rgba(255,255,255,0.08)', 0.8);
+  // Paint grain (orange peel and flake) over every view.
+  for (const r of [RECT.sideL, RECT.sideR, RECT.top, RECT.front, RECT.rear])
+    clipped(ctx, r, () => {
+      speckle(r, (r.w * r.h) / 8, 'rgba(0,0,0,0.07)', 0.7);
+      speckle(r, (r.w * r.h) / 12, 'rgba(255,255,255,0.05)', 0.6);
+    });
+
+  for (const side of ['sideL', 'sideR'] as const) {
+    const r = RECT[side];
+    const T = to[side];
+    clipped(ctx, r, () => {
+      // A film of road dust low down, wet mud along the sills, more of it
+      // towards the back.
+      vgrad(r, T(0, 0.2)[1], T(0, -0.45)[1], [[0, dust(0)], [0.45, dust(0.16)], [0.8, mud(0.32)], [1, mud(0.62)]]);
+      const [xa] = T(ext.zMin, 0);
+      const [xb] = T(0.2, 0);
+      const gh = ctx.createLinearGradient(xa, 0, xb, 0);
+      gh.addColorStop(0, dust(0.28));
+      gh.addColorStop(1, dust(0));
+      ctx.fillStyle = gh;
+      const [, yy0] = T(0, 0.5);
+      const [, yy1] = T(0, -0.45);
+      ctx.fillRect(Math.min(xa, xb), yy0, Math.abs(xb - xa), yy1 - yy0);
+      for (const wz of WHEEL_Z) {
+        // Spray thrown back off the tyre: dense and low near the wheel,
+        // thinning out and rising behind it, streaked along the car.
+        for (let i = 0; i < 1500; i++) {
+          const t = Math.pow(rnd(), 1.5);
+          const z = wz - ARCH_R * 0.55 - t * 1.35;
+          if (z < ext.zMin) continue;
+          const y = -0.46 + Math.pow(rnd(), 1.4) * (0.1 + 0.52 * (1 - t));
+          const [x, py] = T(z, y);
+          const sz = 0.2 + rnd() * 0.85 * (1 - t * 0.7);
+          ctx.fillStyle = rnd() < 0.75 ? mud(0.2 + 0.55 * (1 - t) * rnd()) : dust(0.35);
+          ctx.fillRect(x - sz, py, sz * (1.5 + rnd() * 2), sz);
+        }
+        // Caked round the arch lip, heaviest on its trailing side.
+        for (let i = 0; i < 320; i++) {
+          const a = Math.PI * rnd();
+          if (Math.cos(a) > -0.2 && rnd() < 0.85) continue;
+          const rad = ARCH_R + 0.01 + Math.pow(rnd(), 2.5) * 0.12;
+          const [x, py] = T(wz + Math.cos(a) * rad, WHEEL_Y + Math.sin(a) * rad);
+          blob(x, py, 0.3 + rnd() * 1.1, 0.25 + rnd() * 0.7, mud(0.3 + rnd() * 0.45));
+        }
+      }
+      // Clods stuck along the sill.
+      for (let i = 0; i < 90; i++) {
+        const [x, py] = T(ext.zMin + rnd() * len, -0.43 + rnd() * 0.08);
+        blob(x, py, 0.5 + rnd() * 1.6, 0.4 + rnd() * 0.9, mud(0.45 + rnd() * 0.4));
+      }
+      // Stone chips on the leading edges, scratches along the doors.
+      for (let i = 0; i < 30; i++) {
+        const [x, py] = T(ext.zMax - Math.pow(rnd(), 2) * 1.2, -0.4 + rnd() * 0.6);
+        blob(x, py, 0.2 + rnd() * 0.2, 0.15 + rnd() * 0.15, rnd() < 0.5 ? 'rgba(206,206,200,0.5)' : 'rgba(40,40,44,0.6)');
+      }
+      const [x0, y0] = T(ext.zMax - 0.3, 0.32);
+      const [x1, y1] = T(ext.zMin + 0.3, -0.3);
+      scratches({ x: Math.min(x0, x1), y: y0, w: Math.abs(x1 - x0), h: y1 - y0 }, 22, true);
+    });
   }
+
+  // Front: chips and bugs over the nose, grime under the bumper.
+  clipped(ctx, RECT.front, () => {
+    const r = RECT.front;
+    const T = to.front;
+    vgrad(r, T(0, 0.0)[1], T(0, -0.4)[1], [[0, dust(0)], [0.6, dust(0.22)], [1, mud(0.45)]]);
+    for (let i = 0; i < 70; i++) {
+      const [x, y] = T((rnd() - 0.5) * 1.9, -0.35 + Math.pow(rnd(), 1.5) * 0.7);
+      blob(x, y, 0.2 + rnd() * 0.2, 0.15 + rnd() * 0.15, rnd() < 0.5 ? 'rgba(210,210,204,0.5)' : 'rgba(70,62,40,0.6)');
+    }
+  });
+  // Top: dust settling on the flat panels, worst behind the cabin; chips on
+  // the bonnet nose.
+  clipped(ctx, RECT.top, () => {
+    const r = RECT.top;
+    const T = to.top;
+    const [xa] = T(ext.zMin, 0);
+    const [xb] = T(ext.zMax, 0);
+    const g = ctx.createLinearGradient(xa, 0, xb, 0);
+    g.addColorStop(0, dust(0.32));
+    g.addColorStop(0.45, dust(0.1));
+    g.addColorStop(0.75, dust(0.05));
+    g.addColorStop(1, dust(0.18));
+    ctx.fillStyle = g;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    for (let i = 0; i < 600; i++) {
+      const [x, y] = T(ext.zMin + rnd() * len, (rnd() - 0.5) * 2.1);
+      blob(x, y, 0.3 + rnd() * 1.4, 0.2 + rnd() * 0.6, dust(0.05 + rnd() * 0.12));
+    }
+    for (let i = 0; i < 45; i++) {
+      const [x, y] = T(ext.zMax - Math.pow(rnd(), 2.2) * 0.5, (rnd() - 0.5) * 1.7);
+      blob(x, y, 0.15 + rnd() * 0.2, 0.15 + rnd() * 0.15, 'rgba(210,210,204,0.5)');
+    }
+    // Grime washed along the edges of the bonnet and boot.
+    vgrad(r, r.y, r.y + 10, [[0, dust(0.3)], [1, dust(0)]]);
+    vgrad(r, r.y + r.h, r.y + r.h - 10, [[0, dust(0.3)], [1, dust(0)]]);
+  });
+  // Rear: the dust cloud the car drags behind it settles on the tail.
+  clipped(ctx, RECT.rear, () => {
+    const r = RECT.rear;
+    const T = to.rear;
+    vgrad(r, T(0, 0.55)[1], T(0, -0.4)[1], [[0, dust(0.12)], [0.5, dust(0.3)], [0.8, mud(0.4)], [1, mud(0.65)]]);
+    for (let i = 0; i < 900; i++) {
+      const [x, y] = T((rnd() - 0.5) * 2.1, -0.4 + Math.pow(rnd(), 1.6) * 0.9);
+      blob(x, y, 0.2 + rnd() * 0.8, 0.2 + rnd() * 0.5, rnd() < 0.6 ? mud(0.2 + rnd() * 0.4) : dust(0.3));
+    }
+    scratches(r, 10, true);
+  });
 }
 
 export function carTexture(spec: CarSpec, ext: Extents): THREE.CanvasTexture {
@@ -596,7 +735,7 @@ export function carTexture(spec: CarSpec, ext: Extents): THREE.CanvasTexture {
   clipped(ctx, RECT.front, () => paintFront(ctx, to.front, spec));
   clipped(ctx, RECT.rear, () => paintRear(ctx, to.rear, spec));
   paintExtras(ctx, spec);
-  weather(ctx, spec.number);
+  weather(ctx, spec, ext, to);
   return toTexture(canvas);
 }
 
