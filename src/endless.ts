@@ -12,7 +12,8 @@
 import type { Biome, Surface } from './biomes';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { Coast, SEA_LEVEL, SHORE_KEEP, reliefFor } from './coast';
-import { FORD_HALF, FORD_REACH, FORD_WATER, SURF_WATER, TUNNEL_CUT, TUNNEL_TOP, TUNNEL_VAULT, TUNNEL_WALL, legHeight } from './features';
+import { FORD_HALF, FORD_REACH, FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, hillAt, legHeight, makeTunnelHill } from './features';
+import type { HillGround, TunnelHill } from './features';
 import type { Ford, Landmark, Span, Switchbacks } from './features';
 import { forestAtFor, iceAtFor, terrainRawFor } from './stage';
 import { easeFromStart, easeToGantry, forestEdgeAt, roadHalfAt, scatterRoadside } from './scenery';
@@ -25,6 +26,7 @@ export const TILE = 64; // cells per tile side
 export const TILE_M = TILE * CELL;
 const TV = TILE + 1; // vertices per tile side
 const STAMP_RADIUS = 42;
+const HILL: HillGround = { rise: 0, base: 0, w: 0, out: 0 };
 /** Terrain tiles exist this far from the road. */
 const NEAR_R = 170;
 /** Content is placed in pieces of this many centreline samples. */
@@ -155,6 +157,8 @@ export class EndlessTrack implements Track {
   // ---- set pieces
   fords: Ford[] = [];
   tunnels: Span[] = [];
+  /** The hill over each tunnel. */
+  private hills: TunnelHill[] = [];
   /** Road samples with a rock arch over them. */
   arches: number[] = [];
   switchbacks: Switchbacks[] = [];
@@ -743,6 +747,15 @@ export class EndlessTrack implements Track {
         if (this.coast && this.coast.inland(this.xs[i], this.zs[i]) < 60) continue;
         this.tunnels.push({ a: i - half, b: i + half });
         for (let j = i - half - 20; j <= i + half + 20; j++) this.widths[j] = lerp(this.halfAt(j), 3.7, smoothstep(half + 20, half, Math.abs(j - i)));
+        const hill = makeTunnelHill(this, i - half, i + half, this.final, this.base.seed);
+        this.hills.push(hill);
+        // The hill reaches well beyond the road's own carving.
+        const r = half + HILL_TAIL + HILL_REACH + TILE_M;
+        for (const t of this.tiles.values())
+          if (Math.hypot(t.x0 + TILE_M / 2 - hill.cx, t.z0 + TILE_M / 2 - hill.cz) < r) {
+            t.heightsDirty = true;
+            t.version++;
+          }
         this.addCall({ index: i - half - 14, dir: 1, severity: 0, length: half * 2, kind: 'tunnel' });
       } else if (kind === 'ford') {
         // Level the road through it, then dip it into the stream.
@@ -923,7 +936,7 @@ export class EndlessTrack implements Track {
         const x = t.x0 + i * CELL;
         const z = t.z0 + j * CELL;
         if (nn < 0) {
-          t.height[idx] = this.carveFords(x, z, t.raw[idx], -1, 1e9);
+          t.height[idx] = this.carveFords(x, z, this.hills.length ? this.onHills(x, z, t.raw[idx], -1, 1e9) : t.raw[idx], -1, 1e9);
           t.pdist[idx] = 1e9;
           continue;
         }
@@ -948,10 +961,34 @@ export class EndlessTrack implements Track {
         const tunnel = this.tunnels.length > 0 && this.tunnelIdx(nn, 20);
         const ditch = flatten || tunnel ? 0 : -0.55 * Math.exp(-(((d - (hw + 2.6)) / 1.3) ** 2));
         let h = lerp(ry, t.raw[idx], w) + ditch * (1 - w);
-        // Tunnels: the ground stands high on both sides of the cutting.
-        if (tunnel && this.tunnelIdx(nn) && d > hw + TUNNEL_CUT) h = lerp(Math.max(h, this.ys[nn] + TUNNEL_TOP), h, smoothstep(22, 36, d));
+        // Tunnels run under a hill, entered along rock cuttings.
+        if (this.hills.length) h = this.onHills(x, z, h, nn, d);
         t.height[idx] = this.carveFords(x, z, h, nn, d);
       }
+  }
+
+  /** Ground `h` at (x, z) raised into the hills over the tunnels (nn: nearest road sample, d: distance to it). */
+  private onHills(x: number, z: number, h: number, nn: number, d: number): number {
+    for (const hl of this.hills) {
+      if (!hillAt(hl, x, z, HILL)) continue;
+      let k = 1;
+      let base = HILL.base;
+      if (nn >= 0) {
+        const hw = this.halfAt(nn);
+        if (nn >= hl.a - HILL_TAIL - 12 && nn <= hl.b + HILL_TAIL + 12) {
+          // The tunnel's own road: level through the bore and its cuttings,
+          // whose rock walls lean back a little further from the mouths.
+          const out = Math.max(0, hl.a - nn, nn - hl.b);
+          k = smoothstep(hw + TUNNEL_CUT, hw + TUNNEL_CUT + 1 + out * 0.35, d);
+          // Right over the bore the earth meets the vault's crown.
+          if (out === 0) base = lerp(this.ys[nn], base, smoothstep(8, 30, d));
+        } else k = smoothstep(hw + 2.5, STAMP_RADIUS - 6, d); // some other road: it keeps its embankment
+      }
+      let w = HILL.w * k;
+      if (this.coast) w *= smoothstep(10, 45, this.coast.inland(x, z));
+      if (w > 0) h = Math.max(h, lerp(h, base + HILL.rise, w));
+    }
+    return h;
   }
 
   /** Digs the stream beds beside the fords out of height `h`. */

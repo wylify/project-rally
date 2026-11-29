@@ -4,6 +4,7 @@
 
 import { BIOMES } from './biomes';
 import type { Biome, Surface } from './biomes';
+import { clamp, fbm, mulberry32, smoothstep } from './noise';
 
 /** Surfaces a road can change to along the way. */
 export type RoadKind = 'tarmac' | 'gravel' | 'sand';
@@ -63,6 +64,108 @@ export const TUNNEL_TOP = 9.5;
 export const TUNNEL_VAULT = 5.6;
 /** Ground beside a tunnel stays at road level out to here (beyond the edge). */
 export const TUNNEL_CUT = 4.2;
+
+/** How far a tunnel's hill runs on past each mouth, and spreads to either side at most. */
+export const HILL_TAIL = 52;
+export const HILL_REACH = 180;
+
+/**
+ * The hill a tunnel bores through. A tunnel only makes sense under ground that
+ * stands high all round it, so its hill spreads wide to both sides and slopes
+ * down past both mouths: the road runs into it along a rock cutting.
+ */
+export interface TunnelHill {
+  a: number;
+  b: number;
+  /** Middle of the bore and the road's direction there. */
+  cx: number;
+  cz: number;
+  dx: number;
+  dz: number;
+  /** From the middle to each mouth, m. */
+  half: number;
+  /** Road height at the middle and its grade along the bore. */
+  y0: number;
+  slope: number;
+  /** Highest the hill stands over the road, and how far it spreads, to the [right, left]. */
+  peak: [number, number];
+  reach: [number, number];
+  seed: number;
+}
+
+type RoadSamples = { xs: ArrayLike<number>; zs: ArrayLike<number>; ys: ArrayLike<number>; dxs: ArrayLike<number>; dzs: ArrayLike<number> };
+
+/**
+ * The hill over the tunnel at samples a..b of a road with `count` samples.
+ * It shrinks on a side where another part of the road passes close by, so it
+ * never buries the road.
+ */
+export function makeTunnelHill(road: RoadSamples, a: number, b: number, count: number, seed: number): TunnelHill {
+  const m = (a + b) >> 1;
+  const cx = road.xs[m];
+  const cz = road.zs[m];
+  // The bore runs from mouth to mouth (the road is all but straight there).
+  let dx = road.xs[b] - road.xs[a];
+  let dz = road.zs[b] - road.zs[a];
+  const len = Math.hypot(dx, dz) || 1;
+  dx /= len;
+  dz /= len;
+  const half = len / 2;
+  const rng = mulberry32(seed * 977 + m * 131 + 7);
+  const reach: [number, number] = [HILL_REACH * (0.7 + rng() * 0.3), HILL_REACH * (0.7 + rng() * 0.3)];
+  const tall = TUNNEL_TOP + 9 + rng() * 15;
+  // One shoulder usually stands higher: a spur off higher ground.
+  const lean = rng();
+  const peak: [number, number] = [tall * (0.75 + lean * 0.35), tall * (1.1 - lean * 0.35)];
+  const pad = HILL_TAIL + 40;
+  for (let j = 0; j < count; j += 2) {
+    if (j >= a - pad && j <= b + pad) continue;
+    const ex = road.xs[j] - cx;
+    const ez = road.zs[j] - cz;
+    const u = ex * dx + ez * dz;
+    if (Math.abs(u) > half + HILL_TAIL + 25) continue;
+    const v = ex * dz - ez * dx;
+    const s = v >= 0 ? 1 : 0;
+    reach[s] = Math.min(reach[s], Math.max(45, Math.abs(v) - 32));
+  }
+  // A narrower hill is a lower one, so its slopes stay climbable to the eye.
+  for (const s of [0, 1]) peak[s] = TUNNEL_TOP + (peak[s] - TUNNEL_TOP) * Math.min(1, reach[s] / 110);
+  return { a, b, cx, cz, dx, dz, half, y0: road.ys[m], slope: (road.ys[b] - road.ys[a]) / Math.max(1, b - a), peak, reach, seed: seed + m };
+}
+
+/** Result of `hillAt`: the hill's ground, the road height it stands on, and its hold (0..1). */
+export interface HillGround {
+  rise: number;
+  base: number;
+  w: number;
+  /** Metres beyond the nearer mouth (0 over the bore). */
+  out: number;
+}
+
+/** The tunnel hill's ground at (x, z), or false where it leaves the land alone. */
+export function hillAt(h: TunnelHill, x: number, z: number, g: HillGround): boolean {
+  const ex = x - h.cx;
+  const ez = z - h.cz;
+  const u = ex * h.dx + ez * h.dz;
+  const out = Math.max(0, Math.abs(u) - h.half - 2);
+  if (out > HILL_TAIL) return false;
+  const v = ex * h.dz - ez * h.dx;
+  const s = v >= 0 ? 1 : 0;
+  const av = Math.abs(v);
+  const reach = h.reach[s];
+  if (av > reach) return false;
+  // Ends and flanks wander, so the hill is no ruled block.
+  const tail = HILL_TAIL * (0.72 + 0.28 * (fbm(v / 34, 1.7, h.seed + 5, 2) * 0.5 + 0.5));
+  const w = (1 - smoothstep(0, tail, out)) * (1 - smoothstep(reach * (0.45 + 0.15 * fbm(u / 40, 3.3, h.seed + 9, 2)), reach, av));
+  if (w <= 0) return false;
+  // Earth over the vault right beside the road, rising to the hill's shoulder.
+  const shoulder = smoothstep(12, Math.max(30, Math.min(60, reach * 0.5)), av);
+  g.rise = TUNNEL_TOP + (h.peak[s] - TUNNEL_TOP) * shoulder + fbm(x / 38, z / 38, h.seed, 3) * 4 * smoothstep(10, 40, av);
+  g.base = h.y0 + h.slope * clamp(u, -h.half, h.half);
+  g.w = w;
+  g.out = out;
+  return true;
+}
 
 /** A stretch of switchbacks climbing one slope. */
 export interface Switchbacks {

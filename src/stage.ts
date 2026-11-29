@@ -11,8 +11,8 @@
 import type { Barrier, Biome, Season, Surface } from './biomes';
 import { Coast, SEA_LEVEL, SHORE_KEEP, reliefFor, ultraOf } from './coast';
 import type { CoastSpec } from './coast';
-import { FORD_HALF, FORD_REACH, FORD_WATER, SURF_WATER, TUNNEL_CUT, TUNNEL_TOP, TUNNEL_VAULT, TUNNEL_WALL, legHeight, roadSurface } from './features';
-import type { Ford, Landmark, RoadKind, Span, SurfaceChange, Switchbacks } from './features';
+import { FORD_HALF, FORD_REACH, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, hillAt, legHeight, makeTunnelHill, roadSurface } from './features';
+import type { Ford, HillGround, Landmark, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
@@ -20,6 +20,7 @@ import type { TimeOfDay, Weather } from './weather';
 export const ROAD_HALF = 3.7;
 const CELL = 2.5;
 const STAMP_RADIUS = 42;
+const HILL: HillGround = { rise: 0, base: 0, w: 0, out: 0 };
 
 /** Everything needed to build a stage. The same spec always gives the same stage. */
 export interface TrackSpec {
@@ -997,6 +998,30 @@ export class Stage implements Track {
     }
   }
 
+  /** Ground `t` at (x, z) raised into the hills over the tunnels (n: nearest road sample, d: distance to it). */
+  private onHills(hills: TunnelHill[], x: number, z: number, t: number, n: number, d: number): number {
+    for (const hl of hills) {
+      if (!hillAt(hl, x, z, HILL)) continue;
+      let k = 1;
+      let base = HILL.base;
+      if (n >= 0) {
+        const hw = this.hw[n];
+        if (n >= hl.a - HILL_TAIL - 12 && n <= hl.b + HILL_TAIL + 12) {
+          // The tunnel's own road: level through the bore and its cuttings,
+          // whose rock walls lean back a little further from the mouths.
+          const out = Math.max(0, hl.a - n, n - hl.b);
+          k = smoothstep(hw + TUNNEL_CUT, hw + TUNNEL_CUT + 1 + out * 0.35, d);
+          // Right over the bore the earth meets the vault's crown.
+          if (out === 0) base = lerp(this.ys[n], base, smoothstep(8, 30, d));
+        } else k = smoothstep(hw + 2.2, STAMP_RADIUS - 4, d); // some other road: it keeps its embankment
+      }
+      let w = HILL.w * k;
+      if (this.coast) w *= smoothstep(10, 45, this.coast.inland(x, z));
+      if (w > 0) t = Math.max(t, lerp(t, base + HILL.rise, w));
+    }
+    return t;
+  }
+
   /** Tunnel at sample i (within `pad` samples of one)? */
   tunnelIdx(i: number, pad = 0): boolean {
     for (const t of this.tunnels) if (i >= t.a - pad && i <= t.b + pad) return true;
@@ -1380,6 +1405,7 @@ export class Stage implements Track {
       }
     }
 
+    const hills = this.tunnels.map((tn) => makeTunnelHill(this, tn.a, tn.b, this.length, this.spec.seed));
     const legacy = !!this.spec.legacy;
     const snow = legacy ? 0 : (this.biome.snowbanks ?? 0);
     const town = this.town;
@@ -1428,10 +1454,8 @@ export class Stage implements Track {
             t = lerp(ry, t, w) + side * (1 - w) * (1 - tk);
           }
         }
-        // Tunnels: the ground stands high on both sides of the cutting.
-        if (n >= 0 && this.tunnels.length && this.tunnelIdx(n) && this.dist[idx] > this.hw[n] + TUNNEL_CUT) {
-          t = lerp(Math.max(t, this.ys[n] + TUNNEL_TOP), t, smoothstep(22, 36, this.dist[idx]));
-        }
+        // Tunnels run under a hill, entered along rock cuttings.
+        if (hills.length) t = this.onHills(hills, x, z, t, n, this.dist[idx]);
         // Stream beds of the fords.
         for (const f of this.fords) {
           const ex = x - f.cx;
