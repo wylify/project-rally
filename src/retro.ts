@@ -26,6 +26,9 @@ export const retroUniforms = {
   uHeadPos: { value: new THREE.Vector3() },
   uHeadDir: { value: new THREE.Vector3(0, 0, 1) },
   uHead: { value: 0 },
+  // Exhaust flames: a brief orange point light behind the car.
+  uFlamePos: { value: new THREE.Vector3() },
+  uFlame: { value: 0 },
 };
 
 const common = /* glsl */ `
@@ -126,6 +129,8 @@ const fragment = /* glsl */ `
   uniform vec3 uHeadPos;
   uniform vec3 uHeadDir;
   uniform float uHead;
+  uniform vec3 uFlamePos;
+  uniform float uFlame;
   uniform sampler2D uMap;
   uniform sampler2D uMap2;
   uniform sampler2D uMap3;
@@ -199,6 +204,14 @@ const fragment = /* glsl */ `
           float cone = smoothstep(0.8, 0.95, dot(-Lh, uHeadDir));
           float facing = 0.35 + 0.65 * max(dot(N, Lh), 0.0);
           light += vec3(1.0, 0.95, 0.82) * (uHead * 2.6 * cone * facing / (1.0 + dh * dh * 0.0035));
+        }
+        if (uFlame > 0.0) {
+          vec3 Lf = uFlamePos - vWorld;
+          float df = length(Lf);
+          float lit = 0.3 + 0.7 * max(dot(N, Lf / max(df, 0.01)), 0.0);
+          // Hardly shows in daylight; lights up the road at night.
+          float dusk = 1.0 - smoothstep(0.25, 1.1, dot(uSunColor, vec3(0.33)));
+          light += vec3(1.0, 0.45, 0.12) * (uFlame * (0.5 + 2.6 * dusk) * lit / (1.0 + df * df * 0.22));
         }
         vec3 c = base * light;
       #endif

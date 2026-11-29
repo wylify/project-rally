@@ -1,141 +1,346 @@
-// Synthesised audio (no sample files): engine from detuned oscillators,
-// surface rumble and slide crunch from filtered noise, impact thumps.
+// The game's sound, all synthesised. The engine and exhaust run sample by sample
+// on the audio thread (sound/engineDsp.ts); tyres, weather and crashes are in
+// sound/world.ts. This file wires them together, mixes them for the camera in
+// use and turns what the car is doing into sound events.
+
+import workletUrl from './sound/engine.worklet.ts?worker&url';
+import { EngineDsp } from './sound/engineDsp';
+import type { EngineEvent, EngineState } from './sound/engineDsp';
+import type { BangMessage, EngineMessage } from './sound/engine.worklet';
+import { Trackside } from './sound/trackside';
+import type { TracksideFrame } from './sound/trackside';
+import { engineProfile } from './sound/profiles';
+import { WorldSound, groundOf } from './sound/world';
+import type { Ground } from './sound/world';
+import type { CamMode } from './camera';
+import type { Vehicle } from './vehicle';
+
+export interface AudioScene {
+  /** On the start line, revving against launch control. */
+  launch: boolean;
+  handbrake: boolean;
+  camera: CamMode;
+  wet: number;
+  precip: 'rain' | 'snow' | null;
+  /** 0..1 engine damage that should be heard. */
+  engineDamage: number;
+  trackside: TracksideFrame;
+}
+
+/** Each 0..1. */
+export interface Volumes {
+  master: number;
+  engine: number;
+  effects: number;
+}
+
+/** Exhaust level, exhaust brightness (Hz), close-up level, echo send. */
+const MIX: Record<CamMode, [number, number, number, number]> = {
+  chase: [0.85, 9000, 0.7, 0.16],
+  far: [0.68, 6500, 0.45, 0.28],
+  close: [0.92, 11000, 0.85, 0.12],
+  bonnet: [0.55, 2600, 1.5, 0.07],
+};
 
 export class CarAudio {
   private ctx: AudioContext | null = null;
-  private master!: GainNode;
-  private oscs: OscillatorNode[] = [];
-  private engineFilter!: BiquadFilterNode;
-  private engineGain!: GainNode;
-  private rumbleGain!: GainNode;
-  private rumbleFilter!: BiquadFilterNode;
-  private slideGain!: GainNode;
-  private slideFilter!: BiquadFilterNode;
-  private noiseBuf!: AudioBuffer;
+  private volumeGain!: GainNode;
+  private exhaustTone!: BiquadFilterNode;
+  private exhaustGain!: GainNode;
+  private closeGain!: GainNode;
+  private engineVolume!: GainNode;
+  /** Dips the engine for a moment so a crash comes through. */
+  private duck!: GainNode;
+  private effectsVolume!: GainNode;
+  private slapSend!: GainNode;
+  private longSend!: GainNode;
+  private echoIn!: GainNode;
+  private trackside: Trackside | null = null;
+  /** Called when something bangs in the exhaust, with its strength. */
+  onBang: (strength: number) => void = () => {};
+  private engineIn!: ChannelSplitterNode;
+  private world: WorldSound | null = null;
+  private send: (m: EngineMessage) => void = () => {};
+  private carId = 'kestrel';
+  private volumes: Volumes = { master: 1, engine: 1, effects: 1 };
+  private active = false;
+  private suspendTimer = 0;
   muted = false;
+
+  // What the car was doing last frame, to spot changes.
+  private gear = 2;
+  private exhaustEchoVolume!: GainNode;
+  private airTime = 0;
+  private fallSpeed = 0;
+  private handbrake = false;
+  private compression = [0, 0, 0, 0];
+  private knockCooldown = 0;
+  private crashedAt = -1;
+  private crashSeverity = 0;
 
   start(): void {
     if (this.ctx) {
       void this.ctx.resume();
       return;
     }
-    const ctx = new AudioContext();
+    const ctx = new AudioContext({ latencyHint: 'interactive' });
     this.ctx = ctx;
-    this.master = ctx.createGain();
-    this.master.gain.value = 0.5;
-    this.master.connect(ctx.destination);
 
-    // Engine
-    this.engineFilter = ctx.createBiquadFilter();
-    this.engineFilter.type = 'lowpass';
-    this.engineFilter.Q.value = 2.5;
-    const shaper = ctx.createWaveShaper();
-    const curve = new Float32Array(256);
-    for (let i = 0; i < 256; i++) {
-      const x = (i / 255) * 2 - 1;
-      curve[i] = Math.tanh(x * 2.5);
-    }
-    shaper.curve = curve;
-    this.engineGain = ctx.createGain();
-    this.engineGain.gain.value = 0;
-    const mix = ctx.createGain();
-    mix.gain.value = 0.35;
-    const types: OscillatorType[] = ['sawtooth', 'square', 'sawtooth'];
-    const mults = [1, 0.5, 2.01];
-    types.forEach((t, i) => {
-      const o = ctx.createOscillator();
-      o.type = t;
-      o.frequency.value = 30 * mults[i];
-      const g = ctx.createGain();
-      g.gain.value = [0.5, 0.35, 0.15][i];
-      o.connect(g).connect(mix);
-      o.start();
-      this.oscs.push(o);
-    });
-    mix.connect(shaper).connect(this.engineFilter).connect(this.engineGain).connect(this.master);
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -12;
+    limiter.knee.value = 8;
+    limiter.ratio.value = 6;
+    limiter.attack.value = 0.004;
+    limiter.release.value = 0.18;
+    this.volumeGain = ctx.createGain();
+    this.volumeGain.gain.value = 0;
+    limiter.connect(this.volumeGain).connect(ctx.destination);
 
-    // Noise source shared by rumble and slide.
-    this.noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-    const d = this.noiseBuf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    const mkNoise = () => {
-      const s = ctx.createBufferSource();
-      s.buffer = this.noiseBuf;
-      s.loop = true;
-      s.start();
-      return s;
+    this.engineVolume = ctx.createGain();
+    this.effectsVolume = ctx.createGain();
+    this.duck = ctx.createGain();
+    this.duck.connect(limiter);
+    this.engineVolume.connect(this.duck);
+    this.effectsVolume.connect(limiter);
+
+    // Two echoes, mixed by where the car is: slaps off trees and walls, and
+    // the longer roll of a canyon.
+    this.echoIn = ctx.createGain();
+    const echo = (buffer: AudioBuffer) => {
+      const send = ctx.createGain();
+      send.gain.value = 0;
+      const verb = ctx.createConvolver();
+      verb.buffer = buffer;
+      this.echoIn.connect(send).connect(verb).connect(limiter);
+      return send;
     };
-    this.rumbleFilter = ctx.createBiquadFilter();
-    this.rumbleFilter.type = 'bandpass';
-    this.rumbleFilter.frequency.value = 300;
-    this.rumbleFilter.Q.value = 0.8;
-    this.rumbleGain = ctx.createGain();
-    this.rumbleGain.gain.value = 0;
-    mkNoise().connect(this.rumbleFilter).connect(this.rumbleGain).connect(this.master);
+    this.slapSend = echo(this.echoImpulse(ctx, 1.1, 6.5, 0.03, [[0.085, 0.55], [0.2, 0.3]]));
+    this.longSend = echo(this.echoImpulse(ctx, 2.8, 4.5, 0.09, [[0.26, 0.5], [0.49, 0.36], [0.83, 0.22]]));
 
-    this.slideFilter = ctx.createBiquadFilter();
-    this.slideFilter.type = 'bandpass';
-    this.slideFilter.frequency.value = 1200;
-    this.slideFilter.Q.value = 1.2;
-    this.slideGain = ctx.createGain();
-    this.slideGain.gain.value = 0;
-    mkNoise().connect(this.slideFilter).connect(this.slideGain).connect(this.master);
+    this.exhaustTone = ctx.createBiquadFilter();
+    this.exhaustTone.type = 'lowpass';
+    this.exhaustTone.Q.value = 0.5;
+    this.exhaustGain = ctx.createGain();
+    this.closeGain = ctx.createGain();
+    this.engineIn = ctx.createChannelSplitter(2);
+    this.engineIn.connect(this.exhaustTone, 0);
+    this.exhaustTone.connect(this.exhaustGain).connect(this.engineVolume);
+    this.engineIn.connect(this.closeGain, 1);
+    this.closeGain.connect(this.engineVolume);
+    // Echo is taken after the volume controls.
+    const exhaustEcho = ctx.createGain();
+    this.exhaustGain.connect(exhaustEcho);
+    this.exhaustEchoVolume = exhaustEcho;
+    exhaustEcho.connect(this.echoIn);
+
+    const worldGain = ctx.createGain();
+    worldGain.gain.value = 0.6;
+    worldGain.connect(this.effectsVolume);
+    // Crashes skip the steady layers' trim, and echo off the surroundings.
+    const crash = ctx.createGain();
+    crash.connect(this.effectsVolume);
+    crash.connect(this.echoIn);
+    this.world = new WorldSound(ctx, worldGain, crash);
+    this.trackside = new Trackside(ctx, this.effectsVolume);
+
+    void this.startEngine(ctx);
+    this.applyVolume();
+  }
+
+  /** The engine runs in an AudioWorklet; without one (plain http) on the main thread. */
+  private async startEngine(ctx: AudioContext): Promise<void> {
+    if (ctx.audioWorklet) {
+      try {
+        await ctx.audioWorklet.addModule(workletUrl);
+        const node = new AudioWorkletNode(ctx, 'rally-engine', {
+          numberOfInputs: 0,
+          outputChannelCount: [2],
+          processorOptions: { profile: engineProfile(this.carId) },
+        });
+        node.connect(this.engineIn);
+        node.port.onmessage = (e: MessageEvent<BangMessage>) => this.onBang(e.data.bang);
+        this.send = (m) => node.port.postMessage(m);
+        return;
+      } catch (e) {
+        console.warn('Engine worklet unavailable, using the fallback', e);
+      }
+    }
+    const dsp = new EngineDsp(ctx.sampleRate, engineProfile(this.carId));
+    const node = ctx.createScriptProcessor(1024, 0, 2);
+    const a = new Float32Array(128);
+    const b = new Float32Array(128);
+    node.onaudioprocess = (e) => {
+      const left = e.outputBuffer.getChannelData(0);
+      const right = e.outputBuffer.getChannelData(1);
+      for (let i = 0; i < left.length; i += 128) {
+        dsp.process(a, b);
+        left.set(a, i);
+        right.set(b, i);
+      }
+      const bang = dsp.takeBang();
+      if (bang) this.onBang(bang);
+    };
+    node.connect(this.engineIn);
+    this.send = (m) => (m.type === 'state' ? dsp.setState(m.state) : dsp.event(m));
+  }
+
+  /** An outdoor echo: a decaying wash with a few distinct returns. */
+  private echoImpulse(ctx: AudioContext, seconds: number, fall: number, gap: number, slaps: number[][]): AudioBuffer {
+    const len = Math.round(ctx.sampleRate * seconds);
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = Math.round(ctx.sampleRate * gap); i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp((-fall * i) / len) * 0.1;
+      for (const [sec, amp] of slaps) {
+        // The two ears hear each return at slightly different times.
+        const at = Math.round(sec * (ch ? 1.18 : 1) * ctx.sampleRate);
+        for (let i = 0; i < 90 && at + i < len; i++) d[at + i] += (Math.random() * 2 - 1) * amp * (1 - i / 90);
+      }
+    }
+    return buf;
+  }
+
+  setCar(id: string): void {
+    if (id === this.carId) return;
+    this.carId = id;
+    this.send({ type: 'profile', profile: engineProfile(id) });
   }
 
   setMuted(m: boolean): void {
     this.muted = m;
-    if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.5, this.ctx.currentTime, 0.05);
+    this.applyVolume();
   }
 
-  update(rpm: number, throttle: number, speed: number, slide: number, surfaceRough: number, soft: boolean): void {
-    const ctx = this.ctx;
-    if (!ctx) return;
-    const t = ctx.currentTime;
-    const f = (rpm / 60) * 2; // 4-cylinder firing frequency
-    const mults = [1, 0.5, 2.01];
-    this.oscs.forEach((o, i) => o.frequency.setTargetAtTime(f * mults[i], t, 0.02));
-    this.engineFilter.frequency.setTargetAtTime(300 + throttle * 1800 + rpm * 0.25, t, 0.03);
-    this.engineGain.gain.setTargetAtTime(0.22 + throttle * 0.28, t, 0.05);
-    const sp = Math.min(1, speed / 35);
-    this.rumbleGain.gain.setTargetAtTime(sp * (0.15 + surfaceRough * 3), t, 0.05);
-    this.rumbleFilter.frequency.setTargetAtTime(220 + sp * 500, t, 0.05);
-    this.slideGain.gain.setTargetAtTime(slide * 0.5, t, 0.04);
-    this.slideFilter.frequency.setTargetAtTime(soft ? 700 : 1500, t, 0.1);
+  setVolumes(v: Volumes): void {
+    this.volumes = { ...v };
+    this.applyVolume();
   }
 
-  /** A bright splintering burst for glass and lamps. */
-  glass(): void {
+  /** Silent in menus, while paused and when the tab is hidden. */
+  setActive(on: boolean): void {
+    if (on === this.active) return;
+    this.active = on;
     const ctx = this.ctx;
     if (!ctx) return;
+    clearTimeout(this.suspendTimer);
+    if (on) void ctx.resume();
+    else {
+      this.world?.silence();
+      this.trackside?.silence();
+      // Let the fade finish, then stop the audio thread to save power.
+      this.suspendTimer = window.setTimeout(() => void ctx.suspend(), 400);
+    }
+    this.applyVolume();
+  }
+
+  private applyVolume(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const { master, engine, effects } = this.volumes;
     const t = ctx.currentTime;
-    const f = ctx.createBiquadFilter();
-    f.type = 'highpass';
-    f.frequency.value = 3500;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.5, t);
-    for (let i = 1; i <= 5; i++) g.gain.setValueAtTime(0.45 / i, t + i * 0.035);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
-    const s = ctx.createBufferSource();
-    s.buffer = this.noiseBuf;
-    s.connect(f).connect(g).connect(this.master);
-    s.start(t, Math.random());
-    s.stop(t + 0.45);
+    this.volumeGain.gain.setTargetAtTime(this.muted || !this.active ? 0 : master * 0.8, t, 0.04);
+    this.engineVolume.gain.setTargetAtTime(engine, t, 0.04);
+    this.exhaustEchoVolume.gain.setTargetAtTime(engine, t, 0.04);
+    this.effectsVolume.gain.setTargetAtTime(effects, t, 0.04);
+  }
+
+  private event(e: EngineEvent): void {
+    this.send(e);
+  }
+
+  /** Call once per frame while driving. */
+  update(dt: number, car: Vehicle, scene: AudioScene): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.world) return;
+    const t = ctx.currentTime;
+
+    // Gear changes.
+    if (car.gear !== this.gear) {
+      if (car.gear >= 2 && this.gear >= 2 && car.speed > 2) this.event({ type: 'shift', up: car.gear > this.gear });
+      else this.event({ type: 'engage' });
+      this.gear = car.gear;
+    }
+
+    const ground: Ground[] = [];
+    let slide = 0;
+    let knock = 0;
+    for (let i = 0; i < 4; i++) {
+      const w = car.wheels[i];
+      const rise = (w.compression - this.compression[i]) / Math.max(dt, 1 / 240);
+      this.compression[i] = w.compression;
+      if (!w.contact || !w.surface) continue;
+      ground.push(groundOf(w.surface.name));
+      slide = Math.max(slide, w.slide);
+      if (car.speed > 10) knock = Math.max(knock, rise);
+    }
+
+    // Jumps: the engine flares in the air and the car thumps down.
+    this.knockCooldown -= dt;
+    if (car.airborne) {
+      this.airTime += dt;
+      this.fallSpeed = Math.max(0, -car.v.y);
+    } else {
+      if (this.airTime > 0.3) {
+        this.world.thump(0.2 + this.fallSpeed / 10);
+        this.knockCooldown = 0.6;
+      } else if (knock > 3.2 && this.knockCooldown <= 0) {
+        this.world.thump((knock - 2.5) / 8);
+        this.knockCooldown = 0.8;
+      }
+      this.airTime = 0;
+    }
+
+    if (scene.handbrake && !this.handbrake && car.speed > 3) this.world.handbrake();
+    this.handbrake = scene.handbrake;
+
+    const state: EngineState = {
+      rpm: (car.rpm + (car.airborne ? car.throttleOut * 1100 : 0)) * engineProfile(this.carId).rpmScale,
+      throttle: car.throttleOut,
+      speed: car.speed,
+      redline: car.params.redline * engineProfile(this.carId).rpmScale,
+      launch: scene.launch,
+      damage: scene.engineDamage,
+      unloaded: car.airborne || car.shiftTimer > 0,
+    };
+    this.send({ type: 'state', state });
+
+    const [level, bright, close, echo] = MIX[scene.camera];
+    this.exhaustGain.gain.setTargetAtTime(level, t, 0.1);
+    this.exhaustTone.frequency.setTargetAtTime(bright, t, 0.1);
+    this.closeGain.gain.setTargetAtTime(close, t, 0.1);
+    this.trackside?.update(dt, scene.trackside);
+    const around = this.trackside!.echo;
+    // The camera sets how much echo you hear; the place sets which kind.
+    this.slapSend.gain.setTargetAtTime(echo * around.slap * 1.1, t, 0.5);
+    this.longSend.gain.setTargetAtTime(echo * around.long * 1.4, t, 0.8);
+
+    this.world.update({
+      speed: car.speed,
+      ground,
+      slide,
+      wet: scene.wet,
+      rain: scene.precip === 'rain',
+      scrape: car.bodyScrape,
+    });
   }
 
   impact(strength: number): void {
     const ctx = this.ctx;
-    if (!ctx || strength < 1.5) return;
-    const s = ctx.createBufferSource();
-    s.buffer = this.noiseBuf;
-    const f = ctx.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.value = 500;
-    const g = ctx.createGain();
+    if (!ctx || !this.world || strength < 2) return;
+    // Even a modest knock should be felt; 12 m/s and up is the full crash.
+    const severity = Math.min(1, 0.2 + (strength - 2) / 12);
+    // Grinding along a wall is one crash, not dozens on top of each other.
+    if (ctx.currentTime - this.crashedAt < 0.18 && severity <= this.crashSeverity) return;
+    this.crashedAt = ctx.currentTime;
+    this.crashSeverity = severity;
+    this.world.impact(severity);
     const t = ctx.currentTime;
-    g.gain.setValueAtTime(Math.min(1, strength / 10), t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
-    s.connect(f).connect(g).connect(this.master);
-    s.start(t, Math.random());
-    s.stop(t + 0.4);
+    this.duck.gain.cancelScheduledValues(t);
+    this.duck.gain.setTargetAtTime(1 - 0.6 * severity, t, 0.008);
+    this.duck.gain.setTargetAtTime(1, t + 0.12 + 0.2 * severity, 0.18);
+  }
+
+  glass(): void {
+    this.world?.glass();
   }
 }

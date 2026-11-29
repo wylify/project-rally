@@ -116,7 +116,10 @@ of a stage. If tilt gets no data, the game says so after the start.
 - `src/back.ts`: "back" (Android gesture, browser back) pauses or goes up a menu instead of leaving, and closing or reloading during a run asks first.
 - `src/install.ts`: the INSTALL APP menu item (browser install prompt, or Add to Home Screen steps on iOS).
 - `src/save.ts`: progress (settings, best times, ghosts) is in localStorage under `retro-rally:`. The game asks the browser to keep it under storage pressure, and Settings → BACK UP / RESTORE PROGRESS saves it to and loads it from a file, for when site data is cleared or on a new device.
-- `src/camera.ts`, `src/audio.ts` (synthesised engine), `src/ghost.ts`, `src/particles.ts`.
+- `src/audio.ts`: all sound is synthesised. It mixes for the camera in use (exhaust from behind; intake, turbo and gearbox from the bonnet) and adds a short outdoor echo. Settings → SOUND has master, engine, effects and co-driver sliders; M mutes.
+- `src/flames.ts`: exhaust flames and their light, one flash per audible bang.
+- `src/sound/`: `engineDsp.ts` builds the engine sample by sample in an AudioWorklet (one pulse per cylinder through exhaust pipe resonances, turbo, blow-off, anti-lag, overrun crackles, limiter, launch control, gear shifts, damage misfires); `profiles.ts` gives each car its engine (fours, a flat four, a V6, a five); `world.ts` does tyres per surface, slides, water, wind, rain, landings and crashes, kept sparse and steady; `trackside.ts` does spectators, a village church bell and the whoosh of things nearly clipped, each heard only within its range (`RANGE`), and picks the echo for the surroundings; `noiseBank.ts` makes the long, non-repeating noise both use; `crash.ts` builds each crash and glass break fresh.
+- `src/camera.ts`, `src/ghost.ts`, `src/particles.ts`.
 - `src/main.ts`: game loop (fixed 120 Hz physics with interpolated rendering), menus, HUD, splits.
 
 Debug from the browser console: `game.car`, `game.stage`, `game.warp(index)`, `game.input.override = {steer, throttle, brake, handbrake}`.

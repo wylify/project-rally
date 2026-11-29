@@ -788,6 +788,8 @@ function wheelGeometry(spec: CarSpec): THREE.BufferGeometry {
 
 export class CarModel {
   readonly spec: CarSpec;
+  /** The tip of the tailpipe, in body space. */
+  readonly exhaust = new THREE.Vector3();
   body = new THREE.Group();
   wheels: THREE.Group[] = [];
   root = new THREE.Group();
@@ -808,6 +810,7 @@ export class CarModel {
   constructor(spec: CarSpec, opacity = 1) {
     this.spec = spec;
     const ext = extentsOf(spec);
+    this.exhaust.set(-0.4, -0.31, ext.zMin - 0.1);
     // Matte paint: lit by sun and sky, no environment reflection, a faint broad sheen.
     const mat = retroMaterial({ map: carTexture(spec, ext), texGain: 1, opacity, spec: 0.12, gloss: 24 });
     // Nearly opaque smoked glass: the crew are only a hint behind it.

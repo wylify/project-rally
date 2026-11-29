@@ -48,6 +48,11 @@ export interface Settings {
   car: string;
   /** Crash damage: looks and handling, looks only, or none. */
   damage: 'full' | 'visual' | 'off';
+  /** Sound volumes, each 0..1: overall, then each part of the mix. */
+  volume: number;
+  engineVolume: number;
+  effectsVolume: number;
+  voiceVolume: number;
 }
 
 const KEY = 'retro-rally:settings';
@@ -77,6 +82,10 @@ const defaults: Settings = {
   stageSeed: 1234,
   car: 'kestrel',
   damage: 'full',
+  volume: 1,
+  engineVolume: 1,
+  effectsVolume: 1,
+  voiceVolume: 1,
 };
 
 function load(): Settings {

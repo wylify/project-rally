@@ -83,6 +83,7 @@ export class GamepadInput {
   state: PadState = { steer: 0, throttle: 0, brake: 0, handbrake: 0, active: false };
   private prevButtons: boolean[] = [];
   private navHeld = 0;
+  private sideHeld = 0;
   private navTimer = 0;
   private lastRumble = 0;
   connectedName: string | null = null;
@@ -161,6 +162,11 @@ export class GamepadInput {
       }
     }
     this.navHeld = dir;
+    // Left and right step once per press (they move sliders).
+    const ax = p.axes[0] ?? 0;
+    const side = ax < -0.55 || p.buttons[BTN.LEFT]?.pressed ? -1 : ax > 0.55 || p.buttons[BTN.RIGHT]?.pressed ? 1 : 0;
+    if (side && side !== this.sideHeld) press(side < 0 ? 'nav:left' : 'nav:right');
+    this.sideHeld = side;
     return s;
   }
 

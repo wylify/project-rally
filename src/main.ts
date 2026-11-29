@@ -28,6 +28,7 @@ import { colorGeo } from './stageMesh';
 import { CAM_LABEL, CAM_MODES, CamMode, ChaseCamera } from './camera';
 import { Input } from './input';
 import { CarAudio } from './audio';
+import { Flames } from './flames';
 import { Dust } from './particles';
 import { CHANGELOG, VERSION, markSeen, unseenReleases } from './version';
 import type { Release } from './version';
@@ -71,6 +72,10 @@ const scene = new THREE.Scene();
 const chase = new ChaseCamera(innerWidth / innerHeight);
 const input = new Input();
 const audio = new CarAudio();
+const applyVolumes = () => audio.setVolumes({ master: settings.volume, engine: settings.engineVolume, effects: settings.effectsVolume });
+applyVolumes();
+const flames = new Flames();
+audio.onBang = (strength) => flames.bang(strength);
 
 function resize(): void {
   renderer.setSize(innerWidth, innerHeight, false);
@@ -142,6 +147,7 @@ function collectGhostMats(): void {
 function repairCar(): void {
   damage.reset();
   shownDamage = damage.version;
+  flames.clear();
   wreck.repair();
   car.hits.length = 0;
   car.effects = noEffects();
@@ -162,6 +168,7 @@ function showCar(spec: CarSpec): void {
   Object.assign(car.params, spec.tuning);
   car.updateInertia();
   carSpec = spec;
+  audio.setCar(spec.id);
   ({ model: carMesh, wreck } = garageCar(spec));
   ghostMesh = ghostOf(spec);
   ghostMesh.root.visible = false;
@@ -515,6 +522,7 @@ function startRun(): void {
   showOverlay(null);
   $('hud').classList.remove('hidden');
   $('split').textContent = '';
+  audio.setCar(carSpec.id);
   audio.start();
 }
 
@@ -523,6 +531,8 @@ interface MenuItem {
   label: string;
   sub?: string;
   action: () => void;
+  /** Shows a 0..1 slider; left and right move it. */
+  slider?: { get: () => number; set: (v: number) => void };
 }
 let menuItems: MenuItem[] = [];
 let menuSel = 0;
@@ -558,9 +568,34 @@ function renderMenu(): void {
       highlightMenu();
     };
     d.onclick = () => it.action();
+    if (it.slider) addSlider(d, it.label, it.slider);
     menuEl!.appendChild(d);
   });
   highlightMenu();
+}
+
+function addSlider(row: HTMLElement, label: string, slider: NonNullable<MenuItem['slider']>): void {
+  const box = row.querySelector('small')!;
+  box.className = 'slider';
+  const range = document.createElement('input');
+  range.type = 'range';
+  range.min = '0';
+  range.max = '100';
+  range.step = '5';
+  range.value = String(Math.round(slider.get() * 100));
+  range.tabIndex = -1;
+  range.setAttribute('aria-label', `${label} volume`);
+  const value = document.createElement('span');
+  value.textContent = `${range.value}%`;
+  range.oninput = () => {
+    slider.set(Number(range.value) / 100);
+    value.textContent = `${range.value}%`;
+  };
+  // Dragging it isn't a press on the row; arrows are handled by the menu.
+  range.onclick = (e) => e.stopPropagation();
+  range.onkeydown = (e) => e.preventDefault();
+  range.onpointerup = () => range.blur();
+  box.append(range, value);
 }
 
 function highlightMenu(): void {
@@ -826,6 +861,7 @@ function closeShowroom(): void {
 }
 
 function renderShowroom(dt: number): void {
+  flames.clear();
   showroom.angle += dt * 0.5;
   const aspect = innerWidth / innerHeight;
   const cam = showroom.camera;
@@ -1093,6 +1129,36 @@ const CURVES: [number, string][] = [
   [1.35, 'SMOOTH'],
   [1.8, 'PRECISE'],
 ];
+const VOLUME_ROWS = [
+  ['MASTER', 'volume'],
+  ['ENGINE', 'engineVolume'],
+  ['EFFECTS', 'effectsVolume'],
+  ['CO-DRIVER', 'voiceVolume'],
+] as const;
+
+function openSound(back: () => void): void {
+  const toSettings = () => openSettings(back, 'SOUND');
+  menuBack = toSettings;
+  showOverlay('settings');
+  const items: MenuItem[] = VOLUME_ROWS.map(([label, key]) => {
+    const set = (v: number) => {
+      settings[key] = Math.round(Math.min(1, Math.max(0, v)) * 20) / 20;
+      saveSettings();
+      applyVolumes();
+    };
+    return {
+      label,
+      slider: { get: () => settings[key], set },
+      // Select steps up and wraps, for buttons without left and right.
+      action: () => {
+        set(settings[key] >= 1 ? 0 : settings[key] + 0.1);
+        renderMenu();
+      },
+    };
+  });
+  items.push({ label: 'BACK', action: toSettings });
+  setMenu($('settingsList'), items);
+}
 const cycle = <T,>(list: T[], cur: T): T => list[(list.indexOf(cur) + 1) % list.length];
 
 function openSettings(back: () => void, sel: number | string = 0): void {
@@ -1101,6 +1167,7 @@ function openSettings(back: () => void, sel: number | string = 0): void {
   const pad = firstPad();
   const reopen = (label: string) => () => openSettings(back, label);
   const items: MenuItem[] = [
+    { label: 'SOUND', sub: settings.volume ? `${Math.round(settings.volume * 100)}%` : 'OFF', action: () => openSound(back) },
     {
       label: 'CAMERA',
       sub: CAM_LABEL[chase.mode],
@@ -1475,6 +1542,12 @@ function menuInput(): void {
     menuSel = (menuSel + 1) % menuItems.length;
     highlightMenu();
   }
+  const slider = menuItems[menuSel]?.slider;
+  const side = input.consume('ArrowLeft', 'KeyA', 'nav:left') ? -1 : input.consume('ArrowRight', 'KeyD', 'nav:right') ? 1 : 0;
+  if (slider && side) {
+    slider.set(slider.get() + side * 0.1);
+    renderMenu();
+  }
   if (input.consume('Enter', 'Space', 'pad:0', 'pad:9')) menuItems[menuSel]?.action();
   else if (input.consume('Escape', 'KeyP', 'pad:1', 'touch:pause') && menuBack) menuBack();
 }
@@ -1505,6 +1578,7 @@ function speak(text: string): void {
   const u = new SpeechSynthesisUtterance(text.toLowerCase().replace('6', 'six').replace('hairpin', 'hairpin'));
   u.rate = 1.35;
   u.pitch = 0.9;
+  u.volume = settings.volume * settings.voiceVolume;
   speechSynthesis.cancel();
   speechSynthesis.speak(u);
 }
@@ -1592,6 +1666,7 @@ function simStep(inp: DriveInput): void {
     holdInput.steer = inp.steer;
     use = holdInput;
   } else if (state === 'finished') {
+    holdInput.throttle = 0;
     use = holdInput;
   }
   if (settings.damage === 'full') damage.effects(car.effects);
@@ -1697,6 +1772,7 @@ function frame(now: number): void {
   if ((state === 'running' || state === 'countdown') && input.consume('KeyR', 'pad:3', 'touch:reset')) resetToRoad();
   updateTouchVisibility();
   checkTilt();
+  audio.setActive(!document.hidden && !remap && state !== 'menu' && state !== 'paused');
 
   const simulating = stage && (state === 'running' || state === 'countdown' || state === 'finished');
   if (simulating && stage) {
@@ -1746,6 +1822,7 @@ function frame(now: number): void {
     for (const w of car.wheels) w.wheelPos.sub(delta);
 
     showDamage(dt);
+    if (state !== 'paused') flames.update(dt, carMesh, renderP, renderQ, car.v);
 
     // Ghost: stays on screen when it is close to (or overlapping) the car,
     // only fading a little so the player's car still reads clearly.
@@ -1775,7 +1852,26 @@ function frame(now: number): void {
         }
       }
       dust.update(dt);
-      audio.update(car.rpm, car.throttleOut, car.speed, slide, rough / 4, soft);
+      audio.update(dt, car, {
+        trackside: {
+          stage,
+          index: progress,
+          x: car.p.x,
+          y: car.p.y,
+          z: car.p.z,
+          vx: car.v.x,
+          vz: car.v.z,
+          // The car's +x is its left.
+          leftX: 1 - 2 * (car.q.y * car.q.y + car.q.z * car.q.z),
+          leftZ: 2 * (car.q.x * car.q.z - car.q.w * car.q.y),
+        },
+        launch: state === 'countdown',
+        handbrake: inp.handbrake > 0.1 && state === 'running',
+        camera: chase.mode,
+        wet: world.wet ?? 0,
+        precip: endless ? (precipKind ?? null) : (cond?.precip ?? null),
+        engineDamage: settings.damage === 'full' ? damage.engine : 0,
+      });
       if (car.impact > 2) {
         audio.impact(car.impact);
         input.pad.rumble(Math.min(1, car.impact / 8), 0.6, 220);
@@ -1944,6 +2040,9 @@ void requestPersistence();
 
 // Don't let "back" or an accidental close throw away a run.
 initBackGuard(goBack);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) audio.setActive(false);
+});
 warnBeforeLeaving(() => state === 'countdown' || state === 'running' || state === 'paused');
 
 // Offline / installable app support (production builds only).

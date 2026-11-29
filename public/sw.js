@@ -16,6 +16,10 @@ const VERSION = '__APP_VERSION__';
 const CACHE = `retro-rally-${BUILD}`;
 const PRECACHE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
+// Build files the page loads from script rather than from index.html (the
+// audio worklet); the build script fills in the list.
+const EXTRA = '__EXTRA_ASSETS__'.split(',').filter((u) => u.startsWith('./'));
+
 // Fetch past the HTTP cache, so a new build never precaches stale files.
 const fresh = (url) => new Request(url, { cache: 'reload' });
 
@@ -26,7 +30,8 @@ async function precache() {
   await c.addAll(PRECACHE.map(fresh));
   const html = await (await c.match('./index.html')).text();
   const assets = [...html.matchAll(/(?:src|href)="(\.\/assets\/[^"]+)"/g)].map((m) => m[1]);
-  if (assets.length) await c.addAll(assets.map(fresh));
+  const all = [...assets, ...EXTRA];
+  if (all.length) await c.addAll(all.map(fresh));
 }
 
 // No skipWaiting here: a new build waits until the player asks for it.
