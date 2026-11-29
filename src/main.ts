@@ -33,6 +33,7 @@ import { PadMapping, saveSettings, settings, TouchSteer } from './settings';
 import { canInstall, install, onInstallChange } from './install';
 import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from './update';
 import { exportSave, importSave, isPersisted, requestPersistence } from './save';
+import { initBackGuard, warnBeforeLeaving } from './back';
 
 THREE.ColorManagement.enabled = false;
 
@@ -1239,6 +1240,19 @@ function menuInput(): void {
   else if (input.consume('Escape', 'KeyP', 'pad:1', 'touch:pause') && menuBack) menuBack();
 }
 
+/** The system or browser "back": up one level in menus, pause while driving. */
+function goBack(): void {
+  if (remap) endRemap();
+  else if (state === 'menu' || state === 'paused') menuBack?.();
+  else if (state === 'finished') {
+    // The last item on the results screen leads out of it.
+    if (!$('results').classList.contains('hidden')) menuItems[menuItems.length - 1]?.action();
+  } else {
+    pausedFrom = state;
+    openPause();
+  }
+}
+
 // ------------------------------------------------------------------ co-driver
 const SEV = ['', 'HAIRPIN', '2', '3', '4', '5', '6'];
 const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS' };
@@ -1680,6 +1694,10 @@ onUpdateReady((v) => {
 
 // Ask the browser to keep progress when the device runs low on space.
 void requestPersistence();
+
+// Don't let "back" or an accidental close throw away a run.
+initBackGuard(goBack);
+warnBeforeLeaving(() => state === 'countdown' || state === 'running' || state === 'paused');
 
 // Offline / installable app support (production builds only).
 initServiceWorker();

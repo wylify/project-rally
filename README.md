@@ -100,6 +100,7 @@ of a stage. If tilt gets no data, the game says so after the start.
 - Settings → GRAPHICS switches between HIGH (448p, full scenery) and LOW (320p, lighter scenery; the default on phones).
 - `src/input.ts` merges keyboard, `src/gamepad.ts` (analog, remapping, rumble) and `src/touch.ts`; `src/settings.ts` stores preferences.
 - `public/`: PWA manifest, service worker (`sw.js`) and icons. Each build is served from its own cache (`vite.config.ts` stamps `sw.js` with a build id), so the game works offline and never changes under the player. On open the game checks for a new build; when one has downloaded, the main menu shows UPDATE READY and it is applied only when the player picks it (`src/update.ts`). Test it with the `rally-preview` launch config (`vite preview` of `dist/`).
+- `src/back.ts`: "back" (Android gesture, browser back) pauses or goes up a menu instead of leaving, and closing or reloading during a run asks first.
 - `src/install.ts`: the INSTALL APP menu item (browser install prompt, or Add to Home Screen steps on iOS).
 - `src/save.ts`: progress (settings, best times, ghosts) is in localStorage under `retro-rally:`. The game asks the browser to keep it under storage pressure, and Settings → BACK UP / RESTORE PROGRESS saves it to and loads it from a file, for when site data is cleared or on a new device.
 - `src/camera.ts`, `src/audio.ts` (synthesised engine), `src/ghost.ts`, `src/particles.ts`.
