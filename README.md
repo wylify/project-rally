@@ -84,7 +84,7 @@ of a stage. If tilt gets no data, the game says so after the start.
 
 ## Code map
 
-- `src/vehicle.ts`: physics. Includes an **oversteer assist**: the handbrake or a brake tap with steering kicks the rear out; while sliding, steering into the corner tightens the line, centring lets the slide settle and countersteer opens the line. Toggle in Settings, tune under "Oversteer assist" in the tuning panel.
+- `src/vehicle.ts`: physics. A **turn assist** adds arcade cornering beyond tyre grip and keeps the front biting at full lock (tune under "Handling" in the tuning panel). Includes an **oversteer assist**: the handbrake or a brake tap with steering kicks the rear out; while sliding, steering into the corner tightens the line, centring lets the slide settle and countersteer opens the line. Toggle in Settings, tune under "Oversteer assist" in the tuning panel.
 - `src/stage.ts`: procedural point-to-point stage built from a `TrackSpec` (seed, length, twistiness, elevation, net climb, width range, village, farms, bridges, jumps, puddles, ditch depth, barriers): arcs + straights with no self-overlap (backs up when it boxes itself in), heightfield with the road, ditches, snow banks and ravines carved in, bridge decks, surfaces, buildings, fences/walls/guard rails, trees/rocks, pace notes.
 - `src/tracks.ts`: the stage list, `specFromSeed`, championships, rivals and the reference pace.
 - `src/biomes.ts`: biome data (grip, colours, fog, scenery, house style, barriers). Add a biome here.

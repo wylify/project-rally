@@ -37,19 +37,22 @@ export const defaultParams = {
   brakeAssist: 0.5, // arcade: extra braking deceleration in g, beyond tyre grip
   brakeBias: 0.6,
   handbrakeGrip: 0.78, // rear lateral grip multiplier while handbraking
-  maxSteer: 0.58, // rad
-  highSpeedSteer: 0.34, // fraction of maxSteer left at 40 m/s
-  steerRate: 3.0, // rad/s at low speed (halves toward high speed)
+  maxSteer: 0.68, // rad
+  highSpeedSteer: 0.3, // fraction of maxSteer left at 40 m/s
+  steerRate: 3.8, // rad/s at low speed (halves toward high speed)
   countersteer: 0.37, // assist: blend steering toward the direction of travel
-  yawAssist: 0.23, // assist: car rotates as much as the steering asks, not more
+  yawAssist: 0.45, // assist: car rotates as much as the steering asks, not more
+  turnAssist: 0.45, // arcade: extra cornering in g beyond tyre grip, follows the steering
+  frontBite: 0.8, // 0..1: how much front grip is kept past the peak (1 = no understeer from too much lock)
+  powerUndersteer: 0.6, // 0..1: how much drive force eats into front cornering grip (1 = full friction circle)
   maxDriftAngle: 0.8, // rad: beyond this a soft limiter straightens the car
   rearGrip: 1.08, // rear lateral grip multiplier (>1 = more stable)
   drag: 0.42,
   downforce: 0.6,
   // Oversteer assist: handbrake/brake kicks the rear out; while sliding, steering bends the path.
   driftAssist: 1, // 0 = pure tyre physics, 1 = full assist
-  driftAngle: 0.34, // rad: slide angle with the steering held fully into the corner (~20°)
-  driftCarve: 0.8, // how strongly steering bends the car's path while sliding
+  driftAngle: 0.44, // rad: slide angle with the steering held fully into the corner (~25°)
+  driftCarve: 1.0, // how strongly steering bends the car's path while sliding
 };
 export type VehicleParams = typeof defaultParams;
 
@@ -414,7 +417,9 @@ export class Vehicle {
       // Lateral: slip-angle curve, peak at slipPeak, falls toward `falloff`.
       const alpha = Math.atan2(vLat, Math.max(Math.abs(vLong), 3));
       const xn = Math.abs(alpha) / s.slipPeak;
-      const g = xn < 1 ? xn * (2 - xn) : s.falloff + (1 - s.falloff) * Math.exp(-(xn - 1) * 0.9);
+      // Turning the front wheels past the peak shouldn't make the car push wide.
+      const falloff = wh.front ? lerp(s.falloff, 1, P.frontBite) : s.falloff;
+      const g = xn < 1 ? xn * (2 - xn) : falloff + (1 - falloff) * Math.exp(-(xn - 1) * 0.9);
       let fy = -Math.sign(alpha) * g * cap;
       // Low-speed: don't overshoot the lateral velocity in one step.
       fy = clamp(fy, -Math.abs(vLat) * massShare / dt, Math.abs(vLat) * massShare / dt);
@@ -426,7 +431,9 @@ export class Vehicle {
         spinning = !locked && !braking;
         fx = Math.sign(fx) * cap * (braking ? 1 : 0.92);
       }
-      const latCap = Math.sqrt(Math.max(0, cap * cap - fx * fx));
+      // Driven front wheels keep some cornering grip under power.
+      const fxLat = wh.front && bForce <= 0 ? fx * P.powerUndersteer : fx;
+      const latCap = Math.sqrt(Math.max(0, cap * cap - fxLat * fxLat));
       let latMul = wh.front ? 1 : P.rearGrip;
       if (locked) latMul = handbrake ? P.handbrakeGrip : 0.45;
       else if (spinning) latMul = 0.6;
@@ -522,7 +529,7 @@ export class Vehicle {
       const yawRate = this.w.dot(this.up);
       const L = 2.52;
       const muG = this.wheels[0].surface ? this.wheels[0].surface.grip * P.gripScale * 9.81 : 8;
-      const maxRate = (muG * 1.25) / Math.max(this.forwardSpeed, 1);
+      const maxRate = (muG * 1.25 + P.turnAssist * 9.81) / Math.max(this.forwardSpeed, 1);
       const desired = clamp((-this.forwardSpeed * Math.tan(wheelAngle)) / L, -maxRate, maxRate);
       // Let the target build up like tyre forces do, instead of snapping to the steering.
       this.desiredYawF += (desired - this.desiredYawF) * (1 - Math.exp(-dt * 9));
@@ -534,18 +541,12 @@ export class Vehicle {
       // slip > 0 means travelling to the right of the nose: yaw right (negative) to catch it.
       if (over > 0) tq -= Math.sign(this.slipAngle) * over * iy * 12;
       this.torque.addScaledVector(this.up, tq);
+      this.turnAssist(spd, gripW * hb);
     } else this.desiredYawF = this.w.dot(this.up);
     if (grounded >= 2 && brake > 0.05 && this.speed > 0.5) {
       // Arcade brake assist: extra deceleration along the direction of travel,
       // scaled by the grip under the tyres (so rain, snow and ice still count).
-      let gs = 0;
-      let gn = 0;
-      for (const wh of this.wheels)
-        if (wh.contact && wh.surface) {
-          gs += wh.surface.grip;
-          gn++;
-        }
-      const gripK = gn ? clamp(gs / gn / 0.82, 0.3, 1.1) : 1;
+      const gripK = this.surfaceGripRatio();
       const k = (brake * P.brakeAssist * gripK * 9.81 * m * Math.min(1, this.speed / 3)) / this.speed;
       this.force.x -= this.v.x * k;
       this.force.z -= this.v.z * k;
@@ -572,6 +573,36 @@ export class Vehicle {
     this.impact *= Math.exp(-dt * 6);
   }
 
+  /** Grip under the tyres relative to dry gravel, for the arcade assists. */
+  private surfaceGripRatio(): number {
+    let sum = 0;
+    let n = 0;
+    for (const wh of this.wheels)
+      if (wh.contact && wh.surface) {
+        sum += wh.surface.grip;
+        n++;
+      }
+    return n ? clamp(sum / n / 0.82, 0.3, 1.1) : 1;
+  }
+
+  /**
+   * Arcade turn assist: while gripping, bend the direction of travel toward
+   * the steering, beyond what the tyres alone manage. Never tighter than the
+   * front wheels point, and it doesn't add or remove speed.
+   */
+  private turnAssist(lockSpeed: number, weight: number): void {
+    const P = this.params;
+    const hs = Math.hypot(this.v.x, this.v.z);
+    if (hs < 3) return;
+    const lock = P.maxSteer * lerp(1, P.highSpeedSteer, smoothstep(0, 40, lockSpeed));
+    const steer = clamp(this.steerAngle / lock, -1, 1);
+    const geometric = (hs * hs * Math.tan(Math.abs(this.steerAngle))) / 2.52;
+    const a = Math.sign(steer) * Math.min(Math.abs(steer) * P.turnAssist * 9.81 * this.surfaceGripRatio(), geometric) * weight;
+    // Right of the direction of travel is (-vz, vx).
+    this.force.x += (-this.v.z / hs) * a * P.mass;
+    this.force.z += (this.v.x / hs) * a * P.mass;
+  }
+
   /**
    * Oversteer assist. The handbrake, or a brake tap with steering, kicks the
    * rear out. While the rear is sliding, steering controls the car's path:
@@ -587,7 +618,7 @@ export class Vehicle {
     const slipRate = this.slipRateF;
     const spd = this.forwardSpeed;
     const k = P.driftAssist;
-    if (k <= 0 || grounded < 2 || spd < 6) {
+    if (k <= 0 || grounded < 2 || spd < 4) {
       this.drifting = false;
       // Hand back to grip driving gradually, not in one step.
       this.driftW = Math.max(0, this.driftW - dt * 4);
@@ -598,7 +629,7 @@ export class Vehicle {
 
     // Rotation kick: handbrake or brake flick with steering swings the rear out
     // (toward the steering direction) until the slide reaches the target angle.
-    const hb = input.handbrake > 0.1 && Math.abs(steer) > 0.2 && spd > 8;
+    const hb = input.handbrake > 0.1 && Math.abs(steer) > 0.2 && spd > 4.5;
     const flick = brake > 0.4 && Math.abs(steer) > 0.6 && spd > 14;
     if (hb || flick) {
       // A bit less angle at high speed, where big slides just scrub speed.
@@ -630,7 +661,11 @@ export class Vehicle {
     }
 
     // Sliding state (with hysteresis).
-    this.drifting = Math.abs(slip) > (this.drifting ? 0.06 : 0.11) && spd > 8;
+    // A tight turn has a slip angle at the centre of mass from geometry alone,
+    // so also require the rear axle itself to be sliding.
+    const rearSlip = Math.atan2(this.v.dot(this.right) + this.w.dot(this.up) * 1.25, Math.max(spd, 1));
+    const rearOut = Math.abs(rearSlip) > (this.drifting ? 0.03 : 0.08) && rearSlip * slip > 0;
+    this.drifting = rearOut && Math.abs(slip) > (this.drifting ? 0.06 : 0.11) && spd > 5;
     // Blend the slide controller in and out over ~0.2-0.3 s so the handover
     // between grip and sliding never jolts the body.
     // The handbrake brings the path control in faster, so the car turns
@@ -670,7 +705,7 @@ export class Vehicle {
         const gripRatio = surf ? clamp(surf.grip / 0.82, 0.55, 1.1) : 1;
         const bend = Math.max(0, 0.2 + 0.8 * into);
         // A little more bite at speed so a fast slide still turns the car.
-        const cap = lerp(7, 9, smoothstep(15, 30, hs));
+        const cap = lerp(9, 11, smoothstep(15, 30, hs));
         const acc = Math.min(P.driftCarve * hs * bend, cap) * (0.55 + 0.45 * throttle) * gripRatio * w;
         this.force.x += nx * acc * P.mass;
         this.force.z += nz * acc * P.mass;
