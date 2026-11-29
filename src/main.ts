@@ -275,6 +275,8 @@ function applyLook(b: Biome): void {
   retroUniforms.uSkyHorizon.value.set(b.skyHorizon);
   retroUniforms.uSunDir.value.set(...b.sunDir).normalize();
   renderer.setClearColor(b.fog);
+  // Golden grade on clear days; cloud and fresh snow keep it cool and clean.
+  pipeline.setLight(b.sun, b.ambient, b.night ? 0 : Math.max(0.15, 1 - b.cloudiness * 0.8) * (b.groundKind === 'snow' ? 0.5 : 1));
   if (chase.camera.far !== b.fogFar * 2.4) {
     chase.camera.far = b.fogFar * 2.4;
     chase.camera.updateProjectionMatrix();
@@ -764,11 +766,7 @@ function previewCar(index: number): void {
   const { model, wreck: w } = garageCar(spec);
   w.repair();
   model.updateRigid(new THREE.Vector3(), new THREE.Quaternion(), 0);
-  if (model.shadow) {
-    model.shadow.position.set(0, -0.56, 0);
-    model.shadow.quaternion.identity();
-    model.shadow.visible = true;
-  }
+  model.restShadow(-0.58);
   model.lightsOn = false;
   model.braking = false;
   model.root.visible = true;
@@ -1554,7 +1552,7 @@ fE.add(P, 'finalDrive', 3, 6.5, 0.05);
 fE.add(P, 'drag', 0.1, 1, 0.01);
 fE.add(P, 'downforce', 0, 3, 0.05);
 fE.close();
-const retroCfg = { resolution: 448, vertexSnap: false, affineTextures: true, dither: true, colorDepth: 64, glow: 0.35, camera: 'chase' };
+const retroCfg = { resolution: 448, vertexSnap: false, affineTextures: true, dither: true, colorDepth: 64, glow: 0.35, grade: 1, camera: 'chase' };
 const fR = gui.addFolder('Retro look');
 fR.add(retroCfg, 'resolution', { '240p (PS1)': 240, '320p': 320, '448p (PS2)': 448, native: 0 }).onChange((v: number) => {
   pipeline.verticalRes = v === 0 ? innerHeight : v;
@@ -1565,6 +1563,7 @@ fR.add(retroCfg, 'affineTextures').onChange((v: boolean) => (retroUniforms.uAffi
 fR.add(retroCfg, 'dither').onChange((v: boolean) => (pipeline.dither = v));
 fR.add(retroCfg, 'colorDepth', { '15-bit': 32, '18-bit': 64, '12-bit': 16, '24-bit': 256 }).onChange((v: number) => (pipeline.colorDepth = v));
 fR.add(retroCfg, 'glow', 0, 1, 0.05).onChange((v: number) => (pipeline.glow = v));
+fR.add(retroCfg, 'grade', 0, 2, 0.05).onChange((v: number) => (pipeline.grade = v));
 const actions = {
   resetDefaults: () => {
     Object.assign(P, defaultParams);

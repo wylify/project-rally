@@ -11,9 +11,9 @@
 
 import * as THREE from 'three';
 import { retroMaterial } from '../retro';
-import { blobTexture } from '../textures';
+import { CarShadow } from './shadow';
+import type { ShadowGround } from './shadow';
 import type { Vehicle } from '../vehicle';
-import type { Track as Stage } from '../stage';
 import type { CarSpec, P2 } from './specs';
 import { Mesher, tint, v } from './geom';
 import type { UV, V } from './geom';
@@ -892,23 +892,14 @@ export class CarModel {
       this.root.add(g);
     }
 
-    // Soft drop shadow (not for the transparent ghost).
+    // Drop shadow (not for the transparent ghost).
     if (opacity >= 1) {
-      const sm = new THREE.ShaderMaterial({
-        uniforms: { uMap: { value: blobTexture() }, uK: { value: 0.6 } },
-        vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-        fragmentShader: `uniform sampler2D uMap; uniform float uK; varying vec2 vUv; void main(){ gl_FragColor = vec4(0.0,0.0,0.0, texture2D(uMap, vUv).a * uK); }`,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-      });
-      this.shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.5, ext.zMax - ext.zMin + 0.6).rotateX(-Math.PI / 2), sm);
-      this.shadow.renderOrder = 1;
+      this.contact = new CarShadow(ext.zMin, ext.zMax);
+      this.shadow = this.contact.mesh;
       this.root.add(this.shadow);
     }
   }
+  private contact: CarShadow | null = null;
 
   /** Triangles in the whole car, for the garage readout. */
   get triangles(): number {
@@ -934,30 +925,24 @@ export class CarModel {
     }
   }
 
-  private sn = { x: 0, y: 1, z: 0 };
-  private tq = new THREE.Quaternion();
-  private tv = new THREE.Vector3();
-  private fwd = new THREE.Vector3();
+  /**
+   * Lays the shadow on the ground for the car's pose. Call after `update` or
+   * `updateRigid`, which place the wheels.
+   */
+  updateShadow(ground: ShadowGround, p: THREE.Vector3, q: THREE.Quaternion): void {
+    this.contact?.update(ground, p, q, this.wheels);
+  }
 
-  /** Lays the drop shadow on the ground under the car, fading with height. */
-  updateShadow(stage: Stage, p: THREE.Vector3, q: THREE.Quaternion): void {
-    const s = this.shadow;
-    if (!s) return;
-    const gy = stage.heightAt(p.x, p.z);
-    if (Number.isNaN(gy)) {
-      s.visible = false;
-      return;
-    }
-    s.visible = true;
-    stage.normalAt(p.x, p.z, this.sn);
-    const up = this.tv.set(this.sn.x, this.sn.y, this.sn.z);
-    this.fwd.set(0, 0, 1).applyQuaternion(q);
-    const yaw = Math.atan2(this.fwd.x, this.fwd.z);
-    this.tq.setFromUnitVectors(this.axisY, up);
-    s.quaternion.setFromAxisAngle(this.axisY, yaw).premultiply(this.tq);
-    s.position.set(p.x, gy + 0.05, p.z);
-    const h = p.y - gy;
-    (s.material as THREE.ShaderMaterial).uniforms.uK.value = 0.62 * Math.max(0, 1 - Math.max(0, h - 0.55) / 2.5);
+  /** The shadow of a car standing level at the origin (showroom and garage). */
+  restShadow(y: number): void {
+    const flat: ShadowGround = {
+      heightAt: () => y,
+      normalAt: (_x, _z, out) => {
+        out.x = out.z = 0;
+        out.y = 1;
+      },
+    };
+    this.updateShadow(flat, new THREE.Vector3(), new THREE.Quaternion());
   }
 
   /** For ghosts and the garage: wheels at fixed offsets under the body. */

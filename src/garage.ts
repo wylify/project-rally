@@ -40,7 +40,7 @@ scene.add(ground);
 const models = CARS.map((spec) => {
   const m = new CarModel(spec);
   m.updateRigid(new THREE.Vector3(), new THREE.Quaternion(), 0);
-  m.shadow!.position.y = -0.56;
+  m.restShadow(-0.58);
   m.root.visible = false;
   scene.add(m.root);
   return m;

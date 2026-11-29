@@ -6,14 +6,17 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, Stage } from './stage';
+import type { Bridge } from './stage';
 import { forestEdgeAt } from './scenery';
 import type { Biome } from './biomes';
 import { retroMaterial, skyMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
+import { BLOCK, Drape, RUT, blockStep, blockTriangles, onGround, sampleGrid, strip, vergeSection } from './ground';
+import type { DV } from './ground';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footY, paletteFor } from './structures';
 
-const CHUNK = 32; // cells per terrain chunk side
+const CHUNK = 48; // cells per terrain chunk side (a multiple of BLOCK)
 const CELL = 2.5;
 const FAR_CELL = 25;
 
@@ -172,6 +175,25 @@ export function gantryGroup(color: number, label: string): THREE.Group {
   return g;
 }
 
+/** Flat water on every ground cell of a bridge's ravine that dips below `level`. */
+function streamGeometry(stage: Stage, br: Bridge, level: number, color: number): THREE.BufferGeometry | null {
+  const pos: number[] = [];
+  const reach = 75;
+  for (let z = Math.floor((br.cz - reach) / CELL) * CELL; z < br.cz + reach; z += CELL)
+    for (let x = Math.floor((br.cx - reach) / CELL) * CELL; x < br.cx + reach; x += CELL) {
+      const mx = x + CELL / 2 - br.cx;
+      const mz = z + CELL / 2 - br.cz;
+      if (Math.abs(mx * br.dx + mz * br.dz) > br.half - 2 || Math.abs(mx * br.dz - mz * br.dx) > 70) continue;
+      if (Math.min(stage.groundAt(x, z), stage.groundAt(x + CELL, z), stage.groundAt(x, z + CELL), stage.groundAt(x + CELL, z + CELL)) >= level) continue;
+      pos.push(x, level, z, x, level, z + CELL, x + CELL, level, z, x + CELL, level, z, x, level, z + CELL, x + CELL, level, z + CELL);
+    }
+  if (!pos.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  return colorGeo(geo, color);
+}
+
 export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   const root = new THREE.Group();
   const b = stage.biome;
@@ -315,65 +337,84 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     return [steep, dirt];
   };
 
-  const groundTex = T.groundTexture(b.groundKind, b.seed);
-  const terrainMat = retroMaterial({
-    map: groundTex,
+  const ground = {
+    map: T.groundTexture(b.groundKind, b.seed),
     texGain: 1.65,
     terrain: { map2: T.dirtTexture(b.seed + 2), map3: T.rockTexture(b.seed + 3) },
-  });
+  };
+  const terrainMat = retroMaterial(ground);
 
   // ---------------------------------------------------------------- terrain (near)
+  // Every grid vertex first, then triangles only as fine as the ground needs.
   const tmp = new THREE.Color();
-  for (let cj = 0; cj < stage.nz - 1; cj += CHUNK) {
-    for (let ci = 0; ci < stage.nx - 1; ci += CHUNK) {
-      const w = Math.min(CHUNK, stage.nx - 1 - ci);
-      const h = Math.min(CHUNK, stage.nz - 1 - cj);
-      const vx = w + 1;
-      const vz = h + 1;
-      const pos = new Float32Array(vx * vz * 3);
-      const nor = new Float32Array(vx * vz * 3);
-      const col = new Float32Array(vx * vz * 3);
-      const mix = new Float32Array(vx * vz * 2);
-      for (let j = 0; j < vz; j++)
-        for (let i = 0; i < vx; i++) {
-          const gi = ci + i;
-          const gj = cj + j;
-          const x = stage.ox + gi * CELL;
-          const z = stage.oz + gj * CELL;
-          const y = stage.height[gj * stage.nx + gi];
-          const k = (j * vx + i) * 3;
-          pos[k] = x;
-          pos[k + 1] = y;
-          pos[k + 2] = z;
-          stage.normalAt(x, z, nrm);
-          nor[k] = nrm.x;
-          nor[k + 1] = nrm.y;
-          nor[k + 2] = nrm.z;
-          const ni = stage.nearest[gj * stage.nx + gi];
-          const [m0, m1] = groundAt(x, z, y, nrm.y, stage.dist[gj * stage.nx + gi], tmp, ni >= 0 ? stage.hw[ni] : ROAD_HALF);
-          tmp.multiplyScalar(shade[gj * stage.nx + gi]);
-          col[k] = tmp.r;
-          col[k + 1] = tmp.g;
-          col[k + 2] = tmp.b;
-          mix[(j * vx + i) * 2] = m0;
-          mix[(j * vx + i) * 2 + 1] = m1;
+  const { nx, nz } = stage;
+  const gNor = new Float32Array(nx * nz * 3);
+  const gCol = new Float32Array(nx * nz * 3);
+  const gMix = new Float32Array(nx * nz * 2);
+  for (let j = 0; j < nz; j++)
+    for (let i = 0; i < nx; i++) {
+      const g = j * nx + i;
+      const x = stage.ox + i * CELL;
+      const z = stage.oz + j * CELL;
+      stage.normalAt(x, z, nrm);
+      // Normals are undefined past the outermost row.
+      const ok = Number.isFinite(nrm.y);
+      gNor[g * 3] = ok ? nrm.x : 0;
+      gNor[g * 3 + 1] = ok ? nrm.y : 1;
+      gNor[g * 3 + 2] = ok ? nrm.z : 0;
+      const ni = stage.nearest[g];
+      const [m0, m1] = groundAt(x, z, stage.height[g], gNor[g * 3 + 1], stage.dist[g], tmp, ni >= 0 ? stage.hw[ni] : ROAD_HALF);
+      tmp.multiplyScalar(shade[g]);
+      gCol[g * 3] = tmp.r;
+      gCol[g * 3 + 1] = tmp.g;
+      gCol[g * 3 + 2] = tmp.b;
+      gMix[g * 2] = m0;
+      gMix[g * 2 + 1] = m1;
+    }
+  const grid = { nx, nz, height: stage.height, col: gCol, nor: gNor, mix: gMix, dist: stage.dist };
+  const bnx = Math.ceil((nx - 1) / BLOCK);
+  const bnz = Math.ceil((nz - 1) / BLOCK);
+  const steps = new Uint8Array(bnx * bnz);
+  for (let bj = 0; bj < bnz; bj++) for (let bi = 0; bi < bnx; bi++) steps[bj * bnx + bi] = blockStep(grid, bi * BLOCK, bj * BLOCK);
+  const stepAt = (bi: number, bj: number) => (bi < 0 || bj < 0 || bi >= bnx || bj >= bnz ? 1 : steps[bj * bnx + bi]);
+  for (let cj = 0; cj < nz - 1; cj += CHUNK) {
+    for (let ci = 0; ci < nx - 1; ci += CHUNK) {
+      const full: number[] = [];
+      for (let j = cj; j < Math.min(cj + CHUNK, nz - 1); j += BLOCK)
+        for (let i = ci; i < Math.min(ci + CHUNK, nx - 1); i += BLOCK) {
+          const bi = i / BLOCK;
+          const bj = j / BLOCK;
+          blockTriangles(full, nx, i, j, Math.min(BLOCK, nx - 1 - i), Math.min(BLOCK, nz - 1 - j), stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)]);
         }
-      const idx: number[] = [];
-      for (let j = 0; j < h; j++)
-        for (let i = 0; i < w; i++) {
-          const a = j * vx + i;
-          const b2 = a + 1;
-          const c = a + vx;
-          const d = c + 1;
-          // Diagonal b–c matches Stage.cellSample triangulation.
-          idx.push(a, c, b2, b2, c, d);
+      // Keep only the vertices the triangles use.
+      const local = new Map<number, number>();
+      const used: number[] = [];
+      const idx = full.map((g) => {
+        let k = local.get(g);
+        if (k === undefined) {
+          local.set(g, (k = used.length));
+          used.push(g);
         }
+        return k;
+      });
+      const pos = new Float32Array(used.length * 3);
+      const nor = new Float32Array(used.length * 3);
+      const col = new Float32Array(used.length * 3);
+      const mix = new Float32Array(used.length * 2);
+      used.forEach((g, k) => {
+        pos[k * 3] = stage.ox + (g % nx) * CELL;
+        pos[k * 3 + 1] = stage.height[g];
+        pos[k * 3 + 2] = stage.oz + Math.floor(g / nx) * CELL;
+        nor.set(gNor.subarray(g * 3, g * 3 + 3), k * 3);
+        col.set(gCol.subarray(g * 3, g * 3 + 3), k * 3);
+        mix.set(gMix.subarray(g * 2, g * 2 + 2), k * 2);
+      });
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       geo.setAttribute('aMix', new THREE.BufferAttribute(mix, 2));
-      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(vx * vz * 2), 2));
+      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(used.length * 2), 2));
       geo.setIndex(idx);
       geo.computeBoundingSphere();
       root.add(new THREE.Mesh(geo, terrainMat));
@@ -513,10 +554,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const step = 2;
     const rows = Math.floor((stage.length - 1) / step) + 1;
     const C = 7;
-    const pos: number[] = [];
-    const nor: number[] = [];
-    const col: number[] = [];
-    const uv: number[] = [];
+    const verts: DV[] = [];
     const rc = new THREE.Color(b.roadColor);
     const rc2 = new THREE.Color(b.roadColor2);
     const iceCol = new THREE.Color(0xb8cede);
@@ -528,8 +566,11 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const deckCol = new THREE.Color(b.houseStyle === 'nordic' || b.houseStyle === 'farm' || b.houseStyle === 'chalet' ? 0x7a6450 : 0x8a8884);
     const rural = b.roadKind === 'gravel' || b.roadKind === 'hardpack';
     const legacy = !!stage.spec.legacy;
+    // Loose roads wear two darker wheel tracks.
+    const rut = b.roadKind === 'tarmac' ? 1 : RUT;
     const inTown = (i: number) => !!stage.town && i >= stage.town[0] && i <= stage.town[1];
     const onBridge = (i: number) => stage.bridges.some((br) => Math.abs(br.i - i) <= br.half + 1);
+    const overGap = (i: number) => stage.bridges.some((br) => Math.abs(br.i - i) <= br.half - 2);
     void pal;
     for (let r = 0; r < rows; r++) {
       const i = r * step;
@@ -548,13 +589,13 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       // Grass up the middle of narrow lanes, fading in as the road tightens.
       const lane = !legacy && rural && !town && !bridge ? smoothstep(3.3, 2.9, hw) : 0;
       const rough = stage.rough[i];
+      // Bridge decks are narrower than the road and its loose edges: keep on them.
+      const deckHalf = bridge ? Math.min(...stage.bridges.map((br) => br.deck)) + 0.35 : Infinity;
+      if (bridge) cols.forEach((o, c) => (cols[c] = Math.max(-deckHalf, Math.min(deckHalf, o))));
       for (let c = 0; c < C; c++) {
         const x = px + sx * cols[c];
         const z = pz + sz * cols[c];
         const edge = c === 0 || c === C - 1;
-        pos.push(x, stage.heightAt(x, z) + (edge ? 0.02 : 0.07), z);
-        stage.normalAt(x, z, nrm);
-        nor.push(nrm.x, nrm.y, nrm.z);
         const n = fbm(x / 12, z / 12, b.seed + 11, 2) * 0.5 + 0.5;
         tmp.copy(rc).lerp(rc2, n);
         if (town) tmp.lerp(tarmacCol, 0.85);
@@ -567,39 +608,71 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
           if ((b.leaves ?? 0) > 0) tmp.lerp(leafCol, (b.leaves ?? 0) * 0.45 * smoothstep(0.05, 0.5, fbm(x / 5, z / 5, b.seed + 17, 2)) * (c === 3 ? 0.4 : 1));
           if (lane && c === 3) tmp.lerp(grassCol, 0.6 * lane);
         }
+        if ((c === 2 || c === 4) && !town && !bridge) tmp.multiplyScalar(rut);
         tmp.multiplyScalar(shadeAt(x, z));
-        col.push(tmp.r, tmp.g, tmp.b);
-        uv.push((cols[c] + half) / (2 * half), i / 18);
+        verts.push({ x, z, a: [tmp.r, tmp.g, tmp.b, (cols[c] + half) / (2 * half), i / 18] });
       }
     }
-    const idx: number[] = [];
-    for (let r = 0; r < rows - 1; r++)
-      for (let c = 0; c < C - 1; c++) {
-        const a = r * C + c;
-        const b2 = a + 1;
-        const cc = a + C;
-        const d = cc + 1;
-        idx.push(a, b2, cc, b2, d, cc);
-      }
     // Wet roads (and ice) pick up sky reflections; tarmac most of all.
     const tarmac = b.roadKind === 'tarmac';
     const sheen = Math.max((b.wet ?? 0) * (tarmac ? 0.5 : 0.35), b.ice ? 0.12 : 0, tarmac ? 0.05 : 0);
-    const roadMat = retroMaterial({ map: T.roadTexture(b.seed + 1, b.roadKind), texGain: 1.65, reflect: sheen, spec: sheen * 1.4 + (tarmac ? 0.1 : 0), gloss: 40 });
-    const townMat = stage.town && !tarmac && b.roadKind !== 'snow' ? retroMaterial({ map: T.roadTexture(b.seed + 2, 'tarmac'), texGain: 1.65, reflect: Math.max(0.05, (b.wet ?? 0) * 0.5), spec: 0.12 + (b.wet ?? 0) * 0.6, gloss: 40 }) : roadMat;
+    const roadMat = onGround(retroMaterial({ map: T.roadTexture(b.seed + 1, b.roadKind), texGain: 1.65, reflect: sheen, spec: sheen * 1.4 + (tarmac ? 0.1 : 0), gloss: 40 }), 2);
+    const townMat = stage.town && !tarmac && b.roadKind !== 'snow' ? onGround(retroMaterial({ map: T.roadTexture(b.seed + 2, 'tarmac'), texGain: 1.65, reflect: Math.max(0.05, (b.wet ?? 0) * 0.5), spec: 0.12 + (b.wet ?? 0) * 0.6, gloss: 40 }), 2) : roadMat;
     const piece = 30;
     for (let r0 = 0; r0 < rows - 1; r0 += piece) {
       const r1 = Math.min(rows - 1, r0 + piece);
-      const geo = new THREE.BufferGeometry();
-      const sl = (arr: number[], n: number) => new Float32Array(arr.slice(r0 * C * n, (r1 + 1) * C * n));
-      geo.setAttribute('position', new THREE.BufferAttribute(sl(pos, 3), 3));
-      geo.setAttribute('normal', new THREE.BufferAttribute(sl(nor, 3), 3));
-      geo.setAttribute('color', new THREE.BufferAttribute(sl(col, 3), 3));
-      geo.setAttribute('uv', new THREE.BufferAttribute(sl(uv, 2), 2));
-      const pidx: number[] = [];
-      for (let k = r0 * (C - 1) * 6; k < r1 * (C - 1) * 6; k++) pidx.push(idx[k] - r0 * C);
-      geo.setIndex(pidx);
-      geo.computeBoundingSphere();
-      root.add(new THREE.Mesh(geo, inTown(((r0 + r1) >> 1) * step) ? townMat : roadMat));
+      const drape = new Drape(stage, 0.03, [3, 2], 0.018);
+      for (let r = r0; r < r1; r++) {
+        // Over the gap the road rides the deck; at the ends the ground carries it.
+        const deck = overGap(r * step) || overGap((r + 1) * step);
+        for (let c = 0; c < C - 1; c++) {
+          const a = verts[r * C + c];
+          const b2 = verts[r * C + c + 1];
+          const cc = verts[(r + 1) * C + c];
+          const d = verts[(r + 1) * C + c + 1];
+          if (deck) {
+            // Bridge decks are not part of the ground grid.
+            // Same lift as the draped road, or the step between them shows.
+            drape.flat(a, b2, cc, 0.03);
+            drape.flat(b2, d, cc, 0.03);
+          } else {
+            drape.tri(a, b2, cc);
+            drape.tri(b2, d, cc);
+          }
+        }
+      }
+      root.add(new THREE.Mesh(drape.geometry(['color', 'uv']), inTown(((r0 + r1) >> 1) * step) ? townMat : roadMat));
+    }
+
+    // ---- verge: a band that follows the road edge, through the ditch and into
+    // the surrounding ground, where it matches the terrain exactly.
+    const vergeMat = onGround(retroMaterial(ground), 1);
+    const fromGrid = (x: number, z: number): number[] => {
+      const fx = (x - stage.ox) / CELL;
+      const fz = (z - stage.oz) / CELL;
+      const at = (arr: Float32Array, n: number, k: number) => sampleGrid(arr, n, k, nx, fx, fz);
+      return [at(gCol, 3, 0), at(gCol, 3, 1), at(gCol, 3, 2), at(gMix, 2, 0), at(gMix, 2, 1)];
+    };
+    const vergeRow = (r: number, side: number): DV[] => {
+      const i = r * step;
+      const hw = stage.hw[i];
+      const half = hw + 0.9 + (legacy ? 0 : fbm(i / 9, side < 0 ? 1.1 : 4.7, b.seed + 71, 2) * 0.5);
+      const at = (off: number): [number, number] => [stage.xs[i] - stage.dzs[i] * off * side, stage.zs[i] + stage.dxs[i] * off * side];
+      tmp.copy(verge).multiplyScalar(shadeAt(...at(half)));
+      return vergeSection(side, hw, half, fbm(i / 5, side * 3.3, b.seed + 73, 2) * 0.35, at, fromGrid, tmp);
+    };
+    for (const side of [-1, 1]) {
+      for (let r0 = 0; r0 < rows - 1; r0 += piece) {
+        const drape = new Drape(stage, 0.012, [3, 2]);
+        let prev = vergeRow(r0, side);
+        for (let r = r0; r < Math.min(rows - 1, r0 + piece); r++) {
+          const next = vergeRow(r + 1, side);
+          const i = r * step;
+          if (!onBridge(i) && !onBridge(i + step) && !inTown(i)) strip(drape, prev, next);
+          prev = next;
+        }
+        if (drape.idx.length) root.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), vergeMat));
+      }
     }
   }
 
@@ -878,24 +951,20 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     add(gb, retroMaterial({ side: THREE.DoubleSide }));
     add(win, retroMaterial({ unlit: true, side: THREE.DoubleSide }));
     add(metal, retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30 }));
-    // Streams under the bridges.
+    // Streams under the bridges: water only where the ravine is below its level,
+    // so every shore runs into the ground.
     if (b.water)
       for (const br of stage.bridges) {
-        const len = (br.half - 3.5) * 2;
-        const geo = colorGeo(new THREE.PlaneGeometry(130, Math.max(4, len)).rotateX(-Math.PI / 2), b.water.color);
-        const m = new THREE.Mesh(geo, retroMaterial({ water: true, gloss: b.water.ice ? 0.15 : 0.8 }));
-        m.position.set(br.cx, br.floor + 0.45, br.cz);
-        m.rotation.y = Math.atan2(br.dx, br.dz) + Math.PI / 2;
-        root.add(m);
+        const geo = streamGeometry(stage, br, br.floor + 0.45, b.water.color);
+        if (geo) root.add(new THREE.Mesh(geo, retroMaterial({ water: true, gloss: b.water.ice ? 0.15 : 0.8 })));
       }
     // Puddles: murky water that reflects the sky (or ice when it freezes).
     if (stage.puddles.length) {
-      const pg = new GB();
+      const pg = new Drape(stage, 0.045, [3]);
       const frozen = !!(b.ice && b.ice.amount > 0);
       const hex = frozen ? 0xa8bccc : new THREE.Color(b.roadColor2).multiplyScalar(0.55).getHex();
-      for (const p of stage.puddles) addPuddle(pg, p, stage, hex);
-      const geo = pg.geometry();
-      if (geo) root.add(new THREE.Mesh(geo, retroMaterial({ water: true, gloss: frozen ? 0.05 : 0.35 })));
+      for (const p of stage.puddles) addPuddle(pg, p, hex);
+      root.add(new THREE.Mesh(pg.geometry(['color']), onGround(retroMaterial({ water: true, gloss: frozen ? 0.05 : 0.35 }), 3)));
     }
     // Round bales on the fields (some wrapped in plastic).
     const rb = stage.props.filter((p) => p.kind === 'roundBale');

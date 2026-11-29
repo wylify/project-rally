@@ -27,6 +27,9 @@ const NEAR_R = 170;
 /** Content is placed in pieces of this many centreline samples. */
 export const PIECE = 250;
 const START = 25;
+/** How far back the generator may tear up road to get out of a dead end. Road
+ *  this close to the furthest point reached is not final yet. */
+const LOOKBACK = 2000;
 /** Mountains rise beyond this distance from the guide line the road follows. */
 export const CORRIDOR = 700;
 
@@ -150,6 +153,11 @@ export class EndlessTrack implements Track {
   private gh = 0;
   private lastDir = 1;
   private fails = 0;
+  /** Accepted segments, so a dead end can be backed out of. */
+  private segments: { n: number; x: number; z: number; h: number; dir: number; notes: number }[] = [];
+  /** Furthest the road has ever got, and how often it has backed up since passing it. */
+  private highWater = 0;
+  private stuck = 0;
   private rng: () => number;
   private hash = new Map<number, number[]>();
   private maxSamples: number;
@@ -398,7 +406,9 @@ export class EndlessTrack implements Track {
     else dir = rng() < 0.5 + (this.lastDir === 1 ? -0.15 : 0.15) + clamp(-drift * 0.3, -0.2, 0.2) ? 1 : -1;
     if (this.fails > 0 && this.fails % 2 === 1) dir = -dir;
 
-    const check = this.fails < 120; // after many failures, accept anything to keep going
+    // Boxed in: tear up the last few segments, more each time it happens again.
+    if (this.fails >= 40 && this.backtrack()) return;
+    const check = this.fails < 120; // nothing left to tear up: accept anything
     let ok = true;
     for (let s = 0; s < straight && ok; s++) {
       this.pushSample();
@@ -432,10 +442,34 @@ export class EndlessTrack implements Track {
       this.fails++;
       return;
     }
+    this.segments.push({ n: startLen, x: sx, z: sz, h: sh, dir: this.lastDir, notes: this.notes.length });
+    if (this.xs.length > this.highWater + 300) this.stuck = 0;
+    this.highWater = Math.max(this.highWater, this.xs.length);
     this.fails = 0;
     this.lastDir = dir;
     const sev = radius < 18 ? 1 : radius < 30 ? 2 : radius < 45 ? 3 : radius < 70 ? 4 : radius < 110 ? 5 : 6;
     this.notes.push({ index: cornerStart, dir: -dir as -1 | 1, severity: sev, length: steps });
+  }
+
+  private backtrack(): boolean {
+    const floor = this.highWater - LOOKBACK;
+    const depth = 2 + Math.min(this.stuck * 2, 16);
+    let to: (typeof this.segments)[number] | undefined;
+    for (let k = 0; k < depth; k++) {
+      const last = this.segments[this.segments.length - 1];
+      if (!last || last.n < floor) break;
+      to = this.segments.pop();
+    }
+    if (!to) return false;
+    this.popTo(to.n);
+    this.gx = to.x;
+    this.gz = to.z;
+    this.gh = to.h;
+    this.lastDir = to.dir as typeof this.lastDir;
+    this.notes.length = to.notes;
+    this.stuck++;
+    this.fails = 0;
+    return true;
   }
 
   // ---------------------------------------------------------------- road heights
@@ -445,7 +479,7 @@ export class EndlessTrack implements Track {
   private finalizeChunk(): void {
     const n = this.xs.length;
     const f0 = this.final;
-    const f1 = Math.min(this.complete ? n : n - 300, f0 + 400);
+    const f1 = Math.min(this.complete ? n : this.highWater - LOOKBACK - 300, f0 + 400);
     const w0 = Math.max(0, f0 - 300);
     const w1 = Math.min(n, f1 + 300);
     const len = w1 - w0;
@@ -965,14 +999,14 @@ export class EndlessTrack implements Track {
   advance(progress: number, ahead: number, deadline: number): boolean {
     for (;;) {
       if (performance.now() > deadline) return false;
-      const want = Math.min(this.maxSamples, progress + ahead + 900);
+      const want = Math.min(this.maxSamples, progress + ahead + 1300 + LOOKBACK);
       if (this.xs.length < want) {
         this.generateSegment();
         if (this.xs.length > this.maxSamples) this.popTo(this.maxSamples);
         continue;
       }
       const genEnd = this.complete;
-      const finalTarget = Math.min(genEnd ? this.xs.length : this.xs.length - 300, progress + ahead + 600);
+      const finalTarget = Math.min(genEnd ? this.xs.length : this.highWater - LOOKBACK - 300, progress + ahead + 600);
       if (this.final < finalTarget) {
         this.finalizeChunk();
         // Forever runs: checkpoints at each sector boundary as the road grows.

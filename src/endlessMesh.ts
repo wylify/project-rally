@@ -18,6 +18,8 @@ import type { Inst } from './stageMesh';
 import { retroMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
+import { BLOCK, Drape, RUT, blockStep, blockTriangles, onGround, strip, vergeSection } from './ground';
+import type { DV } from './ground';
 
 const TV = TILE + 1;
 const FAR_CELL = 25;
@@ -101,6 +103,8 @@ function lerpPal(a: Pal, b: Pal, t: number): Pal {
 class Kit {
   readonly shared = new Set<unknown>();
   terrainMat: THREE.ShaderMaterial;
+  /** The terrain material, drawn over the ground it lies on (road verges). */
+  vergeMat: THREE.ShaderMaterial;
   private roadMats = new Map<number, THREE.ShaderMaterial>();
   private treeMats = new Map<string, THREE.ShaderMaterial[]>();
   private tuftMats = new Map<string, THREE.ShaderMaterial>();
@@ -131,13 +135,13 @@ class Kit {
       this.shared.add(x);
       return x;
     };
-    this.terrainMat = s(
-      retroMaterial({
-        map: s(T.groundTexture(b.groundKind, b.seed)),
-        texGain: 1.65,
-        terrain: { map2: s(T.dirtTexture(b.seed + 2)), map3: s(T.rockTexture(b.seed + 3)) },
-      }),
-    );
+    const ground = {
+      map: s(T.groundTexture(b.groundKind, b.seed)),
+      texGain: 1.65,
+      terrain: { map2: s(T.dirtTexture(b.seed + 2)), map3: s(T.rockTexture(b.seed + 3)) },
+    };
+    this.terrainMat = s(retroMaterial(ground));
+    this.vergeMat = s(onGround(retroMaterial(ground), 1));
     for (const sp of ['pine', 'leafy', 'birch', 'cactus', 'shrub'] as Species[]) {
       const [w, h] = TREE_DIM[sp];
       this.treeGeo.set(sp, s(crossCard(w, h, sp === 'shrub' ? 2 : 3)));
@@ -203,7 +207,7 @@ class Kit {
     let m = this.roadMats.get(k);
     if (!m) {
       const sh = k / 40;
-      m = retroMaterial({ map: this.roadTex(), texGain: 1.65, reflect: Math.max(sh, 0.0001), spec: Math.max(sh * 1.4, 0.0001), gloss: 40 });
+      m = onGround(retroMaterial({ map: this.roadTex(), texGain: 1.65, reflect: Math.max(sh, 0.0001), spec: Math.max(sh * 1.4, 0.0001), gloss: 40 }), 2);
       this.shared.add(m);
       this.roadMats.set(k, m);
     }
@@ -377,6 +381,40 @@ export class EndlessView {
     return s;
   }
 
+  /** The terrain's own colour and mix at any point, as its tiles draw it. */
+  private groundSampler(): (x: number, z: number) => number[] {
+    const tr = this.track;
+    const cache = new Map<string, number[]>();
+    const c = new THREE.Color();
+    const vertex = (gi: number, gj: number): number[] => {
+      const key = `${gi},${gj}`;
+      let v = cache.get(key);
+      if (v) return v;
+      const x = gi * CELL;
+      const z = gj * CELL;
+      const near = tr.nearestIndex(x, z);
+      const p = this.palAt(near >= 0 ? near : 0);
+      const nl = Math.hypot(tr.heightAt(x - CELL, z) - tr.heightAt(x + CELL, z), 2 * CELL, tr.heightAt(x, z - CELL) - tr.heightAt(x, z + CELL));
+      const [m0, m1] = this.groundAt(p, x, z, tr.heightAt(x, z), (2 * CELL) / nl, tr.distanceToRoad(x, z), c, near < 0 ? ROAD_HALF : tr.halfAt(near));
+      c.multiplyScalar(this.shadeAt(x, z, p));
+      cache.set(key, (v = [c.r, c.g, c.b, m0, m1]));
+      return v;
+    };
+    return (x, z) => {
+      const i = Math.floor(x / CELL);
+      const j = Math.floor(z / CELL);
+      const tx = x / CELL - i;
+      const tz = z / CELL - j;
+      const low = tx + tz <= 1;
+      const a = low ? vertex(i, j) : vertex(i + 1, j + 1);
+      const b = low ? vertex(i + 1, j) : vertex(i, j + 1);
+      const d = low ? vertex(i, j + 1) : vertex(i + 1, j);
+      const u = low ? tx : 1 - tx;
+      const w = low ? tz : 1 - tz;
+      return a.map((v, k) => v + (b[k] - v) * u + (d[k] - v) * w);
+    };
+  }
+
   // ---------------------------------------------------------------- tiles
   private repIndex(t: Tile): number {
     const cx = t.x0 + TILE_M / 2;
@@ -467,15 +505,17 @@ export class EndlessView {
         mix[idx * 2] = m0;
         mix[idx * 2 + 1] = m1;
       }
+    // Triangles only as fine as the ground needs. Tile borders always keep every
+    // vertex, so neighbouring tiles meet without knowing each other's layout.
+    const grid = { nx: TV, nz: TV, height: t.height, col, nor, mix, dist: t.pdist };
+    const blocks = TILE / BLOCK;
+    const steps = new Uint8Array(blocks * blocks);
+    for (let bj = 0; bj < blocks; bj++) for (let bi = 0; bi < blocks; bi++) steps[bj * blocks + bi] = blockStep(grid, bi * BLOCK, bj * BLOCK);
+    const stepAt = (bi: number, bj: number) => (bi < 0 || bj < 0 || bi >= blocks || bj >= blocks ? 1 : steps[bj * blocks + bi]);
     const idxs: number[] = [];
-    for (let j = 0; j < TILE; j++)
-      for (let i = 0; i < TILE; i++) {
-        const a = j * TV + i;
-        const b2 = a + 1;
-        const c = a + TV;
-        const d = c + 1;
-        idxs.push(a, c, b2, b2, c, d); // diagonal matches the physics sampling
-      }
+    for (let bj = 0; bj < blocks; bj++)
+      for (let bi = 0; bi < blocks; bi++)
+        blockTriangles(idxs, TV, bi * BLOCK, bj * BLOCK, BLOCK, BLOCK, stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)]);
     let sv = TV * TV;
     const edge = (i0: number, j0: number, di: number, dj: number) => {
       for (let s = 0; s < TILE; s++) {
@@ -561,13 +601,10 @@ export class EndlessView {
       const rows: number[] = [];
       for (let i = pc.a; i <= pc.b; i += 2) rows.push(i);
       if (rows[rows.length - 1] !== pc.b) rows.push(pc.b);
-      const pos = new Float32Array(rows.length * C * 3);
-      const nor = new Float32Array(rows.length * C * 3);
-      const col = new Float32Array(rows.length * C * 3);
-      const uv = new Float32Array(rows.length * C * 2);
+      const verts: DV[] = [];
       const tmp = new THREE.Color();
       const iceCol = new THREE.Color(0xb8cede);
-      let v = 0;
+      const rut = b.roadKind === 'tarmac' ? 1 : RUT;
       for (const i of rows) {
         const p = this.palAt(i);
         const px = tr.xs[i];
@@ -581,40 +618,49 @@ export class EndlessView {
           const x = px + sx * cols[c];
           const z = pz + sz * cols[c];
           const e = c === 0 || c === C - 1;
-          pos[v * 3] = x;
-          pos[v * 3 + 1] = tr.heightAt(x, z) + (e ? 0.02 : 0.07);
-          pos[v * 3 + 2] = z;
-          tr.normalAt(x, z, nrm);
-          nor[v * 3] = nrm.x;
-          nor[v * 3 + 1] = nrm.y;
-          nor[v * 3 + 2] = nrm.z;
           const n = fbm(x / 12, z / 12, b.seed + 11, 2) * 0.5 + 0.5;
           tmp.copy(p.road).lerp(p.road2, n);
           if (e) tmp.lerp(p.edge, 0.7);
           else if (tr.iceAt(i, x, z)) tmp.lerp(iceCol, 0.5);
+          if (c === 2 || c === 4) tmp.multiplyScalar(rut);
           tmp.multiplyScalar(this.shadeAt(x, z, p));
-          col[v * 3] = tmp.r;
-          col[v * 3 + 1] = tmp.g;
-          col[v * 3 + 2] = tmp.b;
-          uv[v * 2] = (cols[c] + half) / (2 * half);
-          uv[v * 2 + 1] = i / 18;
-          v++;
+          verts.push({ x, z, a: [tmp.r, tmp.g, tmp.b, (cols[c] + half) / (2 * half), i / 18] });
         }
       }
-      const idx: number[] = [];
-      for (let r = 0; r < rows.length - 1; r++)
-        for (let c = 0; c < C - 1; c++) {
-          const a = r * C + c;
-          idx.push(a, a + 1, a + C, a + 1, a + C + 1, a + C);
+      // Draping is spread over several steps to keep frames even.
+      const drape = new Drape(tr, 0.03, [3, 2], 0.018);
+      for (let r = 0; r < rows.length - 1; r++) {
+        if (r % 16 === 0) yield;
+        strip(drape, verts.slice(r * C, (r + 1) * C), verts.slice((r + 1) * C, (r + 2) * C));
+      }
+      group.add(new THREE.Mesh(drape.geometry(['color', 'uv']), kit.roadMat(midPal.sheen)));
+    }
+    yield;
+
+    // ---- verge
+    {
+      const ground = this.groundSampler();
+      const inner = new THREE.Color();
+      const section = (i: number, side: number): DV[] => {
+        const p = this.palAt(i);
+        const hw = tr.halfAt(i);
+        const half = hw + 0.9;
+        const at = (off: number): [number, number] => [tr.xs[i] - tr.dzs[i] * off * side, tr.zs[i] + tr.dxs[i] * off * side];
+        const [ex, ez] = at(half);
+        inner.copy(p.verge).multiplyScalar(this.shadeAt(ex, ez, p));
+        return vergeSection(side, hw, half, fbm(i / 5, side * 3.3, b.seed + 73, 2) * 0.35, at, ground, inner);
+      };
+      const drape = new Drape(tr, 0.012, [3, 2]);
+      for (const side of [-1, 1]) {
+        let prev = section(pc.a, side);
+        for (let i = pc.a; i < pc.b; i += 2) {
+          if ((i - pc.a) % 24 === 0) yield;
+          const next = section(Math.min(pc.b, i + 2), side);
+          strip(drape, prev, next);
+          prev = next;
         }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      geo.setIndex(idx);
-      geo.computeBoundingSphere();
-      group.add(new THREE.Mesh(geo, kit.roadMat(midPal.sheen)));
+      }
+      group.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), kit.vergeMat));
     }
     yield;
 

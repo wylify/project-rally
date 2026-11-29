@@ -109,6 +109,38 @@ export interface Bridge {
   y0: number; // deck height at -half
   y1: number; // deck height at +half
   floor: number; // ravine floor height (stream level)
+  /** Road samples (1 m apart) the deck follows, BRIDGE_PATH beyond each end. */
+  path: { x: number; z: number; dx: number; dz: number }[];
+}
+
+/** Samples kept in a bridge's path past each end of the deck. */
+const BRIDGE_PATH = 3;
+
+/** Deck height `along` metres from the middle of the bridge. */
+export function bridgeHeight(br: Bridge, along: number): number {
+  return br.y0 + ((along + br.half) / (2 * br.half)) * (br.y1 - br.y0);
+}
+
+/** The point `along` metres from the middle and `side` metres off the road's centre line. */
+export function bridgePoint(br: Bridge, along: number, side: number): { x: number; z: number } {
+  const k = clamp(Math.round(along) + br.half + BRIDGE_PATH, 0, br.path.length - 1);
+  const p = br.path[k];
+  const rest = along - (k - br.half - BRIDGE_PATH);
+  return { x: p.x + p.dx * rest - p.dz * side, z: p.z + p.dz * rest + p.dx * side };
+}
+
+/** Where (x, z) is relative to a bridge, measured along and across its road. */
+export function bridgeLocal(br: Bridge, x: number, z: number): { along: number; perp: number } {
+  const mid = br.half + BRIDGE_PATH;
+  let along = (x - br.cx) * br.dx + (z - br.cz) * br.dz;
+  let perp = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    const k = clamp(Math.round(along) + mid, 0, br.path.length - 1);
+    const p = br.path[k];
+    along = k - mid + (x - p.x) * p.dx + (z - p.z) * p.dz;
+    perp = (x - p.x) * p.dz - (z - p.z) * p.dx;
+  }
+  return { along, perp };
 }
 
 export interface Puddle {
@@ -808,12 +840,47 @@ export class Stage implements Track {
     // Flatten the start and finish areas.
     const s0 = ys[this.startIndex];
     for (let i = 0; i < this.startIndex + 70; i++) ys[i] = lerp(s0, ys[i], smoothstep(this.startIndex, this.startIndex + 70, i));
+    this.joinRunOff(ys);
     this.ys = ys;
+  }
+
+  /**
+   * The road beyond the finish can wander back across the stage. Bring it to the
+   * same height where it does, so it meets the stage road instead of cutting
+   * into it.
+   */
+  private joinRunOff(ys: number[]): void {
+    for (let k = this.finishIndex + 10; k < this.length; k++) {
+      let best = -1;
+      let bd = 30;
+      for (let j = 0; j < this.finishIndex - 100; j++) {
+        const d = Math.hypot(this.xs[k] - this.xs[j], this.zs[k] - this.zs[j]);
+        if (d < bd) {
+          bd = d;
+          best = j;
+        }
+      }
+      if (best >= 0) ys[k] = lerp(ys[k], ys[best], smoothstep(30, 8, bd));
+    }
+  }
+
+  /** Makes the road profile a straight ramp across [a, b], easing in either side. */
+  private levelProfile(a: number, b: number, ease: number): void {
+    const ya = this.ys[a];
+    const slope = (this.ys[b] - ya) / (b - a);
+    for (let k = Math.max(0, a - ease); k <= Math.min(this.length - 1, b + ease); k++) {
+      const w = smoothstep(ease, 0, Math.max(a - k, k - b, 0));
+      this.ys[k] = lerp(this.ys[k], ya + slope * (k - a), w);
+    }
   }
 
   private makeBridges(): void {
     for (const i of this.bridgeAt) {
       const half = 11 + ((i * 7) % 5);
+      // A deck is a straight ramp: the road and the ground at its ends follow it.
+      this.levelProfile(i - half - 8, i + half + 8, 30);
+      const path: Bridge['path'] = [];
+      for (let k = i - half - BRIDGE_PATH; k <= i + half + BRIDGE_PATH; k++) path.push({ x: this.xs[k], z: this.zs[k], dx: this.dxs[k], dz: this.dzs[k] });
       const y0 = this.ys[i - half];
       const y1 = this.ys[i + half];
       this.bridges.push({
@@ -827,6 +894,7 @@ export class Stage implements Track {
         y0,
         y1,
         floor: Math.min(y0, y1) - 6.5,
+        path,
       });
       // The deck is narrower than the road.
       for (let k = i - half - 24; k <= i + half + 24; k++) {
@@ -839,13 +907,11 @@ export class Stage implements Track {
   /** Deck height if (x, z) is on a bridge deck (widened by `pad`), else NaN. */
   deckAt(x: number, z: number, pad = 0.1): number {
     for (const br of this.bridges) {
-      const ex = x - br.cx;
-      const ez = z - br.cz;
-      const along = ex * br.dx + ez * br.dz;
-      if (Math.abs(along) > br.half + 1) continue;
-      const perp = ex * br.dz - ez * br.dx;
-      if (Math.abs(perp) > br.deck + pad) continue;
-      return lerp(br.y0, br.y1, clamp((along + br.half) / (2 * br.half), 0, 1));
+      const reach = br.half + BRIDGE_PATH + br.deck + pad;
+      if ((x - br.cx) ** 2 + (z - br.cz) ** 2 > reach * reach) continue;
+      const at = bridgeLocal(br, x, z);
+      if (Math.abs(at.along) > br.half + 1 || Math.abs(at.perp) > br.deck + pad) continue;
+      return bridgeHeight(br, at.along);
     }
     return NaN;
   }
@@ -898,7 +964,7 @@ export class Stage implements Track {
     }
 
     const legacy = !!this.spec.legacy;
-    const banks = legacy ? 0 : (this.biome.snowbanks ?? 0);
+    const snow = legacy ? 0 : (this.biome.snowbanks ?? 0);
     const town = this.town;
     for (let j = 0; j < this.nz; j++) {
       for (let i = 0; i < this.nx; i++) {
@@ -932,22 +998,27 @@ export class Stage implements Track {
             const dd = this.ditchD[n];
             const dw = 1.1 + dd * 0.5;
             let side = -dd * Math.exp(-(((d - (hw + 1.6 + dw)) / dw) ** 2));
-            // Winter: snow ploughed into banks along the road edges.
+            // Winter: snow ploughed into banks along the road edges (not where
+            // they would spill onto a bridge deck).
+            const banks = this.bridges.some((br) => Math.abs(br.i - n) < br.half + 6) ? 0 : snow;
             if (banks > 0) side = Math.max(side * (1 - banks), 0) + banks * (0.75 + 0.35 * (fbm(n / 40, 2.2, this.spec.seed, 2) * 0.5 + 0.5)) * Math.exp(-(((d - (hw + 2.1)) / 1.35) ** 2));
             t = lerp(ry, t, w) + side * (1 - w) * (1 - tk);
           }
         }
-        // Ravines under the bridges.
+        // Ravines under the bridges. They stay well inside the deck, so the
+        // ground meets both ends of it at road height.
         for (const br of this.bridges) {
           const ex = x - br.cx;
           const ez = z - br.cz;
-          const along = ex * br.dx + ez * br.dz;
+          let along = ex * br.dx + ez * br.dz;
           if (Math.abs(along) > br.half + 6) continue;
+          // Measured along the road, which may bend a little over the gap.
+          if (Math.abs(ex) + Math.abs(ez) < br.half + 12) along = bridgeLocal(br, x, z).along;
           const perp = Math.abs(ex * br.dz - ez * br.dx);
           if (perp > 70) continue;
           // Never carve under another part of the road.
           if (n >= 0 && Math.abs(n - br.i) > br.half + 25 && this.dist[idx] < 28) continue;
-          const k = (1 - smoothstep(br.half - 4.5, br.half + 3, Math.abs(along))) * (1 - smoothstep(45, 70, perp));
+          const k = (1 - smoothstep(br.half - 6.5, br.half - 3, Math.abs(along))) * (1 - smoothstep(45, 70, perp));
           const floorY = br.floor + fbm(perp / 12, along / 8, br.i, 2) * 0.6;
           t = lerp(t, Math.min(t, floorY), k);
         }
@@ -1277,7 +1348,7 @@ export class Stage implements Track {
     for (const br of this.bridges) {
       for (const side of [-1, 1]) {
         const pts: { x: number; z: number }[] = [];
-        for (let t = -br.half - 1; t <= br.half + 1; t += 1.5) pts.push({ x: br.cx + br.dx * t - br.dz * side * (br.deck + 0.25), z: br.cz + br.dz * t + br.dx * side * (br.deck + 0.25) });
+        for (let t = -br.half - 1; t <= br.half + 1; t += 1.5) pts.push(bridgePoint(br, t, side * (br.deck + 0.25)));
         this.addRail({ kind: 'parapet', pts }, 0.25);
       }
     }

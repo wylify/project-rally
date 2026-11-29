@@ -6,8 +6,10 @@
 
 import * as THREE from 'three';
 import type { Biome, HouseStyle } from './biomes';
+import { bridgeHeight, bridgePoint } from './stage';
 import type { Bridge, Building, Puddle, Rail, Stage } from './stage';
 import { mulberry32 } from './noise';
+import type { Drape, DV } from './ground';
 
 type V3 = [number, number, number];
 
@@ -354,25 +356,30 @@ export function addBridge(gb: GB, br: Bridge, b: Biome): void {
   const woodDeck = b.houseStyle === 'nordic' || b.houseStyle === 'farm' || b.houseStyle === 'chalet';
   const deckCol = woodDeck ? 0x6a5440 : 0x8a8884;
   gb.at(0, 0, 0, 0);
-  const nx = -br.dz;
-  const nz = br.dx;
-  const P = (t: number, s: number, dy: number): V3 => {
-    const y = br.y0 + ((t + br.half) / (2 * br.half)) * (br.y1 - br.y0);
-    return [br.cx + br.dx * t + nx * s, y + dy, br.cz + br.dz * t + nz * s];
+  // Follows the road. The top sits just under the road surface, and the slab
+  // ends where the ground comes up to meet it.
+  const P = (t: number, side: number, dy: number): V3 => {
+    const at = bridgePoint(br, t, side);
+    return [at.x, bridgeHeight(br, t) + dy, at.z];
   };
-  const L = br.half + 1.5;
+  const L = br.half + 1;
   const W = br.deck + 0.45;
-  // Deck slab: top, sides and underside.
-  gb.quadW(P(-L, -W, 0.03), P(L, -W, 0.03), P(L, W, 0.03), P(-L, W, 0.03), deckCol);
-  gb.quadW(P(-L, W, 0.03), P(L, W, 0.03), P(L, W, -0.8), P(-L, W, -0.8), deckCol, 0.8);
-  gb.quadW(P(L, -W, 0.03), P(-L, -W, 0.03), P(-L, -W, -0.8), P(L, -W, -0.8), deckCol, 0.8);
-  gb.quadW(P(-L, -W, -0.8), P(L, -W, -0.8), P(L, W, -0.8), P(-L, W, -0.8), deckCol, 0.6);
+  const n = Math.ceil((2 * L) / 3);
+  for (let k = 0; k < n; k++) {
+    const a = -L + (2 * L * k) / n;
+    const c = -L + (2 * L * (k + 1)) / n;
+    // Deck slab: top, sides and underside.
+    gb.quadW(P(a, -W, 0.005), P(c, -W, 0.005), P(c, W, 0.005), P(a, W, 0.005), deckCol);
+    gb.quadW(P(a, W, 0.005), P(c, W, 0.005), P(c, W, -0.8), P(a, W, -0.8), deckCol, 0.8);
+    gb.quadW(P(c, -W, 0.005), P(a, -W, 0.005), P(a, -W, -0.8), P(c, -W, -0.8), deckCol, 0.8);
+    gb.quadW(P(a, -W, -0.8), P(c, -W, -0.8), P(c, W, -0.8), P(a, W, -0.8), deckCol, 0.6);
+  }
   // Piers down to the stream.
   const pier = woodDeck ? 0x5a4636 : pal.stone;
   for (const t of [-br.half * 0.42, br.half * 0.42]) {
-    const top = P(t, 0, -0.8)[1];
+    const [px, top, pz] = P(t, 0, -0.8);
     const h = top - (br.floor - 1.5);
-    gb.at(P(t, 0, 0)[0], br.floor - 1.5, P(t, 0, 0)[2], Math.atan2(br.dx, br.dz));
+    gb.at(px, br.floor - 1.5, pz, Math.atan2(br.dx, br.dz));
     if (woodDeck)
       for (const s of [-1.8, -0.6, 0.6, 1.8]) gb.box(s, h / 2, 0, 0.35, h, 0.35, pier);
     else gb.box(0, h / 2, 0, br.deck * 2 - 0.4, h, 1.4, pier);
@@ -382,21 +389,19 @@ export function addBridge(gb: GB, br: Bridge, b: Biome): void {
 
 // ------------------------------------------------------------------ puddles
 
-/** A puddle as a small fan of triangles lying on the road. */
-export function addPuddle(gb: GB, p: Puddle, st: Stage, hex: number): void {
-  gb.at(0, 0, 0, 0);
+/** A puddle as a small fan of triangles draped on the road. */
+export function addPuddle(drape: Drape, p: Puddle, hex: number): void {
   const seg = 10;
   const s = Math.sin(p.rot);
   const c = Math.cos(p.rot);
-  const pt = (k: number, f: number): V3 => {
+  const col = new THREE.Color(hex).toArray();
+  const pt = (k: number): DV => {
     const a = (k / seg) * Math.PI * 2;
     const wob = 1 + Math.sin(a * 3 + p.r * 7) * 0.12;
-    const la = Math.cos(a) * p.r * 1.6 * f * wob; // along the road
-    const lc = Math.sin(a) * p.r * f * wob;
-    const x = p.x + s * la + c * lc;
-    const z = p.z + c * la - s * lc;
-    return [x, st.heightAt(x, z) + 0.1, z];
+    const la = Math.cos(a) * p.r * 1.6 * wob; // along the road
+    const lc = Math.sin(a) * p.r * wob;
+    return { x: p.x + s * la + c * lc, z: p.z + c * la - s * lc, a: col };
   };
-  const ctr: V3 = [p.x, st.heightAt(p.x, p.z) + 0.1, p.z];
-  for (let k = 0; k < seg; k++) gb.triW(ctr, pt(k + 1, 1), pt(k, 1), hex);
+  const ctr: DV = { x: p.x, z: p.z, a: col };
+  for (let k = 0; k < seg; k++) drape.tri(ctr, pt(k + 1), pt(k));
 }

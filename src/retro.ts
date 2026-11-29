@@ -340,6 +340,19 @@ export function skyMaterial(cloudiness: number, cloudColor: number): THREE.Shade
   });
 }
 
+/**
+ * A colour multiplier of unchanged brightness: the light's own hue (weighted
+ * by `own`) plus a lean towards `toward` (weighted by `warmth`).
+ */
+function tint(out: THREE.Vector3, light: number, toward: [number, number, number], own: number, warmth = 1): void {
+  const r = ((light >> 16) & 255) / 255;
+  const g = ((light >> 8) & 255) / 255;
+  const b = (light & 255) / 255;
+  const l = Math.max(0.05, 0.299 * r + 0.587 * g + 0.114 * b);
+  const mul = (c: number, t: number) => Math.min(1.18, Math.max(0.84, 1 + (c / l - 1) * own + (t - 1) * warmth * 0.65));
+  out.set(mul(r, toward[0]), mul(g, toward[1]), mul(b, toward[2]));
+}
+
 /** Low-resolution render target with a glow + dither upscale pass. */
 export class RetroPipeline {
   target: THREE.WebGLRenderTarget;
@@ -350,6 +363,8 @@ export class RetroPipeline {
   dither = true;
   colorDepth = 64; // levels per channel
   glow = 0.35;
+  /** Strength of the colour grade (0 = off). */
+  grade = 1;
 
   constructor() {
     this.target = new THREE.WebGLRenderTarget(320, 240, {
@@ -364,6 +379,9 @@ export class RetroPipeline {
         uDither: { value: 1 },
         uLevels: { value: 64 },
         uGlow: { value: 0.35 },
+        uShadowTint: { value: new THREE.Vector3(1, 1, 1) },
+        uHighTint: { value: new THREE.Vector3(1, 1, 1) },
+        uGrade: { value: 1 },
       },
       vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: /* glsl */ `
@@ -372,6 +390,9 @@ export class RetroPipeline {
         uniform float uDither;
         uniform float uLevels;
         uniform float uGlow;
+        uniform vec3 uShadowTint;
+        uniform vec3 uHighTint;
+        uniform float uGrade;
         varying vec2 vUv;
         float bayer(vec2 p) {
           int x = int(mod(p.x, 4.0));
@@ -401,6 +422,10 @@ export class RetroPipeline {
                      (bright(uv + o * 2.0) + bright(uv - o * 2.0) + bright(uv + vec2(o.x, -o.y) * 2.0) + bright(uv + vec2(-o.x, o.y) * 2.0)) * 0.6;
             c += g * uGlow;
           }
+          // Split toning: shadows take the colour of the sky light, bright
+          // areas the colour of the sun.
+          float lum = dot(c, vec3(0.299, 0.587, 0.114));
+          c *= mix(vec3(1.0), mix(uShadowTint, uHighTint, smoothstep(0.08, 0.62, lum)), uGrade);
           // Gentle console-style grade: a little contrast and a soft vignette.
           c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.08);
           c = (c - 0.5) * 1.05 + 0.5;
@@ -419,6 +444,15 @@ export class RetroPipeline {
     this.scene.add(quad);
   }
 
+  /**
+   * Colours the grade from the light of the moment (hex colours). `warmth` is
+   * how much golden sunlight there is: 1 on a clear day, 0 at night.
+   */
+  setLight(sun: number, ambient: number, warmth: number): void {
+    tint(this.material.uniforms.uShadowTint.value, ambient, [0.86, 0.97, 1.2], 0.3);
+    tint(this.material.uniforms.uHighTint.value, sun, [1.09, 1.01, 0.86], 0.15 * warmth, warmth);
+  }
+
   resize(width: number, height: number): void {
     const h = Math.min(this.verticalRes, height);
     const w = Math.round((h * width) / height);
@@ -431,6 +465,7 @@ export class RetroPipeline {
     this.material.uniforms.uDither.value = this.dither ? 1 : 0;
     this.material.uniforms.uLevels.value = this.colorDepth;
     this.material.uniforms.uGlow.value = this.glow;
+    this.material.uniforms.uGrade.value = this.grade;
     renderer.setRenderTarget(this.target);
     renderer.clear();
     renderer.render(scene, camera);

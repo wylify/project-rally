@@ -747,15 +747,3 @@ export function bannerTexture(label: string, bg: string, fg = '#fff', w = 256, h
   ctx.fillText(label, w / 2, h / 2 + 1);
   return toTexture(c, false);
 }
-
-/** Radial soft blob used for drop shadows. */
-export function blobTexture(): THREE.Texture {
-  const [c, ctx] = makeCanvas(64, 64);
-  const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 31);
-  g.addColorStop(0, 'rgba(0,0,0,1)');
-  g.addColorStop(0.6, 'rgba(0,0,0,0.7)');
-  g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
-  return toTexture(c, false);
-}
