@@ -3,7 +3,8 @@
 // Bilinear filtered with mipmaps, like late-90s console hardware.
 
 import * as THREE from 'three';
-import { mulberry32 } from './noise';
+import type { Biome } from './biomes';
+import { clamp, mulberry32 } from './noise';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -469,6 +470,112 @@ export function leafyCard(seed: number, col: number, col2: number, trunk: number
   return cardTexture(c);
 }
 
+function mixHex(a: number, b: number, t: number): number {
+  return new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
+}
+
+/** Texture variants for the broadleaf species: in leaf, or bare in winter. */
+export function broadleafCards(b: Biome, birch: boolean): THREE.Texture[] {
+  if (b.bareTrees) return (birch ? [5, 15] : [3, 4]).map((k) => bareCard(b.seed + k, b.trunkColor, birch));
+  if (birch) return [leafyCard(b.seed + 5, b.birchLeaf, b.leafColor2, b.trunkColor, true)];
+  return [leafyCard(b.seed + 3, b.leafColor, b.leafColor2, b.trunkColor, false), leafyCard(b.seed + 4, b.leafColor2, b.leafColor, b.trunkColor, false)];
+}
+
+/** Leafless broadleaf: trunk, forking limbs and fine twigs, a little snow. */
+function bareCard(seed: number, trunk: number, birch: boolean): THREE.Texture {
+  const W = 256;
+  const H = 512;
+  const [c, ctx] = makeCanvas(W, H);
+  const rnd = mulberry32(seed);
+  // Winter bark reads grey-dark against snow; warm browns look like dead leaves.
+  const bark = birch ? hex(0xd8d4c8) : hex(mixHex(trunk, 0x3e3c3e, 0.65));
+  const twig = birch ? hex(0x48444a) : bark;
+  const snow: [number, number, number, number, number][] = [];
+  ctx.lineCap = 'round';
+  // One limb from (x, y) heading `ang` (0 = straight up), then its forks.
+  const limb = (x: number, y: number, ang: number, len: number, wid: number, depth: number) => {
+    const bend = (rnd() - 0.5) * 0.35;
+    const mx = x + Math.sin(ang + bend) * len * 0.5;
+    const my = y - Math.cos(ang + bend) * len * 0.5;
+    const ex = clamp(x + Math.sin(ang) * len, 6, W - 6);
+    const ey = Math.max(6, y - Math.cos(ang) * len);
+    ctx.strokeStyle = shade(wid > 3.5 ? bark : twig, 0.75 + rnd() * 0.3);
+    ctx.lineWidth = wid;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(mx, my, ex, ey);
+    ctx.stroke();
+    if (wid > 2.5 && Math.abs(ang) > 0.5 && rnd() < 0.5) snow.push([x, y - wid / 2, mx, my - wid / 2, wid * 0.4]);
+    if (depth <= 0) return;
+    // The limb carries on, with side branches forking off it.
+    limb(ex, ey, ang * 0.75 + (rnd() - 0.5) * 0.5, len * (0.68 + rnd() * 0.14), wid * 0.7, depth - 1);
+    for (const at of [0.55, 1]) {
+      if (at < 1 && rnd() < 0.55) continue;
+      const side = rnd() < 0.5 ? -1 : 1;
+      const px = at < 1 ? mx : ex;
+      const py = at < 1 ? my : ey;
+      limb(px, py, ang + side * (0.5 + rnd() * 0.55), len * (0.55 + rnd() * 0.2), wid * 0.55, depth - 1);
+    }
+  };
+  // Trunk, tapering up through the crown.
+  const lean = (rnd() - 0.5) * 10;
+  ctx.fillStyle = shade(bark, 0.95);
+  const base = birch ? 7 : 11;
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - base, H);
+  ctx.lineTo(W / 2 + base, H);
+  ctx.lineTo(W / 2 + lean + 3, 190);
+  ctx.lineTo(W / 2 + lean - 3, 190);
+  ctx.closePath();
+  ctx.fill();
+  if (birch) {
+    ctx.fillStyle = rgb(0.15, 0.15, 0.15);
+    for (let y = 230; y < H; y += 10 + rnd() * 18) ctx.fillRect(W / 2 - base + rnd() * base, y, 4 + rnd() * 7, 2.5);
+  }
+  // Limbs up the trunk, lowest first, and the leader at the top.
+  const limbs = birch ? 8 : 6;
+  for (let k = 0; k < limbs; k++) {
+    const t = k / limbs;
+    const y = (birch ? 370 : 380) - t * 180 + (rnd() - 0.5) * 18;
+    const side = k % 2 ? 1 : -1;
+    const ang = side * (birch ? 0.5 + rnd() * 0.35 : 0.75 + rnd() * 0.45 - t * 0.35);
+    limb(W / 2 + lean * (1 - t), y, ang, (birch ? 46 : 62) * (1 - t * 0.25), (birch ? 4 : 6.5) * (1 - t * 0.4), 3);
+  }
+  limb(W / 2 + lean, 192, (rnd() - 0.5) * 0.3, 58, birch ? 4.5 : 6, 3);
+  // Snow lying along the flatter limbs.
+  ctx.strokeStyle = rgb(0.93, 0.95, 0.98);
+  for (const [x0, y0, x1, y1, w] of snow) {
+    ctx.lineWidth = Math.max(1.2, w);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+  }
+  return thinCardTexture(c);
+}
+
+/** Like cardTexture, but for thin shapes: each mip level boosts its alpha so
+ *  twigs don't drop below the alpha cut and vanish in the distance. */
+function thinCardTexture(c: HTMLCanvasElement): THREE.CanvasTexture {
+  const t = cardTexture(c);
+  const mips: HTMLCanvasElement[] = [c];
+  let prev = c;
+  while (prev.width > 1 || prev.height > 1) {
+    const [m, ctx] = makeCanvas(Math.max(1, prev.width >> 1), Math.max(1, prev.height >> 1));
+    ctx.drawImage(prev, 0, 0, m.width, m.height);
+    const out = makeCanvas(m.width, m.height);
+    const img = ctx.getImageData(0, 0, m.width, m.height);
+    const boost = 1 + mips.length * 0.12;
+    for (let i = 3; i < img.data.length; i += 4) img.data[i] = Math.min(255, img.data[i] * boost);
+    out[1].putImageData(img, 0, 0);
+    mips.push(out[0]);
+    prev = m; // downscale from the unboosted level, so the boost doesn't compound
+  }
+  t.mipmaps = mips;
+  t.generateMipmaps = false;
+  return t;
+}
+
 /** Saguaro-style cactus. */
 export function cactusCard(seed: number): THREE.Texture {
   const W = 128;
@@ -528,7 +635,8 @@ export function shrubCard(seed: number, col: number, dry: boolean): THREE.Textur
 }
 
 /** Grass tuft card: a fan of blades, optionally with flowers. */
-export function tuftCard(seed: number, col: number, flowers: boolean, flowerColors?: number[]): THREE.Texture {
+export function tuftCard(seed: number, col: number, flowers: boolean, flowerColors?: number[], snow = false): THREE.Texture {
+  if (snow) return dryStalkCard(seed, col);
   const W = 64;
   const H = 64;
   const [c, ctx] = makeCanvas(W, H);
@@ -552,6 +660,29 @@ export function tuftCard(seed: number, col: number, flowers: boolean, flowerColo
       ctx.fillStyle = shade(hex(fc[Math.floor(rnd() * fc.length)]), 1);
       ctx.fillRect(10 + rnd() * 44, 8 + rnd() * 30, 3, 3);
     }
+  }
+  return cardTexture(c);
+}
+
+/** Winter grass: a few separate dry stalks poking out of the snow. */
+function dryStalkCard(seed: number, col: number): THREE.Texture {
+  const W = 128;
+  const H = 128;
+  const [c, ctx] = makeCanvas(W, H);
+  const rnd = mulberry32(seed);
+  const a = hex(col);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 13; i++) {
+    // Spread along the card so the stalks don't merge into a solid foot.
+    const x0 = 22 + (i / 12) * 84 + (rnd() - 0.5) * 8;
+    const lean = (rnd() - 0.5) * 36;
+    const h = 36 + rnd() * 80;
+    ctx.strokeStyle = shade(a, 0.85 + rnd() * 0.45);
+    ctx.lineWidth = 1.4 + rnd() * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(x0, H);
+    ctx.quadraticCurveTo(x0 + lean * 0.2, H - h * 0.65, x0 + lean, H - h);
+    ctx.stroke();
   }
   return cardTexture(c);
 }

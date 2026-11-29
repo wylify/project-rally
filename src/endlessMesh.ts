@@ -224,10 +224,8 @@ class Kit {
       const texs: THREE.Texture[] =
         sp === 'pine'
           ? [T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, snow), T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, snow)]
-          : sp === 'leafy'
-            ? [T.leafyCard(b.seed + 3, b.leafColor, b.leafColor2, b.trunkColor, false), T.leafyCard(b.seed + 4, b.leafColor2, b.leafColor, b.trunkColor, false)]
-            : sp === 'birch'
-              ? [T.leafyCard(b.seed + 5, b.birchLeaf, b.leafColor2, b.trunkColor, true)]
+          : sp === 'leafy' || sp === 'birch'
+            ? T.broadleafCards(b, sp === 'birch')
               : sp === 'cactus'
                 ? [T.cactusCard(b.seed + 6)]
                 : [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)];
@@ -246,7 +244,7 @@ class Kit {
     const key = `${flowers}:${grass}`;
     let m = this.tuftMats.get(key);
     if (!m) {
-      const tex = T.tuftCard(this.b.seed + (flowers ? 32 : 31), grass, flowers, this.b.flowerColors);
+      const tex = T.tuftCard(this.b.seed + (flowers ? 32 : 31), grass, flowers, this.b.flowerColors, this.b.groundKind === 'snow');
       this.shared.add(tex);
       m = retroMaterial({ map: tex, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1.6 });
       this.shared.add(m);
@@ -352,7 +350,7 @@ export class EndlessView {
       const [w, hh] = TREE_DIM[o.sp ?? 'pine'];
       r = w * 0.5 * o.scale;
       h = hh * o.scale;
-      k = o.sp === 'shrub' ? 0.3 : 0.4;
+      k = o.sp === 'shrub' ? 0.3 : this.track.base.bareTrees && (o.sp === 'leafy' || o.sp === 'birch') ? 0.22 : 0.4;
     } else if (o.kind === 'rock') {
       r = 1.6 * o.scale;
       h = 1.2;

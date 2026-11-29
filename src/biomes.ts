@@ -77,6 +77,8 @@ export interface Biome {
   season?: Season;
   /** Leaves / dust / mud on the road (0..1), from the season. */
   leaves?: number;
+  /** Broadleaf trees stand leafless (winter). */
+  bareTrees?: boolean;
   /** Snow banks pushed up beside the road (winter). */
   snowbanks?: number;
   /** How wet the ground is from the season alone (puddles, mud). */

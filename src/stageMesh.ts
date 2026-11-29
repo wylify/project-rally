@@ -252,7 +252,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   };
   for (const t of trees) {
     const [w, h] = TREE_DIM[t.sp];
-    addShadow(t.x, t.z, w * 0.5 * t.s, h * t.s, t.sp === 'shrub' ? 0.3 : 0.4);
+    addShadow(t.x, t.z, w * 0.5 * t.s, h * t.s, t.sp === 'shrub' ? 0.3 : b.bareTrees && (t.sp === 'leafy' || t.sp === 'birch') ? 0.22 : 0.4);
   }
   for (const o of stage.obstacles) if (o.kind === 'rock') addShadow(o.x, o.z, 1.6 * o.scale, 1.2, 0.35);
   for (const p of stage.props) if (p.kind === 'spectator' || p.kind === 'bale' || p.kind === 'roundBale') addShadow(p.x, p.z, 1, 1.5, 0.25);
@@ -610,8 +610,8 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, b.snowCaps),
         T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, b.snowCaps),
       ],
-      leafy: () => [T.leafyCard(b.seed + 3, b.leafColor, b.leafColor2, b.trunkColor, false), T.leafyCard(b.seed + 4, b.leafColor2, b.leafColor, b.trunkColor, false)],
-      birch: () => [T.leafyCard(b.seed + 5, b.birchLeaf, b.leafColor2, b.trunkColor, true)],
+      leafy: () => T.broadleafCards(b, false),
+      birch: () => T.broadleafCards(b, true),
       cactus: () => [T.cactusCard(b.seed + 6)],
       shrub: () => [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)],
     };
@@ -678,7 +678,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     }
     const geo = crossCard(0.8, 0.5, 2);
     const mk = (flowers: boolean, seed: number) =>
-      retroMaterial({ map: T.tuftCard(seed, b.grassColor, flowers, b.flowerColors), alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1.6 });
+      retroMaterial({ map: T.tuftCard(seed, b.grassColor, flowers, b.flowerColors, b.groundKind === 'snow'), alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1.6 });
     instanced(root, geo, mk(false, b.seed + 31), plain, 120);
     if (flowery.length) instanced(root, geo, mk(true, b.seed + 32), flowery, 120);
 
@@ -702,7 +702,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
           }
         }
       }
-      const cropMat = (hex: number, seed: number) => retroMaterial({ map: T.tuftCard(seed, hex, false), alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1.2 });
+      const cropMat = (hex: number, seed: number) => retroMaterial({ map: T.tuftCard(seed, hex, false, undefined, b.groundKind === 'snow'), alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1.2 });
       if (crops.length) instanced(root, geo, cropMat(b.fieldColor, b.seed + 33), crops, 120);
       if (crops2.length) instanced(root, geo, cropMat(b.season === 'spring' ? 0xe8d43a : 0x78a03c, b.seed + 34), crops2, 120);
     }

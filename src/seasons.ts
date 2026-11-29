@@ -30,7 +30,7 @@ const grip = (s: Surface, k: number, name?: string): Surface => ({ ...s, grip: s
 
 /** A copy of `b` for the season. */
 export function applySeason(b: Biome, s: Season): Biome {
-  const o: Biome = { ...b, species: { ...b.species }, water: b.water ? { ...b.water } : null, season: s, leaves: 0, snowbanks: 0, damp: 0 };
+  const o: Biome = { ...b, species: { ...b.species }, water: b.water ? { ...b.water } : null, season: s, bareTrees: false, leaves: 0, snowbanks: 0, damp: 0 };
   if (b.groundKind === 'snow') return alpine(o, s);
   if (b.groundKind === 'sand') return desert(o, s);
   switch (s) {
@@ -94,9 +94,7 @@ export function applySeason(b: Biome, s: Season): Biome {
       o.groundColor3 = mix(b.groundColor3, 0xe4e8ee, 0.8);
       o.grassColor = 0x9a8a62; // dry stalks poking out
       o.grass = b.grass * 0.35;
-      o.leafColor = 0x6e5e4e; // bare twigs
-      o.leafColor2 = 0x5a4a3c;
-      o.birchLeaf = 0x8a7a6a;
+      o.bareTrees = true; // the leaf colours are unused: see bareCard
       o.snowCaps = true;
       o.flowers = false;
       o.fieldColor = 0xe2e8ee;
