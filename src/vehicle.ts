@@ -7,6 +7,8 @@
 import * as THREE from 'three';
 import type { Track as Stage, Obstacle } from './stage';
 import { Surface } from './biomes';
+import { noEffects } from './damage';
+import type { DriveEffects, Hit } from './damage';
 import { clamp, lerp, smoothstep } from './noise';
 
 export interface DriveInput {
@@ -136,6 +138,10 @@ export class Vehicle {
   bodyScrape = 0;
 
   private readonly bodyPoints: THREE.Vector3[] = [];
+  /** Knocks since the last time someone read (and emptied) this. */
+  hits: Hit[] = [];
+  /** Handicap from crash damage; neutral on a healthy car. */
+  effects: DriveEffects = noEffects();
 
   constructor() {
     const fz = 1.27;
@@ -291,7 +297,7 @@ export class Vehicle {
     const limiter = this.rpm > P.redline ? 0 : 1;
     const engaged = this.shiftTimer > 0 || this.gear === 1 || input.hold ? 0 : 1;
     this.throttleOut = throttle;
-    const driveTotal = (P.peakTorque * torqueCurve * ratio * 0.86 * throttle * limiter * engaged) / P.wheelRadius;
+    const driveTotal = (P.peakTorque * this.effects.power * torqueCurve * ratio * 0.86 * throttle * limiter * engaged) / P.wheelRadius;
 
     // ------------------------------------------------------------ steering
     const spd = Math.abs(this.forwardSpeed);
@@ -304,7 +310,9 @@ export class Vehicle {
     this.steerAngle += clamp(target - this.steerAngle, -rate * dt, rate * dt);
     let assist = 0;
     if (this.forwardSpeed > 3) assist = clamp(this.slipF, -0.6, 0.6) * P.countersteer;
-    const wheelAngle = clamp(this.steerAngle + assist, -P.maxSteer, P.maxSteer);
+    // Bent tracking pulls the car, less so at speed where small angles do more.
+    const pull = this.effects.steerBias / (1 + spd / 30);
+    const wheelAngle = clamp(this.steerAngle + assist + pull, -P.maxSteer, P.maxSteer);
 
     // ------------------------------------------------------------ wheels
     const mountW = tmp.a;
@@ -332,6 +340,9 @@ export class Vehicle {
       }
       const comp = rayLen - t;
       wh.prevCompression = wh.compression;
+      // Slamming onto the bump stops can bend things.
+      const sink = -this.v.dot(this.up);
+      if (comp > P.restLength - 0.04 && wh.prevCompression <= P.restLength - 0.04 && sink > 5) this.hit(wh.local, 0, 1, 0, sink, 'landing');
       if (comp > 0) {
         wh.contact = true;
         this.airborne = false;
@@ -361,7 +372,7 @@ export class Vehicle {
       suspF[i] = Math.max(0, f);
     }
 
-    const down2 = 0.5 * P.downforce * this.speed * this.speed;
+    const down2 = 0.5 * P.downforce * this.effects.downforce * this.speed * this.speed;
     for (let i = 0; i < 4; i++) {
       const wh = this.wheels[i];
       if (!wh.contact) {
@@ -393,7 +404,7 @@ export class Vehicle {
 
       const s = wh.surface!;
       const loadRatio = N / staticLoad;
-      const mu = s.grip * P.gripScale * (1 - P.loadSensitivity * (loadRatio - 1));
+      const mu = s.grip * P.gripScale * this.effects.grip[i] * (1 - P.loadSensitivity * (loadRatio - 1));
       const cap = Math.max(0, mu * N);
 
       // Longitudinal demand.
@@ -485,6 +496,10 @@ export class Vehicle {
       const n = tmp.c.set(tmp.n.x, tmp.n.y, tmp.n.z);
       this.pointVelocity(bp, vb);
       const vn = vb.dot(n);
+      if (vn < -5) {
+        const nl = tmp.f.copy(n).applyQuaternion(tmp.q.copy(this.q).invert());
+        this.hit(lp, nl.x, nl.y, nl.z, -vn, 'ground');
+      }
       const fn = Math.max(0, pen * 120000 - vn * 9000);
       const vt = tmp.e.copy(vb).addScaledVector(n, -vn);
       const vtl = vt.length();
@@ -513,7 +528,7 @@ export class Vehicle {
     }
 
     // ------------------------------------------------------------ aero
-    this.force.addScaledVector(this.v, -P.drag * this.speed);
+    this.force.addScaledVector(this.v, -P.drag * this.effects.drag * this.speed);
     this.force.addScaledVector(this.up, -down2);
 
     // ------------------------------------------------------------ drift assist
@@ -571,6 +586,13 @@ export class Vehicle {
 
     this.collideObstacles(stage);
     this.impact *= Math.exp(-dt * 6);
+  }
+
+  private hitPoint = new THREE.Vector3();
+  private hitDir = new THREE.Vector3();
+
+  private hit(at: THREE.Vector3, nx: number, ny: number, nz: number, speed: number, kind: Hit['kind']): void {
+    if (this.hits.length < 32) this.hits.push({ x: at.x, y: at.y, z: at.z, nx, ny, nz, speed, kind });
   }
 
   /** Grip under the tyres relative to dry gravel, for the arcade assists. */
@@ -740,6 +762,12 @@ export class Vehicle {
         const vp = this.pointVelocity(cp, tmp.e);
         const vn = vp.dot(n);
         if (vn >= 0) continue;
+        if (vn < -2.5) {
+          const inv = tmp.q.copy(this.q).invert();
+          const local = this.hitPoint.copy(cp).sub(this.p).applyQuaternion(inv);
+          const push = this.hitDir.copy(n).applyQuaternion(inv);
+          this.hit(local, push.x, push.y, push.z, -vn, o.kind);
+        }
         const rxn = tmp.f.crossVectors(r, n);
         const ang = this.applyInvInertia(rxn, tmp.g).cross(r).dot(n);
         const j = (-(1 + 0.25) * vn) / (1 / this.params.mass + ang);

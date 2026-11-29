@@ -24,10 +24,16 @@ works offline after the first visit.
   the biome stays. Records are kept per biome and length (longest distance for forever runs).
   Code: `src/endless.ts` (road, ground tiles, sectors) and `src/endlessMesh.ts` (streamed scenery).
 
-## Cars
+## Cars and damage
 
 Pick one of six cars under **CAR** in the main menu (the choice is saved). All drive the same today; each
 spec has an empty `tuning` slot for handling of its own, merged over `defaultParams` when the car is selected.
+
+Crashes dent and scuff the bodywork, crack and smash glass, kill lamps and tear off bumpers, mirrors and the
+wing. The effects on driving are deliberately mild: a front hit costs some power (and smokes), a knock by a
+front wheel pulls the steering, bent suspension loses a little grip, losing the wing loses rear stability.
+Damage is repaired when a stage or run (re)starts; resetting to the road keeps it.
+**Settings → DAMAGE** chooses looks and handling, looks only, or off. The thresholds are in `src/damage.ts`.
 
 **Auto reset** (Settings, on by default) puts the car back on the road when it is far off it,
 on its roof or stuck; endless runs also reset when you drive back the wrong way.
@@ -100,7 +106,8 @@ of a stage. If tilt gets no data, the game says so after the start.
 - `src/textures.ts`: procedural canvas textures (ground, road, rock, tree and grass cards, props).
 - `src/stageMesh.ts`: terrain with distant mountains, lakes, forests, grass, rocks, chevrons, bales, spectators, gantries.
 - `src/minimap.ts`: heading-up map of the next stretch of road, top middle, with edges that fade out.
-- `src/cars/`: the six rally cars, all original names and liveries. `specs.ts` (shape, colours, face, wing; bonnet and roof heights for the whole garage are constants near the bottom), `shape.ts` (body curves), `model.ts` (body, glass, cabin, wheels, separate breakable parts), `paint.ts` (one painted texture per car), `geom.ts` (helpers).
+- `src/cars/`: the six rally cars, all original names and liveries. `specs.ts` (shape, colours, face, wing; bonnet and roof heights for the whole garage are constants near the bottom), `shape.ts` (body curves), `model.ts` (body, glass, cabin, wheels, separate breakable parts), `paint.ts` (one painted texture per car), `geom.ts` (helpers), `wreck.ts` (shows damage), `debris.ts` (parts and glass that come off).
+- `src/damage.ts`: crash damage state, part thresholds and driving effects.
 - `garage.html` + `src/garage.ts`: dev-only model viewer (`/garage.html`, `?sheet` for all cars); not part of the build.
 - `src/weather.ts`, `src/precip.ts`: time of day (morning, midday, golden hour, sunset, night with headlights) and weather (clear, overcast, fog, rain/snow). Temperature decides rain vs snow and ice; wet gravel, mud, fresh snow, slush and icy patches change grip and braking. Pick them (or RANDOM) in the main menu.
 - Settings → GRAPHICS switches between HIGH (448p, full scenery) and LOW (320p, lighter scenery; the default on phones).

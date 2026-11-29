@@ -46,6 +46,8 @@ export interface Settings {
   stageSeed: number;
   /** Selected car id. */
   car: string;
+  /** Crash damage: looks and handling, looks only, or none. */
+  damage: 'full' | 'visual' | 'off';
 }
 
 const KEY = 'retro-rally:settings';
@@ -74,6 +76,7 @@ const defaults: Settings = {
   endlessSeason: 'native',
   stageSeed: 1234,
   car: 'kestrel',
+  damage: 'full',
 };
 
 function load(): Settings {

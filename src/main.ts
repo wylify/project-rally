@@ -20,6 +20,10 @@ import { Minimap } from './minimap';
 import { CarModel } from './cars/model';
 import { CARS, carById } from './cars/specs';
 import type { CarSpec } from './cars/specs';
+import { Wreck } from './cars/wreck';
+import { Debris } from './cars/debris';
+import { Damage, noEffects } from './damage';
+import type { DamageMode } from './damage';
 import { colorGeo } from './stageMesh';
 import { CAM_LABEL, CAM_MODES, CamMode, ChaseCamera } from './camera';
 import { Input } from './input';
@@ -74,6 +78,7 @@ function resize(): void {
   chase.camera.aspect = innerWidth / innerHeight;
   chase.camera.updateProjectionMatrix();
   dust.setScale(pipeline.verticalRes * 0.85);
+  smoke.setScale(pipeline.verticalRes * 0.85);
   precip.setScale(pipeline.verticalRes);
 }
 
@@ -86,15 +91,21 @@ let stageGroup: THREE.Group | null = null;
 let sky: THREE.Mesh | null = null;
 const car = new Vehicle();
 const dust = new Dust(0xc8b090);
+const smoke = new Dust(0x3c3c42);
 const precip = new Precip();
-scene.add(dust.points, precip.points);
+const debris = new Debris();
+scene.add(dust.points, smoke.points, precip.points, debris.root);
 
 // ------------------------------------------------------------------ cars
 // Models are built when first needed and then kept.
-const garageCars = new Map<string, CarModel>();
-function garageCar(spec: CarSpec): CarModel {
+const garageCars = new Map<string, { model: CarModel; wreck: Wreck }>();
+function garageCar(spec: CarSpec): { model: CarModel; wreck: Wreck } {
   let c = garageCars.get(spec.id);
-  if (!c) garageCars.set(spec.id, (c = new CarModel(spec)));
+  if (!c) {
+    const model = new CarModel(spec);
+    c = { model, wreck: new Wreck(model) };
+    garageCars.set(spec.id, c);
+  }
   return c;
 }
 
@@ -105,7 +116,8 @@ function ghostOf(spec: CarSpec): CarModel {
 }
 
 let carSpec = carById(settings.car);
-let carMesh = garageCar(carSpec);
+let carMesh = garageCar(carSpec).model;
+let wreck = garageCar(carSpec).wreck;
 let ghostMesh = ghostOf(carSpec);
 const ghostMats: THREE.ShaderMaterial[] = [];
 let ghostOpacity = -1;
@@ -113,6 +125,9 @@ carMesh.root.visible = false;
 ghostMesh.root.visible = false;
 scene.add(carMesh.root, ghostMesh.root);
 collectGhostMats();
+
+const damage = new Damage();
+let shownDamage = -1;
 
 function collectGhostMats(): void {
   ghostMats.length = 0;
@@ -123,9 +138,22 @@ function collectGhostMats(): void {
   });
 }
 
+/** Fixes everything and sweeps up the bits. */
+function repairCar(): void {
+  damage.reset();
+  shownDamage = damage.version;
+  wreck.repair();
+  car.hits.length = 0;
+  car.effects = noEffects();
+  debris.clear();
+  smoke.clear();
+  updateDamageHud();
+}
+
 /** Puts a car in the scene in place of the current one. */
 function showCar(spec: CarSpec): void {
   if (spec === carSpec) return;
+  repairCar();
   scene.remove(carMesh.root, ghostMesh.root);
   ghostMesh.root.traverse((o) => ((o as THREE.Mesh).material as THREE.ShaderMaterial | undefined)?.uniforms?.uMap?.value?.dispose());
   disposeGroup(ghostMesh.root);
@@ -134,7 +162,7 @@ function showCar(spec: CarSpec): void {
   Object.assign(car.params, spec.tuning);
   car.updateInertia();
   carSpec = spec;
-  carMesh = garageCar(spec);
+  ({ model: carMesh, wreck } = garageCar(spec));
   ghostMesh = ghostOf(spec);
   ghostMesh.root.visible = false;
   carMesh.root.visible = false;
@@ -460,6 +488,7 @@ function startRun(): void {
     loadEndless(endless.cfg);
   }
   if (!stage) return;
+  repairCar();
   car.reset(stage, stage.startIndex);
   prevP.copy(car.p);
   prevQ.copy(car.q);
@@ -721,7 +750,7 @@ showroom.scene.add(buildSky(BIOMES[0]));
 }
 
 function showroomCar(): CarModel {
-  return garageCar(CARS[showroom.index]);
+  return garageCar(CARS[showroom.index]).model;
 }
 
 function previewCar(index: number): void {
@@ -732,7 +761,8 @@ function previewCar(index: number): void {
   }
   showroom.index = (index + CARS.length) % CARS.length;
   const spec = CARS[showroom.index];
-  const model = garageCar(spec);
+  const { model, wreck: w } = garageCar(spec);
+  w.repair();
   model.updateRigid(new THREE.Vector3(), new THREE.Quaternion(), 0);
   if (model.shadow) {
     model.shadow.position.set(0, -0.56, 0);
@@ -813,6 +843,57 @@ function renderShowroom(dt: number): void {
   pipeline.render(renderer, showroom.scene, cam);
 }
 
+// ------------------------------------------------------------------ damage
+const DAMAGE_LABEL: Record<DamageMode, string> = { full: 'ON (looks and handling)', visual: 'LOOKS ONLY', off: 'OFF' };
+
+/** Takes the knocks from the last physics step. */
+function takeHits(): void {
+  damage.tick(DT);
+  if (!car.hits.length) return;
+  if (settings.damage !== 'off' && (state === 'running' || state === 'finished')) damage.apply(car.hits);
+  car.hits.length = 0;
+}
+
+const hurtColour = (v: number) => (v < 0.05 ? '#c8d0da' : v < 0.35 ? '#ffd23a' : v < 0.7 ? '#ff8a2a' : '#ff3a2a');
+
+function updateDamageHud(): void {
+  $('damage').classList.toggle('hidden', !damage.any);
+  for (const zone of ['front', 'left', 'roof', 'right', 'rear'] as const) document.getElementById(`dmg-${zone}`)!.setAttribute('fill', hurtColour(damage[zone]));
+  const notes: string[] = [];
+  if (settings.damage === 'full') {
+    if (damage.engine > 0.35) notes.push('ENGINE');
+    if (Math.abs(damage.steering) > 0.25) notes.push('STEERING');
+    if (damage.susp.some((s) => s > 0.4)) notes.push('SUSPENSION');
+  }
+  $('dmgText').innerHTML = notes.join('<br>');
+}
+
+/** Bends the drawn car to match, and throws off whatever just broke. */
+function showDamage(dt: number): void {
+  if (!stage) return;
+  if (shownDamage !== damage.version) {
+    shownDamage = damage.version;
+    let smashed = false;
+    for (const piece of wreck.apply(damage)) {
+      if (piece.glass) {
+        smashed = true;
+        debris.glass(piece.at.applyQuaternion(renderQ).add(renderP), car.v);
+      } else if (piece.mesh) debris.panel(piece.mesh, renderP, renderQ, car.v);
+    }
+    if (smashed) audio.glass();
+    updateDamageHud();
+  }
+  if (state === 'paused') return;
+  wreck.update(dt, car.speed);
+  debris.update(dt, stage);
+  // A hurt engine smokes.
+  if (damage.engine > 0.55 && Math.random() < dt * 30 * damage.engine) {
+    smokeAt.set(0, 0.35, 1.6).applyQuaternion(renderQ).add(renderP);
+    smoke.emit(smokeAt, car.v, 0.4);
+  }
+  smoke.update(dt);
+}
+const smokeAt = new THREE.Vector3();
 
 // ------------------------------------------------------------------ championship
 interface ChampSave {
@@ -1057,6 +1138,17 @@ function openSettings(back: () => void, sel: number | string = 0): void {
         settings.autoReset = !settings.autoReset;
         saveSettings();
         reopen('AUTO RESET')();
+      },
+    },
+    {
+      label: 'DAMAGE',
+      sub: DAMAGE_LABEL[settings.damage],
+      action: () => {
+        settings.damage = cycle<DamageMode>(['full', 'visual', 'off'], settings.damage);
+        saveSettings();
+        if (settings.damage === 'off') repairCar();
+        else updateDamageHud();
+        reopen('DAMAGE')();
       },
     },
     {
@@ -1326,6 +1418,7 @@ function finishRun(): void {
       rows.push(`<div><span>FINAL</span><span>${fmt(time)}</span></div>`);
       if (best) rows.push(`<div><span>PREVIOUS BEST</span><span>${fmt(best.time)}</span></div>`);
     }
+    if (damage.any) rows.push(`<div><span>CAR DAMAGE</span><span>${Math.max(1, Math.round(damage.total * 100))}%</span></div>`);
     if (endless && resets) rows.push(`<div><span>RESETS</span><span>${resets}</span></div>`);
     $('resBody').innerHTML = rows.join('');
     if (endless) {
@@ -1502,7 +1595,10 @@ function simStep(inp: DriveInput): void {
   } else if (state === 'finished') {
     use = holdInput;
   }
+  if (settings.damage === 'full') damage.effects(car.effects);
+  else car.effects = noEffects();
   car.step(DT, use, stage);
+  takeHits();
 
   if (state === 'running') {
     raceTime += DT;
@@ -1650,6 +1746,8 @@ function frame(now: number): void {
     carMesh.braking = inp.brake > 0.15 && car.forwardSpeed > 0.5;
     for (const w of car.wheels) w.wheelPos.sub(delta);
 
+    showDamage(dt);
+
     // Ghost: stays on screen when it is close to (or overlapping) the car,
     // only fading a little so the player's car still reads clearly.
     ghostMesh.root.visible = false;
@@ -1711,7 +1809,8 @@ function frame(now: number): void {
     if (sky) sky.position.copy(chase.camera.position);
     precip.update(chase.camera.position);
     // Headlights: a cone from the front of the drawn car, angled slightly down.
-    const hl = world.headlights ?? 0;
+    // Each broken headlamp takes some of the beam with it.
+    const hl = (world.headlights ?? 0) * (1 - (damage.headL ? 0.35 : 0) - (damage.headR ? 0.35 : 0));
     retroUniforms.uHead.value = hl;
     if (hl > 0) {
       const f = tmpV.set(0, -0.08, 1).applyQuaternion(renderQ).normalize();
@@ -1828,7 +1927,7 @@ openMainMenu();
 requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
-(window as unknown as { game: unknown }).game = { car, input, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, pipeline, chase, get state() { return state; }, get endless() { return endless; } };
+(window as unknown as { game: unknown }).game = { car, input, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, get state() { return state; }, get endless() { return endless; } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

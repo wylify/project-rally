@@ -80,6 +80,10 @@
       #cars h2 { margin-bottom: 2px; font-size: 24px; font-style: italic; color: var(--accent); }
       @media (orientation: portrait) { #cars { justify-content: center; } }
       @media (max-height: 500px) { #cars { padding: 8px; } #cars .sub { margin-bottom: 4px; } #cars .item { padding: 3px 10px; } }
+      .damage { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-bottom: 6px; }
+      .damage svg { width: 34px; height: 62px; filter: drop-shadow(2px 2px 0 #000); }
+      .damage span { font-size: 12px; color: var(--bad); text-align: right; line-height: 1.5; }
+      body.touch .damage svg { width: 24px; height: 44px; }
       .lil-gui { --font-family: ui-monospace, Menlo, monospace; }
       .lil-gui.root { position: fixed; top: 10px; right: 10px; z-index: 10; }
       .remap-step { font-size: 13px; opacity: 0.7; }
@@ -151,6 +155,16 @@
       <canvas class="minimap" id="minimap"></canvas>
       <div class="bl"><div class="note" id="note"></div></div>
       <div class="br">
+        <div class="damage hidden" id="damage">
+          <span id="dmgText"></span>
+          <svg viewBox="0 0 34 62" aria-label="Car damage">
+            <rect id="dmg-front" x="5" y="1" width="24" height="13" rx="5" />
+            <rect id="dmg-left" x="1" y="16" width="8" height="30" rx="2" />
+            <rect id="dmg-roof" x="11" y="16" width="12" height="30" rx="2" />
+            <rect id="dmg-right" x="25" y="16" width="8" height="30" rx="2" />
+            <rect id="dmg-rear" x="5" y="48" width="24" height="13" rx="4" />
+          </svg>
+        </div>
         <div class="speed"><span id="speed">0</span><small> KM/H</small></div>
         <div class="gear" id="gear">1</div>
         <div class="rpm"><i id="rpm"></i></div>

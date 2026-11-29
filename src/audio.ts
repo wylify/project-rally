@@ -103,6 +103,25 @@ export class CarAudio {
     this.slideFilter.frequency.setTargetAtTime(soft ? 700 : 1500, t, 0.1);
   }
 
+  /** A bright splintering burst for glass and lamps. */
+  glass(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const f = ctx.createBiquadFilter();
+    f.type = 'highpass';
+    f.frequency.value = 3500;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.5, t);
+    for (let i = 1; i <= 5; i++) g.gain.setValueAtTime(0.45 / i, t + i * 0.035);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+    const s = ctx.createBufferSource();
+    s.buffer = this.noiseBuf;
+    s.connect(f).connect(g).connect(this.master);
+    s.start(t, Math.random());
+    s.stop(t + 0.45);
+  }
+
   impact(strength: number): void {
     const ctx = this.ctx;
     if (!ctx || strength < 1.5) return;
