@@ -33,9 +33,26 @@ export class Coast {
     return this.cove ? smoothstep(this.cove.half + 220, this.cove.half, Math.abs(z - this.cove.z)) : 0;
   }
 
+  /** Where rivers run out: the sea reaches in to meet each one, in an inlet
+   *  `depth` deep that narrows inland from `half` either side of z. */
+  mouths: { z: number; half: number; depth: number }[] = [];
+
+  /** How far the river mouths push the shore inland, abreast of z. */
+  private inletAt(z: number): number {
+    let d = 0;
+    for (const m of this.mouths) {
+      const u = Math.abs(z - m.z) / m.half;
+      if (u >= 1) continue;
+      // A funnel: wide and shallow at the coast, a narrow channel inland.
+      d = Math.max(d, m.depth * (1 - u) ** 1.6);
+    }
+    return d;
+  }
+
   /** x of the shoreline abreast of z. */
   shoreX(z: number): number {
-    return this.guide(z) + this.side * (80 + 55 * fbm(z / 260, 1.3, this.seed + 701, 2) + 24 * fbm(z / 80, 8.1, this.seed + 702, 2));
+    const x = this.guide(z) + this.side * (80 + 55 * fbm(z / 260, 1.3, this.seed + 701, 2) + 24 * fbm(z / 80, 8.1, this.seed + 702, 2));
+    return this.mouths.length ? x - this.side * this.inletAt(z) : x;
   }
 
   /** Metres inland of the shoreline (negative = out at sea). */

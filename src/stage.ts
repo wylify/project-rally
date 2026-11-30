@@ -8,6 +8,8 @@
 // A stage is fully described by a TrackSpec (seed + a handful of numbers), so
 // any seed gives a repeatable stage: see tracks.ts.
 
+import { River } from './river';
+import type { Follow } from './river';
 import type { Barrier, Biome, Season, Surface } from './biomes';
 import { Coast, SEA_LEVEL, SHORE_KEEP, reliefFor, ultraOf } from './coast';
 import type { CoastSpec } from './coast';
@@ -18,6 +20,8 @@ import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from 
 import type { TimeOfDay, Weather } from './weather';
 
 export const ROAD_HALF = 3.7;
+/** How readily each landscape shows bare rock (0..1). */
+export const ROCKINESS: Record<string, number> = { alpine: 1, desert: 0.9, moor: 0.85, coast: 0.7, lakes: 0.6, forest: 0.45, beach: 0.35, farmland: 0.25 };
 const CELL = 2.5;
 const STAMP_RADIUS = 42;
 const HILL: HillGround = { rise: 0, base: 0, w: 0, out: 0 };
@@ -45,6 +49,8 @@ export interface TrackSpec {
   /** 0..1: how much farmland (fields, fences, farmsteads). */
   farms: number;
   bridges: number;
+  /** River size under the bridges, 0 (streams) .. 1 (wide, long bridges); random if unset. */
+  river?: number;
   jumps: number;
   /** 0..1: puddles (more when the ground is wet). */
   puddles: number;
@@ -60,6 +66,8 @@ export interface TrackSpec {
   tunnels?: number;
   /** Natural rock arches over the road. */
   arches?: number;
+  /** Long bridges over broad valleys (up to 500 m). */
+  viaducts?: number;
   /** Where a stack of switchback hairpins starts (0..1). */
   switchbacks?: number;
   /** Fixed conditions (championships); otherwise the menu decides. */
@@ -140,7 +148,9 @@ export interface Bridge {
   deck: number; // half width of the deck
   y0: number; // deck height at -half
   y1: number; // deck height at +half
-  floor: number; // ravine floor height (stream level)
+  floor: number; // river bed height at the crossing
+  /** The river it crosses. */
+  river: River;
   /** Road samples (1 m apart) the deck follows, BRIDGE_PATH beyond each end. */
   path: { x: number; z: number; dx: number; dz: number }[];
 }
@@ -218,6 +228,8 @@ export interface Track {
   /** The sea beside the road, if any. */
   readonly coast?: Coast | null;
   fords?: Ford[];
+  /** Rivers under the bridges. */
+  rivers?: River[];
   tunnels?: Span[];
   /** Height of a tunnel roof over (x, z), if under one. */
   ceilingAt?(x: number, z: number): number;
@@ -339,6 +351,7 @@ export class Stage implements Track {
   rails: Rail[] = [];
   fields: Field[] = [];
   bridges: Bridge[] = [];
+  rivers: River[] = [];
   puddles: Puddle[] = [];
   /** Village stretch of the road [from, to], or null. */
   town: [number, number] | null = null;
@@ -587,6 +600,7 @@ export class Stage implements Track {
   private blockedByStructure(x: number, z: number): boolean {
     for (const o of this.obstaclesNear(x, z, this.tmpObs)) if ((o.kind === 'house' || o.kind === 'wall') && (o.x - x) ** 2 + (o.z - z) ** 2 < (o.r + 0.8) ** 2) return true;
     for (const br of this.bridges) if ((x - br.cx) ** 2 + (z - br.cz) ** 2 < (br.half + 6) ** 2) return true;
+    if (this.wetAt(x, z, 1.5)) return true;
     return this.nearTunnel(x, z) || (this.fords.length > 0 && this.inFord(x, z));
   }
 
@@ -858,6 +872,13 @@ export class Stage implements Track {
     return Math.abs(Math.atan2(cross, dot)) / Math.max(1, b - a);
   }
 
+  /** How far the road turns (radians) from sample a to sample b. */
+  private turnOver(a: number, b: number): number {
+    a = clamp(a, 0, this.length - 1);
+    b = clamp(b, 0, this.length - 1);
+    return Math.abs(Math.atan2(this.dxs[a] * this.dzs[b] - this.dzs[a] * this.dxs[b], this.dxs[a] * this.dxs[b] + this.dzs[a] * this.dzs[b]));
+  }
+
   private straightAround(i: number, back: number, fwd: number, lim = 0.006): boolean {
     for (let k = i - back; k <= i + fwd; k += 4) if (k < 0 || k >= this.length || this.curvature(k) > lim) return false;
     return true;
@@ -959,6 +980,20 @@ export class Stage implements Track {
       for (let k = i - 30; k <= i + 30; k++) this.ditchD[k] *= smoothstep(14, 30, Math.abs(k - i));
     }
     this.arches = pick(s.arches ?? 0, 20, 20, 90, 0.02);
+    // Viaducts: long bridges over broad valleys, as long as the road allows.
+    for (let v = 0; v < (s.viaducts ?? 0); v++) {
+      const want = 120 + Math.floor(rng() * 130);
+      for (let tries = 0; tries < 160; tries++) {
+        const i = Math.round(lo + rng() * (hi - lo));
+        let half = want;
+        while (half >= 36 && !this.viaductFits(i, half, free)) half = Math.floor(half * 0.85);
+        if (half < 36) continue;
+        this.viaductAt.push({ i, half });
+        taken.push([i - half - 70, i + half + 70]);
+        this.notes.push({ index: i - 16, dir: 1, severity: 0, length: 30, kind: 'bridge' });
+        break;
+      }
+    }
     const sw = this.switchbacks;
     if (sw) for (let k = sw.a - 30; k <= Math.min(this.length - 1, sw.b + 30); k++) this.ditchD[k] = 0;
     // "Don't cut": a deep ditch on the inside of a corner.
@@ -969,6 +1004,20 @@ export class Stage implements Track {
     }
   }
   private bridgeAt: number[] = [];
+  private viaductAt: { i: number; half: number }[] = [];
+
+  /** Room for a viaduct `half` long either side of i: free of other features,
+   *  fairly straight, and no other road within its valley. */
+  private viaductFits(i: number, half: number, free: (a: number, b: number) => boolean): boolean {
+    if (i - half - 70 < this.startIndex + 60 || i + half + 70 > this.finishIndex - 60) return false;
+    if (!free(i - half - 70, i + half + 70) || !this.straightAround(i, half + 20, half + 20, 0.008) || this.turnOver(i - half, i + half) > 0.55) return false;
+    const r2 = (half * 0.85 + 50) ** 2;
+    for (let k = 0; k < this.length; k += 3) {
+      if (Math.abs(k - i) < half + 90) continue;
+      if ((this.xs[k] - this.xs[i]) ** 2 + (this.zs[k] - this.zs[i]) ** 2 < r2) return false;
+    }
+    return true;
+  }
 
   // ---------------------------------------------------------------- surfaces
   /** Turns the spec's surface changes into road samples and calls them. */
@@ -1336,14 +1385,111 @@ export class Stage implements Track {
   }
 
   private makeBridges(): void {
-    for (const i of this.bridgeAt) {
-      const half = 11 + ((i * 7) % 5);
+    let x0 = Infinity,
+      x1 = -Infinity,
+      z0 = Infinity,
+      z1 = -Infinity;
+    for (let i = 0; i < this.length; i++) {
+      x0 = Math.min(x0, this.xs[i]);
+      x1 = Math.max(x1, this.xs[i]);
+      z0 = Math.min(z0, this.zs[i]);
+      z1 = Math.max(z1, this.zs[i]);
+    }
+    // Inside the heightfield (300 m margin), with room for the valley sides.
+    const bounds = { x0: x0 - 230, x1: x1 + 230, z0: z0 - 230, z1: z1 + 230 };
+    const wetLand = !!this.biome.water;
+    const crossings = [...this.bridgeAt.map((i) => ({ i, via: 0 })), ...this.viaductAt.map((v) => ({ i: v.i, via: v.half }))];
+    for (const { i, via } of crossings) {
+      const r = mulberry32(this.spec.seed * 131 + i * 7);
+      let w: number;
+      let dry: boolean;
+      let plain0 = 0;
+      let skew: number;
+      let slopeK = 3.6;
+      let run: number;
+      let half: number;
+      let level: number;
+      const bankOf = (w: number) => (dry ? 3 + 0.5 * w : River.bankWidth(w));
+      const bankHOf = (w: number) => (dry ? 0.3 : River.bankHeight(w));
+      const span = (w: number, run: number) => Math.ceil((w + bankOf(w) + plain0 + 0.8) / Math.cos(skew) + run);
+      if (via) {
+        // A broad valley, its sides running gently down from the deck ends,
+        // with a stream along its floor (or none).
+        half = via;
+        slopeK = lerp(2.4, 4.4, smoothstep(50, 250, half));
+        dry = !wetLand || r() < 0.35;
+        w = dry ? 4 + r() * 10 : 1.5 + r() * 7;
+        plain0 = dry ? 0 : 8 + r() * 22;
+        skew = (r() - 0.5) * 0.3;
+        run = Math.max(10, half - (w + bankOf(w) + plain0 + 0.8) / Math.cos(skew));
+        level = NaN;
+      } else {
+        // From a brook under a 10 m bridge to a wide river needing a long one;
+        // and now and then a dry gully.
+        const size = this.spec.river ?? r();
+        const k = r();
+        dry = !wetLand || r() < 0.2;
+        w = size < 0.28 ? 0.8 + k * 1.7 : size < 0.55 ? 3 + k * 3 : size < 0.8 ? 7 + k * 7 : 16 + k * 14;
+        if (dry) w = Math.min(w, 2 + k * 4);
+        skew = w < 2.6 ? 0 : (r() - 0.5) * 0.45;
+        // How far the deck stands above the floodplain sets how far the valley
+        // sides run out, and so the bridge's length: deep valleys get long ones.
+        const runOf = (w: number) => {
+          const top = this.ys[i] - (bankHOf(w) + (dry ? 2.2 : 1.6) + 0.1 * w);
+          const e = w + bankOf(w);
+          const ground = Math.min(...[-e, 0, e].map((o) => this.terrainRaw(this.xs[i] - this.dzs[i] * o, this.zs[i] + this.dxs[i] * o)));
+          const lvl = Math.min(top, Math.max(ground - bankHOf(w) - 0.5, top - 24));
+          return River.runFor(w, this.ys[i] - lvl - bankHOf(w));
+        };
+        run = runOf(w);
+        half = span(w, run);
+        // The road must run straight enough over the whole span.
+        while (w > 1 && !(i - half - 40 > this.startIndex && i + half + 40 < this.finishIndex && this.straightAround(i, half + 16, half + 16, 0.011) && this.turnOver(i - half, i + half) < 0.35)) {
+          w *= 0.82;
+          run = Math.min(run, runOf(w));
+          half = span(w, run);
+        }
+        level = NaN;
+      }
       // A deck is a straight ramp: the road and the ground at its ends follow it.
-      this.levelProfile(i - half - 8, i + half + 8, 30);
+      this.levelProfile(i - half - 8, i + half + 8, via ? 60 : 30);
       const path: Bridge['path'] = [];
       for (let k = i - half - BRIDGE_PATH; k <= i + half + BRIDGE_PATH; k++) path.push({ x: this.xs[k], z: this.zs[k], dx: this.dxs[k], dz: this.dzs[k] });
       const y0 = this.ys[i - half];
       const y1 = this.ys[i + half];
+      const deck = Math.min(y0, y1);
+      level = via ? deck - run / slopeK - bankHOf(w) - 1 : deck - (bankHOf(w) + (dry ? 2.2 : 1.6) + 0.1 * w);
+      const river = new River({
+        seed: this.spec.seed + i,
+        cx: this.xs[i],
+        cz: this.zs[i],
+        rdx: this.dxs[i],
+        rdz: this.dzs[i],
+        w,
+        dry,
+        plain0,
+        skew,
+        keep: half + 6,
+        level,
+        run,
+        slopeK,
+        maxRun: Math.max(90, run + 30),
+        follow: !via && !dry ? this.followFor(i, half, w, r) : null,
+        xs: this.xs,
+        zs: this.zs,
+        dxs: this.dxs,
+        dzs: this.dzs,
+        crossing: i,
+        half,
+        bounds,
+        terrain: (x, z) => this.terrainRaw(x, z),
+        sea: this.coast ? (x, z) => this.coast!.inland(x, z) < -12 : undefined,
+        minLevel: this.coast ? SEA_LEVEL + 0.02 : undefined,
+        others: this.rivers.slice(),
+      });
+      if (river.mouth && this.coast) this.openMouth(river, this.coast);
+      river.finish();
+      this.rivers.push(river);
       this.bridges.push({
         i,
         cx: this.xs[i],
@@ -1354,15 +1500,78 @@ export class Stage implements Track {
         deck: 2.9,
         y0,
         y1,
-        floor: Math.min(y0, y1) - 6.5,
+        floor: river.pts[river.mid].level - (dry ? 0.3 : River.depthOf(w)),
+        river,
         path,
       });
-      // The deck is narrower than the road.
+      // The deck is narrower than the road, and has no ditches.
       for (let k = i - half - 24; k <= i + half + 24; k++) {
         const t = smoothstep(half + 24, half, Math.abs(k - i));
         this.hw[k] = lerp(this.hw[k], 2.7, t);
+        this.ditchD[k] = 0;
+      }
+      const note = this.notes.find((nt) => nt.kind === 'bridge' && nt.index === i - 16);
+      if (note) {
+        note.index = Math.min(note.index, i - half - 5);
+        note.length = 2 * half + 6;
+        if (half > 26) note.extra = half > 110 ? 'VERY LONG BRIDGE' : 'LONG BRIDGE';
       }
     }
+  }
+
+  /** Sometimes a river turns to run beside the road for a while, where the
+   *  road is free of other features and not too twisty. */
+  private followFor(i: number, half: number, w: number, r: () => number): Follow | null {
+    if (r() > 0.45) return null;
+    const side: 1 | -1 = r() < 0.5 ? 1 : -1;
+    const dir: 1 | -1 = r() < 0.5 ? 1 : -1;
+    const off = w + River.bankWidth(w) + 12 + r() * 22;
+    const want = 120 + r() * 720;
+    let j = i + dir * (half + 12);
+    let n = 0;
+    const others = [...this.bridgeAt.filter((b) => b !== i), ...this.viaductAt.map((v) => v.i)];
+    while (n < want + 120) {
+      if (j < this.startIndex + 30 || j > this.finishIndex - 30) break;
+      if (this.curvature(j, 10) > 1 / (off + 30)) break;
+      if (others.some((b) => Math.abs(b - j) < 120) || this.tunnelIdx(j, 40) || this.fords.some((f) => Math.abs(f.i - j) < 60) || this.inTownIdx(j)) break;
+      j += dir;
+      n++;
+    }
+    const len = Math.min(want, n - off - 60);
+    if (len < 80) return null;
+    return { half: side, dir, off, from: off * 0.8 + 8, len };
+  }
+
+  /** The sea reaches in to meet a river: an inlet as deep as the road allows. */
+  private openMouth(river: River, coast: Coast): void {
+    const m = river.mouth!;
+    const halfZ = m.w * 2.2 + 34;
+    let room = Infinity;
+    for (let j = 0; j < this.length; j += 2) {
+      if (Math.abs(this.zs[j] - m.z) > halfZ + 30) continue;
+      room = Math.min(room, coast.inland(this.xs[j], this.zs[j]) - this.hw[j] - 30);
+    }
+    const depth = clamp(Math.min(30 + 3 * m.w, room), 0, 160);
+    if (depth > 4) coast.mouths.push({ z: m.z, half: halfZ, depth });
+    river.trimMouth((x, z) => coast.inland(x, z) < -6);
+  }
+
+  /** In a river or on its banks, within `pad`. */
+  wetAt(x: number, z: number, pad = 0): boolean {
+    for (const rv of this.rivers) {
+      const h = rv.hit(x, z);
+      if (h && rv.wet(h, pad)) return true;
+    }
+    return false;
+  }
+
+  /** Mud at the water's edge and gravel on the bars (0..1 each). */
+  riverLook(x: number, z: number): { mud: number; bar: number } | null {
+    for (const rv of this.rivers) {
+      const h = rv.hit(x, z);
+      if (h && Math.abs(h.perp) < h.w * 1.5 + 12) return rv.look(h);
+    }
+    return null;
   }
 
   /** Deck height if (x, z) is on a bridge deck (widened by `pad`), else NaN. */
@@ -1489,24 +1698,82 @@ export class Stage implements Track {
           const k = smoothstep(11, 5, along) * smoothstep(FORD_REACH, FORD_REACH - 16, perp) * smoothstep(3.5, 7, perp);
           if (k > 0) t = lerp(t, f.floor + fbm(x / 4, z / 4, f.i, 2) * 0.12, k);
         }
-        // Ravines under the bridges. They stay well inside the deck, so the
-        // ground meets both ends of it at road height.
-        for (const br of this.bridges) {
-          const ex = x - br.cx;
-          const ez = z - br.cz;
-          let along = ex * br.dx + ez * br.dz;
-          if (Math.abs(along) > br.half + 6) continue;
-          // Measured along the road, which may bend a little over the gap.
-          if (Math.abs(ex) + Math.abs(ez) < br.half + 12) along = bridgeLocal(br, x, z).along;
-          const perp = Math.abs(ex * br.dz - ez * br.dx);
-          if (perp > 70) continue;
-          // Never carve under another part of the road.
-          if (n >= 0 && Math.abs(n - br.i) > br.half + 25 && this.dist[idx] < 28) continue;
-          const k = (1 - smoothstep(br.half - 6.5, br.half - 3, Math.abs(along))) * (1 - smoothstep(45, 70, perp));
-          const floorY = br.floor + fbm(perp / 12, along / 8, br.i, 2) * 0.6;
-          t = lerp(t, Math.min(t, floorY), k);
-        }
         this.height[idx] = t;
+      }
+    }
+    this.carveRivers();
+    if (!this.spec.legacy) this.rockShape();
+  }
+
+  /** Steep ground away from the road turns to rock: ledges where the strata
+   *  outcrop (bare risers, grassy shelves) and a craggy, broken surface. */
+  private rockShape(): void {
+    const rk = ROCKINESS[this.biome.id] ?? 0.5;
+    const { nx, nz } = this;
+    const src = this.height.slice();
+    const seed = this.spec.seed;
+    const EDGE = 10; // cells left alone at the border, where the far land joins
+    for (let j = 1; j < nz - 1; j++)
+      for (let i = 1; i < nx - 1; i++) {
+        const idx = j * nx + i;
+        const gx = (src[idx + 1] - src[idx - 1]) / (2 * CELL);
+        const gz = (src[idx + nx] - src[idx - nx]) / (2 * CELL);
+        let k = smoothstep(0.45, 0.95, Math.hypot(gx, gz));
+        if (k <= 0) continue;
+        k *= smoothstep(0, EDGE, Math.min(i, j, nx - 1 - i, nz - 1 - j));
+        const n = this.nearest[idx];
+        // The road, its verges and cuttings, tunnel mouths and the village stay as built.
+        if (n >= 0) {
+          k *= smoothstep(this.hw[n] + 5, this.hw[n] + 14, this.dist[idx]);
+          if ((this.tunnelIdx(n, 40) || this.inTownIdx(n)) && this.dist[idx] < 70) k = 0;
+        }
+        const x = this.ox + i * CELL;
+        const z = this.oz + j * CELL;
+        // Some slopes are rockier than others.
+        k *= rk * (0.55 + 0.45 * smoothstep(-0.3, 0.3, fbm(x / 70, z / 70, seed + 97, 2)));
+        if (k < 0.02) continue;
+        if (this.coast && this.coast.inland(x, z) < 6) continue;
+        if (this.rivers.length && this.wetAt(x, z, 2)) continue;
+        if (this.fords.length && this.inFord(x, z)) continue;
+        const h = src[idx];
+        // Strata: bands a few metres apart, gently dipping and wavering.
+        const sp = 4.5 + 3 * (fbm(x / 160, z / 160, seed + 91, 2) * 0.5 + 0.5);
+        const warp = fbm(x / 55, z / 55, seed + 93, 2) * 3.5 + (x * 0.011 - z * 0.006);
+        const u = (h + warp) / sp;
+        const f = u - Math.floor(u);
+        // A shelf, then a riser: centred so the slope keeps its height on average.
+        const ledge = (Math.floor(u) + smoothstep(0.55, 1, f) + 0.3) * sp - warp;
+        const crag = (Math.abs(fbm(x / 5.5, z / 5.5, seed + 95, 3)) - 0.28) * 1.5;
+        this.height[idx] = lerp(h, ledge, k * 0.8) + crag * k;
+      }
+  }
+
+  /** River valleys. Under a bridge they stay inside the deck, so the ground
+   *  meets both ends of it at road height; elsewhere the road keeps its
+   *  embankment. Where a river loops back on itself, the lower ground wins. */
+  private carveRivers(): void {
+    const N = this.nx * this.nz;
+    const cand = new Float32Array(N);
+    for (const br of this.bridges) {
+      const rv = br.river;
+      cand.fill(Infinity);
+      rv.sweep(this.ox, this.oz, this.nx, this.nz, CELL, (idx, x, z, h) => {
+        const y = rv.ground(h, this.height[idx], x, z, br.i);
+        if (y < cand[idx]) cand[idx] = y;
+      });
+      for (let idx = 0; idx < N; idx++) {
+        if (cand[idx] === Infinity) continue;
+        const n = this.nearest[idx];
+        let g = 1;
+        if (n >= 0) {
+          g = smoothstep(this.hw[n] + 3, this.hw[n] + 18, this.dist[idx]);
+          if (Math.abs(n - br.i) < br.half + 12) {
+            const x = this.ox + (idx % this.nx) * CELL;
+            const z = this.oz + Math.floor(idx / this.nx) * CELL;
+            g = Math.max(g, 1 - smoothstep(br.half - 3.5, br.half - 1, Math.abs(bridgeLocal(br, x, z).along)));
+          }
+        }
+        if (g > 0) this.height[idx] = lerp(this.height[idx], cand[idx], g);
       }
     }
   }
@@ -1759,6 +2026,7 @@ export class Stage implements Track {
   }
 
   private dryAt(x: number, z: number): boolean {
+    if (this.wetAt(x, z, 2)) return false;
     return this.waterLevel === null || this.groundAt(x, z) > this.waterLevel + 0.6;
   }
 
@@ -2029,6 +2297,7 @@ export class Stage implements Track {
     if (this.waterLevel !== null && this.heightAt(x, z) < this.waterLevel + 0.4) return false;
     for (const o of this.obstaclesNear(x, z, this.tmpObs)) if ((o.x - x) ** 2 + (o.z - z) ** 2 < (r + o.r) ** 2) return false;
     for (const br of this.bridges) if ((x - br.cx) ** 2 + (z - br.cz) ** 2 < (br.half + 3) ** 2) return false;
+    if (this.wetAt(x, z, r)) return false;
     if (this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z))) return false;
     return true;
   }

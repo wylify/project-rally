@@ -5,14 +5,15 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, Stage } from './stage';
-import type { Bridge, Obstacle, Prop } from './stage';
+import { ROAD_HALF, ROCKINESS, Stage } from './stage';
+import type { Obstacle, Prop } from './stage';
+import type { River } from './river';
 import { knock } from './knock';
 import type { Part } from './knock';
 import { forestEdgeAt } from './scenery';
 import type { Biome } from './biomes';
 import { retroMaterial, skyMaterial } from './retro';
-import { fbm, mulberry32, smoothstep } from './noise';
+import { clamp, fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
 import { BLOCK, Drape, RUT, blockStep, blockTriangles, onGround, sampleGrid, strip, vergeSection } from './ground';
 import type { DV } from './ground';
@@ -206,19 +207,35 @@ export function placeGantry(root: THREE.Object3D, road: { xs: ArrayLike<number>;
   return g;
 }
 
-/** Flat water on every ground cell of a bridge's ravine that dips below `level`. */
-function streamGeometry(stage: Stage, br: Bridge, level: number, color: number): THREE.BufferGeometry | null {
+/** A river's water: a ribbon along its centre line at the water level, its
+ *  edges tucked into the banks so every shore runs into the ground. */
+function riverGeometry(river: River, color: number): THREE.BufferGeometry | null {
+  const pts = river.pts;
+  if (pts.length < 2) return null;
+  const SEG = 6;
   const pos: number[] = [];
-  const reach = 75;
-  for (let z = Math.floor((br.cz - reach) / CELL) * CELL; z < br.cz + reach; z += CELL)
-    for (let x = Math.floor((br.cx - reach) / CELL) * CELL; x < br.cx + reach; x += CELL) {
-      const mx = x + CELL / 2 - br.cx;
-      const mz = z + CELL / 2 - br.cz;
-      if (Math.abs(mx * br.dx + mz * br.dz) > br.half - 2 || Math.abs(mx * br.dz - mz * br.dx) > 70) continue;
-      if (Math.min(stage.groundAt(x, z), stage.groundAt(x + CELL, z), stage.groundAt(x, z + CELL), stage.groundAt(x + CELL, z + CELL)) >= level) continue;
-      pos.push(x, level, z, x, level, z + CELL, x + CELL, level, z, x + CELL, level, z, x, level, z + CELL, x + CELL, level, z + CELL);
+  const row = (k: number): number[] => {
+    const p = pts[k];
+    const hw = river.surfaceHalf(k);
+    const out: number[] = [];
+    for (let c = 0; c <= SEG; c++) {
+      const o = (c / SEG - 0.5) * 2 * hw;
+      out.push(p.x - p.dz * o, p.level, p.z + p.dx * o);
     }
-  if (!pos.length) return null;
+    return out;
+  };
+  let a = row(0);
+  for (let k = 1; k < pts.length; k++) {
+    const b = row(k);
+    for (let c = 0; c < SEG; c++) {
+      const i = c * 3;
+      const j = i + 3;
+      // Wound to face up.
+      pos.push(a[i], a[i + 1], a[i + 2], a[j], a[j + 1], a[j + 2], b[i], b[i + 1], b[i + 2]);
+      pos.push(a[j], a[j + 1], a[j + 2], b[j], b[j + 1], b[j + 2], b[i], b[i + 1], b[i + 2]);
+    }
+    a = b;
+  }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
@@ -257,6 +274,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   /** Inside a tunnel cutting, a stream or a landmark: nothing grows here. */
   const clearSpot = (x: number, z: number): boolean => {
     if (stage.fords.length && stage.inFord(x, z)) return true;
+    if (stage.rivers.length && stage.wetAt(x, z, 0.5)) return true;
     if (stage.tunnels.length) {
       const i = stage.nearestIndex(x, z);
       if (i >= 0 && stage.tunnelIdx(i, 4) && stage.distanceToRoad(x, z) < 24) return true;
@@ -364,6 +382,12 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   const sand = new THREE.Color(b.sandColor ?? 0xd0bc8c).multiplyScalar(1.2);
   if (b.groundKind === 'snow') sand.lerp(new THREE.Color(0xdee4ec), 0.6);
   const wetSand = sand.clone().multiplyScalar(0.7);
+  const mud = new THREE.Color(b.roadColor2).lerp(ca, 0.25).multiplyScalar(0.62);
+  const gravel = new THREE.Color(b.roadColor).lerp(sand, 0.35).multiplyScalar(1.05);
+  if (b.groundKind === 'snow') {
+    mud.lerp(new THREE.Color(0xdee4ec), 0.45);
+    gravel.lerp(new THREE.Color(0xdee4ec), 0.6);
+  }
   const fc1 = new THREE.Color(b.fieldColor);
   const fc2 = new THREE.Color(b.fieldColor2);
   // Second crop: rapeseed in spring, green fodder in summer.
@@ -372,18 +396,54 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   const yard = new THREE.Color(b.groundKind === 'snow' ? 0xd8dde4 : 0x8e8676);
   const pave = new THREE.Color(b.groundKind === 'snow' ? 0xc8ced6 : 0x9a968e);
   const lerpN = (a: number, c: number, t: number) => a + (c - a) * t;
+  // Exposed rock: how readily the land shows its bones, and where its high ground is.
+  const rocky = ROCKINESS[b.id] ?? 0.5;
+  const highs = Float32Array.from(stage.height).sort();
+  const hiY = highs[Math.floor(highs.length * 0.85)];
+  const topY = Math.max(hiY + 10, highs[highs.length - 1]);
+  const rockDark = rock.clone().multiplyScalar(0.72);
+  const rockPale = rock.clone().lerp(new THREE.Color(0xd8d4cc), 0.25);
+  /** 0..1 bare rock: steep faces, crests and high ground, outcrops in rocky
+   *  country; soil stays in the hollows. `curv` > 0 where the ground is convex. */
+  const rockAt = (x: number, z: number, y: number, ny: number, curv: number, d: number, hw: number): number => {
+    // The slope where rock takes over wanders, so faces break up into outcrops and grassy gullies.
+    // (Rocky country bares its rock on gentler slopes: ~28° in the Alps, ~36° on farmland.)
+    const thr = 0.78 + 0.1 * rocky + 0.06 * fbm(x / 45, z / 45, b.seed + 77, 3);
+    let r = smoothstep(thr, thr - 0.06, ny);
+    const sloped = smoothstep(0.985, 0.9, ny);
+    // Crests and the lips of cuts are bare; hollows hold soil.
+    // (Not the lips of the road's own ditches.)
+    r += smoothstep(0.015, 0.09, curv) * sloped * (0.35 + 0.5 * rocky) * smoothstep(hw + 6, hw + 14, d);
+    r -= smoothstep(0.015, 0.08, -curv) * 0.45;
+    // Outcrops and slabs on gentler slopes in rocky country.
+    r += rocky * smoothstep(0.66, 0.74, fbm(x / 26, z / 26, b.seed + 79, 3) * 0.5 + 0.5) * sloped;
+    // The high ground is barer.
+    r += smoothstep(hiY, topY, y) * sloped * 0.5 * rocky;
+    // Bare or not: a short transition, so rock reads as rock, not as olive grass.
+    return smoothstep(0.25, 0.75, clamp(r, 0, 1));
+  };
   /** Writes the ground colour into `out` and returns [rockMix, dirtMix]. */
-  const groundAt = (x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw = ROAD_HALF): [number, number] => {
+  const groundAt = (x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw = ROAD_HALF, curv = 0): [number, number] => {
     const n = fbm(x / 30, z / 30, b.seed + 5, 2) * 0.5 + 0.5;
     out.copy(ca).lerp(cb, n);
     out.lerp(c3, smoothstep(-0.05, 0.45, fbm(x / 260, z / 260, b.seed + 21, 3)) * 0.7);
     const f = stage.forestAt(x, z);
     if (f > 0) out.lerp(floor, f * 0.6);
-    const steep = smoothstep(0.86, 0.64, ny);
+    let steep = rockAt(x, z, y, ny, curv, d, hw);
+    // Rock in bands and blocks of its own tone, not one flat grey.
     out.lerp(rock, steep);
+    const tone = fbm(x / 9, y / 3.5 + z / 23, b.seed + 81, 2);
+    out.lerp(tone > 0 ? rockPale : rockDark, steep * Math.min(1, Math.abs(tone) * 1.6) * 0.6);
     if (y > b.snowLine) out.lerp(white, smoothstep(b.snowLine, b.snowLine + 50, y) * (1 - steep * 0.45));
     if (!coast && water !== null && y < water + 1.5) out.lerp(shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
     let dirt = smoothstep(0.25, 0.6, fbm(x / 14, z / 14, b.seed + 41, 2)) * 0.35;
+    const rv = stage.rivers.length ? stage.riverLook(x, z) : null;
+    if (rv) {
+      // Dark wet earth at the water's edge, pale gravel on the inside of bends.
+      out.lerp(mud, rv.mud * 0.75 * (1 - steep * 0.5));
+      out.lerp(gravel, rv.bar * 0.85);
+      dirt = Math.max(dirt, rv.mud * 0.8, rv.bar);
+    }
     if (coast) {
       // Sand on the beaches and the sea bed, dark where the waves reach.
       const k = coast.sandAt(x, z) * (1 - steep) * smoothstep(SEA_LEVEL + 5.5, SEA_LEVEL + 3, y);
@@ -391,6 +451,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       out.lerp(wetSand, smoothstep(SEA_LEVEL + 0.55, SEA_LEVEL + 0.15, y) * (1 - steep * 0.6));
       // The dirt texture is neutral: the grass one would turn sand olive.
       dirt = lerpN(dirt, 0.9, k);
+      steep *= 1 - k;
     }
     const fld = d < 200 ? stage.fieldAt(x, z) : null;
     if (fld) {
@@ -401,6 +462,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       else out.copy(fld.kind === 1 ? fc3 : fc1).lerp(fc2, band * (fld.kind === 1 ? 0.25 : 0.45));
       out.multiplyScalar(0.92 + fbm(x / 20, z / 20, b.seed + 3, 2) * 0.12);
       dirt = fld.kind === 2 ? 0.1 : 0.55 * band;
+      steep = 0;
     }
     if (stage.town && d < hw + 18 && stage.inTown(x, z, hw + 18)) {
       out.lerp(yard, 0.45);
@@ -411,6 +473,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       const v = smoothstep(hw + 4, hw + 1, d);
       out.lerp(verge, v);
       dirt = Math.max(dirt, v * 0.95);
+      steep *= 1 - v;
     }
     return [steep, dirt];
   };
@@ -441,7 +504,11 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       gNor[g * 3 + 1] = ok ? nrm.y : 1;
       gNor[g * 3 + 2] = ok ? nrm.z : 0;
       const ni = stage.nearest[g];
-      const [m0, m1] = groundAt(x, z, stage.height[g], gNor[g * 3 + 1], stage.dist[g], tmp, ni >= 0 ? stage.hw[ni] : ROAD_HALF);
+      // Convexity over a few cells: + on crests and edges, - in hollows.
+      const H = stage.height;
+      const e = 2;
+      const curv = i >= e && j >= e && i < nx - e && j < nz - e ? (4 * H[g] - H[g - e] - H[g + e] - H[g - e * nx] - H[g + e * nx]) / (e * CELL) ** 2 * 4 : 0;
+      const [m0, m1] = groundAt(x, z, stage.height[g], gNor[g * 3 + 1], stage.dist[g], tmp, ni >= 0 ? stage.hw[ni] : ROAD_HALF, curv);
       tmp.multiplyScalar(shade[g]);
       gCol[g * 3] = tmp.r;
       gCol[g * 3 + 1] = tmp.g;
@@ -589,7 +656,8 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
             nor[k] = nv.x;
             nor[k + 1] = nv.y;
             nor[k + 2] = nv.z;
-            const [m0, m1] = groundAt(x, z, y, nv.y, 1e9, tmp);
+            const curv = (4 * y - hl - hr - hd - hu) / FAR_CELL ** 2 * 4;
+            const [m0, m1] = groundAt(x, z, y, nv.y, 1e9, tmp, ROAD_HALF, curv);
             // Distant forest patches read as darker ground.
             const f = stage.forestAt(x, z);
             if (f > 0) tmp.lerp(new THREE.Color(b.treeColor), f * 0.7 * (b.groundKind === 'snow' ? 0.6 : 1));
@@ -1035,7 +1103,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const metal = new GB();
     for (const bd of stage.buildings) addBuilding(gb, win, bd, b, footY(stage, bd), night);
     stage.rails.forEach((rl, k) => addRail(gb, metal, rl, stage, b, k * 31 + 7));
-    for (const br of stage.bridges) addBridge(gb, br, b);
+    for (const br of stage.bridges) addBridge(gb, br, b, (x, z) => stage.groundAt(x, z));
     const add = (g: GB, mat: THREE.Material) => {
       const geo = g.geometry();
       if (geo) root.add(new THREE.Mesh(geo, mat));
@@ -1044,11 +1112,11 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     add(gb, retroMaterial({ side: THREE.DoubleSide, atlas }));
     add(win, retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: night ? 1.6 : 1.9 }));
     add(metal, retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30, atlas }));
-    // Streams under the bridges: water only where the ravine is below its level,
-    // so every shore runs into the ground.
+    // Rivers under the bridges (dry beds where the land has no water).
     if (b.water)
-      for (const br of stage.bridges) {
-        const geo = streamGeometry(stage, br, br.floor + 0.45, b.water.color);
+      for (const rv of stage.rivers) {
+        if (rv.dry) continue;
+        const geo = riverGeometry(rv, b.water.color);
         if (geo) root.add(new THREE.Mesh(geo, retroMaterial({ water: true, gloss: b.water.ice ? 0.15 : 0.8 })));
       }
     // Puddles: murky water that reflects the sky (or ice when it freezes).

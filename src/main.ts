@@ -1723,7 +1723,7 @@ function goBack(): void {
 const SEV = ['', 'HAIRPIN', '2', '3', '4', '5', '6'];
 const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS', ford: 'WATER SPLASH', tunnel: 'TUNNEL', tarmac: 'ONTO TARMAC', gravel: 'ONTO GRAVEL', sand: 'ONTO SAND' };
 function noteText(n: PaceNote): string {
-  if (n.kind) return KIND_CALL[n.kind];
+  if (n.kind) return n.extra ?? KIND_CALL[n.kind];
   const base = n.severity === 1 ? `${n.dir < 0 ? 'LEFT' : 'RIGHT'} HAIRPIN` : `${n.dir < 0 ? 'LEFT' : 'RIGHT'} ${SEV[n.severity]}`;
   return n.extra ? `${base} ${n.extra}` : base;
 }

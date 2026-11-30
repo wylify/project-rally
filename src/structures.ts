@@ -649,9 +649,11 @@ export function addRail(gb: GB, metal: GB, rail: Rail, st: Stage, b: Biome, seed
 
 // ------------------------------------------------------------------ bridges
 
-export function addBridge(gb: GB, br: Bridge, b: Biome): void {
+/** A bridge deck on piers. `ground` gives the terrain height under it. */
+export function addBridge(gb: GB, br: Bridge, b: Biome, ground: (x: number, z: number) => number): void {
   const pal = paletteFor(b);
-  const woodDeck = b.houseStyle === 'nordic' || b.houseStyle === 'farm' || b.houseStyle === 'chalet';
+  // Timber for the short and middling bridges in wooden country; long ones are concrete.
+  const woodDeck = br.half < 40 && (b.houseStyle === 'nordic' || b.houseStyle === 'farm' || b.houseStyle === 'chalet');
   const deckCol = woodDeck ? 0x6a5440 : 0x8a8884;
   gb.at(0, 0, 0, 0);
   gb.surf = woodDeck ? SURF.TIMBER : SURF.CONCRETE;
@@ -663,26 +665,38 @@ export function addBridge(gb: GB, br: Bridge, b: Biome): void {
   };
   const L = br.half + 1;
   const W = br.deck + 0.45;
+  // Long spans need a deeper girder.
+  const G = br.half > 100 ? -1.8 : br.half > 26 ? -1.25 : -0.8;
   const n = Math.ceil((2 * L) / 3);
   for (let k = 0; k < n; k++) {
     const a = -L + (2 * L * k) / n;
     const c = -L + (2 * L * (k + 1)) / n;
     // Deck slab: top, sides and underside.
     gb.quadW(P(a, -W, 0.005), P(c, -W, 0.005), P(c, W, 0.005), P(a, W, 0.005), deckCol);
-    gb.quadW(P(a, W, 0.005), P(c, W, 0.005), P(c, W, -0.8), P(a, W, -0.8), deckCol, 0.8);
-    gb.quadW(P(c, -W, 0.005), P(a, -W, 0.005), P(a, -W, -0.8), P(c, -W, -0.8), deckCol, 0.8);
-    gb.quadW(P(a, -W, -0.8), P(c, -W, -0.8), P(c, W, -0.8), P(a, W, -0.8), deckCol, 0.6);
+    gb.quadW(P(a, W, 0.005), P(c, W, 0.005), P(c, W, G), P(a, W, G), deckCol, 0.8);
+    gb.quadW(P(c, -W, 0.005), P(a, -W, 0.005), P(a, -W, G), P(c, -W, G), deckCol, 0.8);
+    gb.quadW(P(a, -W, G), P(c, -W, G), P(c, W, G), P(a, W, G), deckCol, 0.6);
   }
-  // Piers down to the stream.
+  // Piers down to the river bed, evenly spaced: a long bridge gets a row of them.
   const pier = woodDeck ? 0x5a4636 : pal.stone;
   gb.surf = woodDeck ? SURF.TIMBER : SURF.STONE;
-  for (const t of [-br.half * 0.42, br.half * 0.42]) {
-    const [px, top, pz] = P(t, 0, -0.8);
-    const h = top - (br.floor - 1.5);
-    gb.at(px, br.floor - 1.5, pz, Math.atan2(br.dx, br.dz));
+  // A short bridge leaps its gap in one span.
+  const spans = br.half < 8 ? 1 : Math.max(2, Math.round((2 * br.half) / (woodDeck ? 10 : br.half > 100 ? 24 : 15)));
+  for (let s = 1; s < spans; s++) {
+    const t = -br.half + (2 * br.half * s) / spans;
+    const [px, top, pz] = P(t, 0, G);
+    const foot = Math.min(...[-1.2, 0, 1.2].map((o) => ground(px + br.dz * o * 1.4, pz - br.dx * o * 1.4))) - 1.2;
+    // Where the bank comes up close under the deck, no pier is needed.
+    if (top - foot < 2.6) continue;
+    const h = top - foot;
+    gb.at(px, foot, pz, Math.atan2(br.dx, br.dz));
     if (woodDeck)
-      for (const s of [-1.8, -0.6, 0.6, 1.8]) gb.box(s, h / 2, 0, 0.35, h, 0.35, pier);
-    else gb.box(0, h / 2, 0, br.deck * 2 - 0.4, h, 1.4, pier);
+      for (const o of [-1.8, -0.6, 0.6, 1.8]) gb.box(o, h / 2, 0, 0.35, h, 0.35, pier);
+    else {
+      gb.box(0, h / 2, 0, br.deck * 2 - 0.4, h, 1.4, pier);
+      // A cap under the girder.
+      gb.box(0, h - 0.3, 0, br.deck * 2 + 0.3, 0.6, 1.9, pier);
+    }
     gb.at(0, 0, 0, 0);
   }
 }

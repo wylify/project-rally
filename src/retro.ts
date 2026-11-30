@@ -222,14 +222,23 @@ const fragment = /* glsl */ `
       // line up in stripes along the slope.
       vec3 r = texture2D(uMap3, vec2(p.x + p.y, vWorld.y * 1.6) * 0.09).rgb;
       r *= 0.7 + 0.55 * texture2D(uMap3, vec2(p.x - p.y, vWorld.y) * 0.031 + 0.3).g;
+      // Slabs and outcrops on gentler ground take the rock seen from above:
+      // the side projection would smear into stripes there.
+      vec3 rTop = texture2D(uMap3, p * 0.075 + 0.37).rgb * (0.75 + 0.5 * texture2D(uMap3, p * 0.019).g);
+      r = mix(r, rTop, smoothstep(0.72, 0.93, normalize(vNormal).y));
       // Patchy transitions: grass grows into the dirt in tufts and the dirt
       // spreads into the grass in tongues, instead of a smooth gradient.
       float pn = rnoise(p * 0.45) * 0.55 + rnoise(p * 1.7) * 0.3 + rnoise(p * 6.0) * 0.15;
       float dm = smoothstep(0.0, 1.0, clamp((vMix.y - 0.5) * 1.6 + 0.5 + (pn - 0.5) * 0.9 * (1.0 - abs(vMix.y - 0.5)), 0.0, 1.0));
-      vec3 tex = mix(mix(g, d, dm), r, vMix.x);
+      // Rock ends in a ragged, fairly crisp edge, not a smear: grass and soil
+      // creep over it in tongues and pockets.
+      float rn = rnoise(p * 0.6 + 7.3) * 0.6 + rnoise(p * 2.3) * 0.4;
+      float rm = smoothstep(0.0, 1.0, clamp((vMix.x - 0.5) * 2.4 + 0.5 + (rn - 0.5) * 1.1 * (1.0 - abs(vMix.x - 0.5)), 0.0, 1.0));
+      rm *= step(0.02, vMix.x);
+      vec3 tex = mix(mix(g, d, dm), r, rm);
       // Close-up grit: a fine sample of the verge dirt, gone in the distance
       // with the mipmaps (it averages to 1).
-      tex *= mix(1.0, 0.86 + 0.25 * texture2D(uMap2, p * 0.93 + 0.21).g, 1.0 - vMix.x);
+      tex *= mix(1.0, 0.86 + 0.25 * texture2D(uMap2, p * 0.93 + 0.21).g, 1.0 - rm);
       base *= tex * uTexGain;
     #endif
 

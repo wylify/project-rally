@@ -45,11 +45,11 @@ export const TRACKS: TrackSpec[] = [
   base({ id: 'farm-spring', name: 'Meadow Lanes', biome: 'farmland', season: 'spring', seed: 31013, twist: 0.45, elevation: 0.3, width: [2.85, 3.6], town: 0.55, farms: 0.85, bridges: 1, jumps: 1, puddles: 1, ditch: 0.85, length: 3200 }),
   // 'coast-sea' replaces 'coast-summer', which had no sea: a new id starts new records.
   base({ id: 'coast-sea', name: 'Cliffside Tarmac', biome: 'coast', season: 'summer', seed: 52021, twist: 0.72, elevation: 0.75, climb: 45, width: [3.0, 3.8], town: 0.3, farms: 0.12, bridges: 1, puddles: 0.3, ditch: 0.3, barrier: 'armco', coast: { side: 1, cliffs: 0.75 }, tunnels: 1, arches: 2, length: 3400 }),
-  base({ id: 'forest-autumn', name: 'Autumn Woods', biome: 'forest', season: 'autumn', seed: 70711, twist: 0.58, elevation: 0.55, width: [2.8, 3.7], farms: 0.25, bridges: 2, jumps: 1, puddles: 1, ditch: 1, length: 3300 }),
+  base({ id: 'forest-autumn', name: 'Autumn Woods', biome: 'forest', season: 'autumn', seed: 70711, twist: 0.58, elevation: 0.55, width: [2.8, 3.7], farms: 0.25, bridges: 2, jumps: 1, puddles: 1, ditch: 1, viaducts: 1, length: 3300 }),
   base({ id: 'lakes-summer', name: 'Thousand Crests', biome: 'lakes', season: 'summer', seed: 11235, twist: 0.25, elevation: 0.45, width: [3.5, 4.2], town: 0.7, farms: 0.3, bridges: 1, jumps: 5, ditch: 0.5, length: 3600 }),
   base({ id: 'lakes-winter', name: 'Frozen Lakes', biome: 'lakes', season: 'winter', seed: 27182, twist: 0.35, elevation: 0.4, width: [3.3, 4.0], town: 0.4, farms: 0.3, bridges: 1, jumps: 3, ditch: 0.4, length: 3500 }),
-  base({ id: 'moor-autumn', name: 'Moorland Hillclimb', biome: 'moor', season: 'autumn', seed: 16180, twist: 0.55, elevation: 0.8, climb: 170, width: [2.7, 3.3], farms: 0.3, bridges: 1, jumps: 1, ditch: 0.7, barrier: 'wall', length: 3200 }),
-  base({ id: 'alpine-summer', name: 'Alpine Pass', biome: 'alpine', season: 'summer', seed: 14142, twist: 0.82, elevation: 1, climb: 200, width: [3.0, 3.7], town: 0.15, farms: 0.1, puddles: 0.4, ditch: 0.4, barrier: 'armco', length: 3000 }),
+  base({ id: 'moor-autumn', name: 'Moorland Hillclimb', biome: 'moor', season: 'autumn', seed: 16180, twist: 0.55, elevation: 0.8, climb: 170, width: [2.7, 3.3], farms: 0.3, bridges: 1, jumps: 1, ditch: 0.7, barrier: 'wall', viaducts: 1, length: 3200 }),
+  base({ id: 'alpine-summer', name: 'Alpine Pass', biome: 'alpine', season: 'summer', seed: 14142, twist: 0.82, elevation: 1, climb: 200, width: [3.0, 3.7], town: 0.15, farms: 0.1, puddles: 0.4, ditch: 0.4, barrier: 'armco', viaducts: 1, length: 3000 }),
   base({ id: 'desert-spring', name: 'Canyon Bloom', biome: 'desert', season: 'spring', seed: 17320, twist: 0.3, elevation: 0.6, climb: -90, width: [3.4, 4.3], town: 0.6, farms: 0.05, bridges: 1, jumps: 3, ditch: 0.2, length: 3400 }),
   base({ id: 'farm-winter', name: 'Snowy Farmland', biome: 'farmland', season: 'winter', seed: 22360, twist: 0.5, elevation: 0.3, width: [3.1, 3.7], town: 0.5, farms: 0.9, bridges: 1, jumps: 1, ditch: 0.6, length: 3000 }),
   base({ id: 'beach-summer', name: 'Sandy Shores', biome: 'beach', season: 'summer', seed: 33550, twist: 0.38, elevation: 0.25, width: [3.2, 4.1], town: 0.6, farms: 0.05, jumps: 2, puddles: 0.3, ditch: 0.2, coast: { side: -1, cliffs: 0.1 }, fords: 1, surfaces: [[0, 'tarmac'], [0.27, 'sand'], [0.7, 'gravel']], length: 3300 }),
@@ -75,6 +75,8 @@ function setPieces(seed: number, b: Biome, elevation: number, coastal: boolean):
     out.surfaces = [[0, kinds[0]], [a, kinds[1]], [a + 0.25 + r() * 0.15, kinds[0]]];
   }
   if (r() < 0.6 && elevation > 1.15 && !coastal) out.switchbacks = 0.3 + r() * 0.3;
+  // Rolled on their own, so stages without one stay as they were.
+  if (mulberry32(seed ^ 0x2545f491)() < 0.3) out.viaducts = 1;
   return out;
 }
 

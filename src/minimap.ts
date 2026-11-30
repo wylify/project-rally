@@ -83,6 +83,28 @@ export class Minimap {
       g.fill();
     }
 
+    // Rivers, drawn as water too (their width to scale, never thinner than a line).
+    if (track.rivers?.length && track.biome.water) {
+      const g = this.sea.g;
+      g.strokeStyle = '#fff';
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      for (const rv of track.rivers) {
+        if (rv.dry) continue;
+        // Segment by segment: rivers widen downstream.
+        for (let k = 0; k + 3 < rv.pts.length; k += 3) {
+          const p = rv.pts[k];
+          const q = rv.pts[k + 3];
+          if (Math.abs(p.x - car.p.x) > 420 || Math.abs(p.z - car.p.z) > 420) continue;
+          g.lineWidth = Math.max(1.5, p.w * 2 * scale);
+          g.beginPath();
+          g.moveTo(px(p.x, p.z), py(p.x, p.z));
+          g.lineTo(px(q.x, q.z), py(q.x, q.z));
+          g.stroke();
+        }
+      }
+    }
+
     // Fade along the road at both ends, and towards the rim of the disc.
     const alphaAt = (i: number) => {
       const along = Math.min((i - (progress - BEHIND)) / (BEHIND * 0.9), (progress + AHEAD - i) / (AHEAD * 0.4));
