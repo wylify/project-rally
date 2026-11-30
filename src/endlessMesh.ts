@@ -18,10 +18,11 @@ import type { RoadLike } from './features';
 import { addLandmarks } from './landmarkMesh';
 import { GB, addRail } from './structures';
 import { surfaceAtlas } from './atlas';
-import type { Stage } from './stage';
+import type { Prop, Stage } from './stage';
+import { knock } from './knock';
 import { fleet, surfGeometry, surfMaterial } from './coastMesh';
 import { ROAD_HALF, farLandFor } from './stage';
-import { TREE_DIM, colorGeo, crossCard, gantryGroup, instanced, placeMerged, rockGeometry } from './stageMesh';
+import { TREE_DIM, colorGeo, crossCard, placeGantry, instanced, rockGeometry } from './stageMesh';
 import type { Inst } from './stageMesh';
 import { retroMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
@@ -702,7 +703,10 @@ export class EndlessView {
           const z = tr.zs[i] + tr.dxs[i] * side * (tr.halfAt(i) + 1.4);
           list.push({ x, z, y: tr.heightAt(x, z), rot: 0, s: 1 });
         }
-      if (list.length) instanced(group, kit.poleGeo, kit.plainMat, list, 1e6);
+      if (list.length) {
+        const refs = instanced(group, kit.poleGeo, kit.plainMat, list, 1e6);
+        list.forEach((it, i) => knock.add(group, 'marker', it, [refs[i]]));
+      }
     }
 
     // ---- roadside trees and rocks
@@ -779,20 +783,23 @@ export class EndlessView {
     {
       const gy = (x: number, z: number) => tr.heightAt(x, z);
       const props = pc.props;
+      const at = (p: Prop, s = 1): Inst => ({ x: p.x, y: gy(p.x, p.z), z: p.z, rot: p.rot, s });
       for (const [dir, g] of [
         [1, kit.chevronGeos[0]],
         [-1, kit.chevronGeos[1]],
       ] as const) {
-        const merged = placeMerged(g, props.filter((p) => p.kind === 'chevron' && p.dir === dir).map((p) => ({ x: p.x, y: gy(p.x, p.z), z: p.z, rot: p.rot })));
-        if (merged) group.add(new THREE.Mesh(merged, kit.chevronMat));
+        const list = props.filter((p) => p.kind === 'chevron' && p.dir === dir).map((p) => at(p));
+        if (!list.length) continue;
+        const faces = instanced(group, g, kit.chevronMat, list, 1e6);
+        const posts = instanced(group, kit.postGeo, kit.plainMat, list, 1e6);
+        list.forEach((it, i) => knock.add(group, 'chevron', it, [faces[i], posts[i]]));
       }
-      const posts = placeMerged(
-        kit.postGeo,
-        props.filter((p) => p.kind === 'chevron' || p.kind === 'board').map((p) => ({ x: p.x, y: gy(p.x, p.z), z: p.z, rot: p.rot, s: p.kind === 'board' ? 1.6 : 1 })),
-      );
-      if (posts) group.add(new THREE.Mesh(posts, kit.plainMat));
-      const boards = placeMerged(kit.boardGeo, props.filter((p) => p.kind === 'board').map((p) => ({ x: p.x, y: gy(p.x, p.z), z: p.z, rot: p.rot, s: 1.6 })));
-      if (boards) group.add(new THREE.Mesh(boards, kit.boardMat));
+      const boards = props.filter((p) => p.kind === 'board').map((p) => at(p, 1.6));
+      if (boards.length) {
+        const faces = instanced(group, kit.boardGeo, kit.boardMat, boards, 1e6);
+        const posts = instanced(group, kit.postGeo, kit.plainMat, boards, 1e6);
+        boards.forEach((it, i) => knock.add(group, 'board', it, [faces[i], posts[i]]));
+      }
       const bales = props.filter((p) => p.kind === 'bale').map((p) => ({ x: p.x, z: p.z, y: gy(p.x, p.z) - 0.05, rot: p.rot, s: 1, bright: 0.85 + (p.seed % 7) * 0.04 }));
       if (bales.length) instanced(group, kit.baleGeo, kit.baleMat, bales, 1e6);
       const people = props.filter((p) => p.kind === 'spectator');
@@ -812,41 +819,11 @@ export class EndlessView {
         if (up.length) instanced(group, kit.personUp, kit.plainMat, up, 1e6);
       }
       const tposts = props.filter((p) => p.kind === 'tapePost').map((p) => ({ x: p.x, z: p.z, y: gy(p.x, p.z), rot: 0, s: 1 }));
-      if (tposts.length) instanced(group, kit.tapePostGeo, kit.plainMat, tposts, 1e6);
-      if (pc.tapes.length) {
-        const pos: number[] = [];
-        const col: number[] = [];
-        const red = new THREE.Color(0xd8202a);
-        const wht = new THREE.Color(0xf2f2f2);
-        let flip = 0;
-        for (const [ax, az, bx, bz] of pc.tapes) {
-          const len = Math.hypot(bx - ax, bz - az);
-          const n = Math.max(1, Math.round(len / 0.6));
-          const ga = gy(ax, az);
-          const gb = gy(bx, bz);
-          for (let k = 0; k < n; k++) {
-            const t0 = k / n;
-            const t1 = (k + 1) / n;
-            const sag = (t: number) => -0.12 * 4 * t * (1 - t);
-            const xa = ax + (bx - ax) * t0;
-            const za = az + (bz - az) * t0;
-            const xb = ax + (bx - ax) * t1;
-            const zb = az + (bz - az) * t1;
-            const ya = ga * (1 - t0) + gb * t0 + 0.9 + sag(t0);
-            const yb = ga * (1 - t1) + gb * t1 + 0.9 + sag(t1);
-            pos.push(xa, ya, za, xb, yb, zb, xa, ya - 0.08, za, xb, yb, zb, xb, yb - 0.08, zb, xa, ya - 0.08, za);
-            const c = flip++ % 2 ? red : wht;
-            for (let v = 0; v < 6; v++) col.push(c.r, c.g, c.b);
-          }
-        }
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-        const nn = pos.length / 3;
-        geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nn * 3).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-        geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(nn * 2), 2));
-        group.add(new THREE.Mesh(geo, kit.doubleMat));
+      if (tposts.length) {
+        const refs = instanced(group, kit.tapePostGeo, kit.plainMat, tposts, 1e6);
+        tposts.forEach((it, i) => knock.add(group, 'tapePost', it, [refs[i]]));
       }
+      knock.tapeMesh(group, pc.tapes, gy, kit.doubleMat);
     }
 
     // ---- set pieces and landmarks (a piece draws those that start within it)
@@ -876,11 +853,7 @@ export class EndlessView {
     // ---- gantries
     const gantry = (i: number, color: number, label: string) => {
       if (i < pc.a || i >= pc.b || i >= tr.final) return;
-      const g = gantryGroup(color, label);
-      g.position.set(tr.xs[i], tr.ys[i], tr.zs[i]);
-      g.rotation.y = Math.atan2(tr.dxs[i], tr.dzs[i]) + Math.PI;
-      g.userData.owned = true;
-      group.add(g);
+      placeGantry(group, tr, i, color, label).userData.owned = true;
     };
     gantry(tr.startIndex, 0x2a7a3a, 'START');
     for (const m of tr.boundariesIn(pc.a, pc.b)) gantry(m, 0x2a4a9a, `SECTOR ${tr.sectorOf(m) + 1}`);
@@ -971,6 +944,7 @@ export class EndlessView {
 
   // ---------------------------------------------------------------- disposal
   private disposeObj(o: THREE.Object3D): void {
+    knock.forget(o);
     const shared = this.kit.shared;
     o.traverse((c) => {
       const m = c as THREE.Mesh;

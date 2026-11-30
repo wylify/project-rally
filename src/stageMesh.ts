@@ -6,7 +6,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, Stage } from './stage';
-import type { Bridge, Obstacle } from './stage';
+import type { Bridge, Obstacle, Prop } from './stage';
+import { knock } from './knock';
+import type { Part } from './knock';
 import { forestEdgeAt } from './scenery';
 import type { Biome } from './biomes';
 import { retroMaterial, skyMaterial } from './retro';
@@ -86,14 +88,16 @@ export interface Inst {
 }
 
 /** Instanced meshes split into spatial cells so they can be frustum-culled. */
-export function instanced(root: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, list: Inst[], cell = 160): void {
-  const groups = new Map<number, Inst[]>();
-  for (const it of list) {
+export function instanced(root: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, list: Inst[], cell = 160): Part[] {
+  const groups = new Map<number, number[]>();
+  list.forEach((it, i) => {
     const k = (Math.floor(it.x / cell) + 500) * 1000 + Math.floor(it.z / cell) + 500;
     let g = groups.get(k);
     if (!g) groups.set(k, (g = []));
-    g.push(it);
-  }
+    g.push(i);
+  });
+  // Where each item of `list` was drawn.
+  const refs: Part[] = new Array(list.length);
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
@@ -102,7 +106,9 @@ export function instanced(root: THREE.Object3D, geo: THREE.BufferGeometry, mat: 
   const c = new THREE.Color();
   for (const g of groups.values()) {
     const mesh = new THREE.InstancedMesh(geo, mat, g.length);
-    g.forEach((it, i) => {
+    g.forEach((li, i) => {
+      const it = list[li];
+      refs[li] = { mesh, index: i };
       q.setFromAxisAngle(up, it.rot);
       s.set(it.s, it.s * (it.sy ?? 1), it.s);
       p.set(it.x, it.y, it.z);
@@ -113,6 +119,7 @@ export function instanced(root: THREE.Object3D, geo: THREE.BufferGeometry, mat: 
     mesh.computeBoundingSphere();
     root.add(mesh);
   }
+  return refs;
 }
 
 /** Places `geo` at each transform and merges into one geometry. */
@@ -161,10 +168,12 @@ export function rockGeometry(seed: number, color: number): THREE.BufferGeometry 
 
 /** Start / split / finish gantry across the road, facing the approaching car
  *  once placed at a centreline point with yaw atan2(dx, dz) + PI. */
+const GANTRY_W = ROAD_HALF * 2 + 2.4;
+
 export function gantryGroup(color: number, label: string): THREE.Group {
   const g = new THREE.Group();
   const post = colorGeo(new THREE.BoxGeometry(0.4, 5, 0.4).translate(0, 2.5, 0), 0x333338);
-  const w = ROAD_HALF * 2 + 2.4;
+  const w = GANTRY_W;
   const beam = colorGeo(new THREE.BoxGeometry(w, 1.1, 0.3).translate(0, 5, 0), color);
   const mat = retroMaterial({ spec: 0.3, gloss: 30 });
   const l = new THREE.Mesh(post, mat);
@@ -179,6 +188,21 @@ export function gantryGroup(color: number, label: string): THREE.Group {
     retroMaterial({ map: tex, unlit: true, side: THREE.DoubleSide, texGain: 1 }),
   );
   g.add(sign);
+  return g;
+}
+
+/** Puts a gantry across the road at `index`, knockable by either leg. `root` sits at the origin. */
+export function placeGantry(root: THREE.Object3D, road: { xs: ArrayLike<number>; ys: ArrayLike<number>; zs: ArrayLike<number>; dxs: ArrayLike<number>; dzs: ArrayLike<number> }, index: number, color: number, label: string): THREE.Group {
+  const g = gantryGroup(color, label);
+  g.position.set(road.xs[index], road.ys[index], road.zs[index]);
+  g.rotation.y = Math.atan2(road.dxs[index], road.dzs[index]) + Math.PI;
+  root.add(g);
+  const parts = g.children.map((c) => {
+    c.updateMatrix();
+    return { mesh: c as THREE.Mesh, index: -1, local: c.matrix.clone() };
+  });
+  const w = GANTRY_W / 2;
+  knock.add(root, 'gate', { x: g.position.x, y: g.position.y, z: g.position.z, rot: g.rotation.y, s: 1 }, parts, [{ x: -w, z: 0 }, { x: w, z: 0 }]);
   return g;
 }
 
@@ -914,7 +938,8 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         list.push({ x, z, y: stage.heightAt(x, z), rot: 0, s: 1 });
       }
     }
-    instanced(root, geo, retroMaterial(), list, 300);
+    const refs = instanced(root, geo, retroMaterial(), list, 300);
+    list.forEach((it, i) => knock.add(root, 'marker', it, [refs[i]]));
   }
 
   // ---------------------------------------------------------------- rally dressing
@@ -926,29 +951,32 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const boardL = board.clone();
     const uvL = boardL.getAttribute('uv');
     for (let i = 0; i < uvL.count; i++) uvL.setX(i, 1 - uvL.getX(i));
-    const chevTex = T.chevronTexture();
-    for (const [dir, g] of [
-      [1, board],
-      [-1, boardL],
-    ] as const) {
-      const list = props.filter((p) => p.kind === 'chevron' && p.dir === dir).map((p) => ({ x: p.x, y: groundY(p.x, p.z), z: p.z, rot: p.rot }));
-      const merged = placeMerged(colorGeo(g, 0xffffff), list);
-      if (merged) root.add(new THREE.Mesh(merged, retroMaterial({ map: chevTex, texGain: 1, side: THREE.DoubleSide })));
-    }
+    const chevMat = retroMaterial({ map: T.chevronTexture(), texGain: 1, side: THREE.DoubleSide });
+    const plainMat = retroMaterial();
     const postGeo = mergeGeometries([
       colorGeo(new THREE.BoxGeometry(0.08, 1.6, 0.08).translate(-0.6, 0.8, 0), 0x3a3a3a),
       colorGeo(new THREE.BoxGeometry(0.08, 1.6, 0.08).translate(0.6, 0.8, 0), 0x3a3a3a),
     ])!;
-    const posts = placeMerged(
-      postGeo,
-      props.filter((p) => p.kind === 'chevron' || p.kind === 'board').map((p) => ({ x: p.x, y: groundY(p.x, p.z), z: p.z, rot: p.rot, s: p.kind === 'board' ? 1.6 : 1 })),
-    );
-    if (posts) root.add(new THREE.Mesh(posts, retroMaterial()));
+    const at = (p: Prop, s = 1): Inst => ({ x: p.x, y: groundY(p.x, p.z), z: p.z, rot: p.rot, s });
+    for (const [dir, g] of [
+      [1, board],
+      [-1, boardL],
+    ] as const) {
+      const list = props.filter((p) => p.kind === 'chevron' && p.dir === dir).map((p) => at(p));
+      if (!list.length) continue;
+      const faces = instanced(root, colorGeo(g, 0xffffff), chevMat, list, 300);
+      const posts = instanced(root, postGeo, plainMat, list, 300);
+      list.forEach((it, i) => knock.add(root, 'chevron', it, [faces[i], posts[i]]));
+    }
 
     // Start-area boards
-    const boards = props.filter((p) => p.kind === 'board').map((p) => ({ x: p.x, y: groundY(p.x, p.z), z: p.z, rot: p.rot, s: 1.6 }));
-    const bgeo = placeMerged(colorGeo(new THREE.PlaneGeometry(2.4, 0.6).translate(0, 1.55 / 1.6 + 0.4, 0.07), 0xffffff), boards);
-    if (bgeo) root.add(new THREE.Mesh(bgeo, retroMaterial({ map: T.bannerTexture('RETRO RALLY', '#1f3c8a', '#f2c21a'), texGain: 1, side: THREE.DoubleSide })));
+    const boards = props.filter((p) => p.kind === 'board').map((p) => at(p, 1.6));
+    if (boards.length) {
+      const bgeo = colorGeo(new THREE.PlaneGeometry(2.4, 0.6).translate(0, 1.55 / 1.6 + 0.4, 0.07), 0xffffff);
+      const banners = instanced(root, bgeo, retroMaterial({ map: T.bannerTexture('RETRO RALLY', '#1f3c8a', '#f2c21a'), texGain: 1, side: THREE.DoubleSide }), boards, 300);
+      const posts = instanced(root, postGeo, plainMat, boards, 300);
+      boards.forEach((it, i) => knock.add(root, 'board', it, [banners[i], posts[i]]));
+    }
 
     // Straw bales
     const bales = props.filter((p) => p.kind === 'bale').map((p) => ({ x: p.x, z: p.z, y: groundY(p.x, p.z) - 0.05, rot: p.rot, s: 1, bright: 0.85 + (p.seed % 7) * 0.04 }));
@@ -992,39 +1020,11 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
 
     // Tape posts and red/white tape
     const tposts = props.filter((p) => p.kind === 'tapePost').map((p) => ({ x: p.x, z: p.z, y: groundY(p.x, p.z), rot: 0, s: 1 }));
-    if (tposts.length) instanced(root, colorGeo(new THREE.BoxGeometry(0.05, 1.0, 0.05).translate(0, 0.5, 0), 0x666666), retroMaterial(), tposts, 300);
-    if (stage.tapes.length) {
-      const pos: number[] = [];
-      const col: number[] = [];
-      const red = new THREE.Color(0xd8202a);
-      const wht = new THREE.Color(0xf2f2f2);
-      let flip = 0;
-      for (const [ax, az, bx, bz] of stage.tapes) {
-        const len = Math.hypot(bx - ax, bz - az);
-        const n = Math.max(1, Math.round(len / 0.6));
-        for (let k = 0; k < n; k++) {
-          const t0 = k / n;
-          const t1 = (k + 1) / n;
-          const xa = ax + (bx - ax) * t0;
-          const za = az + (bz - az) * t0;
-          const xb = ax + (bx - ax) * t1;
-          const zb = az + (bz - az) * t1;
-          const sag = (t: number) => -0.12 * 4 * t * (1 - t);
-          const ya = groundY(ax, az) * (1 - t0) + groundY(bx, bz) * t0 + 0.9 + sag(t0);
-          const yb = groundY(ax, az) * (1 - t1) + groundY(bx, bz) * t1 + 0.9 + sag(t1);
-          pos.push(xa, ya, za, xb, yb, zb, xa, ya - 0.08, za, xb, yb, zb, xb, yb - 0.08, zb, xa, ya - 0.08, za);
-          const c = flip++ % 2 ? red : wht;
-          for (let v = 0; v < 6; v++) col.push(c.r, c.g, c.b);
-        }
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-      const nn = pos.length / 3;
-      geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nn * 3).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(nn * 2), 2));
-      root.add(new THREE.Mesh(geo, retroMaterial({ side: THREE.DoubleSide })));
+    if (tposts.length) {
+      const refs = instanced(root, colorGeo(new THREE.BoxGeometry(0.05, 1.0, 0.05).translate(0, 0.5, 0), 0x666666), retroMaterial(), tposts, 300);
+      tposts.forEach((it, i) => knock.add(root, 'tapePost', it, [refs[i]]));
     }
+    knock.tapeMesh(root, stage.tapes, groundY, retroMaterial({ side: THREE.DoubleSide }));
   }
 
   // ---------------------------------------------------------------- buildings, barriers, bridges, puddles
@@ -1081,16 +1081,17 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         const rot = i >= 0 ? Math.atan2(p.x - stage.xs[i], p.z - stage.zs[i]) : p.rot;
         return { x: p.x, z: p.z, y: stage.heightAt(p.x, p.z), rot, s: 1 };
       });
-      instanced(root, pole, retroMaterial(), list, 300);
-      instanced(root, head, retroMaterial({ unlit: night }), list, 300);
+      const poles = instanced(root, pole, retroMaterial(), list, 300);
+      const heads = instanced(root, head, retroMaterial({ unlit: night }), list, 300);
+      list.forEach((it, i) => knock.add(root, 'lamp', it, [poles[i], heads[i]]));
     }
     const signs = stage.props.filter((p) => p.kind === 'sign');
     if (signs.length) {
       const name = villageName(stage.spec.seed);
-      const board = placeMerged(colorGeo(new THREE.PlaneGeometry(2.2, 0.7).translate(0, 1.7, 0.05), 0xffffff), signs.map((p) => ({ x: p.x, y: stage.heightAt(p.x, p.z), z: p.z, rot: p.rot })));
-      if (board) root.add(new THREE.Mesh(board, retroMaterial({ map: T.bannerTexture(name, '#f2c21a', '#111', 192, 48), texGain: 1, side: THREE.DoubleSide })));
-      const posts = placeMerged(colorGeo(new THREE.BoxGeometry(0.1, 2.0, 0.1).translate(0, 1.0, 0), 0x5a5a5e), signs.map((p) => ({ x: p.x, y: stage.heightAt(p.x, p.z), z: p.z, rot: p.rot })));
-      if (posts) root.add(new THREE.Mesh(posts, retroMaterial()));
+      const list = signs.map((p) => ({ x: p.x, y: stage.heightAt(p.x, p.z), z: p.z, rot: p.rot, s: 1 }));
+      const faces = instanced(root, colorGeo(new THREE.PlaneGeometry(2.2, 0.7).translate(0, 1.7, 0.05), 0xffffff), retroMaterial({ map: T.bannerTexture(name, '#f2c21a', '#111', 192, 48), texGain: 1, side: THREE.DoubleSide }), list, 300);
+      const posts = instanced(root, colorGeo(new THREE.BoxGeometry(0.1, 2.0, 0.1).translate(0, 1.0, 0), 0x5a5a5e), retroMaterial(), list, 300);
+      list.forEach((it, i) => knock.add(root, 'sign', it, [faces[i], posts[i]]));
     }
   }
 
@@ -1109,6 +1110,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       m.position.set(p.x, stage.heightAt(p.x, p.z), p.z);
       m.rotation.y = p.rot;
       root.add(m);
+      knock.add(root, 'umbrella', { x: p.x, y: m.position.y, z: p.z, rot: p.rot, s: 1 }, [{ mesh: m, index: -1 }]);
     }
     const lh = stage.lighthouse;
     if (lh) {
@@ -1129,12 +1131,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   root.userData.spinners = addLandmarks(root, stage, stage.landmarks);
 
   // ---------------------------------------------------------------- gantries
-  const gantry = (index: number, color: number, label: string) => {
-    const g = gantryGroup(color, label);
-    g.position.set(stage.xs[index], stage.ys[index], stage.zs[index]);
-    g.rotation.y = Math.atan2(stage.dxs[index], stage.dzs[index]) + Math.PI;
-    root.add(g);
-  };
+  const gantry = (index: number, color: number, label: string) => placeGantry(root, stage, index, color, label);
   gantry(stage.startIndex, 0x2a7a3a, 'START');
   stage.checkpoints.forEach((c, i) => gantry(c, 0x2a4a9a, `SPLIT ${i + 1}`));
   gantry(stage.finishIndex, 0xb02a2a, 'FINISH');

@@ -855,6 +855,8 @@ export class Vehicle {
     const boxes = tmp.boxes;
     boxes.length = 0;
     for (const o of list) {
+      // Lamp and umbrella poles fall over instead (knock.ts).
+      if (o.kind === 'post') continue;
       if (o.box) {
         // A building: test its walls once, whichever of its circles came up.
         if (boxes.includes(o.box)) continue;

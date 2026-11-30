@@ -24,6 +24,7 @@ import { CARS, carById } from './cars/specs';
 import type { CarSpec } from './cars/specs';
 import { Wreck } from './cars/wreck';
 import { Debris } from './cars/debris';
+import { knock } from './knock';
 import { Damage, noEffects } from './damage';
 import type { DamageMode } from './damage';
 import { colorGeo } from './stageMesh';
@@ -245,6 +246,7 @@ function applyGraphics(rebuild: boolean): void {
   } else if (rebuild && stage instanceof Stage && stageGroup) {
     scene.remove(stageGroup);
     disposeGroup(stageGroup);
+    knock.clear();
     stageGroup = buildStageScene(stage, g.density);
     scene.add(stageGroup);
   }
@@ -260,6 +262,7 @@ function pickConditions(b: Biome): Conditions {
 
 /** Removes the current stage or endless run from the scene. */
 function unloadWorld(): void {
+  knock.clear();
   life?.dispose();
   life = null;
   if (stageGroup) {
@@ -515,6 +518,7 @@ function startRun(): void {
   }
   if (!stage) return;
   repairCar();
+  knock.reset();
   car.reset(stage, stage.startIndex);
   prevP.copy(car.p);
   prevQ.copy(car.q);
@@ -1822,6 +1826,7 @@ function simStep(inp: DriveInput): void {
   if (settings.damage === 'full') damage.effects(car.effects);
   else car.effects = noEffects();
   car.step(DT, use, stage);
+  knock.update(DT, car, stage);
   takeHits();
 
   if (state === 'running') {
