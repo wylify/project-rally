@@ -1769,6 +1769,8 @@ fC.add(chase, 'horizonLevel', 0, 0.6, 0.01).name('bonnet horizon level');
 const fS = gui.addFolder('Suspension');
 fS.add(P, 'springK', 15000, 70000, 500);
 fS.add(P, 'damper', 1000, 8000, 50);
+fS.add(P, 'reboundRatio', 1, 3, 0.05).name('rebound ratio');
+fS.add(P, 'airGravity', 1, 2, 0.05).name('air gravity');
 fS.add(P, 'antiRoll', 0, 30000, 500);
 fS.add(P, 'bodyDamping', 0, 30, 0.5);
 fS.add(P, 'rollover', 0, 2, 0.05);

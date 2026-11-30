@@ -23,6 +23,8 @@ export const defaultParams = {
   mass: 1250,
   springK: 34000,
   damper: 3600,
+  reboundRatio: 1.9, // rebound (extension) damping relative to bump: stops springs flinging the car up
+  airGravity: 1.45, // gravity multiplier while all four wheels are off the ground
   restLength: 0.36,
   wheelRadius: 0.33,
   antiRoll: 9000,
@@ -38,7 +40,7 @@ export const defaultParams = {
   brakeForce: 10000, // per-wheel maximum (tyre grip usually limits first)
   brakeAssist: 0.5, // arcade: extra braking deceleration in g, beyond tyre grip
   brakeBias: 0.6,
-  handbrakeGrip: 0.78, // rear lateral grip multiplier while handbraking
+  handbrakeGrip: 0.7, // rear lateral grip multiplier while handbraking
   maxSteer: 0.68, // rad
   highSpeedSteer: 0.3, // fraction of maxSteer left at 40 m/s
   steerRate: 3.8, // rad/s at low speed (halves toward high speed)
@@ -47,14 +49,14 @@ export const defaultParams = {
   turnAssist: 0.45, // arcade: extra cornering in g beyond tyre grip, follows the steering
   frontBite: 0.8, // 0..1: how much front grip is kept past the peak (1 = no understeer from too much lock)
   powerUndersteer: 0.6, // 0..1: how much drive force eats into front cornering grip (1 = full friction circle)
-  maxDriftAngle: 0.8, // rad: beyond this a soft limiter straightens the car
+  maxDriftAngle: 1.0, // rad: beyond this a soft limiter straightens the car
   rearGrip: 1.08, // rear lateral grip multiplier (>1 = more stable)
   drag: 0.42,
   downforce: 0.6,
   // Oversteer assist: handbrake/brake kicks the rear out; while sliding, steering bends the path.
   driftAssist: 1, // 0 = pure tyre physics, 1 = full assist
-  driftAngle: 0.44, // rad: slide angle with the steering held fully into the corner (~25°)
-  driftCarve: 1.0, // how strongly steering bends the car's path while sliding
+  driftAngle: 0.52, // rad: slide angle with the steering held fully into the corner (~30°)
+  driftCarve: 1.25, // how strongly steering bends the car's path while sliding
 };
 export type VehicleParams = typeof defaultParams;
 
@@ -432,11 +434,14 @@ export class Vehicle {
       // Digressive damper: soft on sharp bumps, firm on body motion.
       const knee = 0.2;
       const dv = Math.abs(vel) < knee ? vel : Math.sign(vel) * (knee + (Math.abs(vel) - knee) * 0.3);
-      let f = P.springK * wh.compression + P.damper * dv;
+      // Extending (vel < 0) is damped harder, so a compressed spring can't
+      // throw the car into the air off every crest and landing.
+      let f = P.springK * wh.compression + P.damper * dv * (dv < 0 ? P.reboundRatio : 1);
       const other = this.wheels[i ^ 1];
       f += P.antiRoll * (wh.compression - (other.contact ? other.compression : 0));
       // Bump stop.
-      if (wh.compression > P.restLength - 0.04) f += (wh.compression - (P.restLength - 0.04)) * 250000;
+      // Bump stop: absorbs more than it gives back, so landings don't bounce.
+      if (wh.compression > P.restLength - 0.04) f += (wh.compression - (P.restLength - 0.04)) * (vel < 0 ? 90000 : 250000);
       suspF[i] = Math.max(0, f);
     }
 
@@ -665,6 +670,8 @@ export class Vehicle {
     this.w.addScaledVector(tmp.b, dt);
     this.w.multiplyScalar(1 - 0.4 * dt);
     if (this.airborne) {
+      // Heavier in the air: shorter, flatter hops off crests.
+      this.v.y -= 9.81 * (P.airGravity - 1) * dt;
       // A touch of air stability so jumps land nose-first.
       this.w.multiplyScalar(1 - 1.2 * dt);
     }
@@ -748,14 +755,14 @@ export class Vehicle {
     if (hb || flick) {
       // A bit less angle at high speed, where big slides just scrub speed.
       const fast = smoothstep(14, 32, spd);
-      const want = P.driftAngle * Math.min(1, Math.abs(steer) * 1.3) * (hb ? 1.0 : 0.8) * lerp(1, 0.75, fast);
+      const want = P.driftAngle * Math.min(1, Math.abs(steer) * 1.3) * (hb ? 1.0 : 0.85) * lerp(1, 0.85, fast);
       const sameWay = Math.sign(-slip) === Math.sign(steer) || Math.abs(slip) < 0.02;
       // Count the slide that is already building, so the kick stops in time
       // instead of overshooting the target angle.
       const growing = Math.max(0, Math.sign(slip) * slipRate);
       const have = sameWay ? Math.abs(slip) + growing * 0.15 : 0;
       if (have < want) {
-        const kick = 7 * (1 - have / want) * k * (hb ? 1 : 0.7);
+        const kick = 9 * (1 - have / want) * k * (hb ? 1 : 0.7);
         // Steering right (+) means yaw right, which is negative about the up axis.
         this.torque.addScaledVector(this.up, -Math.sign(steer) * kick * iy);
       }
@@ -766,7 +773,7 @@ export class Vehicle {
         const vz = this.v.z;
         const hs = Math.hypot(vx, vz);
         if (hs > 3) {
-          const a = Math.min(P.driftCarve * hs * Math.abs(steer), 4) * k * (1 - this.driftW);
+          const a = Math.min(P.driftCarve * hs * Math.abs(steer), 5) * k * (1 - this.driftW);
           // Right of the direction of travel is (-vz, vx).
           this.force.x += (-vz / hs) * Math.sign(steer) * a * P.mass;
           this.force.z += (vx / hs) * Math.sign(steer) * a * P.mass;
@@ -795,7 +802,7 @@ export class Vehicle {
     // more angle, centred or countersteer lets it settle.
     const targetMag = into > 0 ? lerp(0.07, P.driftAngle, into) + 0.04 * throttle * into : 0;
     const err = slip + this.driftDir * targetMag; // slip - targetSlip, targetSlip = -dir * mag
-    const yawAcc = clamp(-(10 * err + 5 * slipRate), -8, 8) * w;
+    const yawAcc = clamp(-(11 * err + 5 * slipRate), -11, 11) * w;
     this.torque.addScaledVector(this.up, yawAcc * iy);
 
     // Path: steering into the corner bends the direction of travel toward the
@@ -819,7 +826,7 @@ export class Vehicle {
         const gripRatio = surf ? clamp(surf.grip / 0.82, 0.55, 1.1) : 1;
         const bend = Math.max(0, 0.2 + 0.8 * into);
         // A little more bite at speed so a fast slide still turns the car.
-        const cap = lerp(9, 11, smoothstep(15, 30, hs));
+        const cap = lerp(11, 13.5, smoothstep(15, 30, hs));
         const acc = Math.min(P.driftCarve * hs * bend, cap) * (0.55 + 0.45 * throttle) * gripRatio * w;
         this.force.x += nx * acc * P.mass;
         this.force.z += nz * acc * P.mass;
