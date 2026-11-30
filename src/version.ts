@@ -15,6 +15,18 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.12.0',
+    date: '2026-11-30',
+    title: 'Rivers, viaducts and things to knock over',
+    notes: [
+      'Rivers now follow the land downhill from each bridge, growing from brooks into wide rivers, joining up and opening into the sea. Some bridges cross dry gullies, and new viaducts span broad valleys.',
+      'Steep slopes, crests and high ground show bare rock, with ledges and crags on rocky hillsides away from the road.',
+      'Marker poles, signs, street lamps, tape posts, umbrellas and the start, sector and finish gates fall over when you hit them, and spectator tape snaps. Everything stands back up on a restart.',
+      'Calmer jumps: the car no longer bounces off crests. Drifts hold a wider angle and turn faster.',
+      'Minimap size, position and opacity are now under Settings.',
+    ],
+  },
+  {
     version: '0.11.0',
     date: '2026-11-29',
     title: 'No more catapults off cliffs and cuttings',
