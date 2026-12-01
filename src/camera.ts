@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import type { Vehicle } from './vehicle';
 import type { Track as Stage } from './stage';
 import { clamp, lerp, smoothstep } from './noise';
+import { TUNNEL_VAULT } from './features';
 
 export type CamMode = 'far' | 'chase' | 'close' | 'bonnet';
 export const CAM_MODES: CamMode[] = ['chase', 'far', 'close', 'bonnet'];
@@ -44,6 +45,11 @@ const MAX_LIFT = 4;
 /** Screens narrower than this widen the vertical FOV to keep the road's sides. */
 const REF_ASPECT = 4 / 3;
 const MAX_FOV = 88;
+/** Clearance kept under a tunnel roof (metres). */
+const ROOF_GAP = 0.95;
+/** Beyond a portal the roof limit rises this much per metre, for this far. */
+const ROOF_SLOPE = 0.45;
+const ROOF_RAMP = 30;
 
 // Camera mount relative to the centre of mass (car local: +x left, +z forward).
 const BONNET_EYE = new THREE.Vector3(0, 0.64, 1.2);
@@ -58,6 +64,14 @@ export class ChaseCamera {
   private pitch = 0;
   private speedF = 0; // smoothed speed factor 0..1
   private ahead = new THREE.Vector3();
+  /** The car's place along the road (fractional sample index), -1 off it. */
+  private roadS = -1;
+  /** Which way along the road the camera faces (+1 / -1). */
+  private roadDir = 1;
+  /** 0..1: how much the tunnel rules apply (eased in and out at the portals). */
+  private tunnelK = 0;
+  /** How fast the camera comes down (eased, so switching is not a jolt). */
+  private downRate = 1.8;
   private look = new THREE.Vector3();
   private upS = new THREE.Vector3(0, 1, 0);
   private tmp = new THREE.Vector3();
@@ -194,6 +208,8 @@ export class ChaseCamera {
       const rig = RIGS[this.mode as 'far' | 'chase' | 'close'];
       const sy = Math.sin(this.yaw);
       const cy = Math.cos(this.yaw);
+      const sCar = this.trackRoad(stage, cp, sy, cy);
+      const dir = this.roadDir;
       // Tall screens: stand further back so the car does not fill the width.
       const narrow = 1 + 0.35 * clamp(1 - cam.aspect, 0, 0.6);
       const dist = (rig.dist + 0.6 * sf) * narrow;
@@ -201,42 +217,92 @@ export class ChaseCamera {
       const z = cp.z - cy * dist;
       const base = (rig.height + rig.heightFast * sf) * narrow;
 
+      // Tunnel near (from just behind the camera to a little ahead of the car):
+      // ease the tunnel rules in, so nothing switches from one frame to the next.
+      const tunnelNear = sCar >= 0 && this.tunnelBetween(stage, sCar - dir * (dist + 6), sCar + dir * 30);
+      if (!this.initialised) this.tunnelK = tunnelNear ? 1 : 0;
+      this.tunnelK = lerp(this.tunnelK, tunnelNear ? 1 : 0, 1 - Math.exp(-dt * 2.5));
+      const k = this.tunnelK;
+
       // Rise if a brow, bank or the slope itself would hide the road ahead.
+      // (Not in tunnels: the walls hide the road and the roof is the limit.)
       let lift = 0;
-      const eye = this.height + base;
-      for (const d of [10, 20, 24 + 20 * sf]) {
-        const t = this.roadAhead(stage, cp, sy, cy, d);
-        for (let f = 0.2; f < 0.9; f += 0.11) {
-          const g = stage.heightAt(lerp(x, t.x, f), lerp(z, t.z, f)) + 0.35;
-          lift = Math.max(lift, (g - lerp(eye, t.y + 0.2, f)) / (1 - f));
+      if (k < 0.999) {
+        const eye = this.height + base;
+        for (const d of [10, 20, 24 + 20 * sf]) {
+          const t = this.roadAhead(stage, cp, sy, cy, d);
+          for (let f = 0.2; f < 0.9; f += 0.11) {
+            const g = stage.heightAt(lerp(x, t.x, f), lerp(z, t.z, f)) + 0.35;
+            lift = Math.max(lift, (g - lerp(eye, t.y + 0.2, f)) / (1 - f));
+          }
         }
       }
-      const rise = base + Math.min(lift, MAX_LIFT);
+      let rise = base + Math.min(lift, MAX_LIFT) * (1 - k);
+      // Duck ahead of time for a tunnel roof the car is about to go under, so
+      // the camera settles under it gently instead of being pushed down by it.
+      let ducking = false;
+      if (sCar >= 0 && stage.tunnels?.length) {
+        const backNow = dist + 0.6 * Math.max(0, this.rise - base);
+        for (const ahead of [0, 0.35, 0.7, 1.1]) {
+          const sc = this.clampS(stage, sCar + dir * Math.max(car.speed, 6) * ahead);
+          const carY = this.roadPoint(stage, sc, this.hr).y + 0.6;
+          // A little under the limit, so the hard limit below rarely has to act.
+          // (Measured from the followed height, which the camera's rise is added to.)
+          const room = this.roofOver(stage, this.clampS(stage, sc - dir * backNow), sc, carY + 0.45) - carY - (this.height - cp.y) - 0.25;
+          if (room < rise) {
+            rise = Math.max(room, 0.5);
+            ducking = true;
+          }
+        }
+      }
       // Up quickly (the view is about to be blocked), down gently.
       if (!this.initialised) this.rise = rise;
-      this.rise = lerp(this.rise, rise, 1 - Math.exp(-dt * (rise > this.rise ? 5 : 1.8)));
+      this.downRate = lerp(this.downRate, ducking ? 3.5 : 1.8, 1 - Math.exp(-dt * 3));
+      this.rise = lerp(this.rise, rise, 1 - Math.exp(-dt * (rise > this.rise ? 5 : this.downRate)));
 
-      const ground = stage.heightAt(x, z) + 0.8;
-      // Under a tunnel roof the camera ducks.
-      const ceiling = Math.min(
-        stage.ceilingAt?.(x, z) ?? Infinity,
-        stage.ceilingAt?.(cp.x, cp.z) ?? Infinity,
-      );
       // A raised camera also backs off, so it never looks steeply down on the car.
       const back = dist + 0.6 * Math.max(0, this.rise - base);
-      const px = cp.x - sy * back;
-      const pz = cp.z - cy * back;
-      const floor = Math.max(ground, stage.heightAt(px, pz) + 0.8);
-      cam.position.set(px, Math.min(Math.max(this.height + this.rise, floor), ceiling), pz);
+      let px = cp.x - sy * back;
+      let pz = cp.z - cy * back;
+      let sCam = -1;
+      let floor = stage.heightAt(px, pz) + 0.8;
+      let roof = Infinity;
+      if (sCar >= 0) {
+        // In a tunnel the camera follows the road behind the car (keeping the
+        // car's offset from the centre line), not a straight line that would
+        // cut through the walls on a bend.
+        sCam = this.clampS(stage, sCar - dir * back);
+        if (k > 0) {
+          const r = this.roadPoint(stage, sCam, this.hr);
+          const n0 = Math.floor(sCar);
+          const off = (cp.x - stage.xs[n0]) * stage.dzs[n0] - (cp.z - stage.zs[n0]) * stage.dxs[n0];
+          px = lerp(px, r.x + stage.dzs[Math.floor(sCam)] * off, k);
+          pz = lerp(pz, r.z - stage.dxs[Math.floor(sCam)] * off, k);
+          floor = lerp(floor, r.y + 0.8, k);
+        }
+        roof = this.roofOver(stage, sCam, sCar, cp.y + 0.45);
+      }
+      // The roof limit eases off as the camera leaves: never above it, and
+      // back up at the usual rate once out.
+      if (Number.isFinite(roof)) this.rise = Math.min(this.rise, Math.max(roof - this.height, 0.5));
+      cam.position.set(px, Math.min(Math.max(this.height + this.rise, floor), roof), pz);
+
+      // Facing: along the chase direction, from wherever the camera stands.
+      let lx = cp.x + sy * 6 - px;
+      let lz = cp.z + cy * 6 - pz;
+      const ll = Math.hypot(lx, lz) || 1;
+      lx /= ll;
+      lz /= ll;
+      const carAlong = Math.max(TAIL_BACK + 1, (cp.x - px) * lx + (cp.z - pz) * lz);
 
       // Pitch: towards the road ahead, within what keeps the car well framed.
       const tanV = Math.tan(THREE.MathUtils.degToRad(this.fov(car, cam.aspect)) / 2);
       const t = this.roadAhead(stage, cp, sy, cy, 14 + 18 * sf);
-      const along = Math.max(4, (t.x - px) * sy + (t.z - pz) * cy);
+      const along = Math.max(4, (t.x - px) * lx + (t.z - pz) * lz);
       const toRoad = Math.atan2(t.y + 0.3 - cam.position.y, along);
-      const toCar = Math.atan2(cp.y + 0.2 - cam.position.y, back);
+      const toCar = Math.atan2(cp.y + 0.2 - cam.position.y, carAlong);
       // The tail hangs lower still when the car points uphill.
-      const toTail = Math.atan2(cp.y - TAIL_DOWN - TAIL_BACK * fwd.y - cam.position.y, back - TAIL_BACK);
+      const toTail = Math.atan2(cp.y - TAIL_DOWN - TAIL_BACK * fwd.y - cam.position.y, carAlong - TAIL_BACK);
       const want = toRoad - Math.atan(ROAD_AT * tanV);
       // Keeping the whole car on screen (max) wins over the rest.
       const max = toTail - Math.atan(TAIL_LOW * tanV);
@@ -247,7 +313,7 @@ export class ChaseCamera {
       // Hard limits: jumps and landings must not throw the car off screen.
       this.pitch = clamp(this.pitch, min - 0.05, max);
       const cp2 = Math.cos(this.pitch);
-      this.look.set(px + sy * cp2, cam.position.y + Math.sin(this.pitch), pz + cy * cp2);
+      this.look.set(px + lx * cp2, cam.position.y + Math.sin(this.pitch), pz + lz * cp2);
       cam.lookAt(this.look);
     }
     this.initialised = true;
@@ -279,15 +345,83 @@ export class ChaseCamera {
   /** The road `d` metres on from the car, the way the camera faces. Well away
    *  from any road: the ground straight ahead. */
   private roadAhead(stage: Stage, from: THREE.Vector3, sy: number, cy: number, d: number): THREE.Vector3 {
-    const i = stage.nearestIndex(from.x, from.z);
-    if (i >= 0 && stage.distanceToRoad(from.x, from.z) < 20) {
-      const dir = stage.dxs[i] * sy + stage.dzs[i] * cy >= 0 ? 1 : -1;
-      // Indices are 1 m apart.
-      const j = Math.round(clamp(i + dir * d, 0, stage.xs.length - 1));
-      if (stage.ys[j] !== undefined) return this.ahead.set(stage.xs[j], stage.ys[j], stage.zs[j]);
-    }
+    if (this.roadS >= 0) return this.roadPoint(stage, this.clampS(stage, this.roadS + this.roadDir * d), this.ahead);
     const x = from.x + sy * d;
     const z = from.z + cy * d;
     return this.ahead.set(x, stage.heightAt(x, z), z);
+  }
+
+  /** Follows the car along the road from where it was last frame (so it never
+   *  jumps between grid cells or to another stretch of road), as a fractional
+   *  sample index. -1 when the car is well away from the road. */
+  private trackRoad(stage: Stage, p: THREE.Vector3, sy: number, cy: number): number {
+    const n = stage.xs.length;
+    const d2 = (j: number) => (stage.xs[j] - p.x) ** 2 + (stage.zs[j] - p.z) ** 2;
+    let i = this.initialised && this.roadS >= 0 ? Math.round(this.roadS) : -1;
+    if (i < 0 || i >= n || d2(i) > 30 * 30) i = stage.nearestIndex(p.x, p.z);
+    if (i < 0 || i >= n || stage.xs[i] === undefined) return (this.roadS = -1);
+    for (let step = 0; step < 60; step++) {
+      const here = d2(i);
+      if (i + 1 < n && stage.xs[i + 1] !== undefined && d2(i + 1) < here) i++;
+      else if (i > 0 && stage.xs[i - 1] !== undefined && d2(i - 1) < here) i--;
+      else break;
+    }
+    if (d2(i) > 25 * 25) return (this.roadS = -1);
+    const along = (p.x - stage.xs[i]) * stage.dxs[i] + (p.z - stage.zs[i]) * stage.dzs[i];
+    this.roadDir = stage.dxs[i] * sy + stage.dzs[i] * cy >= 0 ? 1 : -1;
+    return (this.roadS = this.clampS(stage, i + along));
+  }
+
+  private clampS(stage: Stage, s: number): number {
+    return clamp(s, 0, stage.xs.length - 1.001);
+  }
+
+  /** Centre line point at fractional sample `s`. */
+  private roadPoint(stage: Stage, s: number, out: THREE.Vector3): THREE.Vector3 {
+    const i = Math.floor(s);
+    const f = s - i;
+    const j = Math.min(i + 1, stage.xs.length - 1);
+    return out.set(lerp(stage.xs[i], stage.xs[j], f), lerp(stage.ys[i], stage.ys[j], f), lerp(stage.zs[i], stage.zs[j], f));
+  }
+
+  private tunnelBetween(stage: Stage, s0: number, s1: number): boolean {
+    const lo = Math.min(s0, s1);
+    const hi = Math.max(s0, s1);
+    for (const t of stage.tunnels ?? []) if (t.b + 2 >= lo && t.a - 2 <= hi) return true;
+    return false;
+  }
+
+  /** Highest the camera at road position `sCam` may be so that neither it nor
+   *  its line of sight to the car (aimed at height `carY`) goes through a
+   *  tunnel roof. Infinity with no roof in the way. Varies smoothly as the
+   *  car moves: a roof that starts right at the car allows any height. */
+  private roofOver(stage: Stage, sCam: number, sCar: number, carY: number): number {
+    const tunnels = stage.tunnels;
+    if (!tunnels?.length) return Infinity;
+    // Past each portal the limit slopes away (over the hill face) rather
+    // than ending, so the camera never jumps as it comes out.
+    const roofAt = (s: number): number => {
+      let r = Infinity;
+      for (const t of tunnels) {
+        const a = t.a - 2;
+        const b = t.b + 2;
+        const out = s < a ? a - s : s > b ? s - b : 0;
+        if (out > ROOF_RAMP) continue;
+        const at = this.clampS(stage, clamp(s, a, b));
+        r = Math.min(r, this.roadPoint(stage, at, this.hr).y + TUNNEL_VAULT - ROOF_GAP + out * ROOF_SLOPE);
+      }
+      return r;
+    };
+    let best = roofAt(sCam);
+    const span = sCar - sCam;
+    if (Math.abs(span) < 0.5) return best;
+    const sgn = Math.sign(span);
+    for (let j = sgn > 0 ? Math.floor(sCam) + 1 : Math.ceil(sCam) - 1; (j - sCar) * sgn < 0; j += sgn) {
+      const r = roofAt(j);
+      if (!Number.isFinite(r)) continue;
+      const f = (j - sCam) / span;
+      best = Math.min(best, (r - carY * f) / (1 - f));
+    }
+    return best;
   }
 }
