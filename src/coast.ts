@@ -4,7 +4,7 @@
 // Everything is a function of position, so the road generator, the heightfield
 // and the far landscape all agree on where the water is.
 
-import { fbm, lerp, smoothstep } from './noise';
+import { fbm, lerp, mulberry32, smoothstep } from './noise';
 
 export const SEA_LEVEL = 0;
 /** The road's centre line stays at least this far inland. */
@@ -15,6 +15,10 @@ export interface CoastSpec {
   side: 1 | -1;
   /** 0 = all beaches, 1 = mostly cliffs. */
   cliffs: number;
+  /** Islands offshore (0..1); the biome's own if unset. */
+  isles?: number;
+  /** Shore to summit: from this fraction of the stage on, the road leaves the sea for the hills. */
+  until?: number;
 }
 
 export class Coast {
@@ -25,6 +29,49 @@ export class Coast {
     /** The line the coast follows (endless roads meander). */
     private guide: (z: number) => number = () => 0,
   ) {}
+
+  /** How many islands lie offshore (0..1). */
+  isles = 0;
+  /** Metres of low, flat coastal plain before the land rises. */
+  plain = 0;
+  private isleCells = new Map<number, { x: number; z: number; r: number; h: number; s: number }[]>();
+
+  /** Islands whose centres are abreast of z-cell k (450 m long). */
+  private islesIn(k: number) {
+    let l = this.isleCells.get(k);
+    if (l) return l;
+    l = [];
+    const rng = mulberry32((this.seed + 911) * 2654435761 + k * 40503);
+    for (let n = 0; n < 3; n++) {
+      if (rng() > this.isles * (n === 0 ? 0.9 : 0.45)) continue;
+      const z = (k + rng()) * 450;
+      const r = 50 + rng() * rng() * 260;
+      // Off the shore, clear of it by more than its own size.
+      const off = 260 + r + rng() * 1100;
+      const x = this.shoreX(z) + this.side * off;
+      l.push({ x, z, r, h: 6 + rng() * Math.min(90, r * 0.45), s: Math.floor(rng() * 1e6) });
+    }
+    this.isleCells.set(k, l);
+    return l;
+  }
+
+  /** Height of an island over the sea at (x, z) (its sea bed skirt is negative), or -Infinity. */
+  isleAt(x: number, z: number): number {
+    if (this.isles <= 0 || this.inland(x, z) > -150) return -Infinity;
+    const k = Math.floor(z / 450);
+    let best = -Infinity;
+    for (let c = k - 1; c <= k + 1; c++)
+      for (const is of this.islesIn(c)) {
+        const d = Math.hypot(x - is.x, z - is.z) / (is.r * (1 + 0.25 * fbm((x - is.x) / 90, (z - is.z) / 90, is.s, 2)));
+        if (d >= 1.5) continue;
+        // A beach all round, then wooded hills.
+        const shore = smoothstep(1.5, 0.9, d);
+        const hill = smoothstep(0.95, 0.2, d);
+        const y = -7 + 8.2 * shore + is.h * hill * hill * (0.8 + 0.25 * fbm(x / 60, z / 60, is.s + 1, 2));
+        if (y > best) best = y;
+      }
+    return best;
+  }
 
   /** A low, sheltered stretch around this z where a harbour village sits. */
   cove: { z: number; half: number } | null = null;
@@ -86,7 +133,8 @@ export class Coast {
     const c = this.cliffAt(z);
     const up = Math.max(0, d);
     const lift = rel + hilliness * 0.3;
-    let inland = 4 + (lift > 0 ? lift : lift * 0.08) + smoothstep(60, 420, up) * hilliness * 0.5;
+    const p = this.plain;
+    let inland = 4 + (lift > 0 ? lift : lift * 0.08) * (p > 0 ? smoothstep(p * 0.4, p, up) : 1) + smoothstep(60 + p, 420 + p, up) * hilliness * 0.5;
     // In the cove the land lies flat and low down to the water.
     const flat = this.coveAt(z) * smoothstep(300, 140, up);
     inland = lerp(inland, 3.4, flat);
@@ -98,7 +146,8 @@ export class Coast {
     // Broken rock face: the edge is not a ruled line.
     const crag = fbm(x / 11, z / 11, this.seed + 704, 2) * 3;
     const cliff = lerp(Math.min(-1.2, bed - 1.5), plateau, smoothstep(-3, 4, d + crag));
-    return SEA_LEVEL + lerp(beach, cliff, c);
+    const y = SEA_LEVEL + lerp(beach, cliff, c);
+    return this.isles > 0 && d < -150 ? Math.max(y, SEA_LEVEL + this.isleAt(x, z)) : y;
   }
 }
 

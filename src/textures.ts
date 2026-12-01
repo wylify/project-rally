@@ -1100,3 +1100,288 @@ export function bannerTexture(label: string, bg: string, fg = '#fff', w = 256, h
   grime(ctx, w, h, label.length * 13 + w, false);
   return toTexture(c, false);
 }
+
+/** Italian cypress: a tall, dark, narrow flame of tight foliage on a short trunk. */
+export function cypressCard(seed: number, col: number, col2: number, trunk: number, snow: boolean): THREE.Texture {
+  const W = 64;
+  const H = 256;
+  const [c, ctx] = makeCanvas(W, H);
+  const rnd = mulberry32(seed);
+  const a = hex(col);
+  const b = hex(col2);
+  ctx.fillStyle = shade(hex(trunk), 0.8);
+  ctx.fillRect(W / 2 - 2, H - 18, 4, 18);
+  // Half width of the column at height y: swelling a third of the way up, to a point.
+  const half = (y: number) => {
+    const u = (H - 12 - y) / (H - 16);
+    if (u < 0 || u > 1) return 0;
+    return (W / 2 - 6) * Math.pow(Math.sin(Math.min(1, u * 1.15) * Math.PI * 0.5), 0.6) * Math.pow(1 - u, 0.55) * 1.35;
+  };
+  for (let y = 4; y < H - 12; y += 1) {
+    const w = half(y);
+    if (w <= 0) continue;
+    ctx.fillStyle = shade(b, 0.42);
+    ctx.fillRect(W / 2 - w, y, w * 2, 1);
+  }
+  // Scaly tufts, lit from the upper left.
+  for (let i = 0; i < 2600; i++) {
+    const y = 4 + rnd() * (H - 18);
+    const w = half(y);
+    if (w <= 0) continue;
+    const x = W / 2 + (rnd() * 2 - 1) * w;
+    const light = 0.6 + ((W / 2 - x) / (w + 1)) * 0.18 + (rnd() - 0.5) * 0.35;
+    ctx.fillStyle = shade(rnd() < 0.5 ? a : b, light);
+    ctx.fillRect(x - 1, y - 1, 2 + rnd() * 1.5, 2 + rnd() * 2);
+  }
+  if (snow) {
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = rgb(0.92, 0.94, 0.97, 0.85);
+    for (let i = 0; i < 160; i++) ctx.fillRect(W / 2 + (rnd() - 0.6) * 20, 10 + rnd() * (H - 40), 3, 1.5);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  return cardTexture(c);
+}
+
+/** Rainforest giant: a tall pale trunk on buttress roots, a broad layered
+ *  crown on top, and creepers hanging down. */
+export function jungleCard(seed: number, col: number, col2: number, trunk: number): THREE.Texture {
+  const W = 256;
+  const H = 384;
+  const [c, ctx] = makeCanvas(W, H);
+  const rnd = mulberry32(seed);
+  const a = hex(col);
+  const b = hex(col2);
+  const t = hex(mixHex(trunk, 0xb8b0a0, 0.35));
+  const lean = (rnd() - 0.5) * 16;
+  // Buttresses, then the trunk.
+  ctx.fillStyle = shade(t, 0.75);
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - 30, H);
+  ctx.quadraticCurveTo(W / 2 - 8, H - 20, W / 2 - 7, H - 70);
+  ctx.lineTo(W / 2 + 7, H - 70);
+  ctx.quadraticCurveTo(W / 2 + 8, H - 20, W / 2 + 30, H);
+  ctx.fill();
+  ctx.fillStyle = shade(t, 0.95);
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - 8, H);
+  ctx.lineTo(W / 2 + 8, H);
+  ctx.lineTo(W / 2 + lean + 5, 120);
+  ctx.lineTo(W / 2 + lean - 5, 120);
+  ctx.fill();
+  bark(ctx, rnd, W / 2 - 6, 130, 12, H - 140, t);
+  // Limbs out to the crown.
+  ctx.strokeStyle = shade(t, 0.8);
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  for (const s of [-1, 1]) {
+    ctx.moveTo(W / 2 + lean, 140);
+    ctx.lineTo(W / 2 + lean + s * (60 + rnd() * 30), 95 + rnd() * 20);
+  }
+  ctx.stroke();
+  // A flat-topped, layered crown: wide clumps, darker below.
+  const clumps: [number, number, number][] = [];
+  for (let i = 0; i < 16; i++) clumps.push([W / 2 + lean + (rnd() - 0.5) * 210, 40 + rnd() * 80, 18 + rnd() * 20]);
+  for (const [cx, cy, r] of clumps) {
+    ctx.fillStyle = shade(b, 0.38);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + r * 0.2, r, r * 0.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const [cx, cy, r] of clumps)
+    for (let i = 0; i < 260; i++) {
+      const ang = rnd() * Math.PI * 2;
+      const rr = r * Math.sqrt(rnd());
+      const x = cx + Math.cos(ang) * rr;
+      const y = cy + Math.sin(ang) * rr * 0.6;
+      const light = 0.68 + (cy - y) / r * 0.35 + (rnd() - 0.5) * 0.4;
+      ctx.fillStyle = shade(rnd() < 0.5 ? a : b, light);
+      ctx.fillRect(x - 1.5, y - 1, 3 + rnd() * 2, 2 + rnd() * 1.5);
+    }
+  // Creepers.
+  ctx.strokeStyle = shade(b, 0.55);
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < 9; i++) {
+    const x = W / 2 + lean + (rnd() - 0.5) * 170;
+    const y0 = 90 + rnd() * 30;
+    ctx.beginPath();
+    ctx.moveTo(x, y0);
+    ctx.quadraticCurveTo(x + (rnd() - 0.5) * 12, y0 + 60, x + (rnd() - 0.5) * 8, y0 + 70 + rnd() * 110);
+    ctx.stroke();
+  }
+  return thinCardTexture(c);
+}
+
+/** A clump of bamboo: slender jointed canes fanning up out of one root,
+ *  arching over at the top under sprays of narrow leaves. */
+export function bambooCard(seed: number, col: number, col2: number): THREE.Texture {
+  const W = 256;
+  const H = 448;
+  const [c, ctx] = makeCanvas(W, H);
+  const rnd = mulberry32(seed);
+  const a = hex(col);
+  const b = hex(col2);
+  const cane = hex(0x8aa040);
+  const canes: { pts: [number, number][]; w: number }[] = [];
+  const n = 13 + Math.floor(rnd() * 5);
+  for (let k = 0; k < n; k++) {
+    // Fanned out from one root into a vase: the outer canes lean and arch most.
+    const spread = (k / (n - 1)) * 2 - 1 + (rnd() - 0.5) * 0.25;
+    const x0 = W / 2 + spread * 14;
+    const top = 14 + Math.abs(spread) * 90 + rnd() * 50;
+    const pts: [number, number][] = [];
+    for (let t = 0; t <= 1.0001; t += 1 / 26) {
+      const y = H - t * (H - top);
+      const x = x0 + spread * Math.pow(t, 1.7) * W * 0.36;
+      // Tips nod over.
+      pts.push([x + spread * Math.pow(t, 6) * 14, y + Math.pow(t, 5) * 30 * Math.abs(spread)]);
+    }
+    canes.push({ pts, w: 3 + rnd() * 2.2 });
+  }
+  // Canes, the back ones darker; a dark joint every so often.
+  canes.forEach((cn, k) => {
+    const dark = 0.6 + ((k * 7) % n / n) * 0.4;
+    for (let i = 0; i < cn.pts.length - 1; i++) {
+      const [x0, y0] = cn.pts[i];
+      const [x1, y1] = cn.pts[i + 1];
+      const w = cn.w * (1 - (i / cn.pts.length) * 0.65);
+      ctx.strokeStyle = shade(cane, dark * (0.92 + ((i * 7) % 3) * 0.05));
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+      if (i % 2 === 1) {
+        ctx.fillStyle = shade(cane, dark * 0.5);
+        ctx.fillRect(x1 - w / 2 - 0.5, y1 - 1, w + 1, 2);
+      }
+    }
+  });
+  // Feathery sprays of narrow leaves off the upper half, hanging down and out.
+  for (const cn of canes) {
+    for (let i = Math.floor(cn.pts.length * 0.45); i < cn.pts.length; i++) {
+      const [x, y] = cn.pts[i];
+      const sprays = 1 + Math.floor(rnd() * 2.2);
+      for (let s = 0; s < sprays; s++) {
+        const side = rnd() < 0.5 ? -1 : 1;
+        const fan = 3 + Math.floor(rnd() * 3);
+        const light = 0.66 + (1 - y / H) * 0.4 + (rnd() - 0.5) * 0.3;
+        ctx.fillStyle = shade(rnd() < 0.5 ? a : b, light);
+        for (let f = 0; f < fan; f++) {
+          const len = 8 + rnd() * 6;
+          // Pointing out and drooping: from level to 60° down.
+          const ang = side > 0 ? 0.15 + f * 0.25 + rnd() * 0.2 : Math.PI - 0.15 - f * 0.25 - rnd() * 0.2;
+          ctx.save();
+          ctx.translate(x + side * 1.5, y);
+          ctx.rotate(ang);
+          ctx.beginPath();
+          ctx.ellipse(len / 2, 0, len / 2, 1.2 + rnd() * 0.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+  }
+  return thinCardTexture(c);
+}
+
+/** Groomed snow: fine corduroy ridges down the run, one groomer's pass wide. */
+let corduroyTex: THREE.Texture | null = null;
+export function corduroyTexture(): THREE.Texture {
+  if (corduroyTex) return corduroyTex;
+  const W = 64;
+  const H = 32;
+  const [c, ctx] = makeCanvas(W, H);
+  const img = ctx.createImageData(W, H);
+  const rnd = mulberry32(4242);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      // Ridges every 2 px; a darker seam where two passes meet; a little sparkle.
+      let v = x % 4 < 2 ? 1 : 0.9;
+      if (x < 2 || x > W - 3) v *= 0.84;
+      v *= 0.97 + rnd() * 0.05;
+      const k = (y * W + x) * 4;
+      img.data[k] = Math.min(255, 236 * v);
+      img.data[k + 1] = Math.min(255, 242 * v);
+      img.data[k + 2] = Math.min(255, 252 * v);
+      img.data[k + 3] = 255;
+    }
+  ctx.putImageData(img, 0, 0);
+  return (corduroyTex = toTexture(c, true));
+}
+
+/** Tree cards packed into one texture: `rects[k]` is [u0, v0, du, dv] of texture k. */
+export interface CardAtlas {
+  tex: THREE.Texture;
+  rects: [number, number, number, number][];
+}
+
+/**
+ * Packs card textures into one, so every tree can be drawn with one material.
+ * Places snap to a 64 px grid, so each mip level is the cards' own mips laid
+ * side by side (keeping the thin cards' alpha-boosted mips); past 64 px the
+ * whole sheet shrinks.
+ */
+export function packCards(texs: THREE.Texture[]): CardAtlas {
+  const U = 64;
+  const items = texs.map((t, k) => {
+    const c = t.image as HTMLCanvasElement;
+    return { k, c, w: c.width, h: c.height, sw: Math.ceil(c.width / U) * U, sh: Math.ceil(c.height / U) * U, x: 0, y: 0, mips: (t.mipmaps ?? []) as HTMLCanvasElement[] };
+  });
+  // Shelf packing, tallest first.
+  const order = [...items].sort((a, b) => b.sh - a.sh || b.sw - a.sw);
+  let W = 512;
+  const area = items.reduce((s, it) => s + it.sw * it.sh, 0);
+  while (W * W < area * 1.3 && W < 4096) W *= 2;
+  let H = 0;
+  for (;;) {
+    let x = 0;
+    let y = 0;
+    let shelf = 0;
+    for (const it of order) {
+      if (x + it.sw > W) {
+        x = 0;
+        y += shelf;
+        shelf = 0;
+      }
+      it.x = x;
+      it.y = y;
+      x += it.sw;
+      shelf = Math.max(shelf, it.sh);
+    }
+    H = y + shelf;
+    if (H <= W || W >= 4096) break;
+    W *= 2;
+  }
+  let AH = 64;
+  while (AH < H) AH *= 2;
+  const levels: HTMLCanvasElement[] = [];
+  const [c0, x0] = makeCanvas(W, AH);
+  for (const it of items) x0.drawImage(it.c, it.x, it.y);
+  levels.push(c0);
+  // Each card's own mips at each level, down to the grid size.
+  let prevs = items.map((it) => it.c);
+  for (let L = 1; (W >> L) >= 1 || (AH >> L) >= 1; L++) {
+    const lw = Math.max(1, W >> L);
+    const lh = Math.max(1, AH >> L);
+    const [c, ctx] = makeCanvas(lw, lh);
+    if (L <= 6) {
+      prevs = items.map((it, i) => {
+        const own = it.mips[L];
+        if (own) return own;
+        const [m, mctx] = makeCanvas(Math.max(1, it.w >> L), Math.max(1, it.h >> L));
+        mctx.drawImage(prevs[i], 0, 0, m.width, m.height);
+        return m;
+      });
+      items.forEach((it, i) => ctx.drawImage(prevs[i], it.x >> L, it.y >> L));
+    } else ctx.drawImage(levels[L - 1], 0, 0, lw, lh);
+    levels.push(c);
+    if (lw === 1 && lh === 1) break;
+  }
+  const tex = toTexture(c0, false);
+  tex.anisotropy = 1;
+  tex.mipmaps = levels;
+  tex.generateMipmaps = false;
+  // Half a texel in from each edge; v is flipped (the image is uploaded upside down).
+  const rects = items.map((it) => [(it.x + 0.5) / W, 1 - (it.y + it.h - 0.5) / AH, (it.w - 1) / W, (it.h - 1) / AH] as [number, number, number, number]);
+  return { tex, rects };
+}

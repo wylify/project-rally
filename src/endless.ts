@@ -12,10 +12,15 @@
 import type { Biome, Surface } from './biomes';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { Coast, SEA_LEVEL, SHORE_KEEP, reliefFor } from './coast';
-import { FORD_HALF, FORD_REACH, FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, hillAt, legHeight, makeTunnelHill } from './features';
+import { FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, roadSurface } from './features';
 import type { HillGround, TunnelHill } from './features';
 import type { Ford, Landmark, Span, Switchbacks } from './features';
-import { forestAtFor, iceAtFor, terrainRawFor } from './stage';
+import { TOWN_SURFACE, forestAtFor, iceAtFor, terrainRawFor } from './stage';
+import { dressService, endsHeight, junctionHeights, onJunctionOf, padWeight } from './ends';
+import { pisteDistOf, planSki } from './ski';
+import { asianSolids, marketPlan } from './asian';
+import type { Aqueduct, EndProp, Junction, Pad, SkiRun } from './stage';
+import type { Hilltop } from './vistaMesh';
 import { easeFromStart, easeToGantry, forestEdgeAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { Obstacle, PaceNote, Prop, Rail, SurfaceSample, Track } from './stage';
 import { TIMES, applyConditions, conditionsFor, randomWeather } from './weather';
@@ -40,7 +45,7 @@ const LOOKBACK = 2000;
 /** Mountains rise beyond this distance from the guide line the road follows. */
 export const CORRIDOR = 700;
 
-export type Species = 'pine' | 'leafy' | 'birch' | 'cactus' | 'shrub' | 'palm';
+export type Species = 'pine' | 'leafy' | 'birch' | 'cactus' | 'shrub' | 'palm' | 'cypress' | 'jungle' | 'bamboo';
 
 export interface EObstacle extends Obstacle {
   owner: number;
@@ -138,6 +143,15 @@ function evolve(c: Conditions, b: Biome, rnd: () => number, sectorKm: number): C
   return conditionsFor(b, time, weather);
 }
 
+/** A landmark of the piece within `r` of (x, z)? */
+function pieceHasNear(piece: Piece, x: number, z: number, r: number): boolean {
+  return piece.landmarks.some((m) => (m.x - x) ** 2 + (m.z - z) ** 2 < (r + (m.size ?? 8)) ** 2);
+}
+
+/** Chance per 500 m stretch of an aqueduct, and of a hilltop town, by landscape. */
+const AQUEDUCT_CHANCE: Record<string, number> = { tuscany: 0.12, coast: 0.04, desert: 0.035, farmland: 0.03, moor: 0.02 };
+const HILLTOP_CHANCE: Record<string, number> = { tuscany: 0.16, coast: 0.07, alpine: 0.07, moor: 0.06, farmland: 0.06, forest: 0.04, lakes: 0.03, desert: 0.05, islands: 0.06, karst: 0.03, jungle: 0.02, beach: 0.03, asia: 0.08 };
+
 export class EndlessTrack implements Track {
   readonly base: Biome; // undressed, with the run seed
   readonly cfg: EndlessConfig;
@@ -172,6 +186,24 @@ export class EndlessTrack implements Track {
   private nextSwitch = Infinity;
   private switchRng: () => number;
   waterLevel: number | null = null;
+  // ---- the start area and big things in view
+  /** The public road the run starts from, and the service park beside it. */
+  junctions: Junction[] = [];
+  pads: Pad[] = [];
+  /** Tents, vans and signs at the start; boards at the stop control (finite runs). */
+  endProps: EndProp[] = [];
+  aqueducts: (Aqueduct & { p: number })[] = [];
+  hilltops: (Hilltop & { p: number })[] = [];
+  skiRuns: (SkiRun & { p: number })[] = [];
+  /** Circles later road keeps out of: [x, z, r]. */
+  private keepOut: [number, number, number][] = [];
+  private tarmac: Surface;
+  private gravel: Surface;
+  /** Height of whatever the next queries are for (no road passes over another here). */
+  level = NaN;
+  get signSeed(): number {
+    return this.base.seed;
+  }
   readonly sectorLen: number;
   /** Width of the condition blend around each sector boundary (samples). */
   readonly blend: number;
@@ -216,6 +248,7 @@ export class EndlessTrack implements Track {
     this.base = { ...cfg.biome, seed: cfg.seed % 1000003, hilliness: cfg.biome.hilliness * hills, mountains: cfg.biome.mountains * (cfg.ultra ? 1.3 : 1) };
     const shore = this.base.shore;
     this.coast = shore ? new Coast(this.base.seed, cfg.seed % 2 ? 1 : -1, shore.cliffs, (z) => this.guideX(z)) : null;
+    if (this.coast) this.coast.isles = this.base.isles ?? 0;
     this.rng = mulberry32(cfg.seed);
     this.condRng = mulberry32(cfg.seed ^ 0x5bd1e995);
     // Switchbacks: on ultra hilly runs, and in the mountains anyway.
@@ -235,6 +268,9 @@ export class EndlessTrack implements Track {
     this.dressed.push(applyConditions(this.base, this.conds[0]));
     this.biome = this.dressed[0];
     this.computeWater();
+    const d0 = this.dressed[0];
+    this.tarmac = d0.roadKind === 'snow' ? d0.road : TOWN_SURFACE;
+    this.gravel = d0.roadKind === 'snow' ? d0.road : roadSurface('gravel', d0);
     // Run-up straight.
     for (let i = 0; i < 80; i++) this.pushSample();
   }
@@ -427,19 +463,51 @@ export class EndlessTrack implements Track {
         const list = this.hash.get((cx + i + 100000) * 200000 + (cz + j + 100000));
         if (!list) continue;
         for (const k of list) {
-          if (k > idx - 160 || k < idx - 8000) continue;
+          // Recent road may be close (a hairpin's legs), but never on top of
+          // this: a tight run of corners must not loop back across itself.
+          if (k > idx - 45 || k < idx - 8000) continue;
+          const recent = k > idx - 160;
           if (this.switchbacks.some((sw) => idx < sw.b + 220 && k >= sw.a - 120 && k <= sw.b)) continue;
           const dx = this.xs[k] - px;
           const dz = this.zs[k] - pz;
-          if (dx * dx + dz * dz < R * R) return true;
+          const r = recent ? 19 : R;
+          if (dx * dx + dz * dz < r * r) return true;
         }
       }
     return false;
   }
 
+  /** Whether a point is within 16 m of the road other than around sample i. */
+  private otherRoad(i: number): (x: number, z: number) => boolean {
+    return (x, z) => {
+      const cx = Math.floor(x / 50);
+      const cz = Math.floor(z / 50);
+      for (let a = -1; a <= 1; a++)
+        for (let c = -1; c <= 1; c++)
+          for (const k of this.hash.get((cx + a + 100000) * 200000 + (cz + c + 100000)) ?? []) if (Math.abs(k - i) > 70 && (this.xs[k] - x) ** 2 + (this.zs[k] - z) ** 2 < 16 * 16) return true;
+      return false;
+    };
+  }
+
+  /** Right on top of older road (a crossing). */
+  private onRoad(px: number, pz: number, idx: number): boolean {
+    const cx = Math.floor(px / 50);
+    const cz = Math.floor(pz / 50);
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++)
+        for (const k of this.hash.get((cx + i + 100000) * 200000 + (cz + j + 100000)) ?? []) if (k < idx - 45 && (this.xs[k] - px) ** 2 + (this.zs[k] - pz) ** 2 < 22 * 22) return true;
+    return false;
+  }
+
   /** Too close to itself, or to the sea. */
   private blocked(px: number, pz: number, idx: number): boolean {
-    return this.conflicts(px, pz, idx) || (!!this.coast && this.coast.inland(px, pz) < SHORE_KEEP);
+    return this.conflicts(px, pz, idx) || (!!this.coast && this.coast.inland(px, pz) < SHORE_KEEP) || this.keptOut(px, pz);
+  }
+
+  /** Inside ground set aside for the start area, an aqueduct, a hilltop town or a ski run. */
+  private keptOut(x: number, z: number): boolean {
+    for (const [cx, cz, r] of this.keepOut) if ((x - cx) ** 2 + (z - cz) ** 2 < r * r) return true;
+    return false;
   }
 
   /**
@@ -574,11 +642,14 @@ export class EndlessTrack implements Track {
 
     // Boxed in: tear up the last few segments, more each time it happens again.
     if (this.fails >= 40 && this.backtrack()) return;
-    const check = this.fails < 120; // nothing left to tear up: accept anything
+    // Nothing left to tear up: accept anything that does not run right across the road.
+    const check = this.fails < 120;
+    const hard = this.fails < 400;
+    const bad = (idx: number) => (check ? this.blocked(this.gx, this.gz, idx) : hard && this.onRoad(this.gx, this.gz, idx));
     let ok = true;
     for (let s = 0; s < straight && ok; s++) {
       this.pushSample();
-      if (check && this.blocked(this.gx, this.gz, this.xs.length)) ok = false;
+      if (bad(this.xs.length)) ok = false;
     }
     const cornerStart = this.xs.length;
     const steps = Math.round(angle * radius);
@@ -598,7 +669,7 @@ export class EndlessTrack implements Track {
       this.gh += dir / radius;
       this.gx += Math.sin(this.gh);
       this.gz += Math.cos(this.gh);
-      if (check && this.blocked(this.gx, this.gz, this.xs.length)) ok = false;
+      if (bad(this.xs.length)) ok = false;
     }
     if (!ok) {
       this.popTo(startLen);
@@ -675,14 +746,17 @@ export class EndlessTrack implements Track {
       return out;
     };
     const steep = !!this.cfg.ultra;
-    ys = steep ? blur(blur(blur(ys, 14), 14), 8) : blur(blur(blur(ys, 22), 22), 12);
-    const maxGrade = steep ? 0.17 : 0.09;
+    // Bamboo Hills climb and dip more than other land, even when not ultra.
+    const hilly = !steep && this.base.id === 'asia';
+    ys = steep ? blur(blur(blur(ys, 14), 14), 8) : hilly ? blur(blur(blur(ys, 17), 17), 10) : blur(blur(blur(ys, 22), 22), 12);
+    const maxGrade = steep ? 0.17 : hilly ? 0.13 : 0.09;
     for (let i = 1; i < len; i++) ys[i] = clamp(ys[i], ys[i - 1] - maxGrade, ys[i - 1] + maxGrade);
     for (let i = len - 2; i >= 0; i--) ys[i] = clamp(ys[i], ys[i + 1] - maxGrade, ys[i + 1] + maxGrade);
     if (this.waterLevel !== null) for (let i = 0; i < len; i++) ys[i] = Math.max(ys[i], this.waterLevel + 2.8);
-    ys = steep ? blur(blur(blur(ys, 17), 17), 11) : blur(blur(blur(ys, 28), 28), 20);
+    ys = steep ? blur(blur(blur(ys, 17), 17), 11) : hilly ? blur(blur(blur(ys, 21), 21), 14) : blur(blur(blur(ys, 28), 28), 20);
     // Ultra hilly: short rises and dips on top of the long climbs.
     if (steep) for (let i = 0; i < len; i++) ys[i] += 3 * fbm((i + w0) / 55, 9.3, this.base.seed + 505, 2);
+    else if (hilly) for (let i = 0; i < len; i++) ys[i] += 1.4 * fbm((i + w0) / 75, 9.3, this.base.seed + 505, 2);
     if (this.coast) for (let i = 0; i < len; i++) ys[i] = Math.max(ys[i], SEA_LEVEL + 2.2);
     if (f0 === 0) {
       const s0 = ys[START];
@@ -696,6 +770,346 @@ export class EndlessTrack implements Track {
     this.prov = [];
     for (let i = f1; i < w1; i++) this.prov.push(ys[i - w0]);
     this.final = f1;
+    if (f0 === 0) this.planStart();
+  }
+
+  // ---------------------------------------------------------------- start area
+  /**
+   * The run starts from a public road: a T-junction just behind the start,
+   * the service park on a gravel apron beside the public road.
+   */
+  private planStart(): void {
+    const x = this.xs[0];
+    const z = this.zs[0];
+    const ux = this.dzs[0];
+    const uz = -this.dxs[0];
+    const coast = this.coast;
+    const run = (sgn: number) => {
+      let t = 0;
+      for (; t < 200; t += 4) {
+        const px = x + ux * sgn * (t + 4);
+        const pz = z + uz * sgn * (t + 4);
+        if (coast && coast.inland(px, pz) < 14) break;
+        if (this.waterLevel !== null && this.land(px, pz) < this.waterLevel + 0.6) break;
+        if (this.nearRoadBeyond(px, pz, 18, 70)) break;
+      }
+      return t;
+    };
+    const a = run(-1);
+    const b = run(1);
+    if (a + b >= 30) {
+      const len = a + b + 1;
+      const ys = junctionHeights(len, a, this.ys[0], (k) => this.land(x + ux * (k - a), z + uz * (k - a)), coast ? SEA_LEVEL + 2.2 : -Infinity);
+      this.junctions.push({ x, z, ux, uz, a, b, ys, hw: 3.3, end: 0 });
+      for (let t = -a; t <= b; t += 20) this.keepOut.push([x + ux * t, z + uz * t, 40]);
+    }
+    const j = this.junctions[0];
+    if (j) {
+      let best: Pad | null = null;
+      let bs = Infinity;
+      for (const along of [-38, 38, -60, 60, -26, 26])
+        for (const back of [-1, 1]) {
+          if (along < -j.a + 26 || along > j.b - 26) continue;
+          const hd = 13;
+          const off = (j.hw + 6 + hd) * back;
+          const pad: Pad = { cx: j.x + j.ux * along - this.dxs[0] * off, cz: j.z + j.uz * along - this.dzs[0] * off, ux: j.ux, uz: j.uz, hl: 24, hd, y: j.ys[clamp(Math.round(along) + j.a, 0, j.ys.length - 1)], face: Math.atan2(this.dxs[0] * back, this.dzs[0] * back), kind: 'service' };
+          let score = 0;
+          let ok = true;
+          for (let u = -1; u <= 1 && ok; u += 0.5)
+            for (let v = -1; v <= 1 && ok; v += 0.5) {
+              const px = pad.cx + pad.ux * pad.hl * u - pad.uz * pad.hd * v;
+              const pz = pad.cz + pad.uz * pad.hl * u + pad.ux * pad.hd * v;
+              if ((coast && coast.inland(px, pz) < 12) || this.nearRoadBeyond(px, pz, this.halfAt(0) + 4, -1)) ok = false;
+              if (this.waterLevel !== null && this.land(px, pz) < this.waterLevel + 0.6) ok = false;
+              if (onJunctionOf(this.junctions, px, pz, 4)) ok = false;
+              score += Math.abs(this.land(px, pz) - pad.y);
+            }
+          if (ok && score < bs) {
+            bs = score;
+            best = pad;
+          }
+        }
+      if (best && bs < 750) {
+        this.pads.push(best);
+        this.keepOut.push([best.cx, best.cz, 60]);
+      }
+    }
+    const rng = mulberry32(this.base.seed * 41 + 9);
+    const put = (kind: EndProp['kind'], px: number, pz: number, rot: number) => this.endProps.push({ kind, x: px, z: pz, rot, seed: Math.floor(rng() * 1e6) });
+    const solid = (o: Obstacle) => this.addObstacle({ ...o, sp: undefined, owner: -1e9 });
+    const service = this.pads[0];
+    if (service) dressService(service, rng, put, solid);
+    if (j) {
+      // A give-way sign where the stage road meets it, and a signpost across the way.
+      const k = Math.round(j.hw + 4);
+      const hw = this.halfAt(k) + 1.4;
+      put('giveway', this.xs[k] + this.dzs[k] * hw, this.zs[k] - this.dxs[k] * hw, Math.atan2(this.dxs[k], this.dzs[k]));
+      put('sign', j.x - this.dxs[0] * (j.hw + 2.5), j.z - this.dzs[0] * (j.hw + 2.5), Math.atan2(this.dxs[0], this.dzs[0]));
+    }
+    // The ground around the start is shaped anew.
+    for (const t of this.tiles.values())
+      if (Math.abs(t.x0 + TILE_M / 2 - x) < 260 + TILE_M && Math.abs(t.z0 + TILE_M / 2 - z) < 260 + TILE_M) {
+        t.heightsDirty = true;
+        t.version++;
+      }
+  }
+
+  /** Is some road (not samples [0, skipTo]) within r of (x, z)? */
+  private nearRoadBeyond(x: number, z: number, r: number, skipTo: number): boolean {
+    const cx = Math.floor(x / 50);
+    const cz = Math.floor(z / 50);
+    const n = Math.ceil(r / 50);
+    for (let a = -n; a <= n; a++)
+      for (let c = -n; c <= n; c++)
+        for (const k of this.hash.get((cx + a + 100000) * 200000 + (cz + c + 100000)) ?? []) if (k > skipTo && (this.xs[k] - x) ** 2 + (this.zs[k] - z) ** 2 < r * r) return true;
+    return false;
+  }
+
+  /** Nearest road sample to (x, z) within about 100 m, or -1. */
+  private nearSample(x: number, z: number): { k: number; d: number } {
+    let best = Infinity;
+    let at = -1;
+    const cx = Math.floor(x / 50);
+    const cz = Math.floor(z / 50);
+    for (let a = -2; a <= 2; a++)
+      for (let c = -2; c <= 2; c++)
+        for (const k of this.hash.get((cx + a + 100000) * 200000 + (cz + c + 100000)) ?? []) {
+          const d = (this.xs[k] - x) ** 2 + (this.zs[k] - z) ** 2;
+          if (d < best) {
+            best = d;
+            at = k;
+          }
+        }
+    return { k: at, d: Math.sqrt(best) };
+  }
+
+  // ---------------------------------------------------------------- big things in view
+  /** Perhaps a Roman aqueduct, a walled hilltop town or a ski run by stretch `k`. */
+  private dressVistas(k: number): void {
+    if (k === 0) return;
+    const rng = mulberry32((this.base.seed + 29) * 7919 + k * 104729);
+    const id = this.base.id;
+    const lo = k * SLOT + 60;
+    const hi = Math.min((k + 1) * SLOT, this.final) - 60;
+    if (hi <= lo || hi > this.finishIndex - 120) return;
+    const at = (lo + hi) / 2;
+    const since = (list: { p: number }[], gap: number) => list.every((v) => Math.abs(v.p * PIECE - at) > gap);
+    const r = rng();
+    const aq = AQUEDUCT_CHANCE[id] ?? 0;
+    const hill = HILLTOP_CHANCE[id] ?? 0;
+    const snowy = this.base.groundKind === 'snow' && (this.base.hilliness > 0.5 || !!this.cfg.ultra);
+    if (r < aq) {
+      if (since(this.aqueducts, 2500)) this.placeAqueduct(lo, hi, rng);
+    } else if (r < aq + hill) {
+      if (since(this.hilltops, 3500)) this.placeHilltop(lo, hi, rng);
+    } else if (snowy && r < aq + hill + 0.14) {
+      if (since(this.skiRuns, 4000)) this.placeSkiRun(lo, hi, rng);
+    }
+  }
+
+  /** Fells the trees already grown where `gone` says, in tiles near (x, z). */
+  private fell(x: number, z: number, reach: number, gone: (o: EObstacle) => boolean): void {
+    for (const t of this.tiles.values()) {
+      if (Math.abs(t.x0 + TILE_M / 2 - x) > reach + TILE_M || Math.abs(t.z0 + TILE_M / 2 - z) > reach + TILE_M) continue;
+      const out = t.trees.filter(gone);
+      if (!out.length) continue;
+      this.removeObstacles(out);
+      t.trees = t.trees.filter((o) => !out.includes(o));
+      t.version++;
+    }
+  }
+
+  /** A line of arches across a valley near stretch [lo, hi], perhaps over the road. */
+  private placeAqueduct(lo: number, hi: number, rng: () => number): void {
+    const S = 15;
+    const g = (x: number, z: number) => this.land(x, z);
+    let best: (Aqueduct & { p: number }) | null = null;
+    let bs = -Infinity;
+    for (let tries = 0; tries < 70; tries++) {
+      const i = Math.floor(lo + rng() * (hi - lo));
+      const off = rng() < 0.4 ? 0 : 25 + rng() * 100;
+      const side = rng() < 0.5 ? -1 : 1;
+      const px = this.xs[i] - this.dzs[i] * side * off;
+      const pz = this.zs[i] + this.dxs[i] * side * off;
+      const th = Math.atan2(this.dxs[i], this.dzs[i]) + Math.PI / 2 + (rng() - 0.5) * 1.1;
+      const ux = Math.sin(th);
+      const uz = Math.cos(th);
+      const SP = 4;
+      const N = 110;
+      const prof: number[] = [];
+      for (let k = -N; k <= N; k++) prof.push(g(px + ux * k * SP, pz + uz * k * SP));
+      let m = N;
+      for (let k = N - 40; k <= N + 40; k++) if (prof[k] < prof[m]) m = k;
+      let leftMax = -Infinity;
+      let rightMax = -Infinity;
+      for (let k = 0; k < m; k++) leftMax = Math.max(leftMax, prof[k]);
+      for (let k = m + 1; k < prof.length; k++) rightMax = Math.max(rightMax, prof[k]);
+      const top = Math.min(leftMax, rightMax, prof[m] + 42) - 0.5;
+      const depth = top - prof[m];
+      if (depth < 12) continue;
+      let ka = m;
+      while (ka > 0 && prof[ka] < top - 1) ka--;
+      let kb = m;
+      while (kb < prof.length - 1 && prof[kb] < top - 1) kb++;
+      const ax = px + ux * (ka - N) * SP;
+      const az = pz + uz * (ka - N) * SP;
+      const len = (kb - ka) * SP;
+      if (len < 90 || len > 420) continue;
+      let ok = true;
+      let cross = -1;
+      for (let t = 6; t < len - 6 && ok; t += 2) {
+        const x = ax + ux * t;
+        const z = az + uz * t;
+        if (g(x, z) > top - 0.5) ok = false;
+        if (this.waterLevel !== null && g(x, z) < this.waterLevel + 0.3) ok = false;
+        if (this.coast && this.coast.inland(x, z) < 10) ok = false;
+        const near = this.nearSample(x, z);
+        if (near.k >= 0 && near.d < this.halfAt(near.k) + 3) {
+          // Over the road only here, high enough and square enough.
+          const k = near.k;
+          if (k < lo - 150 || k > hi + 150 || k >= this.final || top - this.ys[k] < 10 || Math.abs(ux * this.dxs[k] + uz * this.dzs[k]) > 0.55 || this.tunnelIdx(k, 20) || this.fords.some((f) => Math.abs(f.i - k) < 60) || (cross >= 0 && Math.abs(t - cross) > 12)) ok = false;
+          else if (cross < 0) cross = t;
+        }
+      }
+      if (!ok) continue;
+      const phase = cross >= 0 ? (((cross + S / 2) % S) + S) % S : 3 + rng() * (S - 6);
+      const piers: number[] = [];
+      for (let t = phase; t < len - 2; t += S) if (t > 2) piers.push(t);
+      for (const t of piers) {
+        const near = this.nearSample(ax + ux * t, az + uz * t);
+        if (near.k >= 0 && near.d < this.halfAt(near.k) + 2.5) ok = false;
+      }
+      if (!ok || piers.length < 5) continue;
+      const score = len + depth * 2 + (cross >= 0 ? 160 : 0) - off * 0.4;
+      if (score > bs) {
+        bs = score;
+        best = { ax, az, ux, uz, len, top, piers, seed: Math.floor(rng() * 1e6), p: Math.floor(i / PIECE) };
+      }
+    }
+    if (!best) return;
+    const a = best;
+    this.aqueducts.push(a);
+    for (let t = 0; t <= a.len; t += 15) this.keepOut.push([a.ax + a.ux * t, a.az + a.uz * t, 22]);
+    this.fell(a.ax + (a.ux * a.len) / 2, a.az + (a.uz * a.len) / 2, a.len / 2 + 20, (o) => this.underAqueduct(o.x, o.z, 5));
+  }
+
+  /** Within `r` of an aqueduct's line. */
+  underAqueduct(x: number, z: number, r: number): boolean {
+    for (const a of this.aqueducts) {
+      const ex = x - a.ax;
+      const ez = z - a.az;
+      const t = ex * a.ux + ez * a.uz;
+      if (t > -r && t < a.len + r && Math.abs(ex * a.uz - ez * a.ux) < r) return true;
+    }
+    return false;
+  }
+
+  /** A walled town on the highest hill standing proud 400-700 m off the road. */
+  private placeHilltop(lo: number, hi: number, rng: () => number): void {
+    const g = (x: number, z: number) => this.land(x, z);
+    let best = { x: 0, z: 0, y: 0, score: -Infinity, i: 0 };
+    for (let i = lo; i < hi; i += 40)
+      for (const side of [-1, 1])
+        for (let off = 420; off <= 700; off += 70) {
+          const x = this.xs[i] - this.dzs[i] * side * off;
+          const z = this.zs[i] + this.dxs[i] * side * off;
+          // Inside the corridor the road keeps to, where the far land is just the land.
+          if (Math.abs(x - this.guideX(z)) > CORRIDOR - 80) continue;
+          if (this.nearRoadBeyond(x, z, 400, -1) || (this.coast && this.coast.inland(x, z) < 120)) continue;
+          const y = g(x, z);
+          if (this.waterLevel !== null && y < this.waterLevel + 5) continue;
+          let around = 0;
+          for (let k = 0; k < 8; k++) around += g(x + Math.cos(k * 0.785) * 160, z + Math.sin(k * 0.785) * 160);
+          const prom = y - around / 8;
+          const score = prom * 1.5 - off * 0.02 + rng() * 6;
+          if (prom > 10 && score > best.score) best = { x, z, y, score, i };
+        }
+    if (best.score === -Infinity) return;
+    for (let step = 0; step < 12; step++) {
+      let moved = false;
+      for (let k = 0; k < 8; k++) {
+        const x = best.x + Math.cos(k * 0.785) * 15;
+        const z = best.z + Math.sin(k * 0.785) * 15;
+        const y = g(x, z);
+        if (y > best.y) {
+          best = { ...best, x, z, y };
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+    const r = 42 + rng() * 22;
+    this.hilltops.push({ x: best.x, z: best.z, y: best.y - 3, r, seed: Math.floor(rng() * 1e6), p: Math.floor(best.i / PIECE) });
+    // Keep the road (and with it the near ground) well away.
+    this.keepOut.push([best.x, best.z, 360]);
+  }
+
+  /** A ski run down a slope falling across the road somewhere in [lo, hi]. */
+  private placeSkiRun(lo: number, hi: number, rng: () => number): void {
+    for (let tries = 0; tries < 40; tries++) {
+      const i = Math.floor(lo + rng() * (hi - lo));
+      let straight = true;
+      for (let j = i - 25; j <= i + 25 && straight; j += 5) straight = this.bend(j) <= 0.014;
+      if (!straight || this.tunnelIdx(i, 60) || this.fords.some((f) => Math.abs(f.i - i) < 80) || this.switchbacks.some((sw) => i > sw.a - 100 && i < sw.b + 100)) continue;
+      const gantry = START + Math.round((i - START) / this.sectorLen) * this.sectorLen;
+      if (Math.abs(i - gantry) < 80) continue;
+      const other = this.otherRoad(i);
+      const run = planSki(
+        {
+          xs: this.xs,
+          zs: this.zs,
+          dxs: this.dxs,
+          dzs: this.dzs,
+          terrain: (x, z) => this.land(x, z),
+          stop: (x, z) => other(x, z) || (!!this.coast && this.coast.inland(x, z) < 30),
+          clearance: (x, z) => {
+            const n = this.nearSample(x, z);
+            return n.k < 0 ? 1e9 : n.d - this.halfAt(n.k);
+          },
+        },
+        i,
+        rng,
+        tries < 20,
+      );
+      if (!run) continue;
+      const s = { ...run, p: Math.floor(i / PIECE) };
+      // Orange nets along the road edges beside the crossing.
+      for (const side of [-1, 1]) {
+        let line: { x: number; z: number }[] = [];
+        for (let k = i - Math.round(s.half) - 30; k <= i + Math.round(s.half) + 30; k += 3) {
+          const off = this.halfAt(k) + 1.8;
+          const p = { x: this.xs[k] - this.dzs[k] * side * off, z: this.zs[k] + this.dxs[k] * side * off };
+          if (pisteDistOf(s, p.x, p.z) < s.half + 1) {
+            if (line.length > 1) s.nets.push(line);
+            line = [];
+            continue;
+          }
+          line.push(p);
+        }
+        if (line.length > 1) s.nets.push(line);
+      }
+      this.skiRuns.push(s);
+      for (const p of s.pts) if (Math.hypot(p.x - this.xs[i], p.z - this.zs[i]) > 45) this.keepOut.push([p.x, p.z, s.half + 30]);
+      this.keepOut.push([s.lift.x0, s.lift.z0, 30], [s.lift.x1, s.lift.z1, 30]);
+      const cx = (s.box[0] + s.box[2]) / 2;
+      const cz = (s.box[1] + s.box[3]) / 2;
+      this.fell(cx, cz, Math.max(s.box[2] - s.box[0], s.box[3] - s.box[1]) / 2, (o) => this.pisteDist(o.x, o.z) < s.half + 10);
+      this.addCall({ index: i - 40, dir: 1, severity: 0, length: 30, kind: 'ski' });
+      return;
+    }
+  }
+
+  /** Distance to the nearest ski run's centre line. */
+  pisteDist(x: number, z: number): number {
+    let d = Infinity;
+    for (const s of this.skiRuns) d = Math.min(d, pisteDistOf(s, x, z));
+    return d;
+  }
+
+  /** Metres beyond the edge of the nearest road. */
+  clearance(x: number, z: number): number {
+    const i = this.nearestIndex(x, z);
+    return this.distanceToRoad(x, z) - this.halfAt(i < 0 ? 0 : i);
   }
 
   // ---------------------------------------------------------------- set pieces
@@ -727,17 +1141,14 @@ export class EndlessTrack implements Track {
     const lim = kind === 'tunnel' ? 0.006 : kind === 'ford' ? 0.009 : 0.02;
     const lo = k * SLOT + 130;
     const hi = Math.min((k + 1) * SLOT, this.final) - 130;
+    // A ford goes to the best dip in the stretch; the others anywhere that fits.
+    const fordAt = kind === 'ford' ? this.bestDip(lo, hi, half, lim) : -1;
+    if (kind === 'ford' && fordAt < 0) return;
     for (let tries = 0; tries < 40 && hi > lo; tries++) {
-      const i = lo + Math.floor(rng() * (hi - lo));
+      const i = kind === 'ford' ? fordAt : lo + Math.floor(rng() * (hi - lo));
       let straight = true;
       for (let j = i - half; j <= i + half && straight; j += 4) straight = this.bend(j) <= lim;
       if (!straight || i > this.finishIndex - 150) continue;
-      // Streams cross the road where it is fairly level, not part way up a hill.
-      if (kind === 'ford') {
-        let level = true;
-        for (let j = i - 50; j <= i + 40 && level; j += 5) level = Math.abs(this.ys[j + 10] - this.ys[j]) < 0.9;
-        if (!level) continue;
-      }
       // Not across a gantry or on the switchbacks.
       const gantry = START + Math.round((i - START) / this.sectorLen) * this.sectorLen;
       if (Math.abs(i - gantry) < half + 40) continue;
@@ -763,18 +1174,48 @@ export class EndlessTrack implements Track {
         const slope = (this.ys[i + 10] - ya) / 20;
         for (let j = i - 40; j <= i + 40; j++) this.ys[j] = lerp(this.ys[j], ya + slope * (j - a), smoothstep(30, 0, Math.max(a - j, j - i - 10, 0)));
         for (let j = i - 30; j <= i + 30; j++) this.ys[j] -= 0.95 * smoothstep(28, 6, Math.abs(j - i));
-        const f: Ford = { i, cx: this.xs[i], cz: this.zs[i], dx: this.dxs[i], dz: this.dzs[i], level: this.ys[i] + 0.3, floor: this.ys[i] - 0.04 };
+        const f: Ford = makeCreek({ i, cx: this.xs[i], cz: this.zs[i], dx: this.dxs[i], dz: this.dzs[i] }, this.ys[i], this.halfAt(i), (x, z) => this.land(x, z), this.otherRoad(i)).ford;
         this.fords.push(f);
         this.addCall({ index: i - 14, dir: 1, severity: 0, length: 24, kind: 'ford' });
         // Its bed reaches further than the road's own carving.
         for (const t of this.tiles.values())
-          if (Math.abs(t.x0 + TILE_M / 2 - f.cx) < TILE_M && Math.abs(t.z0 + TILE_M / 2 - f.cz) < TILE_M) {
+          if (Math.abs(t.x0 + TILE_M / 2 - f.cx) < TILE_M * 1.5 && Math.abs(t.z0 + TILE_M / 2 - f.cz) < TILE_M * 1.5) {
             t.heightsDirty = true;
             t.version++;
           }
       } else this.arches.push(i);
       return;
     }
+  }
+
+  /**
+   * Where a creek would cross the road between samples lo and hi, or -1: in a
+   * dip on fairly level ground, with land falling away to one side for the
+   * water to run off down, and in the woods if there are any.
+   */
+  private bestDip(lo: number, hi: number, half: number, lim: number): number {
+    let best = -1;
+    let bs = -Infinity;
+    const land = (x: number, z: number) => this.land(x, z);
+    for (let i = lo; i < hi; i += 6) {
+      let min = Infinity;
+      for (let j = i - 45; j <= i + 45; j += 3) min = Math.min(min, this.ys[j]);
+      if (this.ys[i] > min + 1.8) continue;
+      let straight = true;
+      for (let j = i - half; j <= i + half && straight; j += 4) straight = this.bend(j) <= lim;
+      if (!straight) continue;
+      const r = this.halfAt(i) + 22;
+      const across = land(this.xs[i] - this.dzs[i] * r, this.zs[i] + this.dxs[i] * r) - land(this.xs[i] + this.dzs[i] * r, this.zs[i] - this.dxs[i] * r);
+      if (Math.abs(across) > 7 || Math.abs(this.ys[i] - this.raw[i]) > 3.5) continue;
+      const c = makeCreek({ i, cx: this.xs[i], cz: this.zs[i], dx: this.dxs[i], dz: this.dzs[i] }, this.ys[i] - 0.95, this.halfAt(i), land, this.otherRoad(i));
+      if (Math.min(c.up, c.down) < 12) continue;
+      const score = Math.min(c.up, c.down) + 0.3 * (c.up + c.down) - c.cut * 25 - (this.ys[i] - min) * 20 + forestAtFor(this.base, this.xs[i], this.zs[i]) * 45;
+      if (score > bs) {
+        bs = score;
+        best = i;
+      }
+    }
+    return best;
   }
 
   /** Samples that may be carved: those whose set pieces are settled. */
@@ -807,11 +1248,11 @@ export class EndlessTrack implements Track {
 
   /** Under the water of a ford? */
   inFord(x: number, z: number): boolean {
+    let h = NaN;
     for (const f of this.fords) {
-      const ex = x - f.cx;
-      const ez = z - f.cz;
-      if (Math.abs(ex) > FORD_REACH + FORD_HALF || Math.abs(ez) > FORD_REACH + FORD_HALF) continue;
-      if (Math.abs(ex * f.dx + ez * f.dz) < FORD_HALF && Math.abs(ex * f.dz - ez * f.dx) < FORD_REACH && this.heightAt(x, z) < f.level - 0.02) return true;
+      if (Math.abs(x - f.cx) > 150 || Math.abs(z - f.cz) > 150) continue;
+      if (Number.isNaN(h)) h = this.heightAt(x, z);
+      if (inCreek(f, x, z, h)) return true;
     }
     return false;
   }
@@ -819,9 +1260,14 @@ export class EndlessTrack implements Track {
   /** Ground kept clear of growth: tunnel cuttings, streams and landmarks. */
   clearSpot(x: number, z: number): boolean {
     if (this.nearTunnel(x, z) || (this.fords.length > 0 && this.inFord(x, z))) return true;
+    if ((this.pads.length && padWeight(this.pads, this.base.seed, x, z) > 0) || (this.junctions.length && onJunctionOf(this.junctions, x, z, 2.5))) return true;
+    if (this.skiRuns.length && this.pisteDist(x, z) < 34) {
+      for (const s of this.skiRuns) if (pisteDistOf(s, x, z) < s.half + 10) return true;
+    }
+    if (this.aqueducts.length && this.underAqueduct(x, z, 5)) return true;
     for (const pc of this.pieces) {
       if (!pc) continue;
-      for (const m of pc.landmarks) if ((x - m.x) ** 2 + (z - m.z) ** 2 < (m.kind === 'harbour' ? 26 : m.kind === 'ruin' ? 13 : 7) ** 2) return true;
+      for (const m of pc.landmarks) if ((x - m.x) ** 2 + (z - m.z) ** 2 < Math.max(7, landmarkClear(m)) ** 2) return true;
     }
     return false;
   }
@@ -935,7 +1381,9 @@ export class EndlessTrack implements Track {
         const x = t.x0 + i * CELL;
         const z = t.z0 + j * CELL;
         if (nn < 0) {
-          t.height[idx] = this.carveFords(x, z, this.hills.length ? this.onHills(x, z, t.raw[idx], -1, 1e9) : t.raw[idx], -1, 1e9);
+          let h0 = t.raw[idx];
+          if (this.junctions.length || this.pads.length) h0 = endsHeight(this.junctions, this.pads, x, z, h0, () => false);
+          t.height[idx] = this.carveFords(x, z, this.hills.length ? this.onHills(x, z, h0, -1, 1e9) : h0, -1, 1e9);
           t.pdist[idx] = 1e9;
           continue;
         }
@@ -960,6 +1408,8 @@ export class EndlessTrack implements Track {
         const tunnel = this.tunnels.length > 0 && this.tunnelIdx(nn, 20);
         const ditch = flatten || tunnel ? 0 : -0.55 * Math.exp(-(((d - (hw + 2.6)) / 1.3) ** 2));
         let h = lerp(ry, t.raw[idx], w) + ditch * (1 - w);
+        // The public road at the start and the service park's apron.
+        if (nn < 200 && (this.junctions.length || this.pads.length)) h = endsHeight(this.junctions, this.pads, x, z, h, () => nn > 90 && d < hw + 4);
         // Tunnels run under a hill, entered along rock cuttings.
         if (this.hills.length) h = this.onHills(x, z, h, nn, d);
         t.height[idx] = this.carveFords(x, z, h, nn, d);
@@ -993,15 +1443,8 @@ export class EndlessTrack implements Track {
   /** Digs the stream beds beside the fords out of height `h`. */
   private carveFords(x: number, z: number, h: number, nn: number, d: number): number {
     for (const f of this.fords) {
-      const ex = x - f.cx;
-      const ez = z - f.cz;
-      if (Math.abs(ex) > FORD_REACH + FORD_HALF || Math.abs(ez) > FORD_REACH + FORD_HALF) continue;
-      const across = ex * f.dz - ez * f.dx;
-      const along = Math.abs(ex * f.dx + ez * f.dz + fbm(across / 17, 0.4, f.i + 3, 2) * 7 * smoothstep(4, 16, Math.abs(across)));
-      const perp = Math.abs(across);
       if (nn >= 0 && Math.abs(nn - f.i) > 60 && d < 20) continue;
-      const k = smoothstep(11, 5, along) * smoothstep(FORD_REACH, FORD_REACH - 16, perp) * smoothstep(3.5, 7, perp);
-      if (k > 0) h = lerp(h, f.floor + fbm(x / 4, z / 4, f.i, 2) * 0.12, k);
+      h = creekGround(f, x, z, h);
     }
     return h;
   }
@@ -1074,6 +1517,11 @@ export class EndlessTrack implements Track {
     // Wheels in a stream or in the sea.
     if (this.fords.length && this.inFord(x, z)) return { surface: FORD_WATER, onRoad, dist: d };
     if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06) return { surface: SURF_WATER, onRoad, dist: d };
+    // The public road at the start, and the service park's gravel.
+    if (!onRoad && (idx < 0 || idx < START) && (this.junctions.length || this.pads.length)) {
+      if (onJunctionOf(this.junctions, x, z, 0.3)) return { surface: this.tarmac, onRoad: true, dist: d };
+      if (padWeight(this.pads, this.base.seed, x, z) > 0.5) return { surface: this.gravel, onRoad: true, dist: d };
+    }
     if (onRoad && s.ice > 0 && iceAtFor(this.base.seed, s.ice, x, z)) {
       const ice = this.iceSurface();
       if (ice) return { surface: ice, onRoad, dist: d };
@@ -1252,6 +1700,15 @@ export class EndlessTrack implements Track {
 
     this.placeSetPieces(piece, add);
     this.placeLandmarks(piece, add);
+    this.placeVistaSolids(piece, add);
+    // Finite runs: a stop control on past the finish.
+    const stop = Number.isFinite(end) ? end + 130 : -1;
+    if (stop >= a && stop < b && stop < n - 20)
+      for (const side of [-1, 1]) {
+        const p = sideOf(stop, side, this.halfAt(stop) + 1.6);
+        this.endProps.push({ kind: 'stop', x: p.x, z: p.z, rot: Math.atan2(-this.dxs[stop], -this.dzs[stop]), seed: stop + side });
+        add({ x: p.x, z: p.z, r: 0.12, kind: 'post', scale: 1 });
+      }
 
     // Roadside trees and rocks.
     const bm = this.base;
@@ -1276,9 +1733,19 @@ export class EndlessTrack implements Track {
     });
   }
 
-  /** Tunnel walls, arch feet and switchback guard rails within a piece. */
+  /** Tunnel walls, arch feet, trees along the creeks and switchback guard rails within a piece. */
   private placeSetPieces(piece: Piece, add: (o: Omit<EObstacle, 'owner'>) => void): void {
     const { a, b } = piece;
+    if (this.base.treeDensity > 0.3)
+      for (const f of this.fords) {
+        if (f.i < a || f.i >= b) continue;
+        const rng = mulberry32(f.i * 31 + 5);
+        creekBanks(f, rng, (x, z) => {
+          if (this.roadWithin(x, z) < this.halfAt(f.i) + 5 || !this.freeSpot(x, z, 1.6)) return;
+          const s = 0.7 + rng() * 0.8;
+          add({ x, z, r: 0.35 * s, kind: 'tree', scale: s, sp: this.pickSpecies(rng()), bright: 0.8 + rng() * 0.3 });
+        });
+      }
     const at = (i: number, side: number, off: number) => ({ x: this.xs[i] - this.dzs[i] * side * off, z: this.zs[i] + this.dxs[i] * side * off });
     for (const t of this.tunnels)
       for (let i = Math.max(a, t.a - 2); i <= Math.min(b - 1, t.b + 2); i++) for (const side of [-1, 1]) add({ ...at(i, side, this.halfAt(i) + TUNNEL_WALL + 0.45), r: 0.5, kind: 'wall', scale: 1, h: 9 });
@@ -1306,6 +1773,26 @@ export class EndlessTrack implements Track {
       }
   }
 
+  /** Aqueduct piers, ski lift pylons, snow cannons and the piste basher in a piece. */
+  private placeVistaSolids(piece: Piece, add: (o: Omit<EObstacle, 'owner'>) => void): void {
+    const mine = (v: { p: number }) => v.p === piece.index;
+    for (const a of this.aqueducts.filter(mine)) {
+      const rot = Math.atan2(a.ux, a.uz);
+      for (const t of a.piers) {
+        const x = a.ax + a.ux * t;
+        const z = a.az + a.uz * t;
+        add({ x, z, r: 1.6, kind: 'wall', scale: 1, y1: a.top, box: { cx: x, cz: z, ux: Math.cos(rot), uz: -Math.sin(rot), hw: 1.7, hd: 1.4 } });
+      }
+    }
+    for (const s of this.skiRuns.filter(mine)) {
+      for (const line of s.nets) for (const p of line) add({ ...p, r: 0.12, kind: 'post', scale: 1 });
+      for (const p of s.lift.pylons) add({ x: p.x, z: p.z, r: 0.5, kind: 'post', scale: 1, h: 10 });
+      for (const c of s.cannons) add({ x: c.x, z: c.z, r: 0.3, kind: 'post', scale: 1, h: 5 });
+      const gr = s.groomer;
+      if (gr) add({ x: gr.x, z: gr.z, r: 2, kind: 'house', scale: 1, h: 3, box: { cx: gr.x, cz: gr.z, ux: Math.cos(gr.rot), uz: -Math.sin(gr.rot), hw: 2.2, hd: 3 } });
+    }
+  }
+
   /** A windmill, a ruined castle, a pier or a little harbour, now and then. */
   private placeLandmarks(piece: Piece, add: (o: Omit<EObstacle, 'owner'>) => void): void {
     const { a, b, index } = piece;
@@ -1327,6 +1814,57 @@ export class EndlessTrack implements Track {
         t.version++;
       }
     };
+    // Karst country: limestone towers stand near the road, besides the far ones.
+    if (this.base.karst) {
+      const pr = mulberry32(this.base.seed * 29 + index * 7919 + 3);
+      for (let k = 0, tries = 0; k < 2 && tries < 12; tries++) {
+        const i = a + Math.floor(pr() * (b - a));
+        const side = pr() < 0.5 ? -1 : 1;
+        const R = 11 + pr() * 15;
+        const off = R + 35 + pr() * 110;
+        const x = this.xs[i] - this.dzs[i] * side * off;
+        const z = this.zs[i] + this.dxs[i] * side * off;
+        if (this.roadWithin(x, z) < R + 28 || pieceHasNear(piece, x, z, R + 30)) continue;
+        const H = 35 + pr() * 55 + R;
+        piece.landmarks.push({ kind: 'pillar', x, z, rot: pr() * 6.28, seed: Math.floor(pr() * 1e6), size: R, height: H });
+        for (let q = 0; q < 6.28; q += 0.5) add({ x: x + Math.cos(q) * R * 0.8, z: z + Math.sin(q) * R * 0.8, r: R * 0.35, kind: 'wall', scale: 1, h: H });
+        for (const t of this.tiles.values()) {
+          const gone = t.trees.filter((o) => (o.x - x) ** 2 + (o.z - z) ** 2 < (R + 3) ** 2);
+          if (!gone.length) continue;
+          this.removeObstacles(gone);
+          t.trees = t.trees.filter((o) => !gone.includes(o));
+          t.version++;
+        }
+        k++;
+      }
+    }
+    if (this.base.houseStyle === 'asian') {
+      // A pagoda on a rise, a walled temple, or a little market by the road.
+      const kind: Landmark['kind'] | null = roll < 0.13 ? 'pagoda' : roll < 0.2 ? 'temple' : roll < 0.3 ? 'market' : null;
+      if (!kind) return;
+      const room = kind === 'temple' ? 16 : kind === 'pagoda' ? 6 : 8;
+      for (let tries = 0; tries < 16; tries++) {
+        const i = a + Math.floor(rng() * (b - a));
+        const side = rng() < 0.5 ? -1 : 1;
+        const off = kind === 'market' ? this.halfAt(i) + 3.4 : kind === 'temple' ? 45 + rng() * 25 : 40 + rng() * 60;
+        const x = this.xs[i] - this.dzs[i] * side * off;
+        const z = this.zs[i] + this.dxs[i] * side * off;
+        if (this.roadWithin(x, z) < off - (kind === 'market' ? 0.6 : 8) || this.nearTunnel(x, z) || pieceHasNear(piece, x, z, 30)) continue;
+        const y = this.heightAt(x, z);
+        if (this.waterLevel !== null && y < this.waterLevel + 1) continue;
+        if (Math.abs(this.heightAt(x + room, z) - y) > room * 0.45 || Math.abs(this.heightAt(x, z + room) - y) > room * 0.45) continue;
+        const m: Landmark = { kind, x, z, rot: heading(x, z, this.xs[i], this.zs[i]), seed: 0 };
+        if (kind === 'market') {
+          // On a straight bit, every stall clear of the road.
+          const p = marketPlan({ ...m, seed: 2 });
+          if (p.stalls.some((st) => this.roadWithin(st.x, st.z) < this.halfAt(i) + 2.4)) continue;
+        }
+        keep(kind, x, z, m.rot, landmarkClear(m));
+        for (const o of asianSolids(piece.landmarks[piece.landmarks.length - 1])) add({ ...o, sp: undefined });
+        return;
+      }
+      return;
+    }
     if (coast && roll < 0.15) {
       // Something on the shore abreast of this stretch.
       for (let tries = 0; tries < 12; tries++) {
@@ -1340,7 +1878,7 @@ export class EndlessTrack implements Track {
       }
       return;
     }
-    const kind: Landmark['kind'] | null = windy && roll < (coast ? 0.27 : 0.15) ? 'windmill' : id !== 'desert' && id !== 'beach' && roll > 0.96 ? 'ruin' : null;
+    const kind: Landmark['kind'] | null = windy && roll < (coast ? 0.27 : 0.15) ? 'windmill' : id !== 'desert' && id !== 'beach' && id !== 'asia' && roll > 0.96 ? 'ruin' : null;
     if (!kind) return;
     const room = kind === 'ruin' ? 9 : 4;
     for (let tries = 0; tries < 16; tries++) {
@@ -1509,6 +2047,7 @@ export class EndlessTrack implements Track {
       // Set pieces are chosen once a whole stretch has its heights.
       if ((this.slots + 1) * SLOT <= this.final || (genEnd && this.final >= this.xs.length && this.slots * SLOT < this.final)) {
         this.dressSlot(this.slots);
+        this.dressVistas(this.slots);
         this.slots++;
         continue;
       }

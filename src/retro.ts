@@ -81,6 +81,12 @@ const vertex = /* glsl */ `
     attribute float aCell;
     varying float vCell;
   #endif
+  #ifdef CARDS
+    // Per tree: its picture's rectangle in the shared card texture, and its
+    // width, height and how much it sways.
+    attribute vec4 aCard;
+    attribute vec3 aDim;
+  #endif
   varying vec3 vColor;
   varying vec3 vNormal;
   varying vec3 vWorld;
@@ -90,6 +96,10 @@ const vertex = /* glsl */ `
       vCell = aCell;
     #endif
     vec4 local = vec4(position, 1.0);
+    #ifdef CARDS
+      local.xz *= aDim.x;
+      local.y *= aDim.y;
+    #endif
     vec3 n = normal;
     #ifdef USE_INSTANCING
       local = instanceMatrix * local;
@@ -97,10 +107,16 @@ const vertex = /* glsl */ `
     #endif
     vec4 world = modelMatrix * local;
     #ifdef WIND
-      float h = max(position.y, 0.0);
+      #ifdef CARDS
+        float h = max(position.y * aDim.y, 0.0);
+        float sway = uWind * aDim.z;
+      #else
+        float h = max(position.y, 0.0);
+        float sway = uWind;
+      #endif
       float ph = world.x * 0.21 + world.z * 0.17;
-      world.x += sin(uTime * 1.6 + ph) * uWind * h * h * 0.02;
-      world.z += cos(uTime * 1.25 + ph * 1.3) * uWind * h * h * 0.015;
+      world.x += sin(uTime * 1.6 + ph) * sway * h * h * 0.02;
+      world.z += cos(uTime * 1.25 + ph * 1.3) * sway * h * h * 0.015;
     #endif
     vWorld = world.xyz;
     vNormal = normalize(mat3(modelMatrix) * n);
@@ -123,6 +139,8 @@ const vertex = /* glsl */ `
 
     #ifdef WORLD_UV
       vec2 tuv = world.xz * uUvScale;
+    #elif defined(CARDS)
+      vec2 tuv = aCard.xy + uv * aCard.zw;
     #else
       vec2 tuv = uv * uUvScale;
     #endif
@@ -330,6 +348,8 @@ export interface RetroOptions {
   roadEdge?: boolean;
   /** Surface atlas (see atlas.ts): geometry carries `aCell` and UVs in repeats. */
   atlas?: THREE.Texture;
+  /** Tree cards from one shared texture: instances carry `aCard` and `aDim` (sway is wind × aDim.z). */
+  cards?: boolean;
 }
 
 export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
@@ -345,6 +365,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.terrain) defines.TERRAIN = '';
   if (opts.water) defines.WATER = '';
   if (opts.roadEdge) defines.ROAD_EDGE = '';
+  if (opts.cards) defines.CARDS = '';
   if (opts.atlas) {
     defines.ATLAS = '';
     defines.ATLAS_N = ATLAS_CELLS.toFixed(1);

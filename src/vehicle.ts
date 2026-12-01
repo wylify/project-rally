@@ -259,6 +259,8 @@ export class Vehicle {
     const x = stage.xs[i];
     const z = stage.zs[i];
     const yaw = Math.atan2(stage.dxs[i], stage.dzs[i]);
+    // On this stretch of road, not on a bridge over it (or under one).
+    if (stage.ys[i] !== undefined) stage.level = stage.ys[i] + 0.5;
     this.p.set(x, stage.heightAt(x, z) + 0.75, z);
     this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
     this.v.set(0, 0, 0);
@@ -295,6 +297,8 @@ export class Vehicle {
   }
 
   step(dt: number, input: DriveInput, stage: Stage): void {
+    // Where the road passes over itself, the car is on the level it is at.
+    stage.level = this.p.y;
     const P = this.params;
     const m = P.mass;
     this.force.set(0, -9.81 * m, 0);
@@ -864,11 +868,13 @@ export class Vehicle {
     for (const o of list) {
       // Lamp and umbrella poles fall over instead (knock.ts).
       if (o.kind === 'post') continue;
+      // Up on a deck the car passes under.
+      if (o.y0 !== undefined && this.p.y + 1.2 < o.y0) continue;
       if (o.box) {
         // A building: test its walls once, whichever of its circles came up.
         if (boxes.includes(o.box)) continue;
         boxes.push(o.box);
-        if (bottom > stage.heightAt(o.box.cx, o.box.cz) + obstacleTop(o)) continue;
+        if (bottom > (o.y1 ?? stage.heightAt(o.box.cx, o.box.cz) + obstacleTop(o))) continue;
         this.collideBox(o.box, fx, fz, hz, hx, o.kind);
         continue;
       }
@@ -877,7 +883,7 @@ export class Vehicle {
       const dz = o.z - this.p.z;
       const reach = orad + hz + hx;
       if (dx * dx + dz * dz >= reach * reach) continue;
-      if (bottom > stage.heightAt(o.x, o.z) + obstacleTop(o)) continue;
+      if (bottom > (o.y1 ?? stage.heightAt(o.x, o.z) + obstacleTop(o))) continue;
       // Obstacle centre in the footprint's axes (a along the nose, b across).
       const a = dx * fx + dz * fz;
       const b = dx * fz - dz * fx;

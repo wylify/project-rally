@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import type { Biome } from './biomes';
-import { FORD_HALF, FORD_REACH, TUNNEL_WALL } from './features';
+import { CREEK_N, CREEK_STEP, FORD_HALF, TUNNEL_WALL, creekDir, creekLevel } from './features';
 import type { Ford, RoadLike, Span } from './features';
 import { fbm, mulberry32 } from './noise';
 import { retroMaterial } from './retro';
@@ -43,20 +43,44 @@ export class Tris {
   }
 }
 
-/** Flat water over every bit of a ford's bed that lies below its level. */
+/** A ford's water: flat over every bit of the pool by the road that lies
+ *  below its level, then a ribbon down each creek at its own level. */
 function fordWater(stage: RoadLike, f: Ford): THREE.BufferGeometry | null {
   const CELL = 1.25;
   const t = new Tris();
-  const reach = FORD_REACH + FORD_HALF;
+  const reach = f.pool + 3;
   const under = (x: number, z: number) => stage.groundAt(x, z) < f.level;
-  for (let z = Math.floor((f.cz - reach) / CELL) * CELL; z < f.cz + reach; z += CELL)
-    for (let x = Math.floor((f.cx - reach) / CELL) * CELL; x < f.cx + reach; x += CELL) {
+  const box = Math.max(reach, FORD_HALF) + 2;
+  for (let z = Math.floor((f.cz - box) / CELL) * CELL; z < f.cz + box; z += CELL)
+    for (let x = Math.floor((f.cx - box) / CELL) * CELL; x < f.cx + box; x += CELL) {
       const ex = x + CELL / 2 - f.cx;
       const ez = z + CELL / 2 - f.cz;
-      if (Math.abs(ex * f.dx + ez * f.dz) > FORD_HALF || Math.abs(ex * f.dz - ez * f.dx) > FORD_REACH) continue;
+      if (Math.abs(ex * f.dx + ez * f.dz) > FORD_HALF || Math.abs(ex * f.dz - ez * f.dx) > reach) continue;
+      // Only over the road's dip and the creek's own bed, never low ground beside it.
+      if (Number.isNaN(creekLevel(f, x + CELL / 2, z + CELL / 2))) continue;
       if (!under(x, z) && !under(x + CELL, z) && !under(x, z + CELL) && !under(x + CELL, z + CELL)) continue;
       t.quad([x, f.level, z], [x, f.level, z + CELL], [x + CELL, f.level, z + CELL], [x + CELL, f.level, z], 0xffffff);
     }
+  // The creek either side, from just inside the pool to where it runs out.
+  for (const side of [-1, 1]) {
+    let prev: number[][] | null = null;
+    for (let k = 0; k <= CREEK_N; k++) {
+      const idx = CREEK_N + side * k;
+      if (k * CREEK_STEP < f.pool - 2) continue;
+      const hw = f.half[idx];
+      if (hw <= 0.05) break;
+      const u = creekDir(f, idx);
+      // Tucked into the banks a little.
+      const w = hw + 0.3;
+      const y = f.lvl[idx];
+      const row = [
+        [f.px[idx] - u.z * w, y, f.pz[idx] + u.x * w],
+        [f.px[idx] + u.z * w, y, f.pz[idx] - u.x * w],
+      ];
+      if (prev) t.quad(prev[0], row[0], row[1], prev[1], 0xffffff);
+      prev = row;
+    }
+  }
   return t.geometry();
 }
 

@@ -44,23 +44,48 @@ export const TRACKS: TrackSpec[] = [
   legacySpec(biomeById('desert')),
   base({ id: 'farm-spring', name: 'Meadow Lanes', biome: 'farmland', season: 'spring', seed: 31013, twist: 0.45, elevation: 0.3, width: [2.85, 3.6], town: 0.55, farms: 0.85, bridges: 1, jumps: 1, puddles: 1, ditch: 0.85, length: 3200 }),
   // 'coast-sea' replaces 'coast-summer', which had no sea: a new id starts new records.
-  base({ id: 'coast-sea', name: 'Cliffside Tarmac', biome: 'coast', season: 'summer', seed: 52021, twist: 0.72, elevation: 0.75, climb: 45, width: [3.0, 3.8], town: 0.3, farms: 0.12, bridges: 1, puddles: 0.3, ditch: 0.3, barrier: 'armco', coast: { side: 1, cliffs: 0.75 }, tunnels: 1, arches: 2, length: 3400 }),
+  base({ id: 'coast-sea', name: 'Cliffside Tarmac', biome: 'coast', season: 'summer', seed: 52021, twist: 0.72, elevation: 0.75, climb: 45, width: [3.0, 3.8], town: 0.3, farms: 0.12, bridges: 1, puddles: 0.3, ditch: 0.3, barrier: 'armco', coast: { side: 1, cliffs: 0.75 }, tunnels: 1, arches: 2, hilltop: true, length: 3400 }),
   base({ id: 'forest-autumn', name: 'Autumn Woods', biome: 'forest', season: 'autumn', seed: 70711, twist: 0.58, elevation: 0.55, width: [2.8, 3.7], farms: 0.25, bridges: 2, jumps: 1, puddles: 1, ditch: 1, viaducts: 1, length: 3300 }),
   base({ id: 'lakes-summer', name: 'Thousand Crests', biome: 'lakes', season: 'summer', seed: 11235, twist: 0.25, elevation: 0.45, width: [3.5, 4.2], town: 0.7, farms: 0.3, bridges: 1, jumps: 5, ditch: 0.5, length: 3600 }),
   base({ id: 'lakes-winter', name: 'Frozen Lakes', biome: 'lakes', season: 'winter', seed: 27182, twist: 0.35, elevation: 0.4, width: [3.3, 4.0], town: 0.4, farms: 0.3, bridges: 1, jumps: 3, ditch: 0.4, length: 3500 }),
   base({ id: 'moor-autumn', name: 'Moorland Hillclimb', biome: 'moor', season: 'autumn', seed: 16180, twist: 0.55, elevation: 0.8, climb: 170, width: [2.7, 3.3], farms: 0.3, bridges: 1, jumps: 1, ditch: 0.7, barrier: 'wall', viaducts: 1, length: 3200 }),
-  base({ id: 'alpine-summer', name: 'Alpine Pass', biome: 'alpine', season: 'summer', seed: 14142, twist: 0.82, elevation: 1, climb: 200, width: [3.0, 3.7], town: 0.15, farms: 0.1, puddles: 0.4, ditch: 0.4, barrier: 'armco', viaducts: 1, length: 3000 }),
+  base({ id: 'alpine-summer', name: 'Alpine Pass', biome: 'alpine', season: 'summer', seed: 14142, twist: 0.82, elevation: 1, climb: 200, width: [3.0, 3.7], town: 0.15, farms: 0.1, puddles: 0.4, ditch: 0.4, barrier: 'armco', viaducts: 1, hilltop: true, length: 3000 }),
   base({ id: 'desert-spring', name: 'Canyon Bloom', biome: 'desert', season: 'spring', seed: 17320, twist: 0.3, elevation: 0.6, climb: -90, width: [3.4, 4.3], town: 0.6, farms: 0.05, bridges: 1, jumps: 3, ditch: 0.2, length: 3400 }),
   base({ id: 'farm-winter', name: 'Snowy Farmland', biome: 'farmland', season: 'winter', seed: 22360, twist: 0.5, elevation: 0.3, width: [3.1, 3.7], town: 0.5, farms: 0.9, bridges: 1, jumps: 1, ditch: 0.6, length: 3000 }),
   base({ id: 'beach-summer', name: 'Sandy Shores', biome: 'beach', season: 'summer', seed: 33550, twist: 0.38, elevation: 0.25, width: [3.2, 4.1], town: 0.6, farms: 0.05, jumps: 2, puddles: 0.3, ditch: 0.2, coast: { side: -1, cliffs: 0.1 }, fords: 1, surfaces: [[0, 'tarmac'], [0.27, 'sand'], [0.7, 'gravel']], length: 3300 }),
   base({ id: 'forest-ultra', name: 'Rollercoaster Ridge', biome: 'forest', season: 'summer', seed: 46368, twist: 0.4, elevation: 1.45, width: [3.1, 3.8], farms: 0.1, jumps: 2, puddles: 0.5, ditch: 0.4, fords: 2, surfaces: [[0, 'gravel'], [0.4, 'tarmac'], [0.66, 'gravel']], length: 3300 }),
   base({ id: 'alpine-ultra', name: 'Summit Stairs', biome: 'alpine', season: 'autumn', seed: 75025, twist: 0.78, elevation: 1.6, climb: 40, width: [3.0, 3.7], farms: 0, puddles: 0.4, ditch: 0.3, barrier: 'armco', switchbacks: 0.45, tunnels: 1, arches: 1, length: 3000 }),
+  base({ id: 'tuscany-summer', name: 'Cypress Ridge', biome: 'tuscany', season: 'summer', seed: 40961, twist: 0.5, elevation: 0.6, climb: 60, width: [3.0, 3.7], town: 0.62, farms: 0.85, bridges: 1, jumps: 1, puddles: 0.2, ditch: 0.3, aqueducts: 1, hilltop: true, surfaces: [[0, 'gravel'], [0.55, 'tarmac'], [0.75, 'gravel']], length: 3600 }),
+  base({ id: 'tuscany-autumn', name: 'Vineyard Valley', biome: 'tuscany', season: 'autumn', seed: 83621, twist: 0.62, elevation: 0.75, width: [2.8, 3.5], town: 0.35, farms: 0.8, viaducts: 1, puddles: 0.7, ditch: 0.5, aqueducts: 1, hilltop: true, length: 3300 }),
+  base({ id: 'jungle-summer', name: 'Rainforest Rush', biome: 'jungle', season: 'summer', seed: 51479, twist: 0.66, elevation: 0.7, width: [2.7, 3.4], town: 0.5, farms: 0.1, bridges: 2, river: 0.7, jumps: 1, puddles: 1, ditch: 0.8, fords: 2, length: 3400 }),
+  base({ id: 'karst-spring', name: 'Limestone Towers', biome: 'karst', season: 'spring', seed: 62207, twist: 0.45, elevation: 0.35, width: [3.0, 3.8], town: 0.45, farms: 0.5, bridges: 2, jumps: 2, puddles: 0.8, ditch: 0.6, fords: 1, hilltop: false, length: 3500 }),
+  base({ id: 'islands-summer', name: 'Turquoise Coast', biome: 'islands', season: 'summer', seed: 70001, twist: 0.6, elevation: 0.55, climb: 30, width: [3.0, 3.8], town: 0.5, farms: 0.1, bridges: 1, jumps: 1, puddles: 0.3, ditch: 0.3, coast: { side: 1, cliffs: 0.35 }, hilltop: true, length: 3500 }),
+  base({ id: 'shore-summit', name: 'Shore to Summit', biome: 'coast', season: 'summer', seed: 26591, twist: 0.6, elevation: 1.25, climb: 330, width: [3.0, 3.7], farms: 0.1, puddles: 0.2, ditch: 0.3, barrier: 'armco', coast: { side: -1, cliffs: 0.12, until: 0.2 }, switchbacks: 0.55, summit: true, surfaces: [[0, 'tarmac'], [0.2, 'gravel']], length: 4200 }),
+  base({ id: 'summit-shore', name: 'Summit to Shore', biome: 'islands', season: 'spring', seed: 44207, twist: 0.6, elevation: 1.2, climb: -320, width: [3.0, 3.7], farms: 0.1, puddles: 0.3, ditch: 0.3, barrier: 'armco', coast: { side: 1, cliffs: 0.12, until: 0.2 }, switchbacks: 0.55, summit: true, reverse: true, surfaces: [[0, 'gravel'], [0.8, 'tarmac']], length: 4200 }),
+  base({ id: 'forest-crossover', name: 'Crossover Woods', biome: 'forest', season: 'summer', seed: 60331, twist: 0.5, elevation: 0.6, width: [3.0, 3.7], farms: 0.2, bridges: 1, jumps: 1, puddles: 0.7, ditch: 0.8, crossings: 1, length: 3600 }),
+  base({ id: 'ski-winter', name: 'Ski Station', biome: 'alpine', season: 'winter', seed: 31981, twist: 0.6, elevation: 0.9, climb: 110, width: [3.0, 3.7], town: 0.25, farms: 0.1, puddles: 0.3, ditch: 0.3, barrier: 'armco', ski: 1, hilltop: true, tunnels: 1, length: 3300 }),
+  base({ id: 'asia-spring', name: 'Pagoda Hills', biome: 'asia', season: 'spring', seed: 81234, twist: 0.6, elevation: 0.95, climb: 80, width: [2.9, 3.6], town: 0.5, farms: 0.45, bridges: 2, jumps: 1, puddles: 0.8, ditch: 0.7, hilltop: true, length: 3500 }),
+  base({ id: 'asia-autumn', name: 'Bamboo Valley', biome: 'asia', season: 'autumn', seed: 90817, twist: 0.7, elevation: 1.2, width: [2.8, 3.5], town: 0.35, farms: 0.3, bridges: 1, puddles: 0.9, ditch: 0.8, viaducts: 1, fords: 1, length: 3400 }),
   base({ id: 'harbour-autumn', name: 'Harbour Run', biome: 'coast', season: 'autumn', seed: 98765, twist: 0.55, elevation: 0.4, width: [3.1, 3.9], town: 0.45, farms: 0.25, bridges: 1, jumps: 1, puddles: 0.8, ditch: 0.5, coast: { side: -1, cliffs: 0.25 }, arches: 1, surfaces: [[0, 'tarmac'], [0.62, 'gravel']], length: 3200 }),
 ];
 
-const FARMS: Record<string, number> = { farmland: 0.85, forest: 0.3, lakes: 0.3, moor: 0.3, coast: 0.2, beach: 0.05, alpine: 0.15, desert: 0.05 };
+const FARMS: Record<string, number> = { farmland: 0.85, forest: 0.3, lakes: 0.3, moor: 0.3, coast: 0.2, beach: 0.05, alpine: 0.15, desert: 0.05, tuscany: 0.8, jungle: 0.1, karst: 0.5, islands: 0.1, asia: 0.45 };
+/** How likely a seeded stage gets a hilltop town in the distance, and an aqueduct. */
+const HILLTOP: Record<string, number> = { tuscany: 0.9, coast: 0.5, alpine: 0.5, moor: 0.4, farmland: 0.4, forest: 0.25, lakes: 0.2, desert: 0.35, islands: 0.4, karst: 0.2, jungle: 0.1, beach: 0.2, asia: 0.5 };
+const AQUEDUCT: Record<string, number> = { tuscany: 0.75, coast: 0.2, desert: 0.18, farmland: 0.15, moor: 0.1 };
 const ADJ_TWIST = ['FLOWING', 'FAST', 'MIXED', 'TWISTY', 'VERY TWISTY'];
 const ADJ_HILLS = ['FLAT', 'ROLLING', 'HILLY', 'MOUNTAIN'];
+
+/** Things in view of a seeded stage (rolled on their own: they leave the road as it was). */
+function vistas(seed: number, b: Biome, season: Season, elevation: number): Partial<TrackSpec> {
+  const r = mulberry32(seed ^ 0x165667b1);
+  const out: Partial<TrackSpec> = {};
+  if (r() < (AQUEDUCT[b.id] ?? 0)) out.aqueducts = 1;
+  if (r() < (HILLTOP[b.id] ?? 0)) out.hilltop = true;
+  const snowy = b.groundKind === 'snow' || (season === 'winter' && !b.tropical && b.groundKind !== 'sand');
+  if (snowy && elevation > 0.45 && r() < 0.4) out.ski = 1;
+  return out;
+}
 
 /** Set pieces of a seeded stage, rolled apart so other seeds are unaffected. */
 function setPieces(seed: number, b: Biome, elevation: number, coastal: boolean): Partial<TrackSpec> {
@@ -92,23 +117,26 @@ export function specFromSeed(seed: number): TrackSpec {
   const ultra = ultraRoll < 0.13 ? 1.15 + extra() * 0.45 : 0;
   const side: 1 | -1 = extra() < 0.5 ? 1 : -1;
   const cliffShare = extra();
-  const rolled = BIOMES[Math.floor(r() * 7)]; // the seven inland and cliff biomes
-  const b = beach ? biomeById('beach') : rolled;
+  // Every landscape but the beach (rolled above) equally likely.
+  const LAND = BIOMES.filter((x) => x.id !== 'beach');
+  const b = beach ? biomeById('beach') : LAND[Math.floor(r() * LAND.length)];
   const season: Season = SEASONS[Math.floor(r() * SEASONS.length)];
   const twist = r();
   const hills = Math.pow(r(), 0.8);
   let climb = r() < 0.4 ? Math.round((r() < 0.6 ? 1 : -1) * (50 + r() * 160) * hills) : 0;
-  const elevation = !b.shore && ultra ? ultra : beach ? hills * 0.5 : hills;
+  let elevation = !b.shore && ultra ? ultra : beach ? hills * 0.5 : hills;
+  // Bamboo Hills are never flat.
+  if (b.id === 'asia') elevation = ultra ? Math.min(ultra, 1.35) : 0.55 + hills * 0.6;
   // Coast roads climb onto the cliffs, never below the sea; beaches stay low.
   if (b.shore) climb = beach ? 0 : Math.round(Math.max(0, climb) * 0.35);
-  const coast = b.shore ? { side, cliffs: beach ? cliffShare * 0.25 : 0.55 + cliffShare * 0.4 } : undefined;
+  const coast: TrackSpec['coast'] = b.shore ? { side, cliffs: beach ? cliffShare * 0.25 : b.shore.cliffs < 0.5 ? 0.2 + cliffShare * 0.3 : 0.55 + cliffShare * 0.4 } : undefined;
   const w = 2.95 + r() * 0.9;
   const width: [number, number] = [Math.max(2.65, w - r() * 0.45), Math.min(4.3, w + r() * 0.4)];
   const town = r() < 0.5 ? 0.15 + r() * 0.7 : -1;
   const farms = (FARMS[b.id] ?? 0.2) * (0.4 + r() * 0.8);
   const bridges = Math.floor(r() * 2.6);
   const jumps = b.id === 'lakes' ? 2 + Math.floor(r() * 4) : Math.floor(r() * 2.5);
-  return {
+  const spec: TrackSpec = {
     id: `seed:${seed}`,
     name: `${b.name} #${seed}`,
     biome: b.id,
@@ -127,18 +155,40 @@ export function specFromSeed(seed: number): TrackSpec {
     ditch: r(),
     coast,
     ...setPieces(seed, b, elevation, !!coast),
+    ...vistas(seed, b, season, elevation),
   };
+  // Now and then a coast road leaves the sea and climbs all the way to a
+  // summit, or comes down from one to the shore.
+  const climbRoll = mulberry32(seed ^ 0x61c88647);
+  if (coast && !beach && (b.id === 'coast' || b.id === 'islands') && climbRoll() < 0.18) {
+    spec.coast = { ...coast, cliffs: 0.12, until: 0.15 + climbRoll() * 0.1 };
+    spec.elevation = 1.15 + climbRoll() * 0.2;
+    const down = climbRoll() < 0.5;
+    spec.climb = (down ? -1 : 1) * (260 + Math.round(climbRoll() * 120));
+    if (down) spec.reverse = true;
+    spec.switchbacks = 0.5 + climbRoll() * 0.15;
+    spec.summit = true;
+    spec.length = Math.max(spec.length, 3800);
+    delete spec.surfaces;
+  }
+  // A loop that brings the road back over itself on a bridge.
+  if (!spec.coast?.until && spec.length > 2700 && mulberry32(seed ^ 0x3c6ef372)() < 0.25) spec.crossings = 1;
+  return spec;
 }
 
 /** One line describing a spec, e.g. "SPRING · 3.2 KM · TWISTY · HILLY · NARROW". */
 export function describeSpec(s: TrackSpec): string {
   if (s.legacy) return `${SEASON_LABEL[s.season]} · CLASSIC`;
   const parts = [SEASON_LABEL[s.season], `${(s.length / 1000).toFixed(1)} KM`, ADJ_TWIST[Math.min(4, Math.floor(s.twist * 5))], s.elevation > 1 ? 'ULTRA HILLY' : ADJ_HILLS[Math.min(3, Math.floor(s.elevation * 4))]];
-  if (s.coast) parts.push(s.coast.cliffs < 0.4 ? 'BEACH' : 'COASTAL');
+  if (s.coast?.until !== undefined) parts.push(s.reverse ? 'SUMMIT TO SHORE' : 'SHORE TO SUMMIT');
+  else if (s.coast) parts.push(s.coast.cliffs < 0.4 ? 'BEACH' : 'COASTAL');
   if (s.switchbacks !== undefined) parts.push('HAIRPINS');
+  if (s.crossings) parts.push('CROSSOVER');
   if (s.surfaces) parts.push('MIXED SURFACE');
   if (s.fords) parts.push('FORDS');
   if (s.tunnels) parts.push('TUNNEL');
+  if (s.aqueducts) parts.push('AQUEDUCT');
+  if (s.ski) parts.push('SKI RUN');
   if (s.climb > 40) parts.push('UPHILL');
   else if (s.climb < -40) parts.push('DOWNHILL');
   const avg = (s.width[0] + s.width[1]) / 2;
@@ -176,6 +226,28 @@ export const CHAMPIONSHIPS: Championship[] = [
       { spec: 'forest-autumn', time: 'noon', weather: 'fog', title: 'AUTUMN' },
       { spec: 'lakes-winter', time: 'night', weather: 'clear', title: 'WINTER' },
       { spec: 'moor-autumn', time: 'golden', weather: 'clear', title: 'FINALE' },
+    ],
+  },
+  {
+    id: 'med-cup',
+    name: 'Mediterranean Cup',
+    blurb: 'four rounds from the vineyards to the summit · lowest total time wins',
+    stages: [
+      { spec: 'tuscany-summer', time: 'morning', weather: 'clear', title: 'HILLS' },
+      { spec: 'islands-summer', time: 'noon', weather: 'clear', title: 'ISLANDS' },
+      { spec: 'tuscany-autumn', time: 'golden', weather: 'cloudy', title: 'VINEYARDS' },
+      { spec: 'shore-summit', time: 'sunset', weather: 'clear', title: 'SUMMIT' },
+    ],
+  },
+  {
+    id: 'jade-cup',
+    name: 'Jade Mountain Cup',
+    blurb: 'four rounds through bamboo, pagodas and limestone towers · lowest total time wins',
+    stages: [
+      { spec: 'asia-spring', time: 'morning', weather: 'fog', title: 'PAGODAS' },
+      { spec: 'karst-spring', time: 'noon', weather: 'cloudy', title: 'TOWERS' },
+      { spec: 'jungle-summer', time: 'golden', weather: 'clear', title: 'RAINFOREST' },
+      { spec: 'asia-autumn', time: 'sunset', weather: 'clear', title: 'BAMBOO' },
     ],
   },
   {

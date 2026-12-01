@@ -4,7 +4,7 @@
 
 import { BIOMES } from './biomes';
 import type { Biome, Surface } from './biomes';
-import { clamp, fbm, mulberry32, smoothstep } from './noise';
+import { clamp, fbm, lerp, mulberry32, smoothstep } from './noise';
 
 /** Surfaces a road can change to along the way. */
 export type RoadKind = 'tarmac' | 'gravel' | 'sand';
@@ -42,15 +42,287 @@ export interface Ford {
   cz: number;
   dx: number;
   dz: number;
-  /** Water level and stream bed height. */
+  /** Water level and stream bed height where the creek crosses the road. */
   level: number;
   floor: number;
+  /** The creek either side of the road, a point every CREEK_STEP m along it
+   *  (index CREEK_N is on the road, lower indices to its left): where it runs,
+   *  its bed, its water level and the half width of the water (0 = none). */
+  px: Float32Array;
+  pz: Float32Array;
+  bed: Float32Array;
+  lvl: Float32Array;
+  half: Float32Array;
+  /** Within this many metres of the road it is the pool over the road. */
+  pool: number;
+  /** Bounds of everything it digs. */
+  box: [number, number, number, number];
 }
 
-/** Half the length of road a ford's stream bed can cover. */
+/** Half the length of road a ford's pool can cover. */
 export const FORD_HALF = 14;
-/** How far either side of the road its stream runs. */
-export const FORD_REACH = 48;
+/** How far a ford's creek can run either side of the road. */
+export const FORD_REACH = 120;
+export const CREEK_STEP = 2;
+export const CREEK_N = FORD_REACH / CREEK_STEP;
+/** Half width of the stream bed dug beside the road. */
+const POOL_HALF = 3.5;
+
+/**
+ * The creek through a ford. Water runs downhill: from a spring on the higher
+ * side down its valley into the pool on the road, and on down the lower side
+ * along the low ground, its bed a little below the land (never a ruled trench
+ * across a hillside). Where it would have to run uphill it stops.
+ * `ground` is the land, `roadY` the road's height in the dip, `hw` its half
+ * width; `nearRoad` says whether a point is close to some other part of the road.
+ * Also returns how far it runs either side, and how deep it had to cut.
+ */
+export function makeCreek(
+  at: { i: number; cx: number; cz: number; dx: number; dz: number },
+  roadY: number,
+  hw: number,
+  ground: (x: number, z: number) => number,
+  nearRoad?: (x: number, z: number) => boolean,
+): { ford: Ford; up: number; down: number; cut: number } {
+  const N = CREEK_N;
+  const M = 2 * N + 1;
+  const f: Ford = {
+    ...at,
+    level: roadY + 0.3,
+    floor: roadY - 0.04,
+    px: new Float32Array(M),
+    pz: new Float32Array(M),
+    bed: new Float32Array(M),
+    lvl: new Float32Array(M),
+    half: new Float32Array(M),
+    pool: hw + 6,
+    box: [Infinity, Infinity, -Infinity, -Infinity],
+  };
+  const rng = mulberry32(at.i * 7919 + 13);
+  /** The ground as it will be: the road's embankment blends into the land. */
+  const G = (x: number, z: number, a: number) => lerp(roadY, ground(x, z), smoothstep(hw + 2.2, 38, a));
+  // Which way the land falls across the road.
+  const nx = at.dz;
+  const nz = -at.dx;
+  let lo = 0;
+  let hi = 0;
+  for (let s = 30; s <= 90; s += 15) {
+    lo += ground(at.cx - nx * s, at.cz - nz * s);
+    hi += ground(at.cx + nx * s, at.cz + nz * s);
+  }
+  const down = hi < lo ? 1 : -1;
+  const width = 0.9 + rng() * 0.8;
+  const len = [0, 0];
+  let cut = 0;
+  f.px[N] = at.cx;
+  f.pz[N] = at.cz;
+  f.bed[N] = f.floor;
+  f.lvl[N] = f.level;
+  f.half[N] = POOL_HALF;
+  for (const side of [down, -down]) {
+    const downstream = side === down;
+    let x = at.cx;
+    let z = at.cz;
+    let ux = nx * side;
+    let uz = nz * side;
+    let prev = f.floor;
+    let ended = false;
+    let a = 0;
+    for (let k = 1; k <= N; k++) {
+      const idx = N + side * k;
+      if (!ended) {
+        // Straight off the road, then along the low ground: of a few ways
+        // ahead, the one where the land lies lowest (the valley floor).
+        if (a > f.pool + 4) {
+          let best = Infinity;
+          let bx = ux;
+          let bz = uz;
+          for (const turn of [-0.5, -0.25, 0, 0.25, 0.5]) {
+            const c = Math.cos(turn);
+            const sn = Math.sin(turn);
+            const tx = ux * c - uz * sn;
+            const tz = ux * sn + uz * c;
+            // Keep heading away from the road.
+            if (tx * nx * side + tz * nz * side < 0.25) continue;
+            const g = ground(x + tx * 7, z + tz * 7) + Math.abs(turn) * 0.35;
+            if (g < best) {
+              best = g;
+              bx = tx;
+              bz = tz;
+            }
+          }
+          // Not too sharply: a creek bends, it does not zigzag.
+          ux = ux * 0.6 + bx * 0.4;
+          uz = uz * 0.6 + bz * 0.4;
+          const l = Math.hypot(ux, uz) || 1;
+          ux /= l;
+          uz /= l;
+        }
+        x += ux * CREEK_STEP;
+        z += uz * CREEK_STEP;
+        a += CREEK_STEP;
+        if (a > f.pool + 10 && nearRoad?.(x, z)) ended = true;
+      }
+      f.px[idx] = x;
+      f.pz[idx] = z;
+      if (ended) {
+        f.bed[idx] = prev;
+        f.lvl[idx] = prev;
+        continue;
+      }
+      if (a <= f.pool) {
+        f.bed[idx] = f.floor;
+        f.lvl[idx] = f.level;
+        f.half[idx] = POOL_HALF;
+        continue;
+      }
+      // The channel sits this far below the land; shallower right by the road.
+      const depth = 0.04 + 0.46 * smoothstep(f.pool, f.pool + 12, a) + 0.3 * smoothstep(f.pool, f.pool + 30, a);
+      const want = G(x, z, a) - depth;
+      let bed: number;
+      if (downstream) {
+        // Always a little lower; through a rise it has to cut.
+        bed = Math.min(prev - 0.01 * CREEK_STEP, want);
+        if (want - bed > 1.8) ended = true;
+        else cut = Math.max(cut, want - bed);
+      } else {
+        // Never lower than below it; a dip in the land ends it at a spring.
+        if (want < prev - 0.3) ended = true;
+        bed = Math.max(prev, Math.min(want, prev + 0.45 * CREEK_STEP));
+      }
+      if (ended) {
+        f.bed[idx] = prev;
+        f.lvl[idx] = prev;
+        continue;
+      }
+      prev = bed;
+      len[downstream ? 0 : 1] = a;
+      f.bed[idx] = bed;
+      // Spreads out into the pool by the road, a brook further off.
+      f.half[idx] = lerp(POOL_HALF, width * (1 + (downstream ? a * 0.003 : 0)), smoothstep(f.pool, f.pool + 12, a));
+      f.lvl[idx] = bed + lerp(0.34, 0.2, smoothstep(f.pool, f.pool + 30, a));
+    }
+  }
+  // The water peters out toward both ends.
+  for (const side of [down, -down]) {
+    const L = len[side === down ? 0 : 1];
+    for (let k = 1; k <= N; k++) {
+      const a = k * CREEK_STEP;
+      const idx = N + side * k;
+      if (a > L) f.half[idx] = 0;
+      else if (a > f.pool) f.half[idx] *= 0.35 + 0.65 * smoothstep(L, L - 22, a);
+    }
+  }
+  for (let k = 0; k < M; k++) {
+    if (f.half[k] <= 0 && k !== N) continue;
+    f.box[0] = Math.min(f.box[0], f.px[k] - 16);
+    f.box[1] = Math.min(f.box[1], f.pz[k] - 16);
+    f.box[2] = Math.max(f.box[2], f.px[k] + 16);
+    f.box[3] = Math.max(f.box[3], f.pz[k] + 16);
+  }
+  return { ford: f, up: len[1], down: len[0], cut };
+}
+
+/** The point of the creek nearest (x, z): its bed, level and half width there,
+ *  how far off its centre line (x, z) is, and how far along from the road. */
+interface CreekHit {
+  bed: number;
+  lvl: number;
+  half: number;
+  off: number;
+  a: number;
+}
+const HIT: CreekHit = { bed: 0, lvl: 0, half: 0, off: 0, a: 0 };
+
+function creekHit(f: Ford, x: number, z: number): CreekHit | null {
+  if (x < f.box[0] || z < f.box[1] || x > f.box[2] || z > f.box[3]) return null;
+  let best = Infinity;
+  let bk = -1;
+  let bt = 0;
+  for (let k = 0; k < 2 * CREEK_N; k++) {
+    if (f.half[k] <= 0 && f.half[k + 1] <= 0) continue;
+    const ax = f.px[k];
+    const az = f.pz[k];
+    const ex = f.px[k + 1] - ax;
+    const ez = f.pz[k + 1] - az;
+    const l2 = ex * ex + ez * ez || 1;
+    const t = clamp(((x - ax) * ex + (z - az) * ez) / l2, 0, 1);
+    const d = (ax + ex * t - x) ** 2 + (az + ez * t - z) ** 2;
+    if (d < best) {
+      best = d;
+      bk = k;
+      bt = t;
+    }
+  }
+  if (bk < 0) return null;
+  const h0 = f.half[bk];
+  const h1 = f.half[bk + 1];
+  HIT.bed = lerp(f.bed[bk], f.bed[bk + 1], bt);
+  HIT.lvl = lerp(f.lvl[bk], f.lvl[bk + 1], bt);
+  HIT.half = h0 > 0 && h1 > 0 ? lerp(h0, h1, bt) : 0;
+  HIT.off = Math.sqrt(best);
+  HIT.a = Math.abs(bk + bt - CREEK_N) * CREEK_STEP;
+  return HIT;
+}
+
+/** The ground `h` at (x, z) with the ford's stream bed dug into it. */
+export function creekGround(f: Ford, x: number, z: number, h: number): number {
+  const w = creekHit(f, x, z);
+  if (!w || w.half <= 0.05) return h;
+  // The road has its own dip.
+  const across = Math.abs((x - f.cx) * f.dz - (z - f.cz) * f.dx);
+  const clear = smoothstep(3.5, 7, Math.max(across, w.a > f.pool + 2 ? 99 : 0));
+  if (clear <= 0) return h;
+  const bank = 2.2 + w.half * 0.5;
+  if (w.off > w.half + bank) return h;
+  const edge = w.lvl + 0.1;
+  let y: number;
+  if (w.off < w.half) y = w.bed + (edge - w.bed) * (w.off / w.half) ** 2 + fbm(x / 4, z / 4, f.i, 2) * 0.1;
+  else y = lerp(edge, h, smoothstep(w.half, w.half + bank, w.off));
+  // Only ever dug in, except a lip to keep the water in its bed.
+  return lerp(h, Math.min(y, Math.max(h, edge)), clear);
+}
+
+/** The water level over (x, z) if it is in the ford's pool or creek
+ *  (whatever the ground there), else NaN. */
+export function creekLevel(f: Ford, x: number, z: number): number {
+  const ex = x - f.cx;
+  const ez = z - f.cz;
+  const across = Math.abs(ex * f.dz - ez * f.dx);
+  const along = Math.abs(ex * f.dx + ez * f.dz);
+  // The road's own dip, edge to edge.
+  if (across <= f.pool - 4.5 && along < FORD_HALF) return f.level;
+  const w = creekHit(f, x, z);
+  if (!w || w.half <= 0.05 || w.off > w.half + 0.4) return NaN;
+  return w.a <= f.pool + 1 ? f.level : w.lvl;
+}
+
+/** Is (x, z), with the ground at `h`, under the ford's water? */
+export function inCreek(f: Ford, x: number, z: number, h: number): boolean {
+  const l = creekLevel(f, x, z);
+  return h < l - 0.02;
+}
+
+/** Unit vector along the creek at point k (pointing away from index 0). */
+export function creekDir(f: Ford, k: number): { x: number; z: number } {
+  const a = clamp(k - 1, 0, 2 * CREEK_N);
+  const b = clamp(k + 1, 0, 2 * CREEK_N);
+  const x = f.px[b] - f.px[a];
+  const z = f.pz[b] - f.pz[a];
+  const l = Math.hypot(x, z) || 1;
+  return { x: x / l, z: z / l };
+}
+
+/** Spots along the creek's banks where trees and bushes grow. */
+export function creekBanks(f: Ford, rng: () => number, put: (x: number, z: number, tree: boolean) => void): void {
+  for (let k = 0; k <= 2 * CREEK_N; k++) {
+    const a = Math.abs(k - CREEK_N) * CREEK_STEP;
+    if (a < f.pool + 8 || f.half[k] <= 0.05 || rng() > 0.55) continue;
+    const u = creekDir(f, k);
+    const off = (rng() < 0.5 ? -1 : 1) * (f.half[k] + 1.8 + rng() * rng() * 7);
+    put(f.px[k] - u.z * off, f.pz[k] + u.x * off, rng() < 0.45);
+  }
+}
 
 export interface Span {
   a: number;
@@ -185,12 +457,36 @@ export interface Switchbacks {
 }
 
 export interface Landmark {
-  kind: 'windmill' | 'ruin' | 'pier' | 'harbour';
+  kind: 'windmill' | 'ruin' | 'pier' | 'harbour' | 'pillar' | 'summit' | 'pagoda' | 'temple' | 'market';
   x: number;
   z: number;
   /** Yaw of the landmark's +z (a pier points out to sea). */
   rot: number;
   seed: number;
+  /** Radius, for those that come in sizes (karst pillars). */
+  size?: number;
+  /** Height, likewise. */
+  height?: number;
+}
+
+/** Radius kept clear of trees and growth round a landmark. */
+export function landmarkClear(m: Landmark): number {
+  switch (m.kind) {
+    case 'harbour':
+      return 26;
+    case 'ruin':
+      return 13;
+    case 'pillar':
+      return (m.size ?? 20) + 3;
+    case 'pagoda':
+      return 10;
+    case 'temple':
+      return 24;
+    case 'market':
+      return 11;
+    default:
+      return 6;
+  }
 }
 
 /**

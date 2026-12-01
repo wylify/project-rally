@@ -16,14 +16,18 @@ import { SEA_LEVEL } from './coast';
 import { addArches, addFords, addTunnels } from './featureMesh';
 import type { RoadLike } from './features';
 import { addLandmarks } from './landmarkMesh';
+import { addEnds } from './endsMesh';
+import { padWeight } from './ends';
+import { vistaMeshes } from './vistaMesh';
+import type { VistaGround } from './vistaMesh';
 import { GB, addRail } from './structures';
 import { surfaceAtlas } from './atlas';
 import type { Prop, Stage } from './stage';
 import { knock } from './knock';
 import { fleet, surfGeometry, surfMaterial } from './coastMesh';
 import { ROAD_HALF, farLandFor } from './stage';
-import { TREE_DIM, colorGeo, crossCard, placeGantry, instanced, rockGeometry } from './stageMesh';
-import type { Inst } from './stageMesh';
+import { BAMBOO, TREE_DIM, TREE_WIND, colorGeo, crossCard, placeGantry, instanced, instancedCards, rockGeometry } from './stageMesh';
+import type { CardInst, Inst } from './stageMesh';
 import { retroMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
@@ -151,7 +155,7 @@ class Kit {
     };
     this.terrainMat = s(retroMaterial(ground));
     this.vergeMat = s(onGround(retroMaterial(ground), 1));
-    for (const sp of ['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm'] as Species[]) {
+    for (const sp of ['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm', 'cypress', 'jungle', 'bamboo'] as Species[]) {
       const [w, h] = TREE_DIM[sp];
       this.treeGeo.set(sp, s(crossCard(w, h, sp === 'shrub' ? 2 : 3)));
     }
@@ -228,22 +232,38 @@ class Kit {
     return this._roadTex;
   }
 
+  private cardSets = new Map<boolean, { mat: THREE.ShaderMaterial; rects: Map<Species, [number, number, number, number][]> }>();
+  /** Every species' cards in one shared texture (one per snow state), and where each card is. */
+  cards(snow: boolean): { mat: THREE.ShaderMaterial; rects: Map<Species, [number, number, number, number][]> } {
+    let set = this.cardSets.get(snow);
+    if (!set) {
+      const sp = this.b.species;
+      const kinds = (['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm', 'cypress', 'jungle', 'bamboo'] as Species[]).filter((k) => (sp[k] ?? 0) > 0 || k === 'pine');
+      const texs: THREE.Texture[] = [];
+      const at = new Map<Species, number[]>();
+      for (const k of kinds) {
+        const own = this.cardTextures(k, snow);
+        at.set(k, own.map((_, i) => texs.length + i));
+        texs.push(...own);
+      }
+      const atlas = T.packCards(texs);
+      for (const t of texs) t.dispose();
+      this.shared.add(atlas.tex);
+      const mat = retroMaterial({ map: atlas.tex, cards: true, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1 });
+      this.shared.add(mat);
+      const rects = new Map<Species, [number, number, number, number][]>();
+      for (const [k, idx] of at) rects.set(k, idx.map((i) => atlas.rects[i]));
+      this.cardSets.set(snow, (set = { mat, rects }));
+    }
+    return set;
+  }
+
   /** Card materials for a tree species (one per texture variant). */
   trees(sp: Species, snow: boolean): THREE.ShaderMaterial[] {
     const key = sp + (snow ? '*' : '');
     let list = this.treeMats.get(key);
     if (!list) {
-      const b = this.b;
-      const texs: THREE.Texture[] =
-        sp === 'pine'
-          ? [T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, snow), T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, snow)]
-          : sp === 'leafy' || sp === 'birch'
-            ? T.broadleafCards(b, sp === 'birch')
-              : sp === 'palm'
-                ? [T.palmCard(b.seed + 10, b.treeColor, b.trunkColor), T.palmCard(b.seed + 11, b.treeColor2, b.trunkColor)]
-              : sp === 'cactus'
-                ? [T.cactusCard(b.seed + 6)]
-                : [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)];
+      const texs = this.cardTextures(sp, snow);
       list = texs.map((tex) => {
         this.shared.add(tex);
         const m = retroMaterial({ map: tex, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: sp === 'cactus' ? 0 : sp === 'palm' ? 0.55 : 0.35 });
@@ -253,6 +273,29 @@ class Kit {
       this.treeMats.set(key, list);
     }
     return list;
+  }
+
+  private cardTextures(sp: Species, snow: boolean): THREE.Texture[] {
+    {
+      const b = this.b;
+      const texs: THREE.Texture[] =
+        sp === 'pine'
+          ? [T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, snow), T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, snow)]
+          : sp === 'leafy' || sp === 'birch'
+            ? T.broadleafCards(b, sp === 'birch')
+              : sp === 'palm'
+                ? [T.palmCard(b.seed + 10, b.treeColor, b.trunkColor), T.palmCard(b.seed + 11, b.treeColor2, b.trunkColor)]
+              : sp === 'cypress'
+                ? [T.cypressCard(b.seed + 12, b.treeColor, b.treeColor2, b.trunkColor, snow), T.cypressCard(b.seed + 13, b.treeColor2, b.treeColor, b.trunkColor, snow)]
+              : sp === 'jungle'
+                ? [T.jungleCard(b.seed + 14, b.leafColor, b.leafColor2, b.trunkColor), T.jungleCard(b.seed + 15, b.leafColor2, b.leafColor, b.trunkColor)]
+              : sp === 'bamboo'
+                ? [T.bambooCard(b.seed + 16, BAMBOO[0], BAMBOO[1]), T.bambooCard(b.seed + 17, BAMBOO[1], BAMBOO[0])]
+              : sp === 'cactus'
+                ? [T.cactusCard(b.seed + 6)]
+                : [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)];
+      return texs;
+    }
   }
 
   tuft(flowers: boolean, grass: number): THREE.ShaderMaterial {
@@ -367,6 +410,14 @@ export class EndlessView {
       const v = smoothstep(hw + 4, hw + 1, d);
       out.lerp(p.verge, v);
       dirt = Math.max(dirt, v * 0.95);
+    }
+    // The service park's gravel apron.
+    if (this.track.pads.length) {
+      const k = padWeight(this.track.pads, b.seed, x, z);
+      if (k > 0) {
+        out.lerp(p.verge, k * 0.85);
+        dirt = Math.max(dirt, k);
+      }
     }
     return [steep, dirt];
   }
@@ -598,14 +649,15 @@ export class EndlessView {
       if (!l) by.set(t.sp, (l = []));
       l.push(t);
     }
+    // All of them from the shared card texture: one draw call.
+    const set = this.kit.cards(snow);
+    const all: CardInst[] = [];
     for (const [sp, list] of by) {
-      const mats = this.kit.trees(sp, snow);
-      const geo = this.kit.treeGeo.get(sp)!;
-      mats.forEach((mat, vi) => {
-        const part = list.filter((_, i) => i % mats.length === vi);
-        if (part.length) instanced(group, geo, mat, part, 1e6);
-      });
+      const rects = set.rects.get(sp) ?? set.rects.get('pine')!;
+      const [w, h] = TREE_DIM[sp];
+      list.forEach((it, i) => all.push({ ...it, card: rects[i % rects.length], w, h, wind: TREE_WIND[sp] }));
     }
+    if (all.length) instancedCards(group, set.mat, all, 1e6);
   }
 
   // ---------------------------------------------------------------- road pieces
@@ -848,6 +900,19 @@ export class EndlessView {
         }
       }
       if (pc.landmarks.length) group.userData.spinners = addLandmarks(group, road, pc.landmarks);
+      // The public road and service park at the start; the stop control past a finish.
+      const ends = pc.index === 0 ? tr.endProps.filter((p) => p.kind !== 'stop') : [];
+      const stop = Number.isFinite(tr.finishIndex) ? tr.finishIndex + 130 : -1;
+      if (stop >= pc.a && stop < pc.b) ends.push(...tr.endProps.filter((p) => p.kind === 'stop'));
+      const heights = { heightAt: (x: number, z: number) => tr.heightAt(x, z), normalAt: (x: number, z: number, o: { x: number; y: number; z: number }) => tr.normalAt(x, z, o) };
+      if (ends.length || (pc.index === 0 && tr.junctions.length)) addEnds(group, { ...heights, biome: tr.biome, junctions: pc.index === 0 ? tr.junctions : [], endProps: ends, signSeed: tr.signSeed });
+      // Aqueducts, hilltop towns and ski runs placed by this piece.
+      const mineV = (v: { p: number }) => v.p === pc.index;
+      const aqs = tr.aqueducts.filter(mineV);
+      const towns = tr.hilltops.filter(mineV);
+      const runs = tr.skiRuns.filter(mineV);
+      const g: VistaGround = { ...heights, biome: tr.dressedFor(tr.sectorOf(mid)), groundAt: (x, z) => tr.heightAt(x, z), clearance: (x, z) => tr.clearance(x, z) };
+      for (let k = 0; k < Math.max(1, towns.length, runs.length); k++) vistaMeshes(group, g, { aqueducts: k === 0 ? aqs : [], hilltop: towns[k] ?? null, ski: runs[k] ?? null }, true);
     }
 
     // ---- gantries

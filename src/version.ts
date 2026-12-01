@@ -15,6 +15,24 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.13.0',
+    date: '2026-12-01',
+    title: 'Tuscany, jungle, karst, islands and bamboo hills',
+    notes: [
+      'Bamboo Hills: a new, very hilly East Asian landscape of lush green slopes and bamboo groves. Pagodas stand on the rises, walled temples with red columns and curved tile roofs sit back from the road, and villages hold a street market with stalls, paper lanterns strung across the road and painted gateways at each end. Two new stages, Pagoda Hills and Bamboo Valley, and the Jade Mountain Cup championship; in endless, pagodas, temples and roadside markets.',
+      'Four new landscapes, in stages, seeds and endless: Tuscan hills with cypresses, olive trees, vineyards and ochre farmhouses; a rainforest on red mud roads; karst country where limestone towers rise out of the fields; and an island coast with islands out at sea. Seven new stages and a Mediterranean Cup championship.',
+      'Roman aqueducts stride across valleys (sometimes right over the road), walled towns sit on distant hilltops, and winter stages can have a ski run with its chairlift crossing the road. Shore to Summit climbs from a beach to a mountain top, and Summit to Shore comes back down. Ski runs are groomed, fenced and have snow cannons and a piste basher.',
+      'Water splashes are now creeks: they cross the road in a dip and wind away through the woods, running downhill.',
+      'Stages start from a public road with a service park beside it, and finish at a stop control before meeting another road, instead of ending in the middle of nowhere.',
+      'A road never runs across itself any more, not even past the finish, except over a bridge: some stages (Crossover Woods, and a quarter of the seeds) loop round and pass over their own road.',
+      'Endless runs start from a public road and a service park too, and pass aqueducts, hilltop towns and, in winter, ski runs.',
+      'Seeds now draw from every landscape equally, so a seed may give a different stage than before.',
+      'MY STAGES: save a seeded stage, or the route of an endless run, under your own name to drive again later.',
+      'Time of day and weather can be picked in the stage menus, random by default.',
+      'Faster drawing: trees, ground and roads are drawn in fewer, bigger pieces, and every tree comes from one shared texture.',
+    ],
+  },
+  {
     version: '0.12.0',
     date: '2026-11-30',
     title: 'Rivers, viaducts and things to knock over',

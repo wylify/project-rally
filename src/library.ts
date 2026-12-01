@@ -1,0 +1,74 @@
+// The player's own stages: seeded stages and endless routes they chose to
+// keep, under names they gave them. Kept in localStorage with the rest of
+// the progress (so BACK UP / RESTORE covers them too).
+
+const KEY = 'retro-rally:saved-stages';
+
+interface SavedBase {
+  /** Unique key: `seed:<n>` or `endless:<biome>:<n>:...`. */
+  key: string;
+  name: string;
+  /** When it was saved (ISO date). */
+  saved: string;
+}
+
+/** A stage from a seed. */
+export interface SavedSeed extends SavedBase {
+  kind: 'seed';
+  seed: number;
+}
+
+/** An endless route: its seed and everything that shapes it. */
+export interface SavedRoute extends SavedBase {
+  kind: 'endless';
+  seed: number;
+  biome: string;
+  season: string;
+  lengthKm: number;
+  sectorKm: number;
+  ultra: boolean;
+  changing: boolean;
+  time: string;
+  weather: string;
+}
+
+export type Saved = SavedSeed | SavedRoute;
+
+export function loadSaved(): Saved[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(KEY) ?? '[]') as Saved[];
+    return Array.isArray(list) ? list.filter((s) => s && typeof s.key === 'string' && typeof s.name === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function store(list: Saved[]): boolean {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(list));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isSaved(key: string): boolean {
+  return loadSaved().some((s) => s.key === key);
+}
+
+/** Saves (or renames, if the key is already there); false if storage refused. */
+export function saveEntry(entry: Saved): boolean {
+  const list = loadSaved();
+  const k = list.findIndex((s) => s.key === entry.key);
+  if (k >= 0) list[k] = { ...list[k], name: entry.name };
+  else list.unshift(entry);
+  return store(list);
+}
+
+export function removeEntry(key: string): void {
+  store(loadSaved().filter((s) => s.key !== key));
+}
+
+export function renameEntry(key: string, name: string): void {
+  store(loadSaved().map((s) => (s.key === key ? { ...s, name } : s)));
+}

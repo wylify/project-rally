@@ -3,18 +3,21 @@
 
 import * as THREE from 'three';
 import { SEA_LEVEL } from './coast';
+import { asianLandmark } from './asianMesh';
 import { boat } from './coastMesh';
 import type { Landmark, RoadLike } from './features';
-import { mulberry32 } from './noise';
+import { fbm, mulberry32 } from './noise';
 import { retroMaterial } from './retro';
 import { GB } from './structures';
 import { SURF, surfaceAtlas } from './atlas';
+
+type V3 = [number, number, number];
 
 function windmill(root: THREE.Object3D, gb: GB, stage: Pick<RoadLike, 'biome' | 'groundAt'>, m: Landmark): THREE.Object3D {
   const b = stage.biome;
   const y = stage.groundAt(m.x, m.z) - 0.4;
   const white = b.houseStyle === 'stone' ? 0x9a948a : 0xe8e2d4;
-  const cap = b.houseStyle === 'med' ? 0xa8482e : 0x4a3a30;
+  const cap = b.houseStyle === 'med' || b.houseStyle === 'tuscan' ? 0xa8482e : 0x4a3a30;
   gb.at(m.x, y, m.z, m.rot);
   // An eight-sided tower, narrowing upward.
   const ring = (r: number, h: number) => Array.from({ length: 8 }, (_, k) => [Math.cos((k / 8) * Math.PI * 2) * r, h, Math.sin((k / 8) * Math.PI * 2) * r] as [number, number, number]);
@@ -175,14 +178,88 @@ function harbour(root: THREE.Object3D, gb: GB, stage: Pick<RoadLike, 'biome' | '
   }
 }
 
+/** A tower of limestone: sheer, fluted sides, ledges and a domed top grown
+ *  over with green, and dark streaks where the rain runs down. */
+function pillar(gb: GB, stage: Pick<RoadLike, 'biome' | 'groundAt'>, m: Landmark): void {
+  const b = stage.biome;
+  const rng = mulberry32(m.seed);
+  const R = m.size ?? 18;
+  const H = m.height ?? 70;
+  const y0 = stage.groundAt(m.x, m.z) - 3;
+  const lime = new THREE.Color(b.rockColor).lerp(new THREE.Color(0xc8c4b4), 0.4);
+  const green = new THREE.Color(b.treeColor).lerp(new THREE.Color(b.leafColor), 0.4);
+  const SEG = 14;
+  const RINGS = 11;
+  const ph = rng() * 10;
+  const ring: V3[][] = [];
+  for (let j = 0; j <= RINGS; j++) {
+    const u = j / RINGS;
+    // Sheer up to the shoulders, then a dome.
+    const dome = u > 0.78 ? Math.sqrt(Math.max(0, 1 - ((u - 0.78) / 0.24) ** 2)) : 1;
+    const row: V3[] = [];
+    for (let k = 0; k < SEG; k++) {
+      const a = (k / SEG) * Math.PI * 2 + m.rot;
+      const flute = 1 + 0.16 * fbm(a * 1.6 + ph, u * 3.5, m.seed, 2) + 0.06 * Math.sin(a * 5 + u * 7);
+      const r = R * (1.08 - 0.22 * u) * flute * dome + (j === 0 ? 3 : 0);
+      row.push([m.x + Math.cos(a) * r, y0 + H * Math.min(u, 0.995) + (j === RINGS ? H * 0.02 : 0), m.z + Math.sin(a) * r]);
+    }
+    ring.push(row);
+  }
+  gb.surf = SURF.STONE;
+  const tmp = new THREE.Color();
+  for (let j = 0; j < RINGS; j++)
+    for (let k = 0; k < SEG; k++) {
+      const n = (k + 1) % SEG;
+      const u = (j + 0.5) / RINGS;
+      const a = ((k + 0.5) / SEG) * Math.PI * 2;
+      // Green on the top and on ledges; dark streaks down the faces.
+      const veg = u > 0.76 || fbm(a * 2 + ph, u * 6, m.seed + 3, 2) > 0.35 ? 1 : 0;
+      const streak = fbm(a * 4 + ph, 0.5, m.seed + 5, 2) * 0.5 + 0.5;
+      tmp.copy(lime).multiplyScalar(0.72 + streak * 0.35);
+      if (veg) tmp.lerp(green, 0.85);
+      gb.quadW(ring[j][k], ring[j][n], ring[j + 1][n], ring[j + 1][k], tmp.getHex(), 0.9 + (k % 2) * 0.08);
+    }
+  // Cap.
+  const top: V3 = [m.x, y0 + H * 1.04, m.z];
+  for (let k = 0; k < SEG; k++) gb.triW(ring[RINGS][k], ring[RINGS][(k + 1) % SEG], top, green.getHex(), 0.95);
+}
+
+/** A summit: a wooden cross, a little stone chapel and a red and white radio mast. */
+function summit(gb: GB, stage: Pick<RoadLike, 'biome' | 'groundAt'>, m: Landmark): void {
+  const b = stage.biome;
+  const y = stage.groundAt(m.x, m.z) - 0.3;
+  const stone = new THREE.Color(b.rockColor).lerp(new THREE.Color(0xd8d0c0), 0.5).getHex();
+  gb.at(m.x, y, m.z, m.rot);
+  gb.surf = SURF.STONE;
+  gb.box(0, 1.6, 0, 4.2, 3.2, 6, stone);
+  gb.roof(4.2, 6, 3.2, 0.8, 0.3, b.groundKind === 'snow' ? 0xeef2f6 : 0x4a4a4e, stone, { roof: b.groundKind === 'snow' ? SURF.SNOW : SURF.SLATE, gable: SURF.STONE });
+  gb.box(0, 5.4, 3.1, 1.2, 1.6, 0.4, stone);
+  gb.surf = SURF.BOARDS;
+  gb.box(0, 1, 3.02, 1, 2, 0.08, 0x5a3e28);
+  // The cross on a cairn.
+  gb.surf = SURF.STONE;
+  gb.box(-5, 0.5, 2, 1.8, 1, 1.8, 0x8a867e);
+  gb.surf = SURF.TIMBER;
+  gb.box(-5, 3.2, 2, 0.3, 5, 0.3, 0x6a4a30);
+  gb.box(-5, 4.4, 2, 2, 0.28, 0.28, 0x6a4a30);
+  // Radio mast: a lattice in red and white bands, with a dish.
+  gb.surf = SURF.STEEL;
+  for (let k = 0; k < 8; k++) gb.box(6, 1.5 + k * 3, -2, 0.9 - k * 0.06, 3, 0.9 - k * 0.06, k % 2 ? 0xe8e8e4 : 0xc82a22);
+  gb.cylinder(6, -1.2, 0.8, 16, 16.2, 0xd8d8dc, 0, 0xd8d8dc, 8);
+}
+
 /** Adds every landmark of the stage; returns the wheels that should turn. */
 export function addLandmarks(root: THREE.Object3D, stage: Pick<RoadLike, 'biome' | 'groundAt'>, landmarks: Landmark[]): THREE.Object3D[] {
   const gb = new GB();
+  const win = new GB();
   const spinners: THREE.Object3D[] = [];
   for (const m of landmarks) {
-    if (m.kind === 'windmill') spinners.push(windmill(root, gb, stage, m));
+    if (m.kind === 'pagoda' || m.kind === 'temple' || m.kind === 'market') asianLandmark(gb, win, m, stage.biome, (x, z) => stage.groundAt(x, z));
+    else if (m.kind === 'windmill') spinners.push(windmill(root, gb, stage, m));
     else if (m.kind === 'ruin') ruin(gb, stage, m);
     else if (m.kind === 'harbour') harbour(root, gb, stage, m);
+    else if (m.kind === 'pillar') pillar(gb, stage, m);
+    else if (m.kind === 'summit') summit(gb, stage, m);
     else {
       gb.at(0, 0, 0, 0);
       pier(gb, stage, m.x, m.z, m.rot, 14 + (m.seed % 9));
@@ -190,5 +267,7 @@ export function addLandmarks(root: THREE.Object3D, stage: Pick<RoadLike, 'biome'
   }
   const geo = gb.geometry();
   if (geo) root.add(new THREE.Mesh(geo, retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas() })));
+  const wgeo = win.geometry();
+  if (wgeo) root.add(new THREE.Mesh(wgeo, retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas: surfaceAtlas(), texGain: stage.biome.night ? 1.6 : 1.9 })));
   return spinners;
 }

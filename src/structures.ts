@@ -12,6 +12,7 @@ import { mulberry32 } from './noise';
 import { SURF, SURF_SIZE } from './atlas';
 import type { Surf } from './atlas';
 import type { Drape, DV } from './ground';
+import { asianHouse, stall, templeHall } from './asianMesh';
 
 type V3 = [number, number, number];
 
@@ -161,6 +162,59 @@ export class GB {
     this.surf = keep;
   }
 
+  /**
+   * Hipped roof with curved, upturned eaves (East Asian), over a footprint
+   * hx × hz (half sizes) with its eaves at height y. The slope is flat at the
+   * eaves and steepens to the ridge; the corners curl up by `curl`.
+   */
+  flaredRoof(hx: number, hz: number, y: number, rise: number, over: number, curl: number, hex: number, ridge = hex): void {
+    const alongZ = hz > hx;
+    const A = (alongZ ? hz : hx) + over;
+    const B = (alongZ ? hx : hz) + over;
+    const P = (a: number, yy: number, b: number): V3 => (alongZ ? [-b, yy, a] : [a, yy, b]);
+    const ring = (t: number): V3[] => {
+      const a = A - t * B;
+      const b = B * (1 - t);
+      const yy = y + rise * Math.pow(t, 1.6);
+      const lift = curl * Math.pow(1 - t, 1.5);
+      const pts: V3[] = [];
+      // Round the eaves (counter-clockwise from above), four steps a side.
+      const side = (x0: number, z0: number, x1: number, z1: number) => {
+        for (let k = 0; k < 4; k++) {
+          const u = k / 4;
+          const e = (u * 2 - 1) ** 2;
+          pts.push(P(x0 + (x1 - x0) * u, yy + lift * e, z0 + (z1 - z0) * u));
+        }
+      };
+      side(-a, b, a, b);
+      side(a, b, a, -b);
+      side(a, -b, -a, -b);
+      side(-a, -b, -a, b);
+      return pts;
+    };
+    const rings = [0, 0.28, 0.6, 1].map(ring);
+    for (let r = 0; r < rings.length - 1; r++) {
+      const lo = rings[r];
+      const hi = rings[r + 1];
+      for (let k = 0; k < 16; k++) {
+        const n = (k + 1) % 16;
+        const face = Math.floor(k / 4);
+        this.quad(lo[k], lo[n], hi[n], hi[k], hex, face % 2 ? 0.86 : 1);
+      }
+    }
+    // The ridge, its ends turned up.
+    const L = A - B;
+    const top = y + rise;
+    if (L > 0.3) {
+      if (alongZ) this.box(0, top + 0.1, 0, 0.3, 0.26, 2 * L + 0.4, ridge);
+      else this.box(0, top + 0.1, 0, 2 * L + 0.4, 0.26, 0.3, ridge);
+      for (const s of [-1, 1]) {
+        const e = P(s * (L + 0.15), top + 0.35, 0);
+        this.box(e[0], e[1], e[2], 0.34, 0.6, 0.34, ridge);
+      }
+    }
+  }
+
   /** Upright cylinder with an optional cone top. */
   cylinder(cx: number, cz: number, r: number, y0: number, y1: number, hex: number, cone = 0, coneHex = hex, seg = 10): void {
     for (let k = 0; k < seg; k++) {
@@ -213,6 +267,9 @@ const PALETTES: Record<HouseStyle, Palette> = {
   farm: { walls: [0xe8e0d0, 0xe0d4b8, 0xa8503a], roof: 0x9a3a2a, trim: 0xf2eee6, wood: 0x6a4a34, pitch: 0.75, over: 0.35, barn: 0x8a3226, fence: 0xe6e2d8, stone: 0x9a9284, wallSurf: SURF.PLASTER, roofSurf: SURF.TILES },
   med: { walls: [0xf2eee6, 0xe8d8b0, 0xf0e0c8], roof: 0xc0602a, trim: 0x5a7a9a, wood: 0x7a5a3a, pitch: 0.32, over: 0.3, barn: 0xd8c8a8, fence: 0x8a6a4a, stone: 0xc8bca4, wallSurf: SURF.PLASTER, roofSurf: SURF.TILES, shutter: 0x4a7a8a },
   stone: { walls: [0x8a8680, 0x7a7670, 0x9a948a], roof: 0x3e4248, trim: 0xe8e4dc, wood: 0x4a3a2a, pitch: 0.75, over: 0.25, barn: 0x7a7670, fence: 0x5a4a3a, stone: 0x86827a, wallSurf: SURF.STONE, roofSurf: SURF.SLATE },
+  tuscan: { walls: [0xd8a868, 0xe0c08a, 0xc8865a, 0xe2d2b2], roof: 0xb05a32, trim: 0xe8dcc4, wood: 0x6a4a30, pitch: 0.3, over: 0.35, barn: 0xc89868, fence: 0x8a7a5a, stone: 0xb8a888, wallSurf: SURF.PLASTER, roofSurf: SURF.TILES, shutter: 0x4a6a4a },
+  asian: { walls: [0xece6d8, 0xe2dccc, 0xd8ccb4, 0x8a3a2a], roof: 0x4a5056, trim: 0x5a2e22, wood: 0x7a2a20, pitch: 0.5, over: 0.7, barn: 0x7a5a3e, fence: 0x6a4a30, stone: 0x8a8a82, wallSurf: SURF.PLASTER, roofSurf: SURF.TILES },
+  tropic: { walls: [0x8a6a48, 0x6a8a7a, 0xc8b088, 0x9a5a3a], roof: 0x8a4e32, trim: 0xe8e2d4, wood: 0x5a3e28, pitch: 0.45, over: 0.8, barn: 0x7a5a3a, fence: 0x6a4a30, stone: 0x8a8070, wallSurf: SURF.BOARDS, roofSurf: SURF.METAL, shutter: 0x3a6a5a },
 };
 
 export function paletteFor(b: Biome): Palette {
@@ -288,13 +345,18 @@ export function addBuilding(gb: GB, win: GB, bd: Building, b: Biome, y: number, 
   gb.at(bd.x, y, bd.z, bd.rot);
   win.at(bd.x, y, bd.z, bd.rot);
   const foundation = (fw: number, fd: number, top = 0.45) => {
-    gb.surf = b.houseStyle === 'adobe' || b.houseStyle === 'med' ? SURF.CONCRETE : SURF.STONE;
+    gb.surf = b.houseStyle === 'adobe' || b.houseStyle === 'med' || b.houseStyle === 'tuscan' ? SURF.CONCRETE : SURF.STONE;
     gb.box(0, (top - 1.4) / 2, 0, fw + 0.14, top + 1.4, fd + 0.14, plinth);
   };
   const downpipes = (hh: number) => {
     gb.surf = SURF.STEEL;
     for (const sx of [-1, 1]) gb.box(sx * (w / 2 - 0.12), hh / 2 - 0.2, d / 2 + 0.09, 0.09, hh + 0.4, 0.09, IRON);
   };
+  if (bd.kind === 'stall') return stall(gb, w, d, bd.seed, night, winter);
+  if (b.houseStyle === 'asian') {
+    if (bd.kind === 'house') return asianHouse(gb, win, w, d, h, bd.seed, b, night);
+    if (bd.kind === 'church') return templeHall(gb, win, w, d, h, b, night);
+  }
   switch (bd.kind) {
     case 'silo': {
       const metal = b.houseStyle === 'adobe' ? 0xc8b088 : 0xb8bcc0;
@@ -373,8 +435,9 @@ export function addBuilding(gb: GB, win: GB, bd: Building, b: Biome, y: number, 
       win.box(0, th - 6.4, tz + 1.73, 0.8, 1.2, 0.08, night ? 0xffe0a0 : 0x2a2a2e);
       const s = 1.9;
       const apex: [number, number, number] = [0, th + 6.5, tz];
-      const sp = b.houseStyle === 'med' || b.houseStyle === 'adobe' ? 0xc0602a : winter ? 0xd8dee6 : 0x3a4a44;
-      gb.surf = winter ? SURF.SNOW : b.houseStyle === 'med' || b.houseStyle === 'adobe' ? SURF.TILES : SURF.SLATE;
+      const warm = b.houseStyle === 'med' || b.houseStyle === 'adobe' || b.houseStyle === 'tuscan';
+      const sp = warm ? 0xc0602a : winter ? 0xd8dee6 : 0x3a4a44;
+      gb.surf = winter ? SURF.SNOW : warm ? SURF.TILES : SURF.SLATE;
       gb.tri([-s, th + 0.2, tz + s], [s, th + 0.2, tz + s], apex, sp);
       gb.tri([s, th + 0.2, tz + s], [s, th + 0.2, tz - s], apex, sp, 0.9);
       gb.tri([s, th + 0.2, tz - s], [-s, th + 0.2, tz - s], apex, sp, 0.8);
@@ -396,7 +459,7 @@ export function addBuilding(gb: GB, win: GB, bd: Building, b: Biome, y: number, 
       foundation(w, d, 0.7);
       gb.surf = SURF.BOARDS;
       gb.box(0, h / 2 - 0.75, 0, w, h + 1.5, d, wall);
-      const metalRoof = b.houseStyle === 'farm' || b.houseStyle === 'nordic';
+      const metalRoof = b.houseStyle === 'farm' || b.houseStyle === 'nordic' || b.houseStyle === 'tropic';
       const rs = winter ? SURF.SNOW : metalRoof ? SURF.METAL : pal.roofSurf;
       gb.roof(w, d, h, 0.6, 0.4, winter ? SNOW : metalRoof ? 0x6a6e72 : pal.roof, wall, { roof: rs, gable: SURF.BOARDS, fascia: pal.trim, ridge: winter ? SNOW : 0x4a4c50 });
       // Big braced doors on both gable ends, a loft door over them.
@@ -492,7 +555,7 @@ export function addBuilding(gb: GB, win: GB, bd: Building, b: Biome, y: number, 
         downpipes(h);
       }
       // Chimney with a cap and pots.
-      if (!pal.flat && r() < 0.7) {
+      if (!pal.flat && b.houseStyle !== 'tropic' && r() < 0.7) {
         const cy = h + d * pal.pitch * 0.4 + 0.8;
         const chim = b.houseStyle === 'stone' ? 0x6a6660 : 0x8a4a3a;
         gb.surf = b.houseStyle === 'stone' ? SURF.STONE : SURF.BRICK;
@@ -563,7 +626,7 @@ export function addRail(gb: GB, metal: GB, rail: Rail, st: Stage, b: Biome, seed
   if (pts.length < 2) return;
   gb.at(0, 0, 0, 0);
   metal.at(0, 0, 0, 0);
-  const kind = rail.kind === 'parapet' ? (b.barrier === 'armco' ? 'armco' : b.houseStyle === 'stone' || b.houseStyle === 'med' ? 'wall' : 'wood') : rail.kind;
+  const kind = rail.kind === 'parapet' ? (b.barrier === 'armco' ? 'armco' : b.houseStyle === 'stone' || b.houseStyle === 'med' || b.houseStyle === 'tuscan' ? 'wall' : 'wood') : rail.kind;
   // Side normal of each segment.
   const seg = (k: number) => {
     const a = pts[k];
@@ -653,7 +716,7 @@ export function addRail(gb: GB, metal: GB, rail: Rail, st: Stage, b: Biome, seed
 export function addBridge(gb: GB, br: Bridge, b: Biome, ground: (x: number, z: number) => number): void {
   const pal = paletteFor(b);
   // Timber for the short and middling bridges in wooden country; long ones are concrete.
-  const woodDeck = br.half < 40 && (b.houseStyle === 'nordic' || b.houseStyle === 'farm' || b.houseStyle === 'chalet');
+  const woodDeck = br.over === undefined && br.half < 40 && (b.houseStyle === 'nordic' || b.houseStyle === 'farm' || b.houseStyle === 'chalet');
   const deckCol = woodDeck ? 0x6a5440 : 0x8a8884;
   gb.at(0, 0, 0, 0);
   gb.surf = woodDeck ? SURF.TIMBER : SURF.CONCRETE;
@@ -680,10 +743,10 @@ export function addBridge(gb: GB, br: Bridge, b: Biome, ground: (x: number, z: n
   // Piers down to the river bed, evenly spaced: a long bridge gets a row of them.
   const pier = woodDeck ? 0x5a4636 : pal.stone;
   gb.surf = woodDeck ? SURF.TIMBER : SURF.STONE;
-  // A short bridge leaps its gap in one span.
+  // A short bridge leaps its gap in one span; an overpass has a pier either side of the road below.
   const spans = br.half < 8 ? 1 : Math.max(2, Math.round((2 * br.half) / (woodDeck ? 10 : br.half > 100 ? 24 : 15)));
-  for (let s = 1; s < spans; s++) {
-    const t = -br.half + (2 * br.half * s) / spans;
+  const at = br.piers ?? Array.from({ length: spans - 1 }, (_, s) => -br.half + (2 * br.half * (s + 1)) / spans);
+  for (const t of at) {
     const [px, top, pz] = P(t, 0, G);
     const foot = Math.min(...[-1.2, 0, 1.2].map((o) => ground(px + br.dz * o * 1.4, pz - br.dx * o * 1.4))) - 1.2;
     // Where the bank comes up close under the deck, no pier is needed.

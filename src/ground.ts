@@ -12,6 +12,8 @@ import * as THREE from 'three';
 const CELL = 2.5;
 
 export interface HeightSource {
+  /** Height of what is being draped, where the ground has more than one level. */
+  level?: number;
   heightAt(x: number, z: number): number;
   normalAt(x: number, z: number, out: { x: number; y: number; z: number }): void;
 }
@@ -125,8 +127,18 @@ export class Drape {
     return n;
   }
 
+  /** Height of what is draped next, where the road passes over itself (NaN: the top). */
+  level = NaN;
+
   /** Adds a triangle lying on the ground. Winding is kept. */
   tri(a: DV, b: DV, c: DV): void {
+    const was = this.src.level;
+    this.src.level = this.level;
+    this.triAt(a, b, c);
+    this.src.level = was;
+  }
+
+  private triAt(a: DV, b: DV, c: DV): void {
     let polys: DV[][] = [[a, b, c]];
     for (const f of FAMILIES) {
       const next: DV[][] = [];
@@ -165,7 +177,10 @@ export class Drape {
 
   /** Adds a triangle as it is, `lift` above the ground at its corners (bridge decks). */
   flat(a: DV, b: DV, c: DV, lift: number): void {
+    const was = this.src.level;
+    this.src.level = this.level;
     for (const v of [a, b, c]) this.idx.push(this.vertex(v, this.src.heightAt(v.x, v.z) + lift));
+    this.src.level = was;
   }
 
   /** Geometry with the attributes named in `names` (matching the sizes). */
