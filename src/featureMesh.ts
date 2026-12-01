@@ -2,9 +2,9 @@
 
 import * as THREE from 'three';
 import type { Biome } from './biomes';
-import { CREEK_N, CREEK_STEP, FORD_HALF, TUNNEL_WALL, creekDir, creekLevel } from './features';
+import { ARCH_TOP, CREEK_N, CREEK_STEP, FORD_HALF, TUNNEL_WALL, creekDir, creekLevel } from './features';
 import type { Ford, RoadLike, Span } from './features';
-import { fbm, mulberry32 } from './noise';
+import { fbm, lerp, mulberry32 } from './noise';
 import { retroMaterial } from './retro';
 
 /** Collects flat-shaded coloured triangles. */
@@ -170,32 +170,49 @@ export function addTunnels(root: THREE.Object3D, stage: RoadLike, tunnels: Span[
   for (const t of tunnels) tunnel(root, stage, t);
 }
 
-/** Natural arches: boulders heaped from one side of the road over to the other. */
+/**
+ * Natural arches: boulders heaped from one side of the road over to the other,
+ * each foot on its own ground at the foot of the rock fin the road cuts through,
+ * with more rock along the fin's crest to either side.
+ */
 export function addArches(root: THREE.Object3D, stage: RoadLike, arches: number[], rock: (seed: number, color: number) => THREE.BufferGeometry, mat: THREE.Material, b: Biome): void {
   if (!arches.length) return;
   const geos = [rock(21, b.rockColor), rock(22, b.rockColor), rock(23, b.rockColor)];
   for (const i of arches) {
     const rng = mulberry32(b.seed * 7 + i);
     const half = stage.halfAt(i) + 4.2;
-    const base = Math.min(stage.groundAt(stage.xs[i] - stage.dzs[i] * half, stage.zs[i] + stage.dxs[i] * half), stage.groundAt(stage.xs[i] + stage.dzs[i] * half, stage.zs[i] - stage.dxs[i] * half), stage.ys[i]);
+    const x0 = stage.xs[i];
+    const z0 = stage.zs[i];
+    const px = -stage.dzs[i];
+    const pz = stage.dxs[i];
+    const ground = (off: number) => stage.groundAt(x0 + px * off, z0 + pz * off);
+    // Each foot on the ground under it; the crown a fixed height over the road.
+    const yL = Math.min(ground(half), stage.ys[i] + 1.5);
+    const yR = Math.min(ground(-half), stage.ys[i] + 1.5);
+    const crown = stage.ys[i] + ARCH_TOP;
+    const place = (off: number, y: number, along: number, s: number) => {
+      const m = new THREE.Mesh(geos[Math.floor(rng() * 3)], mat);
+      m.position.set(x0 + px * off + stage.dxs[i] * (along + rng() - 0.5), y, z0 + pz * off + stage.dzs[i] * (along + rng() - 0.5));
+      m.rotation.set((rng() - 0.5) * 0.5, rng() * 6.28, (rng() - 0.5) * 0.5);
+      m.scale.set(s, s * 1.2, s);
+      root.add(m);
+    };
     const N = 22;
     for (let k = 0; k <= N; k++) {
       const a = (k / N) * Math.PI;
       const off = Math.cos(a) * half;
-      // Thick at the feet, slimmer over the top.
       const foot = 1 - Math.sin(a);
+      // From the foot's own ground up to the crown.
+      const base = lerp(yR, yL, (Math.cos(a) + 1) / 2);
+      const y = base + (crown - base) * Math.pow(Math.sin(a), 0.7) - 0.9;
       const s = 1.25 + foot * 0.9 + rng() * 0.35;
-      for (const along of foot > 0.55 ? [-1.1, 1.1] : [0]) {
-        const m = new THREE.Mesh(geos[Math.floor(rng() * 3)], mat);
-        m.position.set(
-          stage.xs[i] - stage.dzs[i] * off + stage.dxs[i] * (along + rng() - 0.5),
-          base + Math.pow(Math.sin(a), 0.7) * 7.4 - 0.9,
-          stage.zs[i] + stage.dxs[i] * off + stage.dzs[i] * (along + rng() - 0.5),
-        );
-        m.rotation.set((rng() - 0.5) * 0.5, rng() * 6.28, (rng() - 0.5) * 0.5);
-        m.scale.set(s, s * 1.2, s);
-        root.add(m);
-      }
+      for (const along of foot > 0.55 ? [-1.1, 1.1] : [0]) place(off, y, along, s);
     }
+    // The fin running on from each foot, its crest following the ground.
+    for (const side of [-1, 1])
+      for (let k = 1; k <= 5; k++) {
+        const off = side * (half + k * 2.6 + rng() * 1.5);
+        place(off, ground(off) - 1.1 - rng() * 0.6, (rng() - 0.5) * 2.2, 1.3 + rng() * 0.7);
+      }
   }
 }

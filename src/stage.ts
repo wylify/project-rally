@@ -13,7 +13,7 @@ import type { Follow } from './river';
 import type { Barrier, Biome, Season, Surface } from './biomes';
 import { Coast, SEA_LEVEL, SHORE_KEEP, reliefFor, ultraOf } from './coast';
 import type { CoastSpec } from './coast';
-import { FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, roadSurface } from './features';
+import { FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { Ford, HillGround, Landmark, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
@@ -1353,7 +1353,24 @@ export class Stage implements Track {
         this.hw[k] = lerp(this.hw[k], 3.7, smoothstep(half + 20, half, Math.abs(k - i)));
       }
     }
-    this.arches = pick(s.arches ?? 0, 20, 20, 90, 0.02);
+    // Arches where the road crosses higher ground, as through a ridge.
+    for (let a = 0; a < (s.arches ?? 0); a++) {
+      let best = -1;
+      let bestScore = -Infinity;
+      for (let tries = 0; tries < 60; tries++) {
+        const i = Math.round(lo + rng() * (hi - lo));
+        if (!free(i - 90, i + 90) || !this.straightAround(i, 20, 20, 0.02)) continue;
+        if (this.coast && this.coast.inland(this.xs[i], this.zs[i]) < 50) continue;
+        const score = this.highGround(i);
+        if (score > bestScore) {
+          bestScore = score;
+          best = i;
+        }
+      }
+      if (best < 0) break;
+      this.arches.push(best);
+      taken.push([best - 90, best + 90]);
+    }
     // Viaducts: long bridges over broad valleys, as long as the road allows.
     for (let v = 0; v < (s.viaducts ?? 0); v++) {
       const want = 120 + Math.floor(rng() * 130);
@@ -1535,7 +1552,7 @@ export class Stage implements Track {
       let base = HILL.base;
       if (n >= 0) {
         const hw = this.hw[n];
-        if (n >= hl.a - HILL_TAIL - 12 && n <= hl.b + HILL_TAIL + 12) {
+        if (n >= hl.a - (hl.tail ?? HILL_TAIL) - 12 && n <= hl.b + (hl.tail ?? HILL_TAIL) + 12) {
           // The tunnel's own road: level through the bore and its cuttings,
           // whose rock walls lean back a little further from the mouths.
           const out = Math.max(0, hl.a - n, n - hl.b);
@@ -1549,6 +1566,21 @@ export class Stage implements Track {
       if (w > 0) t = Math.max(t, lerp(t, base + HILL.rise, w));
     }
     return t;
+  }
+
+  /** How high the land stands on both sides of sample i, the lower side counting most. */
+  private highGround(i: number): number {
+    // Picked before the road's heights are settled: measured against the land under it.
+    const y = this.terrainRaw(this.xs[i], this.zs[i]);
+    let l = 0;
+    let r = 0;
+    for (const off of [12, 22, 34]) {
+      const a = this.sideOf(i, -1, this.hw[i] + off);
+      const b = this.sideOf(i, 1, this.hw[i] + off);
+      l += this.terrainRaw(a.x, a.z) - y;
+      r += this.terrainRaw(b.x, b.z) - y;
+    }
+    return Math.min(l, r) + 0.3 * Math.max(l, r);
   }
 
   /** Tunnel at sample i (within `pad` samples of one)? */
@@ -2427,6 +2459,7 @@ export class Stage implements Track {
     }
 
     const hills = this.tunnels.map((tn) => makeTunnelHill(this, tn.a, tn.b, this.length, this.spec.seed));
+    for (const i of this.arches) hills.push(makeArchRidge(this, i, this.length, this.spec.seed));
     const legacy = !!this.spec.legacy;
     const snow = legacy ? 0 : (this.biome.snowbanks ?? 0);
     const town = this.town;

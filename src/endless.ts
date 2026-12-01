@@ -12,7 +12,7 @@
 import type { Biome, Surface } from './biomes';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { Coast, SEA_LEVEL, SHORE_KEEP, reliefFor } from './coast';
-import { FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, roadSurface } from './features';
+import { FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { HillGround, TunnelHill } from './features';
 import type { Ford, Landmark, Span, Switchbacks } from './features';
 import { TOWN_SURFACE, forestAtFor, iceAtFor, terrainRawFor } from './stage';
@@ -1126,6 +1126,40 @@ export class EndlessTrack implements Track {
     this.featureNotes.splice(k, 0, note);
   }
 
+  /** Adds a hill over the land and redoes the ground of the tiles it reaches. */
+  private raiseHill(hill: TunnelHill, half: number): void {
+    this.hills.push(hill);
+    // The hill reaches well beyond the road's own carving.
+    const r = half + (hill.tail ?? HILL_TAIL) + HILL_REACH + TILE_M;
+    for (const t of this.tiles.values())
+      if (Math.hypot(t.x0 + TILE_M / 2 - hill.cx, t.z0 + TILE_M / 2 - hill.cz) < r) {
+        t.heightsDirty = true;
+        t.version++;
+      }
+  }
+
+  /** Straight, and clear of gantries, switchbacks and the finish. */
+  private setPieceFits(i: number, half: number, lim: number): boolean {
+    for (let j = i - half; j <= i + half; j += 4) if (this.bend(j) > lim) return false;
+    if (i > this.finishIndex - 150) return false;
+    const gantry = START + Math.round((i - START) / this.sectorLen) * this.sectorLen;
+    if (Math.abs(i - gantry) < half + 40) return false;
+    return !this.switchbacks.some((sw) => i > sw.a - 150 && i < sw.b + 150);
+  }
+
+  /** How high the land stands on both sides of sample i, the lower side counting most. */
+  private highGround(i: number): number {
+    let l = 0;
+    let r = 0;
+    const hw = this.halfAt(i);
+    for (const off of [12, 22, 34]) {
+      const o = hw + off;
+      l += this.land(this.xs[i] - this.dzs[i] * o, this.zs[i] + this.dxs[i] * o) - this.ys[i];
+      r += this.land(this.xs[i] + this.dzs[i] * o, this.zs[i] - this.dxs[i] * o) - this.ys[i];
+    }
+    return Math.min(l, r) + 0.3 * Math.max(l, r);
+  }
+
   /** Perhaps a tunnel, a ford or a rock arch somewhere in stretch `k` of the road. */
   private dressSlot(k: number): void {
     if (k === 0) return;
@@ -1144,8 +1178,25 @@ export class EndlessTrack implements Track {
     // A ford goes to the best dip in the stretch; the others anywhere that fits.
     const fordAt = kind === 'ford' ? this.bestDip(lo, hi, half, lim) : -1;
     if (kind === 'ford' && fordAt < 0) return;
+    // An arch goes where the road crosses the highest ground in the stretch.
+    let archAt = -1;
+    if (kind === 'arch') {
+      if (this.coast && this.coast.inland(this.xs[(lo + hi) >> 1], this.zs[(lo + hi) >> 1]) < 50) return;
+      let bestScore = -Infinity;
+      for (let tries = 0; tries < 40 && hi > lo; tries++) {
+        const i = lo + Math.floor(rng() * (hi - lo));
+        if (!this.setPieceFits(i, half, lim)) continue;
+        if (this.coast && this.coast.inland(this.xs[i], this.zs[i]) < 50) continue;
+        const score = this.highGround(i);
+        if (score > bestScore) {
+          bestScore = score;
+          archAt = i;
+        }
+      }
+      if (archAt < 0) return;
+    }
     for (let tries = 0; tries < 40 && hi > lo; tries++) {
-      const i = kind === 'ford' ? fordAt : lo + Math.floor(rng() * (hi - lo));
+      const i = kind === 'ford' ? fordAt : kind === 'arch' ? archAt : lo + Math.floor(rng() * (hi - lo));
       let straight = true;
       for (let j = i - half; j <= i + half && straight; j += 4) straight = this.bend(j) <= lim;
       if (!straight || i > this.finishIndex - 150) continue;
@@ -1157,15 +1208,7 @@ export class EndlessTrack implements Track {
         if (this.coast && this.coast.inland(this.xs[i], this.zs[i]) < 60) continue;
         this.tunnels.push({ a: i - half, b: i + half });
         for (let j = i - half - 20; j <= i + half + 20; j++) this.widths[j] = lerp(this.halfAt(j), 3.7, smoothstep(half + 20, half, Math.abs(j - i)));
-        const hill = makeTunnelHill(this, i - half, i + half, this.final, this.base.seed);
-        this.hills.push(hill);
-        // The hill reaches well beyond the road's own carving.
-        const r = half + HILL_TAIL + HILL_REACH + TILE_M;
-        for (const t of this.tiles.values())
-          if (Math.hypot(t.x0 + TILE_M / 2 - hill.cx, t.z0 + TILE_M / 2 - hill.cz) < r) {
-            t.heightsDirty = true;
-            t.version++;
-          }
+        this.raiseHill(makeTunnelHill(this, i - half, i + half, this.final, this.base.seed), half);
         this.addCall({ index: i - half - 14, dir: 1, severity: 0, length: half * 2, kind: 'tunnel' });
       } else if (kind === 'ford') {
         // Level the road through it, then dip it into the stream.
@@ -1183,7 +1226,10 @@ export class EndlessTrack implements Track {
             t.heightsDirty = true;
             t.version++;
           }
-      } else this.arches.push(i);
+      } else {
+        this.arches.push(i);
+        this.raiseHill(makeArchRidge(this, i, this.final, this.base.seed), 2);
+      }
       return;
     }
   }
@@ -1424,7 +1470,7 @@ export class EndlessTrack implements Track {
       let base = HILL.base;
       if (nn >= 0) {
         const hw = this.halfAt(nn);
-        if (nn >= hl.a - HILL_TAIL - 12 && nn <= hl.b + HILL_TAIL + 12) {
+        if (nn >= hl.a - (hl.tail ?? HILL_TAIL) - 12 && nn <= hl.b + (hl.tail ?? HILL_TAIL) + 12) {
           // The tunnel's own road: level through the bore and its cuttings,
           // whose rock walls lean back a little further from the mouths.
           const out = Math.max(0, hl.a - nn, nn - hl.b);

@@ -363,6 +363,9 @@ export interface TunnelHill {
   peak: [number, number];
   reach: [number, number];
   seed: number;
+  /** How far it runs on past each end (default HILL_TAIL) and how high it stands right beside the road (default TUNNEL_TOP). */
+  tail?: number;
+  top?: number;
 }
 
 type RoadSamples = { xs: ArrayLike<number>; zs: ArrayLike<number>; ys: ArrayLike<number>; dxs: ArrayLike<number>; dzs: ArrayLike<number> };
@@ -405,6 +408,26 @@ export function makeTunnelHill(road: RoadSamples, a: number, b: number, count: n
   return { a, b, cx, cz, dx, dz, half, y0: road.ys[m], slope: (road.ys[b] - road.ys[a]) / Math.max(1, b - a), peak, reach, seed: seed + m };
 }
 
+/** Height of a rock arch's opening over the road. */
+export const ARCH_TOP = 7.4;
+
+/**
+ * The rock fin a natural arch is the last of: a narrow ridge across the road at
+ * sample i, as high as the arch right beside it and higher further out, so the
+ * road runs through a gap in it under the arch.
+ */
+export function makeArchRidge(road: RoadSamples, i: number, count: number, seed: number): TunnelHill {
+  const h = makeTunnelHill(road, i - 2, i + 2, count, seed + 4111);
+  const rng = mulberry32(seed * 613 + i * 37 + 3);
+  h.tail = 8 + rng() * 5;
+  h.top = ARCH_TOP + 1;
+  for (const s of [0, 1]) {
+    h.reach[s] = Math.min(h.reach[s], 34 + rng() * 26);
+    h.peak[s] = h.top + 3 + rng() * 9 * Math.min(1, h.reach[s] / 50);
+  }
+  return h;
+}
+
 /** Result of `hillAt`: the hill's ground, the road height it stands on, and its hold (0..1). */
 export interface HillGround {
   rise: number;
@@ -420,19 +443,21 @@ export function hillAt(h: TunnelHill, x: number, z: number, g: HillGround): bool
   const ez = z - h.cz;
   const u = ex * h.dx + ez * h.dz;
   const out = Math.max(0, Math.abs(u) - h.half - 2);
-  if (out > HILL_TAIL) return false;
+  const tail0 = h.tail ?? HILL_TAIL;
+  if (out > tail0) return false;
   const v = ex * h.dz - ez * h.dx;
   const s = v >= 0 ? 1 : 0;
   const av = Math.abs(v);
   const reach = h.reach[s];
   if (av > reach) return false;
   // Ends and flanks wander, so the hill is no ruled block.
-  const tail = HILL_TAIL * (0.72 + 0.28 * (fbm(v / 34, 1.7, h.seed + 5, 2) * 0.5 + 0.5));
+  const tail = tail0 * (0.72 + 0.28 * (fbm(v / 34, 1.7, h.seed + 5, 2) * 0.5 + 0.5));
   const w = (1 - smoothstep(0, tail, out)) * (1 - smoothstep(reach * (0.45 + 0.15 * fbm(u / 40, 3.3, h.seed + 9, 2)), reach, av));
   if (w <= 0) return false;
   // Earth over the vault right beside the road, rising to the hill's shoulder.
+  const top = h.top ?? TUNNEL_TOP;
   const shoulder = smoothstep(12, Math.max(30, Math.min(60, reach * 0.5)), av);
-  g.rise = TUNNEL_TOP + (h.peak[s] - TUNNEL_TOP) * shoulder + fbm(x / 38, z / 38, h.seed, 3) * 4 * smoothstep(10, 40, av);
+  g.rise = top + (h.peak[s] - top) * shoulder + fbm(x / 38, z / 38, h.seed, 3) * 4 * smoothstep(10, 40, av);
   g.base = h.y0 + h.slope * clamp(u, -h.half, h.half);
   g.w = w;
   g.out = out;
