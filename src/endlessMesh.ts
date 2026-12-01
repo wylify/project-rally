@@ -341,8 +341,8 @@ export class EndlessView {
   private shores = new Map<number, THREE.Group>();
   private surfMat = surfMaterial(0.72);
   private firstPiece = 0;
-  readonly ahead: number;
-  private readonly farR: number;
+  ahead = 0;
+  private farR = 0;
   private mix = { k0: 0, k1: 0, t: 0 };
   private tmpObs: EObstacle[] = [];
   /** Sector whose colours the far ring was last built with. */
@@ -351,15 +351,16 @@ export class EndlessView {
   constructor(
     readonly track: EndlessTrack,
     public quality: number,
+    /** Share of the normal view distance to build (Ultra Low graphics shortens it). */
+    reach = 1,
   ) {
     this.kit = new Kit(track.base);
     this.sand.setHex(track.base.sandColor ?? 0xd0bc8c).multiplyScalar(1.2);
     if (track.base.groundKind === 'snow') this.sand.lerp(new THREE.Color(0xdee4ec), 0.6);
     this.wetSand.copy(this.sand).multiplyScalar(0.7);
-    this.ahead = Math.round(Math.min(1800, track.base.fogFar * 1.35));
-    this.farR = track.base.fogFar * 2;
+    this.setReach(reach);
     if (track.waterLevel !== null && this.kit.waterMat && track.base.water) {
-      const size = (this.farR + FT_M) * 2;
+      const size = (track.base.fogFar * 2 + FT_M) * 2; // full reach, whatever the graphics
       const geo = colorGeo(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), track.base.water.color);
       this.water = new THREE.Mesh(geo, this.kit.waterMat);
       this.water.position.y = track.waterLevel;
@@ -1227,6 +1228,12 @@ export class EndlessView {
   /** Builds everything needed around the start (blocking). */
   prime(progress: number, carX: number, carZ: number): void {
     for (let guard = 0; guard < 50; guard++) if (this.update(progress, carX, carZ, carX, carZ, Infinity)) break;
+  }
+
+  /** Sets how far ahead (share of the normal view distance) scenery is built. */
+  setReach(reach: number): void {
+    this.ahead = Math.round(Math.min(1800, this.track.base.fogFar * reach * 1.35));
+    this.farR = this.track.base.fogFar * reach * 2;
   }
 
   /** Drop all built scenery (e.g. after a graphics change); data stays. */

@@ -84,6 +84,12 @@
       .results div { display: flex; justify-content: space-between; font-size: 18px; padding: 3px 0; }
       .record { color: var(--good); font-size: 22px; margin: 6px 0 10px; }
       .standings { margin-bottom: 10px; }
+      .capwarn { margin: 0 auto clamp(6px, 1.5vmin, 12px); max-width: 520px; padding: 6px 10px; font-size: 13px; color: #ffd36b; border: 2px solid rgba(255, 190, 60, 0.6); background: rgba(60, 30, 0, 0.45); }
+      .capwarn.bad { color: #ff8a7a; border-color: rgba(255, 100, 80, 0.7); background: rgba(70, 0, 0, 0.45); }
+      .cap { display: flex; gap: 10px; text-align: left; justify-content: flex-start !important; }
+      .cap-ok { color: #7ee07e; } .cap-bad { color: #ff7a6a; } .cap-off { opacity: 0.5; }
+      .cap-fix { opacity: 0.75; font-size: 12px; }
+      #listBody .head { margin-top: 8px; }
       /* Stage map and height profile. */
       .standings canvas.preview, canvas.preview { display: block; width: min(420px, 82vw); height: 210px; margin: 6px auto 8px; background: rgba(0, 0, 0, 0.35); border: 2px solid rgba(255, 255, 255, 0.4); }
       @media (max-height: 500px) { canvas.preview { height: 128px; } }
@@ -112,6 +118,11 @@
       #touch { position: fixed; inset: 0; z-index: 5; pointer-events: none; touch-action: none; -webkit-touch-callout: none; }
       #touch > * { pointer-events: auto; }
       #touch .t-steer-zone { position: absolute; left: 0; top: 18%; bottom: 0; width: 48%; touch-action: none; }
+      /* Look zone: the middle, between the steering and the pedals (drawn under them). */
+      #touch .t-look-zone { position: absolute; top: 18%; bottom: 0; left: 26%; right: 270px; touch-action: none; }
+      #touch.drag .t-look-zone { left: 40%; }
+      #touch.drag .t-steer-zone { width: 40%; }
+      #touch.tilt .t-look-zone { left: 16px; }
       #touch .t-base { position: absolute; left: 22%; top: 70%; width: 120px; height: 120px; margin: -60px 0 0 -60px; border: 3px solid rgba(255,255,255,0.35); border-radius: 50%; transition: opacity 0.2s; opacity: 0.55; }
       #touch .t-steer-zone.on .t-base { opacity: 1; transition: none; }
       #touch .t-knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: rgba(255,255,255,0.55); box-shadow: 2px 2px 0 #000; }
@@ -150,6 +161,7 @@
       }
       @media (orientation: portrait) {
         #touch .t-steer-zone { top: 45%; }
+        #touch .t-look-zone, #touch.drag .t-look-zone, #touch.tilt .t-look-zone { left: 0; right: 0; top: 20%; bottom: 55%; }
         /* No room between the timer and stage name: the map goes under the buttons. */
         #touch .t-top { top: max(64px, env(safe-area-inset-top)); }
         body.touch .hud .minimap { --mm: 90px; }
@@ -159,6 +171,7 @@
       @media (max-width: 420px) { .panel { min-width: 0; box-shadow: 3px 3px 0 #000; } .panel .sub, .controls { font-size: 11px; } }
       /* Very short screens (landscape phones, letterboxed windows): the long key help would only push the menu off screen. */
       @media (max-height: 380px) { .controls { display: none; } .panel .sub { margin-bottom: 4px; } }
+      #fps { position: fixed; left: 8px; bottom: 8px; z-index: 30; font-size: 12px; font-weight: 800; padding: 2px 6px; background: rgba(0, 0, 0, 0.55); text-shadow: 1px 1px 0 #000; pointer-events: none; }
       #debug { position: fixed; left: 8px; top: 110px; font-size: 11px; line-height: 1.4; white-space: pre; text-shadow: 1px 1px 0 #000; pointer-events: none; }
     </style>
   </head>
@@ -195,20 +208,23 @@
       <div class="drift hidden" id="drift"></div>
     </div>
     <div id="debug" class="hidden"></div>
+    <div id="fps" class="hidden"></div>
 
     <div class="overlay" id="menu">
       <div class="panel">
         <h1>RETRO RALLY</h1>
         <p class="sub">stages · championship · endless · <span id="version"></span></p>
+        <p class="capwarn hidden" id="capWarn"></p>
         <div id="stageList"></div>
         <div class="controls" id="helpTouch">
-          <b>Left side</b> steer (drag, buttons or tilt — see Settings) &nbsp; <b>GAS / BRAKE / HAND BRAKE</b> on the right<br />
+          <b>Left side</b> steer (drag, buttons or tilt — see Settings) &nbsp; <b>GAS / BRAKE / HAND BRAKE</b> on the right · drag in the middle to look around<br />
           <b>↺</b> reset to road &nbsp; <b>CAM</b> switch camera view &nbsp; <b>II</b> pause · Landscape works best
         </div>
         <div class="controls" id="helpKeys">
           <b>↑/W</b> throttle &nbsp; <b>↓/S</b> brake/reverse &nbsp; <b>←→/AD</b> steer &nbsp; <b>SPACE</b> handbrake<br />
           <b>R</b> reset to road &nbsp; <b>C</b> camera (chase / far / close / bonnet) &nbsp; <b>V</b> co-driver voice &nbsp; <b>M</b> mute &nbsp; <b>T</b> tuning panel &nbsp; <b>ESC</b> pause<br />
-          Controller: stick/wheel steer · RT/LT (analog) throttle/brake · A/B/RB handbrake · Y reset · LB camera · Start pause<br />
+          Look around: hold a mouse button and drag · <b>Q/E</b> look left/right · <b>X</b> look back<br />
+          Controller: stick/wheel steer · RT/LT (analog) throttle/brake · A/B/RB handbrake · right stick look around · Y reset · LB camera · Start pause<br />
           Wheels, pedals and other controllers: Settings → Remap controller
         </div>
       </div>

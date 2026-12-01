@@ -88,6 +88,10 @@ export class ChaseCamera {
   private hr = new THREE.Vector3();
   private fw = new THREE.Vector3();
   private vTime = 0;
+  /** Look-around request from the player, -1..1 (x: right, y: up). */
+  lookIn = { x: 0, y: 0 };
+  private lookYaw = 0;
+  private lookPitch = 0;
   /** Bonnet camera sway amount (0 = rigid, 1 = strong). Position only. */
   bonnetSway = 0.25;
   /** How much the bonnet camera keeps the horizon level (0 = follows car roll). */
@@ -317,6 +321,7 @@ export class ChaseCamera {
       cam.lookAt(this.look);
     }
     this.initialised = true;
+    this.applyLook(dt, cp, stage);
 
     // Shake from impacts and rough surfaces.
     this.shake = Math.max(this.shake * Math.exp(-dt * 5), clamp(car.impact / 12, 0, 1));
@@ -331,6 +336,31 @@ export class ChaseCamera {
       cam.fov = fov;
       cam.updateProjectionMatrix();
     }
+  }
+
+  /** Turns the view by the player's look-around input: the chase views orbit
+   *  the car (full stick looks behind), the bonnet view turns the head. */
+  private applyLook(dt: number, cp: THREE.Vector3, stage: Stage): void {
+    const wantYaw = -this.lookIn.x * (this.inside ? 1.75 : Math.PI);
+    const wantPitch = this.lookIn.y * (this.inside ? 0.5 : 0.35);
+    const k = 1 - Math.exp(-dt * 9);
+    this.lookYaw = lerp(this.lookYaw, wantYaw, k);
+    this.lookPitch = lerp(this.lookPitch, wantPitch, k);
+    if (Math.abs(this.lookYaw) < 1e-4 && Math.abs(this.lookPitch) < 1e-4) return;
+    const cam = this.camera;
+    if (this.inside) {
+      cam.rotateOnWorldAxis(this.hr.set(0, 1, 0), this.lookYaw);
+      cam.rotateX(this.lookPitch);
+      return;
+    }
+    if (Math.abs(this.lookYaw) > 1e-4) {
+      const up = this.hr.set(0, 1, 0);
+      const off = this.tmp.subVectors(cam.position, cp).applyAxisAngle(up, this.lookYaw);
+      cam.position.copy(cp).add(off);
+      cam.position.y = Math.max(cam.position.y, stage.heightAt(cam.position.x, cam.position.z) + 0.8);
+      cam.rotateOnWorldAxis(up, this.lookYaw);
+    }
+    cam.rotateX(this.lookPitch);
   }
 
   /** Vertical FOV: wider with speed (it sells velocity), and on narrow screens. */

@@ -1,5 +1,9 @@
 // On-screen touch controls: drag-to-steer, steering buttons or tilt, plus
 // throttle / brake / handbrake pedals and pause/reset/camera buttons.
+// Dragging in the middle of the screen looks around the car. The look zone is
+// its own element between the steering and the pedals, and each finger stays
+// with the element it first touched (pointer capture), so a steering drag
+// that wanders into the middle keeps steering and never turns the camera.
 
 import { clamp } from './noise';
 import { settings } from './settings';
@@ -37,6 +41,13 @@ export class TouchControls {
   private base: HTMLElement;
   private steerZone: HTMLElement;
   private steerBtns: HTMLElement;
+  private lookZone: HTMLElement;
+  private lookId: number | null = null;
+  private look0 = { x: 0, y: 0 };
+  private lookAt = { x: 0, y: 0 };
+  private looking = false;
+  /** Look-around from a middle-screen drag, -1..1 (x: right, y: up). */
+  look = { x: 0, y: 0 };
   private tilt = 0;
   private tiltOk = false;
   private btnSteer = 0;
@@ -49,6 +60,7 @@ export class TouchControls {
     this.root.id = 'touch';
     this.root.innerHTML = `
       <div class="t-steer-zone"><div class="t-base"><div class="t-knob"></div></div><div class="t-hint">DRAG TO STEER</div></div>
+      <div class="t-look-zone"></div>
       <div class="t-steer-btns"><div class="t-btn t-left" data-b="left">◀</div><div class="t-btn t-right" data-b="right">▶</div></div>
       <div class="t-pedals">
         <div class="t-btn t-hand" data-b="hand">HAND<br/>BRAKE</div>
@@ -65,6 +77,32 @@ export class TouchControls {
     this.base = this.root.querySelector('.t-base')!;
     this.steerZone = this.root.querySelector('.t-steer-zone')!;
     this.steerBtns = this.root.querySelector('.t-steer-btns')!;
+    this.lookZone = this.root.querySelector('.t-look-zone')!;
+
+    // Drag to look around. Starts only after a small move, so a stray tap does nothing.
+    const lz = this.lookZone;
+    lz.addEventListener('pointerdown', (e) => {
+      if (this.lookId !== null) return;
+      e.preventDefault();
+      capture(lz, e.pointerId);
+      this.lookId = e.pointerId;
+      this.look0 = { x: e.clientX, y: e.clientY };
+      this.lookAt = { x: e.clientX, y: e.clientY };
+      this.looking = false;
+    });
+    lz.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this.lookId) return;
+      this.lookAt = { x: e.clientX, y: e.clientY };
+      if (Math.hypot(e.clientX - this.look0.x, e.clientY - this.look0.y) > 12) this.looking = true;
+    });
+    const lend = (e: PointerEvent) => {
+      if (e.pointerId !== this.lookId) return;
+      this.lookId = null;
+      this.looking = false;
+    };
+    lz.addEventListener('pointerup', lend);
+    lz.addEventListener('pointercancel', lend);
+    lz.addEventListener('lostpointercapture', lend);
 
     // Held buttons (multi-touch: each button tracks its own pointers).
     this.root.querySelectorAll<HTMLElement>('[data-b]').forEach((el) => {
@@ -154,6 +192,7 @@ export class TouchControls {
     this.steerZone.style.display = m === 'drag' ? '' : 'none';
     this.steerBtns.style.display = m === 'buttons' ? '' : 'none';
     this.root.classList.toggle('tilt', m === 'tilt');
+    this.root.classList.toggle('drag', m === 'drag');
   }
 
   setVisible(v: boolean): void {
@@ -192,6 +231,12 @@ export class TouchControls {
       steer = clamp(v, -1, 1);
     }
 
+    // Look: a drag across ~40% of the screen width turns the view fully round.
+    if (this.looking) {
+      this.look.x = clamp((this.lookAt.x - this.look0.x) / (innerWidth * 0.4), -1, 1);
+      this.look.y = clamp((this.look0.y - this.lookAt.y) / (innerHeight * 0.35), -1, 1);
+    } else this.look.x = this.look.y = 0;
+
     const gasHeld = this.isHeld('gas');
     const brakeHeld = this.isHeld('brake');
     const gasTarget = settings.autoAccelerate ? (brakeHeld ? 0 : 1) : gasHeld ? 1 : 0;
@@ -213,6 +258,9 @@ export class TouchControls {
     this.held.forEach((set) => set.clear());
     this.root.querySelectorAll('.on').forEach((e) => e.classList.remove('on'));
     this.dragId = null;
+    this.lookId = null;
+    this.looking = false;
+    this.look.x = this.look.y = 0;
     this.gas = this.brk = this.btnSteer = 0;
   }
 }

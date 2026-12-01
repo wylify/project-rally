@@ -10,6 +10,9 @@ export interface PadState {
   brake: number;
   handbrake: number;
   active: boolean; // any driving control in use this frame
+  /** Right stick look-around, -1..1 (x: right, y: up). */
+  lookX: number;
+  lookY: number;
 }
 
 /** Buttons on the W3C "standard" layout. */
@@ -80,7 +83,7 @@ function mappingFor(p: Gamepad): PadMapping {
 }
 
 export class GamepadInput {
-  state: PadState = { steer: 0, throttle: 0, brake: 0, handbrake: 0, active: false };
+  state: PadState = { steer: 0, throttle: 0, brake: 0, handbrake: 0, active: false, lookX: 0, lookY: 0 };
   private prevButtons: boolean[] = [];
   private navHeld = 0;
   private sideHeld = 0;
@@ -103,7 +106,7 @@ export class GamepadInput {
   /** Polls the pad. `press` receives one-shot events like 'pad:0', 'nav:up'. */
   update(dt: number, press: (code: string) => void): PadState {
     const s = this.state;
-    s.steer = s.throttle = s.brake = s.handbrake = 0;
+    s.steer = s.throttle = s.brake = s.handbrake = s.lookX = s.lookY = 0;
     s.active = false;
     const p = firstPad();
     if (!p) return s;
@@ -118,13 +121,23 @@ export class GamepadInput {
       if (p.buttons[BTN.RIGHT]?.pressed) steer = 1;
     }
 
-    // Pedals: mapped, else analog triggers; right stick Y also works.
-    let throttle = m.throttle ? readPedal(p, m.throttle) : (p.buttons[BTN.RT]?.value ?? 0);
-    let brake = m.brake ? readPedal(p, m.brake) : (p.buttons[BTN.LT]?.value ?? 0);
-    if (standard && !m.throttle && !m.brake) {
+    // Pedals: mapped, else analog triggers.
+    const throttle = m.throttle ? readPedal(p, m.throttle) : (p.buttons[BTN.RT]?.value ?? 0);
+    const brake = m.brake ? readPedal(p, m.brake) : (p.buttons[BTN.LT]?.value ?? 0);
+
+    // Right stick looks around the car (unless a custom binding uses it).
+    const usesAxis = (i: number) =>
+      [m.steer, m.throttle, m.brake, m.handbrake].some((b) => b?.kind === 'axis' && b.index === i);
+    if (standard && !usesAxis(2) && !usesAxis(3)) {
+      const rx = p.axes[2] ?? 0;
       const ry = p.axes[3] ?? 0;
-      if (ry < -0.2) throttle = Math.max(throttle, (-ry - 0.2) / 0.8);
-      if (ry > 0.2) brake = Math.max(brake, (ry - 0.2) / 0.8);
+      const mag = Math.hypot(rx, ry);
+      const dz = 0.15;
+      if (mag > dz) {
+        const k = Math.min(1, (mag - dz) / (1 - dz)) / mag;
+        s.lookX = clamp(rx * k, -1, 1);
+        s.lookY = clamp(-ry * k, -1, 1);
+      }
     }
     let hb = m.handbrake ? readPedal(p, m.handbrake) : 0;
     if (!m.handbrake) {
@@ -138,7 +151,7 @@ export class GamepadInput {
     s.throttle = pd(throttle);
     s.brake = pd(brake);
     s.handbrake = hb > 0.5 ? 1 : 0;
-    s.active = Math.abs(s.steer) > 0.02 || s.throttle > 0.02 || s.brake > 0.02 || s.handbrake > 0;
+    s.active = Math.abs(s.steer) > 0.02 || s.throttle > 0.02 || s.brake > 0.02 || s.handbrake > 0 || s.lookX !== 0 || s.lookY !== 0;
 
     // One-shot button presses.
     p.buttons.forEach((b, i) => {

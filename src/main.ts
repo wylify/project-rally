@@ -40,7 +40,8 @@ import { TIMES, TIME_LABEL, WEATHERS, WEATHER_LABEL, applyConditions, conditions
 import type { Conditions, TimeOfDay, Weather } from './weather';
 import { GhostRecorder, loadBest, sampleGhost, saveBest, BestRun } from './ghost';
 import { BindingDetector, REMAP_STEPS, clearMapping, describeBinding, firstPad, padName, saveMapping } from './gamepad';
-import { MinimapPos, PadMapping, saveSettings, settings, TouchSteer } from './settings';
+import { capabilitiesHtml, detectCapabilities } from './capabilities';
+import { MinimapPos, PadMapping, saveSettings, Settings, settings, TouchSteer } from './settings';
 import { canInstall, install, onInstallChange } from './install';
 import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from './update';
 import { exportSave, importSave, isPersisted, requestPersistence } from './save';
@@ -231,9 +232,12 @@ function disposeGroup(g: THREE.Object3D): void {
 
 // Graphics presets: render height, scenery density and glow.
 const GFX = {
-  high: { res: 320, density: 1, glow: 0.3, label: 'HIGH' },
-  low: { res: 320, density: 0.45, glow: 0, label: 'LOW (faster)' },
+  high: { res: 320, density: 1, glow: 0.3, fog: 1, label: 'HIGH' },
+  low: { res: 320, density: 0.45, glow: 0, fog: 1, label: 'LOW (faster)' },
+  // Weak hardware: fewer pixels and a shorter view, so less is drawn and built.
+  ultra: { res: 240, density: 0.45, glow: 0, fog: 0.6, label: 'ULTRA LOW (240p, short view)' },
 } as const;
+const GFX_ORDER = ['high', 'low', 'ultra'] as const;
 
 function applyGraphics(rebuild: boolean): void {
   const g = GFX[settings.graphics];
@@ -241,8 +245,10 @@ function applyGraphics(rebuild: boolean): void {
   pipeline.glow = g.glow;
   retroCfg.resolution = g.res;
   resize();
+  if (world) applyLook(world);
   if (rebuild && endless) {
     endless.view.quality = g.density;
+    endless.view.setReach(g.fog);
     endless.view.clearViews();
     endless.view.prime(progress, car.p.x, car.p.z);
   } else if (rebuild && stage instanceof Stage && stageGroup) {
@@ -289,8 +295,9 @@ function applyLook(b: Biome): void {
   world = b;
   retroUniforms.uNight.value = b.night ? 1 : 0;
   retroUniforms.uFogColor.value.set(b.fog);
-  retroUniforms.uFogNear.value = b.fogNear;
-  retroUniforms.uFogFar.value = b.fogFar;
+  const fog = GFX[settings.graphics].fog;
+  retroUniforms.uFogNear.value = b.fogNear * fog;
+  retroUniforms.uFogFar.value = b.fogFar * fog;
   retroUniforms.uSunColor.value.set(b.sun);
   retroUniforms.uAmbient.value.set(b.ambient);
   retroUniforms.uGroundAmb.value.set(b.groundAmb);
@@ -300,8 +307,8 @@ function applyLook(b: Biome): void {
   renderer.setClearColor(b.fog);
   // Golden grade on clear days; cloud and fresh snow keep it cool and clean.
   pipeline.setLight(b.sun, b.ambient, b.night ? 0 : Math.max(0.15, 1 - b.cloudiness * 0.8) * (b.groundKind === 'snow' ? 0.5 : 1));
-  if (chase.camera.far !== b.fogFar * 2.4) {
-    chase.camera.far = b.fogFar * 2.4;
+  if (chase.camera.far !== b.fogFar * fog * 2.4) {
+    chase.camera.far = b.fogFar * fog * 2.4;
     chase.camera.updateProjectionMatrix();
   }
   carMesh.lightsOn = (b.headlights ?? 0) > 0;
@@ -451,7 +458,7 @@ function loadEndless(cfg: EndlessConfig): void {
   unloadWorld();
   carMesh.root.visible = true;
   const track = new EndlessTrack(cfg);
-  const view = new EndlessView(track, GFX[settings.graphics].density);
+  const view = new EndlessView(track, GFX[settings.graphics].density, GFX[settings.graphics].fog);
   endless = { track, view, cfg };
   stage = track;
   scene.add(view.root);
@@ -659,6 +666,7 @@ function openMainMenu(sel: number | string = 0): void {
   $('hud').classList.add('hidden');
   showOverlay('menu');
   updateHelp();
+  showCapWarning();
   const stages: MenuItem[] = [
     { label: 'CAR', sub: carSpec.name, action: () => openCarMenu() },
     { label: 'STAGES', sub: `${TRACKS.length} stages · every season`, action: () => openStageList() },
@@ -670,6 +678,7 @@ function openMainMenu(sel: number | string = 0): void {
   stages.push(
     { label: 'ENDLESS RALLY', sub: 'procedural road · set length & sectors', action: () => openEndlessMenu() },
     { label: 'SETTINGS', sub: 'controls', action: () => openSettings(openMainMenu) },
+    { label: 'BROWSER INFO', sub: 'what your device and browser support', action: () => openBrowserInfo(() => openMainMenu('BROWSER INFO')) },
     { label: "WHAT'S NEW", sub: `v${VERSION}`, action: () => openWhatsNew(CHANGELOG.slice(0, 3), () => openMainMenu("WHAT'S NEW")) },
   );
   const update = updateAvailable();
@@ -720,6 +729,49 @@ function conditionItems(reopen: (label: string) => void): MenuItem[] {
       },
     },
   ];
+}
+
+/** Home-page note when the device lacks something the game needs or wants. */
+function showCapWarning(): void {
+  const caps = detectCapabilities();
+  const el = $('capWarn');
+  const bad = caps.missing.length > 0;
+  const auto = autoUltra && settings.graphics === 'ultra' ? ' Graphics were set to ULTRA LOW for this device (change in SETTINGS).' : '';
+  if (!bad && !caps.weak.length) return el.classList.add('hidden');
+  el.classList.remove('hidden');
+  el.classList.toggle('bad', bad);
+  const names = (bad ? caps.missing : caps.weak).map((c) => c.name.replace(/ \(.*\)/, '')).join(', ');
+  el.textContent = bad
+    ? `⚠ Missing: ${names}. The game may not run or will be very slow — see BROWSER INFO.${auto}`
+    : auto
+      ? `⚠ Your device may struggle (${names}).${auto}`
+      : `⚠ Your device may struggle (${names}). Try SETTINGS → GRAPHICS: ULTRA LOW.`;
+}
+
+/** Checklist of what the browser and device support. */
+function openBrowserInfo(back: () => void, sel: string = 'BACK'): void {
+  const caps = detectCapabilities();
+  const sub = caps.missing.length
+    ? 'something the game needs is missing — see the notes below'
+    : caps.weak.length
+      ? 'the game runs here; ULTRA LOW graphics will help it run smoothly'
+      : 'everything the game needs is here';
+  const items: MenuItem[] = [
+    {
+      label: 'GRAPHICS',
+      sub: GFX[settings.graphics].label,
+      action: () => {
+        settings.graphics = cycle<Settings['graphics']>([...GFX_ORDER], settings.graphics);
+        saveSettings();
+        applyGraphics(true);
+        openBrowserInfo(back, 'GRAPHICS');
+      },
+    },
+    { label: 'BACK', action: back },
+  ];
+  const prev = state; // may be opened from the pause menu
+  openList('BROWSER INFO', sub, capabilitiesHtml(caps), items, back, sel);
+  state = prev;
 }
 
 /** Generic list screen (stages, seed, championship). */
@@ -1469,11 +1521,35 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       label: 'GRAPHICS',
       sub: GFX[settings.graphics].label,
       action: () => {
-        settings.graphics = settings.graphics === 'high' ? 'low' : 'high';
+        settings.graphics = cycle<Settings['graphics']>([...GFX_ORDER], settings.graphics);
         saveSettings();
         applyGraphics(true);
         reopen('GRAPHICS')();
       },
+    },
+    {
+      label: 'FPS LIMIT',
+      sub: FPS_LIMIT_LABEL[settings.fpsLimit],
+      action: () => {
+        settings.fpsLimit = cycle<Settings['fpsLimit']>(['auto', 'off', '60', '30'], settings.fpsLimit);
+        saveSettings();
+        reopen('FPS LIMIT')();
+      },
+    },
+    {
+      label: 'SHOW FPS',
+      sub: settings.showFps ? 'ON' : 'OFF',
+      action: () => {
+        settings.showFps = !settings.showFps;
+        saveSettings();
+        applyFps();
+        reopen('SHOW FPS')();
+      },
+    },
+    {
+      label: 'BROWSER INFO',
+      sub: 'what your device and browser support',
+      action: () => openBrowserInfo(reopen('BROWSER INFO')),
     },
     {
       label: 'OVERSTEER ASSIST',
@@ -1953,6 +2029,22 @@ const actions = {
 gui.add(actions, 'resetDefaults').name('reset to defaults');
 gui.add(actions, 'copyValues').name('copy values (JSON)');
 const debugEl = $('debug');
+const fpsEl = $('fps');
+const FPS_LIMIT_LABEL: Record<Settings['fpsLimit'], string> = {
+  auto: 'AUTO (30 on ULTRA LOW, else off)',
+  off: 'OFF',
+  '60': '60 FPS',
+  '30': '30 FPS (smoother on weak devices, saves battery)',
+};
+/** Frames per second to draw at most, 0 for no cap. */
+function fpsCap(): number {
+  const l = settings.fpsLimit === 'auto' ? (settings.graphics === 'ultra' ? '30' : 'off') : settings.fpsLimit;
+  return l === 'off' ? 0 : Number(l);
+}
+let lastDraw = 0;
+function applyFps(): void {
+  fpsEl.classList.toggle('hidden', !settings.showFps);
+}
 
 // ------------------------------------------------------------------ simulation
 const holdInput: DriveInput = { steer: 0, throttle: 0, brake: 1, handbrake: 0, hold: true };
@@ -2041,6 +2133,14 @@ const delta = new THREE.Vector3();
 
 function frame(now: number): void {
   requestAnimationFrame(frame);
+  const cap = fpsCap();
+  if (cap) {
+    // Skip display refreshes until the next slot; the small slack keeps a
+    // 60 Hz screen at an even 30 instead of dropping to 20.
+    const interval = 1000 / cap;
+    if (now - lastDraw < interval - 3) return;
+    lastDraw = Math.max(lastDraw + interval, now - interval);
+  }
   const dt = Math.min(0.1, (now - last) / 1000);
   retroUniforms.uTime.value = (now / 1000) % 3600;
   last = now;
@@ -2048,6 +2148,7 @@ function frame(now: number): void {
   fpsFrames++;
   if (fpsAcc > 0.5) {
     fps = Math.round(fpsFrames / fpsAcc);
+    if (settings.showFps) fpsEl.textContent = `${fps} FPS`;
     fpsAcc = 0;
     fpsFrames = 0;
   }
@@ -2194,6 +2295,8 @@ function frame(now: number): void {
         const amt = Math.min(1, car.speed / 30) * off + slide * 0.2;
         if (amt > 0.05) input.pad.rumble(amt * 0.4, amt, 120);
       }
+      chase.lookIn.x = input.look.x;
+      chase.lookIn.y = input.look.y;
       chase.update(dt, car, stage, rough * 10, { p: renderP, q: renderQ });
       // Console only: a fixed camera to look at the scenery (game.view = [x, y, z, tx, ty, tz]).
       if (debugView) {
@@ -2338,7 +2441,23 @@ function updateHud(dt: number): void {
 }
 
 addEventListener('resize', resize);
+/** Set when the device check picked ULTRA LOW for this device (told on the home page). */
+let autoUltra = false;
+{
+  // Once per device: weak hardware or a missing technology starts on ULTRA LOW.
+  // After that the player's choice stands.
+  const caps = detectCapabilities();
+  if (!settings.gfxChecked) {
+    settings.gfxChecked = true;
+    if ((caps.missing.length || caps.weak.some((c) => c.name === 'Processor' || c.name === 'Memory')) && settings.graphics !== 'ultra') {
+      settings.graphics = 'ultra';
+      autoUltra = true;
+    }
+    saveSettings();
+  }
+}
 applyGraphics(false);
+applyFps();
 applyDriftSetting();
 chase.setMode(settings.camera as CamMode);
 $('version').textContent = `v${VERSION}`;

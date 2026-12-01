@@ -27,7 +27,7 @@ export interface Settings {
   rumble: boolean;
   driftAssist: boolean;
   camera: string;
-  graphics: 'high' | 'low';
+  graphics: 'high' | 'low' | 'ultra';
   /** Conditions for single stages (STAGES and STAGE FROM SEED). */
   stageTime: string; // TimeOfDay or 'random'
   stageWeather: string; // Weather or 'random'
@@ -60,6 +60,12 @@ export interface Settings {
   minimapSize: number;
   minimapPos: MinimapPos;
   minimapOpacity: number;
+  /** FPS counter in the corner, in menus and on the road. */
+  showFps: boolean;
+  /** Frame rate cap: 'auto' is 30 on ULTRA LOW graphics and off otherwise. */
+  fpsLimit: 'auto' | 'off' | '60' | '30';
+  /** The device check has run once (it may have picked ULTRA LOW graphics). */
+  gfxChecked: boolean;
 }
 
 export type MinimapPos = 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
@@ -67,7 +73,7 @@ export type MinimapPos = 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-l
 const KEY = 'retro-rally:settings';
 
 const defaults: Settings = {
-  touchSteer: 'drag',
+  touchSteer: 'buttons',
   autoAccelerate: false,
   touchSensitivity: 1,
   padDeadzone: 0.08,
@@ -99,6 +105,9 @@ const defaults: Settings = {
   minimapSize: 1,
   minimapPos: 'top',
   minimapOpacity: 1,
+  showFps: false,
+  fpsLimit: 'auto',
+  gfxChecked: false,
 };
 
 function load(): Settings {
