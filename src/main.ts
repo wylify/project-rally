@@ -255,8 +255,8 @@ function applyGraphics(rebuild: boolean): void {
 /** Conditions for a run from the menu choices (rolling any RANDOM ones). */
 function pickConditions(b: Biome): Conditions {
   const r = randomConditions(b);
-  const time = settings.timeOfDay === 'random' ? r.time : (settings.timeOfDay as TimeOfDay);
-  const weather = settings.weather === 'random' ? r.weather : (settings.weather as Weather);
+  const time = settings.stageTime === 'random' ? r.time : (settings.stageTime as TimeOfDay);
+  const weather = settings.stageWeather === 'random' ? r.weather : (settings.stageWeather as Weather);
   return conditionsFor(b, time, weather);
 }
 
@@ -646,8 +646,8 @@ function reopenMain(label: string): void {
 
 /** Forecast shown under each stage in the menu. */
 function forecast(b: Biome): string {
-  if (settings.timeOfDay === 'random' || settings.weather === 'random') return 'random weather';
-  const c = conditionsFor(b, settings.timeOfDay as TimeOfDay, settings.weather as Weather);
+  if (settings.stageTime === 'random' || settings.stageWeather === 'random') return 'random weather';
+  const c = conditionsFor(b, settings.stageTime as TimeOfDay, settings.stageWeather as Weather);
   return `${c.tempC}°C ${c.precip ? c.precip.toUpperCase() : ''} · ${c.grip}`.replace('  ', ' ');
 }
 
@@ -665,24 +665,6 @@ function openMainMenu(sel: number | string = 0): void {
   ];
   stages.push(
     { label: 'ENDLESS RALLY', sub: 'procedural road · set length & sectors', action: () => openEndlessMenu() },
-    {
-      label: 'TIME OF DAY',
-      sub: settings.timeOfDay === 'random' ? 'RANDOM' : TIME_LABEL[settings.timeOfDay as TimeOfDay],
-      action: () => {
-        settings.timeOfDay = cycle<string>([...TIMES, 'random'], settings.timeOfDay);
-        saveSettings();
-        reopenMain('TIME OF DAY');
-      },
-    },
-    {
-      label: 'WEATHER',
-      sub: settings.weather === 'random' ? 'RANDOM' : WEATHER_LABEL[settings.weather as Weather],
-      action: () => {
-        settings.weather = cycle<string>([...WEATHERS, 'random'], settings.weather);
-        saveSettings();
-        reopenMain('WEATHER');
-      },
-    },
     { label: 'SETTINGS', sub: 'controls', action: () => openSettings(openMainMenu) },
     { label: "WHAT'S NEW", sub: `v${VERSION}`, action: () => openWhatsNew(CHANGELOG.slice(0, 3), () => openMainMenu("WHAT'S NEW")) },
   );
@@ -709,6 +691,31 @@ function openMainMenu(sel: number | string = 0): void {
     });
   }
   setMenu($('stageList'), stages, typeof sel === 'string' ? Math.max(0, stages.findIndex((i) => i.label === sel)) : sel);
+}
+
+/** TIME OF DAY and WEATHER rows for the single-stage screens. RANDOM rolls
+ *  what suits each stage's biome and season. */
+function conditionItems(reopen: (label: string) => void): MenuItem[] {
+  return [
+    {
+      label: 'TIME OF DAY',
+      sub: settings.stageTime === 'random' ? 'RANDOM' : TIME_LABEL[settings.stageTime as TimeOfDay],
+      action: () => {
+        settings.stageTime = cycle<string>(['random', ...TIMES], settings.stageTime);
+        saveSettings();
+        reopen('TIME OF DAY');
+      },
+    },
+    {
+      label: 'WEATHER',
+      sub: settings.stageWeather === 'random' ? 'RANDOM · suits the place and season' : WEATHER_LABEL[settings.stageWeather as Weather],
+      action: () => {
+        settings.stageWeather = cycle<string>(['random', ...WEATHERS], settings.stageWeather);
+        saveSettings();
+        reopen('WEATHER');
+      },
+    },
+  ];
 }
 
 /** Generic list screen (stages, seed, championship). */
@@ -740,8 +747,9 @@ function openStageList(sel: number | string = 0): void {
       action: () => openStagePage(t),
     };
   });
+  items.unshift(...conditionItems((label) => openStageList(label)));
   items.push({ label: 'BACK', action: () => openMainMenu('STAGES') });
-  openList('STAGES', 'conditions from TIME OF DAY and WEATHER in the main menu', '', items, () => openMainMenu('STAGES'), sel);
+  openList('STAGES', 'TIME OF DAY and WEATHER apply to every stage', '', items, () => openMainMenu('STAGES'), sel);
 }
 
 const previewCanvas = '<canvas class="preview"></canvas>';
@@ -815,6 +823,7 @@ function openSeedMenu(sel: number | string = 0): void {
         reopen('START');
       },
     },
+    ...conditionItems(reopen),
     { label: 'BACK', action: () => openMainMenu('STAGE FROM SEED') },
   ], () => openMainMenu('STAGE FROM SEED'), sel);
   showPreview(spec);

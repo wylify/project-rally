@@ -18,7 +18,7 @@ import type { Ford, Landmark, Span, Switchbacks } from './features';
 import { forestAtFor, iceAtFor, terrainRawFor } from './stage';
 import { easeFromStart, easeToGantry, forestEdgeAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { Obstacle, PaceNote, Prop, Rail, SurfaceSample, Track } from './stage';
-import { TIMES, applyConditions, conditionsFor } from './weather';
+import { TIMES, applyConditions, conditionsFor, randomWeather } from './weather';
 import type { Conditions, TimeOfDay, Weather } from './weather';
 
 export const CELL = 2.5;
@@ -230,8 +230,7 @@ export class EndlessTrack implements Track {
     // First sector's conditions from the menu choices.
     const r = mulberry32(cfg.seed ^ 0x2545f491);
     const time = cfg.time === 'random' ? TIMES[Math.floor(r() * TIMES.length)] : cfg.time;
-    const rw = r();
-    const weather: Weather = cfg.weather === 'random' ? (rw < 0.4 ? 'clear' : rw < 0.65 ? 'cloudy' : rw < 0.8 ? 'fog' : 'precip') : cfg.weather;
+    const weather: Weather = cfg.weather === 'random' ? randomWeather(this.base, r) : cfg.weather;
     this.conds.push(conditionsFor(this.base, time, weather));
     this.dressed.push(applyConditions(this.base, this.conds[0]));
     this.biome = this.dressed[0];

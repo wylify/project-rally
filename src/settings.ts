@@ -28,8 +28,9 @@ export interface Settings {
   driftAssist: boolean;
   camera: string;
   graphics: 'high' | 'low';
-  timeOfDay: string; // TimeOfDay or 'random'
-  weather: string; // Weather or 'random'
+  /** Conditions for single stages (STAGES and STAGE FROM SEED). */
+  stageTime: string; // TimeOfDay or 'random'
+  stageWeather: string; // Weather or 'random'
   padMappings: Record<string, PadMapping>;
   /** Put the car back on the road when it ends up far from it. */
   autoReset: boolean;
@@ -76,8 +77,8 @@ const defaults: Settings = {
   camera: 'chase',
   // Phones start on the lighter setting.
   graphics: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 'low' : 'high',
-  timeOfDay: 'noon',
-  weather: 'clear',
+  stageTime: 'random',
+  stageWeather: 'random',
   padMappings: {},
   autoReset: true,
   endlessBiome: 'forest',
@@ -103,7 +104,12 @@ const defaults: Settings = {
 function load(): Settings {
   try {
     const s = localStorage.getItem(KEY);
-    if (s) return { ...defaults, ...(JSON.parse(s) as Partial<Settings>) };
+    if (s) {
+      // Old saves kept the time of day and weather under these names, set to
+      // MIDDAY / CLEAR by default; they start over as RANDOM.
+      const { timeOfDay: _t, weather: _w, ...saved } = JSON.parse(s) as Partial<Settings> & { timeOfDay?: string; weather?: string };
+      return { ...defaults, ...saved };
+    }
   } catch {
     /* ignore */
   }

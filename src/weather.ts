@@ -30,7 +30,9 @@ const WEATHER_TEMP: Record<Weather, number> = { clear: 0, cloudy: -2, fog: -3, p
 
 export function conditionsFor(b: Biome, time: TimeOfDay, weather: Weather): Conditions {
   const season = b.season ?? nativeSeason(b);
-  const tempC = Math.round(b.baseTemp + SEASON_TEMP[season] + TIME_TEMP[time] + WEATHER_TEMP[weather]);
+  const raw = Math.round(b.baseTemp + SEASON_TEMP[season] + TIME_TEMP[time] + WEATHER_TEMP[weather]);
+  // Tropical places never freeze: winter rain, not snow or ice.
+  const tempC = b.tropical ? Math.max(4, raw) : raw;
   const precip = weather === 'precip' ? (tempC <= 1 ? 'snow' : 'rain') : null;
   const w = precip ? (precip === 'snow' ? 'SNOW' : 'RAIN') : WEATHER_LABEL[weather];
   const c: Conditions = { time, weather, tempC, precip, label: `${tempC}°C · ${w} · ${TIME_LABEL[time]}`, grip: '' };
@@ -61,14 +63,20 @@ const SEASON_WEATHER: Record<Season, [number, number, number, number]> = {
   winter: [0.3, 0.3, 0.12, 0.28],
 };
 
-/** Random but plausible conditions for a stage (the season shifts the odds). */
+/** Weather a stage in this biome and season would plausibly have. */
+export function randomWeather(b: Biome, rnd = Math.random): Weather {
+  const season = SEASON_WEATHER[b.season ?? nativeSeason(b)];
+  const odds = WEATHERS.map((w, i) => season[i] * (w === 'clear' ? 1 : (b.climate?.[w] ?? 1)));
+  let r = rnd() * odds.reduce((a, o) => a + o, 0);
+  let k = 0;
+  while (k < odds.length - 1 && r >= odds[k]) r -= odds[k++];
+  return WEATHERS[k];
+}
+
+/** Random but plausible conditions for a stage (season and biome shift the odds). */
 export function randomConditions(b: Biome, rnd = Math.random): Conditions {
   const time = TIMES[Math.floor(rnd() * TIMES.length)];
-  const odds = SEASON_WEATHER[b.season ?? nativeSeason(b)];
-  let r = rnd();
-  let k = 0;
-  while (k < 3 && r >= odds[k]) r -= odds[k++];
-  return conditionsFor(b, time, WEATHERS[k]);
+  return conditionsFor(b, time, randomWeather(b, rnd));
 }
 
 // ------------------------------------------------------------------ colour helpers

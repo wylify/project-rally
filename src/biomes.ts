@@ -79,6 +79,9 @@ export interface Biome {
   sandColor?: number;
   /** No snow: winter is only cooler and greyer. */
   tropical?: boolean;
+  /** How much likelier (>1) or rarer (<1) each kind of weather is here than
+   *  the season alone suggests, for randomly rolled conditions. */
+  climate?: { cloudy?: number; fog?: number; precip?: number };
   // ---- set by seasons.ts
   season?: Season;
   /** Leaves / dust / mud on the road (0..1), from the season. */
@@ -191,6 +194,7 @@ export const BIOMES: Biome[] = [
     snowLine: 60,
     water: { color: 0x8aa8c0, ice: true, level: 0.03 },
     baseTemp: 10,
+    climate: { cloudy: 1.2, precip: 1.2 },
     leafColor: 0x4a6a34,
     leafColor2: 0x3a5628,
     birchLeaf: 0x6a8a3a,
@@ -241,6 +245,7 @@ export const BIOMES: Biome[] = [
     snowLine: Infinity,
     water: null,
     baseTemp: 27,
+    climate: { cloudy: 0.5, fog: 0.2, precip: 0.25 }, // dry: mostly sun
     leafColor: 0x6a7a3a,
     leafColor2: 0x55652e,
     birchLeaf: 0x7a8a42,
@@ -342,6 +347,7 @@ export const BIOMES: Biome[] = [
     snowLine: Infinity,
     water: { color: 0x1e5a7a, ice: false, level: 0.22 },
     baseTemp: 21,
+    climate: { fog: 1.3 },
     leafColor: 0x6a7a44,
     leafColor2: 0x52623a,
     birchLeaf: 0x7a8a48,
@@ -395,6 +401,7 @@ export const BIOMES: Biome[] = [
     snowLine: Infinity,
     water: { color: 0x2a3a44, ice: false, level: 0.08 },
     baseTemp: 10,
+    climate: { fog: 1.8, precip: 1.3 }, // mist and drizzle
     leafColor: 0x4a6a30,
     leafColor2: 0x3a5628,
     birchLeaf: 0x6a8a3a,
@@ -445,6 +452,7 @@ export const BIOMES: Biome[] = [
     snowLine: Infinity,
     water: { color: 0x1e3a4e, ice: false, level: 0.2 },
     baseTemp: 12,
+    climate: { fog: 1.4 },
     leafColor: 0x4f7a2e,
     leafColor2: 0x3a6224,
     birchLeaf: 0x86a640,
@@ -496,6 +504,7 @@ export const BIOMES: Biome[] = [
     snowLine: Infinity,
     water: { color: 0x14848e, ice: false, level: 0.22 },
     baseTemp: 26,
+    climate: { fog: 0.4, precip: 0.7 },
     leafColor: 0x4a8a34,
     leafColor2: 0x367028,
     birchLeaf: 0x7a9a3a,
