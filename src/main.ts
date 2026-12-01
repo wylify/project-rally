@@ -48,6 +48,8 @@ import { exportSave, importSave, isPersisted, requestPersistence } from './save'
 import { initBackGuard, warnBeforeLeaving } from './back';
 import { isSaved, loadSaved, removeEntry, renameEntry, saveEntry } from './library';
 import type { Saved, SavedRoute } from './library';
+import { TIRES, TIRE_SPECS, rateTires, recommendTire } from './tires';
+import type { TireId } from './tires';
 
 THREE.ColorManagement.enabled = false;
 
@@ -391,12 +393,18 @@ function seasoned(spec: TrackSpec): Biome {
   return applySeason(biomeById(spec.biome), spec.season);
 }
 
-function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }): void {
+/** The conditions a stage run will have (rolling any RANDOM menu choices). */
+function stageConditions(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }): Conditions {
+  const base = seasoned(spec);
+  return fixed ? conditionsFor(base, fixed.time, fixed.weather) : spec.time && spec.weather ? conditionsFor(base, spec.time, spec.weather) : pickConditions(base);
+}
+
+function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }, pre?: Conditions): void {
   unloadWorld();
   currentSpec = spec;
   const base = seasoned(spec);
   carMesh.root.visible = true;
-  cond = fixed ? conditionsFor(base, fixed.time, fixed.weather) : spec.time && spec.weather ? conditionsFor(base, spec.time, spec.weather) : pickConditions(base);
+  cond = pre ?? stageConditions(spec, fixed);
   const b = applyConditions(base, cond);
   const st = new Stage(b, spec);
   stage = st;
@@ -412,7 +420,7 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   precip.set(b.precip ?? null, new THREE.Color(b.fog).lerp(new THREE.Color(0xffffff), b.night ? 0.15 : 0.45));
   dust.color = new THREE.Color(b.roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
   const round = champRun ? `ROUND ${champRun.round + 1}/${champRun.champ.stages.length} · ` : '';
-  $('stageName').innerHTML = `${round}${spec.name.toUpperCase()} · ${((st.finishIndex - st.startIndex) / 1000).toFixed(2)} KM<br><span class="cond">${SEASON_LABEL[spec.season]} · ${cond.label} · ${cond.grip}</span>`;
+  $('stageName').innerHTML = `${round}${spec.name.toUpperCase()} · ${((st.finishIndex - st.startIndex) / 1000).toFixed(2)} KM<br><span class="cond">${SEASON_LABEL[spec.season]} · ${cond.label} · ${cond.grip} · ${TIRE_SPECS[tire].name} TYRES</span>`;
   setProgressMarks(st.checkpoints.map((c) => (c - st.startIndex) / (st.finishIndex - st.startIndex)));
   renderer.compile(scene, chase.camera);
 }
@@ -494,7 +502,7 @@ function updateEndlessLabel(): void {
   const c = tr.condFor(k);
   const total = Number.isFinite(tr.finishIndex) ? `${endless.cfg.lengthKm} KM` : 'ENDLESS';
   const of = Number.isFinite(tr.sectorCount) ? `/${tr.sectorCount}` : '';
-  $('stageName').innerHTML = `${tr.base.name.toUpperCase()} · ${total} · SECTOR ${k + 1}${of} · <span id="km"></span><br><span class="cond">${c.label} · ${c.grip}</span>`;
+  $('stageName').innerHTML = `${tr.base.name.toUpperCase()} · ${total} · SECTOR ${k + 1}${of} · <span id="km"></span><br><span class="cond">${c.label} · ${c.grip} · ${TIRE_SPECS[tire].name} TYRES</span>`;
   lastKm = -1;
   if (announce && state === 'running') toast(`SECTOR ${k + 1}${of} · ${c.label} · ${c.grip}`);
 }
@@ -527,6 +535,7 @@ function startRun(): void {
   }
   if (!stage) return;
   repairCar();
+  car.tire = tire;
   knock.reset();
   car.reset(stage, stage.startIndex);
   prevP.copy(car.p);
@@ -786,11 +795,52 @@ function openList(title: string, sub: string, body: string, items: MenuItem[], b
   setMenu($('listItems'), items, idx);
 }
 
-function startStage(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }): void {
-  askTilt(); // first, while still inside the tap (iOS requirement)
-  void requestPersistence(); // inside a tap too, for browsers that ask the player
-  loadTrack(spec, fixed);
-  startRun();
+/** Conditions are known first, then the tyres, then the run starts. */
+function startStage(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }, back: () => void = () => openMainMenu()): void {
+  const c = stageConditions(spec, fixed);
+  const dressed = applyConditions(seasoned(spec), c);
+  openTireMenu(spec.name.toUpperCase(), `${SEASON_LABEL[spec.season]} · ${c.label} · ${c.grip}`, [dressed], () => {
+    askTilt(); // first, while still inside the tap (iOS requirement)
+    void requestPersistence(); // inside a tap too, for browsers that ask the player
+    loadTrack(spec, fixed, c);
+    startRun();
+  }, back);
+}
+
+/** Endless: the route is built first so every sector's weather is known. */
+function startEndless(cfg: EndlessConfig, back: () => void = () => openEndlessMenu()): void {
+  loadEndless(cfg);
+  const tr = endless!.track;
+  const n = Math.min(Number.isFinite(tr.sectorCount) ? tr.sectorCount : 6, 12);
+  const sectors = Array.from({ length: n }, (_, k) => tr.dressedFor(k));
+  const conds = [...new Set(Array.from({ length: n }, (_, k) => { const c = tr.condFor(k); return `${c.label} · ${c.grip}`; }))];
+  const what = conds.length === 1 ? conds[0] : `${conds[0]} · then ${conds.length - 1} more condition${conds.length > 2 ? 's' : ''}${Number.isFinite(tr.sectorCount) ? '' : ' (first sectors)'}`;
+  openTireMenu(tr.base.name.toUpperCase(), what, sectors, () => {
+    askTilt();
+    void requestPersistence();
+    startRun();
+  }, back);
+}
+
+/** Fitted tyres; kept between runs (retry keeps them). */
+let tire: TireId = 'allround';
+
+function openTireMenu(title: string, conditions: string, dressed: Biome[], go: () => void, back: () => void): void {
+  const ratings = rateTires(dressed);
+  const rec = recommendTire(ratings);
+  const pct = (v: number) => { const p = Math.round((v - 1) * 100); return p === 0 ? '±0%' : `${p > 0 ? '+' : ''}${p}%`; };
+  const surfaces = [...new Set(dressed.flatMap((b) => [b.road.name, ...(b.ice && b.ice.amount > 0 ? ['ice patches'] : [])]))].join(', ');
+  const body = `<p class="sub">${conditions}</p><p class="sub">surface: ${surfaces}</p>`;
+  const items: MenuItem[] = TIRES.map((id) => ({
+    label: `${TIRE_SPECS[id].name}${id === rec ? ' ★ RECOMMENDED' : ''}`,
+    sub: `${pct(ratings[id])} grip here · ${TIRE_SPECS[id].blurb}`,
+    action: () => {
+      tire = id;
+      go();
+    },
+  }));
+  items.push({ label: 'BACK', action: back });
+  openList(`${title} · TYRES`, 'pick tyres for these conditions · ★ = best match', body, items, back, TIRES.indexOf(rec));
 }
 
 function openStageList(sel: number | string = 0): void {
@@ -831,7 +881,7 @@ function openStagePage(t: TrackSpec): void {
   const bst = loadBest(t.id);
   const back = () => openStageList(t.name.toUpperCase());
   openList(t.name.toUpperCase(), `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : 'no record yet'}`, previewCanvas, [
-    { label: 'START', sub: forecast(seasoned(t)), action: () => startStage(t) },
+    { label: 'START', sub: forecast(seasoned(t)), action: () => startStage(t, undefined, () => openStagePage(t)) },
     { label: 'BACK', action: back },
   ], back);
   showPreview(t);
@@ -857,7 +907,7 @@ function openSeedMenu(sel: number | string = 0): void {
   ].join('');
   const reopen = (label: string) => openSeedMenu(label);
   openList('STAGE FROM SEED', 'the same seed always builds the same stage · share it with friends', body, [
-    { label: 'START', sub: forecast(seasoned(spec)), action: () => startStage(spec) },
+    { label: 'START', sub: forecast(seasoned(spec)), action: () => startStage(spec, undefined, () => openSeedMenu()) },
     {
       label: 'NEW RANDOM SEED',
       action: () => {
@@ -973,12 +1023,7 @@ function openSavedPage(s: Saved): void {
       : {
           label: 'START',
           sub: 'the same route as when you saved it',
-          action: () => {
-            askTilt();
-            void requestPersistence();
-            loadEndless(routeConfig(s));
-            startRun();
-          },
+          action: () => startEndless(routeConfig(s), () => openSavedPage(s)),
         };
   const items: MenuItem[] = [
     start,
@@ -1280,12 +1325,7 @@ function openEndlessMenu(sel: number | string = 0): void {
     {
       label: 'START',
       sub: `new route · ${record}`,
-      action: () => {
-        askTilt();
-        void requestPersistence();
-        loadEndless(endlessConfig((Math.random() * 2 ** 31) | 0));
-        startRun();
-      },
+      action: () => startEndless(endlessConfig((Math.random() * 2 ** 31) | 0)),
     },
     {
       label: 'BIOME',
@@ -1865,15 +1905,15 @@ function finishRun(): void {
             toast(saveEntry({ ...r, name }) ? `Saved as ${name}` : 'Could not save: storage is full');
           },
         },
-        { label: 'NEW ROUTE', action: () => { loadEndless({ ...cfg, seed: (Math.random() * 2 ** 31) | 0 }); startRun(); } },
+        { label: 'NEW ROUTE', action: () => startEndless({ ...cfg, seed: (Math.random() * 2 ** 31) | 0 }) },
         { label: 'MENU', action: () => openEndlessMenu() },
       ]);
     } else
       setMenu($('resList'), [
         { label: 'RETRY', action: startRun },
         ...(currentSpec.id.startsWith('seed:')
-          ? [saveSeedItem(currentSpec, () => {}), { label: 'NEXT SEED', action: () => { settings.stageSeed = (settings.stageSeed + 1) % 2 ** 31; saveSettings(); loadTrack(specFromSeed(settings.stageSeed)); startRun(); } }]
-          : [{ label: 'NEXT STAGE', sub: TRACKS[(TRACKS.indexOf(currentSpec) + 1) % TRACKS.length].name, action: () => { loadTrack(TRACKS[(TRACKS.indexOf(currentSpec) + 1) % TRACKS.length]); startRun(); } }]),
+          ? [saveSeedItem(currentSpec, () => {}), { label: 'NEXT SEED', action: () => { settings.stageSeed = (settings.stageSeed + 1) % 2 ** 31; saveSettings(); startStage(specFromSeed(settings.stageSeed), undefined, () => openSeedMenu()); } }]
+          : [{ label: 'NEXT STAGE', sub: TRACKS[(TRACKS.indexOf(currentSpec) + 1) % TRACKS.length].name, action: () => { const nx = TRACKS[(TRACKS.indexOf(currentSpec) + 1) % TRACKS.length]; startStage(nx, undefined, () => openStageList(nx.name.toUpperCase())); } }]),
         { label: 'MENU', action: () => (currentSpec.id.startsWith('seed:') ? openSeedMenu() : openStageList(currentSpec.name.toUpperCase())) },
       ]);
   }, 1500);
@@ -2471,7 +2511,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(specById(id), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, get state() { return state; }, get endless() { return endless; }, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, ultra: false }); startRun(); } };
+(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(specById(id), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, get state() { return state; }, get endless() { return endless; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, ultra: false }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

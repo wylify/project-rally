@@ -10,6 +10,8 @@ import { Surface } from './biomes';
 import { noEffects } from './damage';
 import type { DriveEffects, Hit } from './damage';
 import { clamp, lerp, smoothstep } from './noise';
+import { tireSurface } from './tires';
+import type { TireId } from './tires';
 
 export interface DriveInput {
   steer: number; // -1 left .. 1 right
@@ -165,6 +167,8 @@ function obstacleTop(o: Obstacle): number {
 
 export class Vehicle {
   params: VehicleParams = { ...defaultParams };
+  /** Fitted tyres: every surface the wheels touch goes through them. */
+  tire: TireId = 'allround';
   p = new THREE.Vector3();
   v = new THREE.Vector3();
   q = new THREE.Quaternion();
@@ -398,7 +402,7 @@ export class Vehicle {
       wh.steer = wh.front ? wheelAngle : 0;
       // Ray vs heightfield: a few fixed-point iterations along the ray.
       const surf = stage.surfaceAt(mountW.x, mountW.z);
-      wh.surface = surf.surface;
+      wh.surface = tireSurface(surf.surface, this.tire);
       wh.onRoad = surf.onRoad;
       let t = rayLen;
       for (let it = 0; it < 4; it++) {
