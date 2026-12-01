@@ -15,6 +15,19 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.14.0',
+    date: '2026-12-01',
+    title: 'Tyres, Ultra Low graphics and natural rock arches',
+    notes: [
+      'Tyre choice before every stage, round and endless run: all-round, sport, mud or studded. The screen shows the conditions and recommends the best match; each tyre grips differently on every surface, wet or dry.',
+      'Ultra Low graphics for weak devices: lower resolution, shorter view and less scenery. Weak or unsupported devices start on it once, with a notice.',
+      'Browser Info: a checklist of what your device and browser support, with a warning on the home page when something is missing.',
+      'Show FPS, and an FPS limit (Auto, Off, 60 or 30).',
+      'Look around the car: drag with the mouse, Q/E/X, the right stick or a touch drag.',
+      'Rock arches now stand where the road crosses high ground, in a rock ridge the road cuts through, instead of on their own in open country. Stages with arches have changed shape around them.',
+    ],
+  },
+  {
     version: '0.13.0',
     date: '2026-12-01',
     title: 'Tuscany, jungle, karst, islands and bamboo hills',
