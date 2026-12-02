@@ -15,6 +15,20 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.15.0',
+    date: '2026-12-02',
+    title: 'Roads with character',
+    notes: [
+      'Every road is new: corners from 6 (barely a bend) to 1 (very sharp), square corners and hairpins, that ease in and out, tighten or open, and waver like real roads. They come alone or linked: S-bends, chicanes, runs of esses and fast corners into slow ones. Straights range from a few metres to half a kilometre.',
+      'Stages have a shape: a warm-up, a build, a breather where the woods open up, a peak and a run home, and one to three signature moments such as a long straight into a hairpin, a flat-out sweeper, a rhythm section, a blind crest, a jump into a corner or a run of crests. Endless runs have them too.',
+      'Villages are proper streets with square corners. Fast corners are banked, some gravel ones lean the wrong way, and brake marks and a worn line show where cars slow and turn.',
+      'Crowds and walls of chevrons mark the big corners, and landmarks stand at the end of long straights.',
+      'Pace notes now call squares, hairpins, tightening and opening corners, linked corners ("INTO") and crests.',
+      'Distant hills are no longer cut off in fog and snow, river valleys no longer end in walls, and buildings no longer stand with a corner in the air.',
+      'All stages and seeds have new roads, so earlier best times are for different roads.',
+    ],
+  },
+  {
     version: '0.14.0',
     date: '2026-12-01',
     title: 'Tyres, Ultra Low graphics and natural rock arches',
