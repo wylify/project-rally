@@ -54,8 +54,9 @@ const common = /* glsl */ `
   float fogAmount(float d, float worldY) {
     float t = max(d - uFogNear, 0.0) / uFogFar;
     float f = 1.0 - exp(-2.3 * pow(t, 1.5));
-    // High ground pokes out of the haze a little (aerial perspective).
-    f *= 1.0 - 0.25 * smoothstep(40.0, 260.0, worldY - cameraPosition.y);
+    // High ground pokes out of the haze a little (aerial perspective), but is
+    // fully lost in it well before the far clip, so no hill is ever cut off.
+    f *= 1.0 - 0.25 * smoothstep(40.0, 260.0, worldY - cameraPosition.y) * (1.0 - smoothstep(1.2, 1.9, t));
     return f;
   }
   vec3 fogColorFor(vec3 dir) {

@@ -19,6 +19,8 @@ import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
 import { pisteDistOf, planSki } from './ski';
+import { RoadPlanner, bankProfile, wearAt } from './roadgen';
+import type { PlannedCorner, PlannedEvent } from './roadgen';
 import { asianSolids } from './asian';
 import { dressService, endsHeight, junctionHeights, onJunctionOf, padWeight } from './ends';
 
@@ -319,6 +321,76 @@ export interface PaceNote {
   kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | RoadKind;
   /** Extra call after a corner, e.g. "DON'T CUT". */
   extra?: string;
+  /** A corner that tightens: the severity it starts at ("4 TIGHTENS 2"). */
+  entry?: number;
+  shape?: 'tightens' | 'opens' | 'square' | 'hairpin';
+  /** Turns through a long way. */
+  long?: boolean;
+  /** Over a crest into it. */
+  crest?: boolean;
+  /** The next corner follows straight away. */
+  into?: boolean;
+  /** Part of a signature moment (crowds gather). */
+  moment?: boolean;
+  /** Planned by the road layout: a jump to build here, or a crest of this height. */
+  planned?: boolean;
+  bump?: number;
+}
+
+/**
+ * A rise just before the corners the plan marked "over crest", so their entry
+ * is blind; on flatter roads a gentle one. `skip` keeps some stretches level.
+ */
+export function crestsBeforeCorners(ys: number[], notes: PaceNote[], hills: number, seed: number, skip: (i: number) => boolean, offset = 0): void {
+  for (const nt of notes) {
+    if (nt.bump && nt.kind === 'crest') {
+      // A crest of a run of them: symmetric, the car going light over the top.
+      const c = nt.index + 10 - offset;
+      if (c < 40 || c >= ys.length - 40) continue;
+      const W = 24;
+      for (let k = -W; k <= W; k++) ys[c + k] += nt.bump * 0.5 * (1 + Math.cos((Math.PI * k) / W));
+      continue;
+    }
+    if (!nt.crest) continue;
+    const c = nt.index - 10 - offset;
+    if (c < 40 || c >= ys.length - 40) continue;
+    if (skip(nt.index)) {
+      nt.crest = false;
+      continue;
+    }
+    const r = mulberry32((seed ^ Math.imul(nt.index, 0x9e3779b1)) >>> 0);
+    const hgt = (0.9 + r() * 0.8) * lerp(0.8, 1.5, clamp(hills, 0, 1.2));
+    const W = 26 + Math.round(r() * 10);
+    for (let k = -W; k <= W; k++) {
+      const i = c + k;
+      if (i < 0 || i >= ys.length) continue;
+      // Steeper on the way up, falling away beyond, into the corner.
+      const u = k < 0 ? k / W : k / (W * 0.75);
+      ys[i] += Math.abs(u) >= 1 ? 0 : hgt * 0.5 * (1 + Math.cos(Math.PI * u));
+    }
+  }
+}
+
+/** The pace note for a planned corner of a piece starting at sample `start`. */
+export function cornerNote(start: number, c: PlannedCorner): PaceNote {
+  const n: PaceNote = { index: start + c.at, dir: -c.dir as -1 | 1, severity: c.severity, length: c.length };
+  if (c.entry) n.entry = c.entry;
+  if (c.shape && c.shape !== 'double') n.shape = c.shape;
+  if (c.long) n.long = true;
+  if (c.crest) n.crest = true;
+  if (c.into) n.into = true;
+  if (c.moment) n.moment = true;
+  if (c.call) n.extra = c.call;
+  return n;
+}
+
+/** The pace notes for a piece's planned jumps and crests. */
+export function eventNotes(start: number, events: PlannedEvent[]): PaceNote[] {
+  return events.map((e) =>
+    e.kind === 'jump'
+      ? { index: start + e.at - 14, dir: 1, severity: 0, length: 20, kind: 'jump', planned: true }
+      : { index: start + e.at - 10, dir: 1, severity: 0, length: 20, kind: 'crest', bump: e.h ?? 1.5, extra: e.call },
+  );
 }
 
 export interface SurfaceSample {
@@ -477,6 +549,8 @@ export class Stage implements Track {
   ditchD!: Float32Array;
   /** Broken, bumpy surface per sample (0..1). */
   rough!: Float32Array;
+  /** Cross-fall of the road per sample: rise per metre toward the side `ex * dz - ez * dx` > 0. */
+  bank!: Float32Array;
   notes: PaceNote[] = [];
   get length(): number {
     return this.xs.length;
@@ -503,6 +577,10 @@ export class Stage implements Track {
   puddles: Puddle[] = [];
   /** Village stretch of the road [from, to], or null. */
   town: [number, number] | null = null;
+  /** Where the road was laid out as a village street. */
+  private plannedTown: [number, number] | null = null;
+  /** Breathers: easy open stretches [from, to] where the forest stands back. */
+  calm: [number, number][] = [];
   jumpAt: number[] = [];
   /** Tape lines (pairs of world points) in front of spectator areas. */
   tapes: [number, number, number, number][] = [];
@@ -601,6 +679,7 @@ export class Stage implements Track {
     this.makeOverpasses();
     this.shapeCreeks();
     this.planEnds();
+    this.computeBank();
     this.buildHeightfield();
     this.computeWater();
     const rng = mulberry32(spec.seed * 31 + 11);
@@ -615,8 +694,30 @@ export class Stage implements Track {
     if (!legacy) this.placeLandmarks(mulberry32(spec.seed * 23 + 7));
     this.dressEnds(mulberry32(spec.seed * 41 + 9));
     if (!legacy) this.placeVistas(mulberry32(spec.seed * 59 + 17));
+    this.levelPads();
     this.placePuddles(rng);
     this.notes.sort((a, c) => a.index - c.index);
+    this.wearRoad();
+  }
+
+  /** Brake streaks before the slow corners and the worn line through them. */
+  brake!: Float32Array;
+  cut!: Float32Array;
+  private wearRoad(): void {
+    const n = this.length;
+    this.brake = new Float32Array(n);
+    this.cut = new Float32Array(n);
+    if (this.spec.legacy) return;
+    const w = { brake: 0, cut: 0 };
+    const corners = this.notes.filter((nt) => !nt.kind);
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      while (k < corners.length && corners[k].index + corners[k].length < i - 2) k++;
+      wearAt(corners.slice(k, k + 4), i, w);
+      if (this.inTownIdx(i)) continue;
+      this.brake[i] = w.brake;
+      this.cut[i] = w.cut;
+    }
   }
 
   /** Background forest density 0..1 (dense patches with clearings; none in fields and villages). */
@@ -630,6 +731,14 @@ export class Stage implements Track {
     if (this.biome.karst && this.karstNear(x, z)) return 0;
     if (this.ski && this.pisteDist(x, z) < this.ski.half + 5) return 0;
     if (this.aqueducts.length && this.underAqueduct(x, z, 5)) return 0;
+    // In a breather the woods stand back from the road and the view opens.
+    if (this.calm.length && this.nearest) {
+      const i = this.nearestIndex(x, z);
+      if (i >= 0 && this.calm.some(([a, b]) => i >= a + 30 && i <= b - 30)) {
+        const d = this.distanceToRoad(x, z);
+        if (d < 110) return f * smoothstep(55, 110, d);
+      }
+    }
     return f;
   }
 
@@ -714,15 +823,20 @@ export class Stage implements Track {
     const headingTo = (fx: number, fz: number, tx: number, tz: number) => Math.atan2(tx - fx, tz - fz);
     const clearOf = (x: number, z: number, min: number) => this.clearance(x, z) >= min - ROAD_HALF;
     let crowdToggle = 0;
-    for (const note of this.notes) {
-      if (note.kind) continue;
+    const corners = this.notes.filter((nt) => !nt.kind).sort((a, b) => a.index - b.index);
+    let prevEnd = this.startIndex;
+    for (const note of corners) {
+      // How far it is from the last corner: a slow one after a long run is a big stop.
+      const run = note.index - prevEnd;
+      prevEnd = note.index + note.length;
       if (note.index < this.startIndex + 60 || note.index > this.finishIndex - 30) continue;
       const mid = clamp(note.index + Math.floor(note.length / 2), 0, n - 1);
       const outside = -note.dir; // `side` +1 is the driver's right
       const hw = this.hw[mid];
+      const bigStop = note.severity <= 2 && run > 110;
       if (note.severity <= 3) {
-        // Chevron boards on the outside, facing the approaching car.
-        for (const k of [-10, 0, 10]) {
+        // Chevron boards on the outside, facing the approaching car; a wall of them after a long run.
+        for (const k of bigStop ? [-24, -16, -8, 0, 8, 16] : [-10, 0, 10]) {
           const i = clamp(mid + k, 0, n - 1);
           const p = sideOf(i, outside, this.hw[i] + 2.4);
           if (!clearOf(p.x, p.z, ROAD_HALF + 1.8)) continue;
@@ -741,7 +855,12 @@ export class Stage implements Track {
           this.addObstacle({ ...p, r: 0.6, kind: 'bale', scale: 1 });
         }
       }
-      if (note.severity <= 4 && crowdToggle++ % 2 === 0 && !this.inTownIdx(mid)) this.crowd(mid, note.dir, 14 + Math.floor(rng() * 10), rng, hw);
+      if (this.inTownIdx(mid)) continue;
+      // The crowd knows where the action is: the signature corners and the big stops, both sides.
+      if (note.moment || bigStop || note.shape === 'hairpin') {
+        this.crowd(mid, note.dir, 22 + Math.floor(rng() * 14), rng, hw);
+        this.crowd(clamp(mid - 25, 0, n - 1), -note.dir, 10 + Math.floor(rng() * 8), rng, hw);
+      } else if (note.severity <= 4 && crowdToggle++ % 2 === 0) this.crowd(mid, note.dir, 14 + Math.floor(rng() * 10), rng, hw);
     }
     // Crowd and boards around the start.
     this.crowd(this.startIndex + 6, 1, 18, rng, this.hw[this.startIndex]);
@@ -826,6 +945,13 @@ export class Stage implements Track {
     const c2 = legacy ? 0.4 : c1 + lerp(0.12, 0.42, t);
     const c3 = legacy ? 0.75 : c2 + lerp(0.3, 0.3, t);
     const fastMul = legacy ? 1 : lerp(1.35, 0.9, t);
+
+    // Where the village should be, so the road is laid out as its street.
+    const lo = this.startIndex + 140;
+    const hi = Math.round(target + 50 - 140);
+    const villageAt = !legacy && spec.town >= 0 && hi - lo > 300 ? Math.round(lo + (hi - lo - 260) * spec.town) : -1;
+    this.plannedTown = villageAt >= 0 ? [villageAt, villageAt + 260] : null;
+    const planner = legacy ? null : new RoadPlanner(spec.seed, { twist: spec.twist, elevation: spec.elevation, village: this.plannedTown, length: target, start: 80 });
 
     let x = 0;
     let z = 0;
@@ -935,15 +1061,15 @@ export class Stage implements Track {
           if (s % 3 === 0 && conflicts(x, z, start)) ok = false;
         }
       };
-      const corner = (radius: number, angle: number, severity: number, dir: number) => {
-        this.notes.push({ index: xs.length, dir: -dir as -1 | 1, severity, length: Math.round(Math.abs(angle) * radius) });
+      const corner = (radius: number, angle: number, severity: number, dir: number, shape?: 'hairpin') => {
+        this.notes.push({ index: xs.length, dir: -dir as -1 | 1, severity, length: Math.round(Math.abs(angle) * radius), shape });
         go(Math.round(Math.abs(angle) * radius), angle * dir);
       };
       corner(26, Math.PI / 2, 3, side);
       go(LEG / 2, 0);
       for (let k = 0; k < 4; k++) {
         const mid = xs.length + Math.round((Math.PI * R) / 2);
-        corner(R, Math.PI, 1, k % 2 ? side : -side);
+        corner(R, Math.PI, 1, k % 2 ? side : -side, 'hairpin');
         turns.push(mid);
         go(k === 3 ? LEG / 2 : LEG, 0);
       }
@@ -1109,6 +1235,47 @@ export class Stage implements Track {
       const sz = z;
       const sh = h;
 
+      if (planner) {
+        // Which way: back toward the way the stage runs if it has wandered off.
+        let drift = h - meanDir;
+        if (coast && onShore()) {
+          const aim = Math.atan2(coast.roadX(z + 120) - x, 120);
+          drift = Math.atan2(Math.sin(h - aim), Math.cos(h - aim));
+        } else if (coast) drift = Math.atan2(Math.sin(h - inland), Math.cos(h - inland));
+        let pdir: 1 | -1;
+        if (Math.abs(drift) > (onShore() ? 0.45 : 1.2)) pdir = drift > 0 ? -1 : 1;
+        else pdir = rng() < 0.5 + (lastDir === 1 ? -0.15 : 0.15) ? 1 : -1;
+        if (fails > 0 && fails % 2 === 1) pdir = -pdir as 1 | -1;
+        const piece = planner.next(xs.length, pdir, {
+          // On the coast no corner turns further than is needed to line up again.
+          maxAngle: onShore() ? Math.max(0.25, Math.abs(drift) + 0.6) : undefined,
+          simple: fails > 8,
+          noLong: onShore(),
+        });
+        let ok = true;
+        for (let s = 0; s < piece.curv.length && ok; s++) {
+          push(x, z, h);
+          h += piece.curv[s];
+          x += Math.sin(h);
+          z += Math.cos(h);
+          if (blocked(x, z, xs.length)) ok = false;
+        }
+        if (!ok) {
+          popTo(startLen);
+          x = sx;
+          z = sz;
+          h = sh;
+          fails++;
+          continue;
+        }
+        fails = 0;
+        lastDir = pdir;
+        stack.push({ len: startLen, x: sx, z: sz, h: sh, notes: this.notes.length });
+        for (const c of piece.corners) this.notes.push(cornerNote(startLen, c));
+        this.notes.push(...eventNotes(startLen, piece.events));
+        planner.placed(piece, startLen);
+        continue;
+      }
       // Pick a segment: straight then corner.
       // (Shorter on the coast, so the road can follow the shore's wanderings.)
       const straight = (rng() < 0.25 ? 10 + rng() * 30 : 30 + rng() * 140) * sMul * (onShore() ? 0.65 : 1);
@@ -1177,6 +1344,7 @@ export class Stage implements Track {
       this.notes.push({ index: cornerStart, dir: -dir as -1 | 1, severity: sev, length: steps });
     }
     if (!done) runOut(false);
+    if (planner) this.calm = planner.calmRanges();
     if (spec.reverse && !legacy) {
       // Turn it all round: the finish straight leads to the start now, and the
       // run-up becomes the approach to a new finish straight beyond it.
@@ -1296,7 +1464,10 @@ export class Stage implements Track {
     taken.push(...crossing);
     const free = (a: number, b: number) => taken.every(([x, y]) => b < x || a > y);
     // Village: the straightest 260 m stretch near the asked place.
-    if (s.town >= 0) {
+    const pt = this.plannedTown;
+    if (pt && pt[0] >= lo && pt[1] <= hi && !crossing.some(([x, y]) => pt[1] + 60 >= x && pt[0] - 60 <= y) && free(pt[0] - 60, pt[1] + 60)) {
+      this.layTown(pt[0], taken);
+    } else if (s.town >= 0) {
       const want = Math.round(lo + (hi - lo) * s.town);
       let best = -1;
       let bestScore = Infinity;
@@ -1310,17 +1481,7 @@ export class Stage implements Track {
           best = c;
         }
       }
-      if (best >= 0) {
-        this.town = [best, best + 260];
-        taken.push([best - 60, best + 320]);
-        for (let i = best - 30; i <= best + 290; i++) {
-          const k = smoothstep(best - 30, best, i) * (1 - smoothstep(best + 260, best + 290, i));
-          this.hw[i] = lerp(this.hw[i], 3.6, k);
-          this.ditchD[i] *= 1 - k;
-          this.rough[i] *= 1 - k;
-        }
-        this.notes.push({ index: best - 10, dir: 1, severity: 0, length: 260, kind: 'village' });
-      }
+      if (best >= 0) this.layTown(best, taken);
     }
     const pick = (count: number, back: number, fwd: number, sep: number, lim: number): number[] => {
       const out: number[] = [];
@@ -1334,7 +1495,17 @@ export class Stage implements Track {
       return out;
     };
     for (const i of pick(s.bridges, 40, 40, 120, 0.008)) this.bridgeAt.push(i);
-    this.jumpAt = pick(s.jumps, 45, 40, 150, 0.007);
+    // Jumps the layout asked for first (driven the other way they would land you in the wrong place).
+    const planned = this.notes.filter((nt) => nt.planned && nt.kind === 'jump');
+    this.notes = this.notes.filter((nt) => !(nt.planned && nt.kind === 'jump'));
+    this.jumpAt = [];
+    for (const nt of planned) {
+      const i = nt.index + 14;
+      if (s.reverse || i < lo || i > hi || !free(i - 60, i + 40)) continue;
+      this.jumpAt.push(i);
+      taken.push([i - 60, i + 40]);
+    }
+    this.jumpAt.push(...pick(s.jumps, 45, 40, 150, 0.007));
     for (const j of this.jumpAt) this.notes.push({ index: j - 14, dir: 1, severity: 0, length: 20, kind: 'jump' });
     for (const i of this.bridgeAt) {
       this.notes.push({ index: i - 16, dir: 1, severity: 0, length: 30, kind: 'bridge' });
@@ -1394,6 +1565,18 @@ export class Stage implements Track {
       const mid = nt.index + Math.floor(nt.length / 2);
       if (mid < this.length && this.ditchD[mid] > 0.75 && (this.biome.snowbanks ?? 0) < 0.5) nt.extra = "DON'T CUT";
     }
+  }
+  /** The village street from sample `a`: 260 m of even width, no ditches. */
+  private layTown(a: number, taken: [number, number][]): void {
+    this.town = [a, a + 260];
+    taken.push([a - 60, a + 320]);
+    for (let i = a - 30; i <= a + 290; i++) {
+      const k = smoothstep(a - 30, a, i) * (1 - smoothstep(a + 260, a + 290, i));
+      this.hw[i] = lerp(this.hw[i], 3.6, k);
+      this.ditchD[i] *= 1 - k;
+      this.rough[i] *= 1 - k;
+    }
+    this.notes.push({ index: a - 10, dir: 1, severity: 0, length: 260, kind: 'village' });
   }
   private bridgeAt: number[] = [];
   /** Stretches of road (sample ranges) already given to a feature. */
@@ -1656,6 +1839,44 @@ export class Stage implements Track {
     };
     const add = (kind: Landmark['kind'], x: number, z: number, rot: number) => this.landmarks.push({ kind, x, z, rot, seed: Math.floor(rng() * 1e6) });
 
+    // Something to aim at: at the end of the longest straights, a landmark
+    // stands right where the road points, beyond the corner it turns away in.
+    const aimKind: Landmark['kind'] | null = this.biome.houseStyle === 'asian' ? 'pagoda' : id === 'farmland' || id === 'lakes' || id === 'beach' ? 'windmill' : id === 'desert' ? null : 'ruin';
+    if (aimKind) {
+      let made = 0;
+      for (const st of this.longStraights(170)) {
+        if (made >= 2 || rng() < 0.2) break;
+        const mid = (st.a + st.b) >> 1;
+        const ux = this.dxs[mid];
+        const uz = this.dzs[mid];
+        for (const ahead of [70, 100, 135, 175]) {
+          const x = this.xs[st.b] + ux * ahead;
+          const z = this.zs[st.b] + uz * ahead;
+          const room = aimKind === 'ruin' ? 13 : aimKind === 'pagoda' ? 10 : 7;
+          if (this.distanceToRoad(x, z) < room + 22 || !this.onMap(x, z, room + 10) || !this.dryAt(x, z) || this.inTown(x, z, 60) || this.nearTunnel(x, z)) continue;
+          if (this.fieldAt(x, z, room) || (this.coast && this.coast.inland(x, z) < 30)) continue;
+          if (this.landmarks.some((m) => (m.x - x) ** 2 + (m.z - z) ** 2 < 120 * 120)) continue;
+          const y = this.groundAt(x, z);
+          if (Math.abs(this.groundAt(x + room, z) - y) > room * 0.6 || Math.abs(this.groundAt(x, z + room) - y) > room * 0.6) continue;
+          // Faces back down the straight.
+          add(aimKind, x, z, Math.atan2(-ux, -uz));
+          const m = this.landmarks[this.landmarks.length - 1];
+          if (aimKind === 'pagoda') {
+            this.clearAround(m.x, m.z, landmarkClear(m));
+            for (const o of asianSolids(m)) this.addObstacle(o);
+          } else if (aimKind === 'ruin') {
+            this.clearAround(x, z, 13);
+            for (let a = 0; a < 6.28; a += 0.4) this.addObstacle({ x: x + Math.cos(a) * 9, z: z + Math.sin(a) * 9, r: 1.2, kind: 'house', scale: 1 });
+          } else {
+            this.clearAround(x, z, 7);
+            this.addObstacle({ x, z, r: 2.4, kind: 'house', scale: 1 });
+          }
+          made++;
+          break;
+        }
+      }
+    }
+
     if ((id === 'farmland' || id === 'moor' || id === 'coast' || id === 'beach' || id === 'lakes') && rng() < 0.85) {
       for (let k = 1 + Math.floor(rng() * 2); k > 0; k--) {
         const p = spot(30, 70, 4, (rise) => rise);
@@ -1726,6 +1947,21 @@ export class Stage implements Track {
       this.clearAround(p.x, p.z, 6);
       made++;
     }
+  }
+
+  /** Straights at least `min` m long [a, b] (b: where the corner begins), longest first. */
+  longStraights(min: number): { a: number; b: number }[] {
+    const out: { a: number; b: number }[] = [];
+    let a = -1;
+    for (let i = this.startIndex + 20; i < this.finishIndex; i += 2) {
+      const straight = this.curvature(i, 6) < 0.0025 && !this.inTownIdx(i) && !this.tunnelIdx(i);
+      if (straight && a < 0) a = i;
+      else if (!straight && a >= 0) {
+        if (i - a >= min) out.push({ a, b: i });
+        a = -1;
+      }
+    }
+    return out.sort((p, q) => q.b - q.a - (p.b - p.a));
   }
 
   /** Two rows of cypresses from the road out to a farmhouse at (fx, fz). */
@@ -1867,6 +2103,7 @@ export class Stage implements Track {
     let best = { x: 0, z: 0, y: 0, score: -Infinity };
     let roadTop = -Infinity;
     for (const y of this.ys) roadTop = Math.max(roadTop, y);
+    const aims = this.longStraights(150).slice(0, 3);
     for (let z = z0 - 500; z <= z1 + 500; z += 50)
       for (let x = x0 - 500; x <= x1 + 500; x += 50) {
         const out = outOf(x, z);
@@ -1878,7 +2115,14 @@ export class Stage implements Track {
         let around = 0;
         for (let k = 0; k < 8; k++) around += far(x + Math.cos(k * 0.785) * 160, z + Math.sin(k * 0.785) * 160);
         const prom = y - around / 8;
-        const score = prom * 1.5 + y * 0.05 - out * 0.04 + rng() * 6;
+        let score = prom * 1.5 + y * 0.05 - out * 0.04 + rng() * 6;
+        // Better still if a long straight points right at it.
+        for (const st of aims) {
+          const dx = x - this.xs[st.a];
+          const dz = z - this.zs[st.a];
+          const along = dx * this.dxs[st.a] + dz * this.dzs[st.a];
+          if (along > 0 && Math.abs(dx * this.dzs[st.a] - dz * this.dxs[st.a]) < along * 0.12) score += 30;
+        }
         if (prom > 10 && score > best.score) best = { x, z, y, score };
       }
     if (best.score === -Infinity) return;
@@ -1957,14 +2201,14 @@ export class Stage implements Track {
       for (const [x, z] of [[lift.x0, lift.z0], [lift.x1, lift.z1]]) {
         if (this.clearance(x, z) < 8) continue;
         this.clearAround(x, z, 8);
-        this.addBuilding({ kind: 'shed', x, z, rot: rotL, w: 7, d: 9, h: 4.2, seed: Math.floor(rng() * 1e6) });
+        this.addBuilding({ kind: 'shed', x, z, rot: rotL, w: 7, d: 9, h: 4.2, seed: Math.floor(rng() * 1e6) }, true);
       }
       // A chalet lodge by the foot of the run, cars parked beside it.
       const lx = foot.x - sx * 1.4;
       const lz = foot.z - sz * 1.4;
       if (this.clearance(lx, lz) > 12 && this.dryAt(lx, lz)) {
         this.clearAround(lx, lz, 14);
-        this.addBuilding({ kind: 'house', x: lx, z: lz, rot: rotL + Math.PI, w: 13, d: 10, h: 6.5, seed: Math.floor(rng() * 1e6) });
+        this.addBuilding({ kind: 'house', x: lx, z: lz, rot: rotL + Math.PI, w: 13, d: 10, h: 6.5, seed: Math.floor(rng() * 1e6) }, true);
         for (let k = 0; k < 4; k++) {
           const cx = lx + Math.cos(rotL) * (9 + k * 2.6);
           const cz = lz - Math.sin(rotL) * (9 + k * 2.6);
@@ -2127,6 +2371,7 @@ export class Stage implements Track {
     ys = blur(blur(blur(ys, R(28, 14)), R(28, 14)), R(20, 9));
     // Ultra hilly: short rises and dips on top of the long climbs.
     if (ultra > 0) for (let i = 0; i < n; i++) ys[i] += ultra * 3.2 * fbm(i / 55, 9.3, this.spec.seed + 505, 2);
+    if (!legacy) crestsBeforeCorners(ys, this.notes, e + ultra * 0.5, this.spec.seed, (i) => this.inTownIdx(i) || i < this.startIndex + 60 || i > this.finishIndex - 40);
     // The coast road stays clear of the water.
     if (this.coast) ys = blur(ys.map((y) => Math.max(y, SEA_LEVEL + 2.4)), 10).map((y) => Math.max(y, SEA_LEVEL + 2.2));
     // Where the road crosses itself, one leg passes over the other.
@@ -2162,7 +2407,39 @@ export class Stage implements Track {
     this.joinRunOff(ys);
     this.ys = ys;
     if (this.switchbacks) this.levelProfile(this.switchbacks.a, this.switchbacks.b, 60);
-    if (ultra > 0) this.callCrests();
+    if (!legacy) this.callCrests();
+  }
+
+  /** How the road leans through its corners (none in the village, on bridges, in tunnels). */
+  private computeBank(): void {
+    const n = this.length;
+    const heads = new Float64Array(n);
+    // Unwrapped headings from the directions.
+    for (let i = 0; i < n; i++) heads[i] = Math.atan2(this.dxs[i], this.dzs[i]);
+    for (let i = 1; i < n; i++) {
+      let d = heads[i] - heads[i - 1];
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      heads[i] = heads[i - 1] + d;
+    }
+    const tarmac = this.biome.roadKind === 'tarmac';
+    const surf = this.spec.surfaces;
+    const made = (i: number) => {
+      if (!surf || this.spec.legacy) return tarmac;
+      const f = (i - this.startIndex) / Math.max(1, this.finishIndex - this.startIndex);
+      let k = surf[0][1];
+      for (const [at, kind] of surf) if (f >= at) k = kind;
+      return k === 'tarmac';
+    };
+    this.bank = this.spec.legacy ? new Float32Array(n) : bankProfile(heads, made, this.spec.seed);
+    const sw = this.switchbacks;
+    for (let i = 0; i < n; i++) {
+      let k = 1;
+      if (this.inTownIdx(i) || this.tunnelIdx(i, 30) || i < this.startIndex + 40 || (sw && i > sw.a - 30 && i < sw.b + 30)) k = 0;
+      for (const br of this.bridges) k = Math.min(k, smoothstep(br.half + 8, br.half + 30, Math.abs(i - br.i)));
+      for (const c of this.crossings) k = Math.min(k, smoothstep(60, 110, Math.min(Math.abs(i - c.a), Math.abs(i - c.b))));
+      for (const f of this.fords) k = Math.min(k, smoothstep(20, 50, Math.abs(i - f.i)));
+      this.bank[i] *= k;
+    }
   }
 
   /** Calls for crests that hide what comes next. */
@@ -2174,6 +2451,8 @@ export class Stage implements Track {
       const r = rise(i);
       if (r < 1.3 || r < rise(i - 4) || r < rise(i + 4) || i - last < 180) continue;
       if (this.inTownIdx(i) || this.jumpAt.some((j) => Math.abs(j - i) < 60)) continue;
+      // Already called with the corner beyond it.
+      if (this.notes.some((nt) => (nt.crest && nt.index - i > -10 && nt.index - i < 50) || (nt.bump && Math.abs(nt.index - i) < 120))) continue;
       last = i;
       this.notes.push({ index: i - 10, dir: 1, severity: 0, length: 20, kind: 'crest' });
     }
@@ -2484,6 +2763,9 @@ export class Stage implements Track {
           if (sw && n >= sw.a + 25 && n <= sw.b - 25) ry = legHeight(this, sw.legs, x, z, ry);
           const d = Math.min(this.dist[idx], perp + 0.0);
           this.dist[idx] = d;
+          // Banked: the road leans across, its verges following the edges.
+          const bk = this.bank[n];
+          if (bk !== 0) ry += bk * clamp(ex * this.dzs[n] - ez * this.dxs[n], -(this.hw[n] + 1.5), this.hw[n] + 1.5);
           if (legacy) {
             // Raise/lower terrain smoothly toward the road; shallow ditch beside it.
             const w = smoothstep(this.hw[n] + 2.5, STAMP_RADIUS - 6, d);
@@ -2701,6 +2983,10 @@ export class Stage implements Track {
             g = Math.max(g, 1 - smoothstep(br.half - 3.5, br.half - 1, Math.abs(bridgeLocal(br, x, z).along)));
           }
         }
+        // Toward the edge of the map the valley fades out: the far land beyond knows nothing of it.
+        const ci = idx % this.nx;
+        const cj = (idx - ci) / this.nx;
+        g *= smoothstep(4, 28, Math.min(ci, cj, this.nx - 1 - ci, this.nz - 1 - cj));
         if (g > 0) this.height[idx] = lerp(this.height[idx], cand[idx], g);
       }
     }
@@ -3067,7 +3353,65 @@ export class Stage implements Track {
     this.crowd(mid + 50, 1, 18, rng, this.hw[mid]);
   }
 
-  private addBuilding(bd: Building): void {
+  /** Lowest and highest ground under a w x d footprint (and its middle). */
+  footprintRange(x: number, z: number, w: number, d: number, rot: number): { lo: number; hi: number } {
+    const c = Math.cos(rot);
+    const sn = Math.sin(rot);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const [lx, lz] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2], [0, 0], [0, -d / 2], [0, d / 2], [-w / 2, 0], [w / 2, 0]]) {
+      const y = this.groundAt(x + lx * c + lz * sn, z - lx * sn + lz * c);
+      lo = Math.min(lo, y);
+      hi = Math.max(hi, y);
+    }
+    return { lo, hi };
+  }
+
+  /**
+   * Levels a terrace under every building and the big landmarks, easing back
+   * into the slope around it, so nothing stands with a corner in the air.
+   * The road and its verges are left as they are.
+   */
+  private levelPads(): void {
+    const pads: { x: number; z: number; rot: number; hw: number; hd: number }[] = [];
+    for (const bd of this.buildings) pads.push({ x: bd.x, z: bd.z, rot: bd.rot, hw: bd.w / 2 + 0.6, hd: bd.d / 2 + 0.6 });
+    for (const m of this.landmarks) {
+      const r = m.kind === 'windmill' ? 3.4 : m.kind === 'pagoda' ? 5 : 0;
+      if (r) pads.push({ x: m.x, z: m.z, rot: 0, hw: r, hd: r });
+    }
+    const M = 5; // metres over which the terrace eases into the slope
+    for (const p of pads) {
+      const { lo, hi } = this.footprintRange(p.x, p.z, p.hw * 2, p.hd * 2, p.rot);
+      const y = lo + (hi - lo) * 0.45;
+      const c = Math.cos(p.rot);
+      const sn = Math.sin(p.rot);
+      const R = Math.hypot(p.hw, p.hd) + M;
+      const i0 = Math.max(0, Math.floor((p.x - R - this.ox) / CELL));
+      const i1 = Math.min(this.nx - 1, Math.ceil((p.x + R - this.ox) / CELL));
+      const j0 = Math.max(0, Math.floor((p.z - R - this.oz) / CELL));
+      const j1 = Math.min(this.nz - 1, Math.ceil((p.z + R - this.oz) / CELL));
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const ex = this.ox + i * CELL - p.x;
+          const ez = this.oz + j * CELL - p.z;
+          // Distance outside the footprint rectangle (0 inside).
+          const lx = Math.abs(ex * c - ez * sn) - p.hw;
+          const lz = Math.abs(ex * sn + ez * c) - p.hd;
+          const out = Math.hypot(Math.max(lx, 0), Math.max(lz, 0));
+          let k = 1 - smoothstep(0, M, out);
+          if (k <= 0) continue;
+          const idx = j * this.nx + i;
+          const n = this.nearest[idx];
+          if (n >= 0) k *= smoothstep(this.hw[n] + 1.5, this.hw[n] + 3.5, this.dist[idx]);
+          if (k > 0) this.height[idx] = lerp(this.height[idx], y, k);
+        }
+    }
+  }
+
+  /** Adds a building unless its ground is too steep to stand on (`force`: build anyway, levelled). */
+  private addBuilding(bd: Building, force = false): boolean {
+    const { lo, hi } = this.footprintRange(bd.x, bd.z, bd.w, bd.d, bd.rot);
+    if (!force && hi - lo > Math.max(2.2, 0.3 * Math.max(bd.w, bd.d))) return false;
     this.buildings.push(bd);
     // Collision: a row of circles along the longer side.
     const long = Math.max(bd.w, bd.d);
@@ -3084,6 +3428,7 @@ export class Stage implements Track {
       const t = n === 1 ? 0 : (k / (n - 1) - 0.5) * (long - short);
       this.addObstacle({ x: bd.x + ax * t, z: bd.z + az * t, r: r * 1.05, kind: 'house', scale: 1, box });
     }
+    return true;
   }
 
   // ---------------------------------------------------------------- farms

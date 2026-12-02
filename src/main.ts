@@ -1981,12 +1981,22 @@ function goBack(): void {
 }
 
 // ------------------------------------------------------------------ co-driver
-const SEV = ['', 'HAIRPIN', '2', '3', '4', '5', '6'];
+const SEV = ['', '1', '2', '3', '4', '5', '6'];
 const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS', ford: 'WATER SPLASH', tunnel: 'TUNNEL', ski: 'SKI CROSSING, CAUTION', tarmac: 'ONTO TARMAC', gravel: 'ONTO GRAVEL', sand: 'ONTO SAND' };
 function noteText(n: PaceNote): string {
   if (n.kind) return n.extra ?? KIND_CALL[n.kind];
-  const base = n.severity === 1 ? `${n.dir < 0 ? 'LEFT' : 'RIGHT'} HAIRPIN` : `${n.dir < 0 ? 'LEFT' : 'RIGHT'} ${SEV[n.severity]}`;
-  return n.extra ? `${base} ${n.extra}` : base;
+  const side = n.dir < 0 ? 'LEFT' : 'RIGHT';
+  let call: string;
+  if (n.shape === 'hairpin') call = `${side} HAIRPIN`;
+  else if (n.shape === 'square') call = `${side} SQUARE`;
+  else if (n.shape === 'tightens' && n.entry) call = `${side} ${SEV[n.entry]} TIGHTENS ${SEV[n.severity]}`;
+  else if (n.shape === 'opens') call = `${side} ${SEV[n.severity]} OPENS`;
+  else call = `${side} ${SEV[n.severity]}`;
+  if (n.long && n.shape !== 'hairpin') call += ' LONG';
+  if (n.crest) call = `OVER CREST, ${call}`;
+  if (n.extra) call += ` ${n.extra}`;
+  if (n.into) call += ' INTO';
+  return call;
 }
 function speak(text: string): void {
   if (!voiceOn || !('speechSynthesis' in window)) return;

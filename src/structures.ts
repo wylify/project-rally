@@ -333,7 +333,11 @@ function strip(gb: GB, ax: number, ay: number, bx: number, by: number, z: number
 }
 
 /** Adds one building to `gb` (walls, roof) and its windows to `win`. */
-export function addBuilding(gb: GB, win: GB, bd: Building, b: Biome, y: number, night: boolean): void {
+/**
+ * A building at ground height `y`. `drop`: how far below `y` the ground falls
+ * away under it; the foundation reaches down that far so no corner hangs in the air.
+ */
+export function addBuilding(gb: GB, win: GB, bd: Building, b: Biome, y: number, night: boolean, drop = 0): void {
   const pal = paletteFor(b);
   const r = mulberry32(bd.seed);
   const winter = b.groundKind === 'snow';
@@ -344,9 +348,10 @@ export function addBuilding(gb: GB, win: GB, bd: Building, b: Biome, y: number, 
   const { w, d, h } = bd;
   gb.at(bd.x, y, bd.z, bd.rot);
   win.at(bd.x, y, bd.z, bd.rot);
+  const below = Math.max(1.4, drop + 0.5);
   const foundation = (fw: number, fd: number, top = 0.45) => {
     gb.surf = b.houseStyle === 'adobe' || b.houseStyle === 'med' || b.houseStyle === 'tuscan' ? SURF.CONCRETE : SURF.STONE;
-    gb.box(0, (top - 1.4) / 2, 0, fw + 0.14, top + 1.4, fd + 0.14, plinth);
+    gb.box(0, (top - below) / 2, 0, fw + 0.14, top + below, fd + 0.14, plinth);
   };
   const downpipes = (hh: number) => {
     gb.surf = SURF.STEEL;
@@ -592,6 +597,20 @@ export function addBuilding(gb: GB, win: GB, bd: Building, b: Biome, y: number, 
 }
 
 /** Ground height to stand a building on: between the lowest and highest corner. */
+/** Ground height for a building's floor, and how far the ground falls below it. */
+export function footing(st: Stage, bd: Building): { y: number; drop: number } {
+  const { lo, hi } = st.footprintRange(bd.x, bd.z, bd.w, bd.d, bd.rot);
+  const y = lo + (hi - lo) * 0.45;
+  return { y, drop: y - lo };
+}
+
+/** Lowest ground within `r` of (x, z), so a round base never hangs over a slope. */
+export function seatY(groundAt: (x: number, z: number) => number, x: number, z: number, r: number): number {
+  let y = groundAt(x, z);
+  for (let k = 0; k < 8; k++) y = Math.min(y, groundAt(x + Math.cos(k * 0.785) * r, z + Math.sin(k * 0.785) * r));
+  return y;
+}
+
 export function footY(st: Stage, bd: Building): number {
   const c = Math.cos(bd.rot);
   const s = Math.sin(bd.rot);

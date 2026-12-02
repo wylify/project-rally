@@ -684,6 +684,7 @@ export class EndlessView {
       const tmp = new THREE.Color();
       const iceCol = new THREE.Color(0xb8cede);
       const rut = b.roadKind === 'tarmac' ? 1 : RUT;
+      const wear = { brake: 0, cut: 0 };
       for (const i of rows) {
         const p = this.palAt(i);
         const px = tr.xs[i];
@@ -693,6 +694,7 @@ export class EndlessView {
         const hw = tr.halfAt(i);
         const half = hw + 0.9;
         const cols = [-half, -hw, -hw * 0.45, 0, hw * 0.45, hw, half];
+        tr.wearAt(i, wear);
         for (let c = 0; c < C; c++) {
           const x = px + sx * cols[c];
           const z = pz + sz * cols[c];
@@ -704,6 +706,12 @@ export class EndlessView {
           // The loose edge darkens toward the verge.
           if (!e && (c === 1 || c === C - 2)) tmp.lerp(p.edge, 0.22);
           if (c === 2 || c === 4) tmp.multiplyScalar(rut);
+          // Brake streaks before slow corners and the line worn through them.
+          if (c === 2 || c === 4) tmp.multiplyScalar(1 - 0.32 * wear.brake);
+          if (wear.cut !== 0 && b.roadKind !== 'tarmac') {
+            if (c === (wear.cut > 0 ? 1 : 5) || c === (wear.cut > 0 ? 2 : 4)) tmp.multiplyScalar(1 - 0.18 * Math.abs(wear.cut));
+            if (c === (wear.cut > 0 ? 5 : 1)) tmp.lerp(p.road2, 0.35 * Math.abs(wear.cut)).multiplyScalar(1 + 0.12 * Math.abs(wear.cut));
+          }
           if (tr.tunnelIdx(i)) tmp.multiplyScalar(0.45);
           tmp.multiplyScalar(this.shadeAt(x, z, p));
           verts.push({ x, z, a: [tmp.r, tmp.g, tmp.b, (cols[c] + half) / (2 * half), i / 18] });

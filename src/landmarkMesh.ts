@@ -8,14 +8,15 @@ import { boat } from './coastMesh';
 import type { Landmark, RoadLike } from './features';
 import { fbm, mulberry32 } from './noise';
 import { retroMaterial } from './retro';
-import { GB } from './structures';
+import { GB, seatY } from './structures';
 import { SURF, surfaceAtlas } from './atlas';
 
 type V3 = [number, number, number];
 
 function windmill(root: THREE.Object3D, gb: GB, stage: Pick<RoadLike, 'biome' | 'groundAt'>, m: Landmark): THREE.Object3D {
   const b = stage.biome;
-  const y = stage.groundAt(m.x, m.z) - 0.4;
+  // On the lowest ground under the tower: the uphill side is buried, never the downhill side in the air.
+  const y = seatY((x, z) => stage.groundAt(x, z), m.x, m.z, 2.6) - 0.3;
   const white = b.houseStyle === 'stone' ? 0x9a948a : 0xe8e2d4;
   const cap = b.houseStyle === 'med' || b.houseStyle === 'tuscan' ? 0xa8482e : 0x4a3a30;
   gb.at(m.x, y, m.z, m.rot);

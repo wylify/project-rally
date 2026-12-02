@@ -11,6 +11,7 @@ import { marketPlan, templePlan } from './asian';
 import type { Landmark } from './features';
 import type { Decor } from './stage';
 import type { GB } from './structures';
+import { seatY } from './structures';
 
 const SNOW = 0xeef2f6;
 /** Lacquer red of columns, doors and gates. */
@@ -262,8 +263,9 @@ export function addDecor(gb: GB, list: Decor[], b: Biome, groundAt: (x: number, 
 export function asianLandmark(gb: GB, win: GB, m: Landmark, b: Biome, groundAt: (x: number, z: number) => number): void {
   const night = !!b.night;
   if (m.kind === 'pagoda') {
-    gb.at(m.x, groundAt(m.x, m.z) - 0.3, m.z, m.rot);
-    win.at(m.x, groundAt(m.x, m.z) - 0.3, m.z, m.rot);
+    const py = seatY(groundAt, m.x, m.z, 4) - 0.3;
+    gb.at(m.x, py, m.z, m.rot);
+    win.at(m.x, py, m.z, m.rot);
     pagoda(gb, win, 6.5, 5 + (m.seed % 3), b, m.seed, night);
     return;
   }
@@ -278,7 +280,7 @@ export function asianLandmark(gb: GB, win: GB, m: Landmark, b: Biome, groundAt: 
   }
   const p = templePlan(m);
   p.halls.forEach((h, k) => {
-    const y = groundAt(h.x, h.z) - 0.2;
+    const y = seatY(groundAt, h.x, h.z, Math.min(h.w, h.d) / 2) - 0.2;
     gb.at(h.x, y, h.z, h.rot);
     win.at(h.x, y, h.z, h.rot);
     templeHall(gb, win, h.w, h.d, h.h, b, night, k === 0 && m.seed % 3 === 0 ? 0xb88a2a : 0x3a4640);

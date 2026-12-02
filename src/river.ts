@@ -54,6 +54,8 @@ export interface RiverHit {
   /** Direction of the river at the nearest point. */
   dx: number;
   dz: number;
+  /** How far along the river (m) to an end where it just stops (Infinity: none). */
+  tail: number;
 }
 
 /** A stretch where the river runs beside the road. */
@@ -570,6 +572,7 @@ export class River {
             run: lerp(p.run, q.run, t),
             dx: p.dx,
             dz: p.dz,
+            tail: this.tailAt(k * STEP + along),
           });
         }
       }
@@ -612,7 +615,17 @@ export class River {
       run: lerp(p.run, q.run, t),
       dx: p.dx,
       dz: p.dz,
+      tail: this.tailAt(k * STEP + along),
     };
+  }
+
+  /** Distance from arc length `a` (from the first point) to a dead end: one
+   *  that neither reaches the sea nor joins another river. */
+  private tailAt(a: number): number {
+    const total = (this.pts.length - 1) * STEP;
+    const deadStart = this.mouth?.end !== 0 && Number.isNaN(this.join[0]);
+    const deadEnd = this.mouth?.end !== 1 && Number.isNaN(this.join[1]);
+    return Math.min(deadStart ? a : Infinity, deadEnd ? total - a : Infinity);
   }
 
   /** Bank width on this side: cut short outside a bend, drawn out inside it. */
@@ -648,7 +661,8 @@ export class River {
     let run = clamp(Math.abs(t - (L + bankH)) * this.o.slopeK, 4, h.run);
     // Beside the bridge the sides must reach road height before the deck ends.
     run = lerp(Math.min(run, this.slopeCross), run, smoothstep(8, 34, Math.abs(h.s)));
-    return lerp(y, t, smoothstep(edge, edge + run, d));
+    // Where the river just stops, its valley rises back to the land instead of ending in a wall.
+    return lerp(t, lerp(y, t, smoothstep(edge, edge + run, d)), smoothstep(0, 110, h.tail));
   }
 
   /** 0..1: wet earth and mud at the water's edge; and pale gravel on the bars

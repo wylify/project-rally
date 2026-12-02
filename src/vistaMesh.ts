@@ -11,7 +11,7 @@ import type { DV, HeightSource } from './ground';
 import { mulberry32 } from './noise';
 import { retroMaterial } from './retro';
 import type { Aqueduct, Building, SkiRun, Stage } from './stage';
-import { GB, addBuilding } from './structures';
+import { GB, addBuilding, seatY } from './structures';
 import * as T from './textures';
 
 type V3 = [number, number, number];
@@ -119,7 +119,7 @@ function hilltopTown(gb: GB, win: GB, b: Biome, t: Hilltop): void {
   // Houses on a jittered grid inside the walls, bigger than life so they read from afar.
   const placed: { x: number; z: number; r: number }[] = [];
   const add = (bd: Building) => {
-    addBuilding(gb, win, bd, b, y, night);
+    addBuilding(gb, win, bd, b, y, night, 6);
     placed.push({ x: bd.x, z: bd.z, r: Math.max(bd.w, bd.d) * 0.6 });
   };
   // The church and its campanile in the middle.
@@ -365,7 +365,7 @@ export function vistaMeshes(root: THREE.Object3D, g: VistaGround, v: Vistas, sta
     if (stations) {
       const l = v.ski.lift;
       const rot = Math.atan2(l.x1 - l.x0, l.z1 - l.z0);
-      for (const [x, z] of [[l.x0, l.z0], [l.x1, l.z1]]) addBuilding(gb, win, { kind: 'shed', x, z, rot, w: 7, d: 9, h: 4.2, seed: Math.round(x * 7 + z) }, g.biome, g.groundAt(x, z), !!g.biome.night);
+      for (const [x, z] of [[l.x0, l.z0], [l.x1, l.z1]]) addBuilding(gb, win, { kind: 'shed', x, z, rot, w: 7, d: 9, h: 4.2, seed: Math.round(x * 7 + z) }, g.biome, g.groundAt(x, z), !!g.biome.night, g.groundAt(x, z) - seatY(g.groundAt, x, z, 5.7));
     }
   }
   const atlas = surfaceAtlas();

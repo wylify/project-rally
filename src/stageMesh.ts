@@ -25,7 +25,7 @@ import { ROAD_LOOK, landmarkClear } from './features';
 import { addArches, addFords, addTunnels } from './featureMesh';
 import { addLandmarks } from './landmarkMesh';
 import { addDecor } from './asianMesh';
-import { GB, addBridge, addBuilding, addPuddle, addRail, footY, paletteFor } from './structures';
+import { GB, addBridge, addBuilding, addPuddle, addRail, footing, paletteFor } from './structures';
 import { surfaceAtlas } from './atlas';
 
 const CHUNK = 96; // cells per terrain chunk side (a multiple of BLOCK): big, as each chunk is a draw call
@@ -872,6 +872,19 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         // The loose edge darkens toward the verge.
         if (!edge && (c === 1 || c === C - 2)) tmp.lerp(verge, 0.22);
         if ((c === 2 || c === 4) && !town && !bridge) tmp.multiplyScalar(kind === 'tarmac' ? 1 : rut);
+        // Brake streaks in the wheel tracks before slow corners, and the line worn through them.
+        if (!town && !bridge && stage.brake) {
+          if (c === 2 || c === 4) tmp.multiplyScalar(1 - 0.32 * stage.brake[i]);
+          const cut = stage.cut[i];
+          const loose = (kind ?? b.roadKind) !== 'tarmac';
+          if (cut !== 0 && loose) {
+            const inside = cut > 0 ? 1 : 5;
+            const outside = cut > 0 ? 5 : 1;
+            if (c === inside || c === (cut > 0 ? 2 : 4)) tmp.multiplyScalar(1 - 0.18 * Math.abs(cut));
+            // Loose stones thrown to the outside.
+            if (c === outside) tmp.lerp(rc2, 0.35 * Math.abs(cut)).multiplyScalar(1 + 0.12 * Math.abs(cut));
+          }
+        }
         if (tunnel) tmp.multiplyScalar(0.45);
         tmp.multiplyScalar(shadeAt(x, z));
         verts.push({ x, z, a: [tmp.r, tmp.g, tmp.b, (cols[c] + half) / (2 * half), i / 18] });
@@ -1240,7 +1253,10 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     const gb = new GB();
     const win = new GB();
     const metal = new GB();
-    for (const bd of stage.buildings) addBuilding(gb, win, bd, b, footY(stage, bd), night);
+    for (const bd of stage.buildings) {
+      const f = footing(stage, bd);
+      addBuilding(gb, win, bd, b, f.y, night, f.drop);
+    }
     if (stage.decor.length) addDecor(gb, stage.decor, b, (x, z) => stage.groundAt(x, z), night);
     stage.rails.forEach((rl, k) => addRail(gb, metal, rl, stage, b, k * 31 + 7));
     for (const br of stage.bridges) addBridge(gb, br, b, (x, z) => stage.groundAt(x, z));
