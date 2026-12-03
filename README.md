@@ -21,8 +21,13 @@ works offline after the first visit.
 - **My stages**: SAVE STAGE (seed menu and results) and SAVE ROUTE (endless results) keep a seeded stage or an endless route under your own name (`src/library.ts`, in localStorage, so backups include them).
 - **Endless rally**: a new procedural road every run, generated and streamed in around the car.
   Pick the biome, the starting time of day and weather, the total length (2–50 km or forever)
-  and the sector length. Time and weather change from sector to sector (or stay fixed);
-  the biome stays. Records are kept per biome and length (longest distance for forever runs).
+  and the sector length. Time and weather change from sector to sector (or stay fixed).
+  BIOME CHANGES (off, or every 3/5/10/20 km, never more often than every 2 sectors) moves the run on
+  into a neighbouring biome (forest → alpine, farmland → tuscany, jungle → karst…): through a tunnel
+  where the road is straight enough, else blended over about 700 m. Colours, sky, grip, trees, road
+  surface, ground textures and buildings change; the lie of the land and its lakes stay those of the
+  start. Coast, beach and islands runs keep their biome. Records are kept per biome and length
+  (longest distance for forever runs), and separately with biome changes on.
   HILLS: ULTRA makes the route much steeper (separate records); coast and beach biomes run beside the sea.
   Tunnels, fords, rock arches and landmarks turn up along the way, and switchbacks on ultra hilly and mountain runs
   (no villages or surface changes in endless).
@@ -131,4 +136,4 @@ of a stage. If tilt gets no data, the game says so after the start.
 - `src/camera.ts`, `src/ghost.ts`, `src/particles.ts`.
 - `src/main.ts`: game loop (fixed 120 Hz physics with interpolated rendering), menus, HUD, splits.
 
-Debug from the browser console: `game.car`, `game.stage`, `game.warp(index)`, `game.input.override = {steer, throttle, brake, handbrake}`, `game.play('tuscany-summer', 'golden', 'clear')` to start a stage, `game.view = [x, y, z, tx, ty, tz]` to hold the camera on something (`null` to let go), and `game.renderer.info` for draw calls, `game.endlessRun('alpine', 'winter', seed, km)` to start an endless run.
+Debug from the browser console: `game.car`, `game.stage`, `game.warp(index)`, `game.input.override = {steer, throttle, brake, handbrake}`, `game.play('tuscany-summer', 'golden', 'clear')` to start a stage, `game.view = [x, y, z, tx, ty, tz]` to hold the camera on something (`null` to let go), and `game.renderer.info` for draw calls, `game.endlessRun('alpine', 'winter', seed, km, biomeKm)` to start an endless run.

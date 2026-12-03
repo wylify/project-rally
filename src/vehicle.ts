@@ -11,6 +11,7 @@ import { noEffects } from './damage';
 import type { DriveEffects, Hit } from './damage';
 import { clamp, lerp, smoothstep } from './noise';
 import { tireSurface } from './tires';
+import { ROAD_LIFT } from './ground';
 import type { TireId } from './tires';
 
 export interface DriveInput {
@@ -408,7 +409,8 @@ export class Vehicle {
       for (let it = 0; it < 4; it++) {
         const px = mountW.x + down.x * t;
         const pz = mountW.z + down.z * t;
-        const gh = stage.physicsHeightAt(px, pz, surf.surface.bumpiness);
+        // The road is drawn a little above the ground it is laid on: roll on what is drawn.
+        const gh = stage.physicsHeightAt(px, pz, surf.surface.bumpiness) + (surf.onRoad ? ROAD_LIFT : 0);
         // distance along ray where y hits gh, assuming locally flat
         t = (mountW.y - gh) / Math.max(0.2, -down.y);
       }

@@ -45,6 +45,10 @@ export interface Settings {
   endlessSeason: string;
   /** Ultra hilly endless routes. */
   endlessUltra: boolean;
+  /** Km between biome changes on endless runs (0 = the biome stays). */
+  endlessBiomeKm: number;
+  /** How often endless weather changes: 'off', 'rare', 'normal' or 'often'. */
+  endlessWeatherRate: string;
   /** Last seed used for STAGE FROM SEED. */
   stageSeed: number;
   /** Selected car id. */
@@ -100,6 +104,8 @@ const defaults: Settings = {
   endlessChanging: true,
   endlessSeason: 'native',
   endlessUltra: false,
+  endlessBiomeKm: 0,
+  endlessWeatherRate: 'normal',
   stageSeed: 1234,
   car: 'kestrel',
   damage: 'full',

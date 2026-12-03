@@ -74,7 +74,13 @@ export class CarShadow {
           float shape = vKind < 0.5 ? 1.0 - smoothstep(0.66, 1.0, pow(pow(d.x, 4.0) + pow(d.y, 4.0), 0.25)) : 1.0 - smoothstep(0.35, 1.0, length(d));
           gl_FragColor = vec4(0.0, 0.0, 0.0, shape * vAlpha);
         }`,
-      transparent: true,
+      // Blended, but drawn with the solid things: after the ground (render
+      // order 1) and before the car (2), so the car is always drawn over it.
+      // Drawn last, the lifted shadow hid the bottom of the tyres.
+      transparent: false,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.SrcAlphaFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
       depthWrite: false,
       side: THREE.DoubleSide,
       polygonOffset: true,

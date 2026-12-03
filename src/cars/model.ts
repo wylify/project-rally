@@ -907,6 +907,10 @@ export class CarModel {
       this.shadow = this.contact.mesh;
       this.root.add(this.shadow);
     }
+    // The car draws after its shadow (order 1), glass after the rest of the car.
+    this.root.traverse((o) => {
+      if (o !== this.shadow) o.renderOrder = o.renderOrder === 2 ? 3 : 2;
+    });
   }
   private contact: CarShadow | null = null;
 

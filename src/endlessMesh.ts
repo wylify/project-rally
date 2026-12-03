@@ -60,9 +60,19 @@ interface Pal {
   flowers: boolean;
   grass: number;
   sheen: number;
+  /** Ground texture weights: [snow, sand] (the rest grass). */
+  kind: [number, number];
+  /** Terrain above this height turns white (Infinity = never). */
+  snowLine: number;
+  /** Biome leg with the upper hand, and its undressed biome. */
+  leg: number;
+  biome: Biome;
 }
 
-function makePal(d: Biome): Pal {
+/** Snow lines blend down from this height when one side has none. */
+const NO_SNOW = 1500;
+
+function makePal(d: Biome, leg = 0, biome: Biome = d): Pal {
   const ca = new THREE.Color(d.groundColor);
   const sun = new THREE.Vector3(...d.sunDir).normalize();
   const verge = new THREE.Color(d.roadColor2).lerp(ca, 0.45);
@@ -85,6 +95,10 @@ function makePal(d: Biome): Pal {
     flowers: d.flowers,
     grass: d.grassColor,
     sheen: Math.max((d.wet ?? 0) * 0.35, d.ice ? 0.12 : 0),
+    kind: [d.groundKind === 'snow' ? 1 : 0, d.groundKind === 'sand' ? 1 : 0],
+    snowLine: d.snowLine,
+    leg,
+    biome,
   };
 }
 
@@ -109,6 +123,10 @@ function lerpPal(a: Pal, b: Pal, t: number): Pal {
     flowers: t < 0.5 ? a.flowers : b.flowers,
     grass: t < 0.5 ? a.grass : b.grass,
     sheen: a.sheen + (b.sheen - a.sheen) * t,
+    kind: [a.kind[0] + (b.kind[0] - a.kind[0]) * t, a.kind[1] + (b.kind[1] - a.kind[1]) * t],
+    snowLine: a.snowLine === b.snowLine ? a.snowLine : Math.min(NO_SNOW, a.snowLine) + (Math.min(NO_SNOW, b.snowLine) - Math.min(NO_SNOW, a.snowLine)) * t,
+    leg: t < 0.5 ? a.leg : b.leg,
+    biome: t < 0.5 ? a.biome : b.biome,
   };
 }
 
@@ -118,7 +136,7 @@ class Kit {
   terrainMat: THREE.ShaderMaterial;
   /** The terrain material, drawn over the ground it lies on (road verges). */
   vergeMat: THREE.ShaderMaterial;
-  private roadMats = new Map<number, THREE.ShaderMaterial>();
+  private roadMats = new Map<string, THREE.ShaderMaterial>();
   private treeMats = new Map<string, THREE.ShaderMaterial[]>();
   private tuftMats = new Map<string, THREE.ShaderMaterial>();
   treeGeo = new Map<Species, THREE.BufferGeometry>();
@@ -143,15 +161,20 @@ class Kit {
   tapePostGeo: THREE.BufferGeometry;
   waterMat: THREE.ShaderMaterial | null = null;
 
-  constructor(private b: Biome) {
+  constructor(
+    private b: Biome,
+    /** Biomes change along the run: the ground blends grass, snow and sand textures. */
+    kinds = false,
+  ) {
     const s = <X>(x: X): X => {
       this.shared.add(x);
       return x;
     };
     const ground = {
-      map: s(T.groundTexture(b.groundKind, b.seed)),
+      map: s(T.groundTexture(kinds ? 'grass' : b.groundKind, b.seed)),
       texGain: 1.65,
       terrain: { map2: s(T.dirtTexture(b.seed + 2)), map3: s(T.rockTexture(b.seed + 3)) },
+      kinds: kinds ? { snow: s(T.groundTexture('snow', b.seed)), sand: s(T.groundTexture('sand', b.seed)) } : undefined,
     };
     this.terrainMat = s(retroMaterial(ground));
     this.vergeMat = s(onGround(retroMaterial(ground), 1));
@@ -215,34 +238,40 @@ class Kit {
   }
 
   /** Road material; always the reflective variant so wet roads need no new shader. */
-  roadMat(sheen: number): THREE.ShaderMaterial {
+  roadMat(sheen: number, kind: Biome['roadKind'] = this.b.roadKind): THREE.ShaderMaterial {
     const k = Math.round(sheen * 40);
-    let m = this.roadMats.get(k);
+    const key = `${kind}:${k}`;
+    let m = this.roadMats.get(key);
     if (!m) {
       const sh = k / 40;
-      m = onGround(retroMaterial({ map: this.roadTex(), texGain: 1.65, roadEdge: true, reflect: Math.max(sh, 0.0001), spec: Math.max(sh * 1.4, 0.0001), gloss: 40 }), 2);
+      m = onGround(retroMaterial({ map: this.roadTex(kind), texGain: 1.65, roadEdge: true, reflect: Math.max(sh, 0.0001), spec: Math.max(sh * 1.4, 0.0001), gloss: 40 }), 2);
       this.shared.add(m);
-      this.roadMats.set(k, m);
+      this.roadMats.set(key, m);
     }
     return m;
   }
-  private _roadTex: THREE.Texture | null = null;
-  private roadTex(): THREE.Texture {
-    if (!this._roadTex) this.shared.add((this._roadTex = T.roadTexture(this.b.seed + 1, this.b.roadKind)));
-    return this._roadTex;
+  private roadTexs = new Map<string, THREE.Texture>();
+  private roadTex(kind: Biome['roadKind']): THREE.Texture {
+    let t = this.roadTexs.get(kind);
+    if (!t) {
+      this.shared.add((t = T.roadTexture(this.b.seed + 1, kind)));
+      this.roadTexs.set(kind, t);
+    }
+    return t;
   }
 
-  private cardSets = new Map<boolean, { mat: THREE.ShaderMaterial; rects: Map<Species, [number, number, number, number][]> }>();
-  /** Every species' cards in one shared texture (one per snow state), and where each card is. */
-  cards(snow: boolean): { mat: THREE.ShaderMaterial; rects: Map<Species, [number, number, number, number][]> } {
-    let set = this.cardSets.get(snow);
+  private cardSets = new Map<string, { mat: THREE.ShaderMaterial; rects: Map<Species, [number, number, number, number][]> }>();
+  /** Every species' cards of a biome in one shared texture (one per snow state), and where each card is. */
+  cards(snow: boolean, bm: Biome = this.b): { mat: THREE.ShaderMaterial; rects: Map<Species, [number, number, number, number][]> } {
+    const key = `${bm.id}:${snow}`;
+    let set = this.cardSets.get(key);
     if (!set) {
-      const sp = this.b.species;
+      const sp = bm.species;
       const kinds = (['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm', 'cypress', 'jungle', 'bamboo'] as Species[]).filter((k) => (sp[k] ?? 0) > 0 || k === 'pine');
       const texs: THREE.Texture[] = [];
       const at = new Map<Species, number[]>();
       for (const k of kinds) {
-        const own = this.cardTextures(k, snow);
+        const own = this.cardTextures(k, snow, bm);
         at.set(k, own.map((_, i) => texs.length + i));
         texs.push(...own);
       }
@@ -253,7 +282,7 @@ class Kit {
       this.shared.add(mat);
       const rects = new Map<Species, [number, number, number, number][]>();
       for (const [k, idx] of at) rects.set(k, idx.map((i) => atlas.rects[i]));
-      this.cardSets.set(snow, (set = { mat, rects }));
+      this.cardSets.set(key, (set = { mat, rects }));
     }
     return set;
   }
@@ -275,9 +304,8 @@ class Kit {
     return list;
   }
 
-  private cardTextures(sp: Species, snow: boolean): THREE.Texture[] {
+  private cardTextures(sp: Species, snow: boolean, b: Biome = this.b): THREE.Texture[] {
     {
-      const b = this.b;
       const texs: THREE.Texture[] =
         sp === 'pine'
           ? [T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, snow), T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, snow)]
@@ -298,11 +326,11 @@ class Kit {
     }
   }
 
-  tuft(flowers: boolean, grass: number): THREE.ShaderMaterial {
-    const key = `${flowers}:${grass}`;
+  tuft(flowers: boolean, grass: number, bm: Biome = this.b): THREE.ShaderMaterial {
+    const key = `${bm.id}:${flowers}:${grass}`;
     let m = this.tuftMats.get(key);
     if (!m) {
-      const tex = T.tuftCard(this.b.seed + (flowers ? 32 : 31), grass, flowers, this.b.flowerColors, this.b.groundKind === 'snow');
+      const tex = T.tuftCard(this.b.seed + (flowers ? 32 : 31), grass, flowers, bm.flowerColors, bm.groundKind === 'snow');
       this.shared.add(tex);
       m = retroMaterial({ map: tex, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1.6 });
       this.shared.add(m);
@@ -316,6 +344,8 @@ class Kit {
     this.shared.clear();
   }
 }
+
+type TreeInst = Inst & { sp: Species; leg: number };
 
 interface View {
   obj: THREE.Object3D;
@@ -342,8 +372,13 @@ export class EndlessView {
   private surfMat = surfMaterial(0.72);
   private firstPiece = 0;
   ahead = 0;
+  private reach = 1;
   private farR = 0;
   private mix = { k0: 0, k1: 0, t: 0 };
+  private lmix = { n0: 0, n1: 0, t: 0 };
+  /** Biome leg the far ring was last built for, and the water's current colour. */
+  private farLeg = -1;
+  private waterMix = -1;
   private tmpObs: EObstacle[] = [];
   /** Sector whose colours the far ring was last built with. */
   private farSector = -1;
@@ -354,11 +389,13 @@ export class EndlessView {
     /** Share of the normal view distance to build (Ultra Low graphics shortens it). */
     reach = 1,
   ) {
-    this.kit = new Kit(track.base);
+    this.kit = new Kit(track.base, track.switching);
     this.sand.setHex(track.base.sandColor ?? 0xd0bc8c).multiplyScalar(1.2);
     if (track.base.groundKind === 'snow') this.sand.lerp(new THREE.Color(0xdee4ec), 0.6);
     this.wetSand.copy(this.sand).multiplyScalar(0.7);
     this.setReach(reach);
+    // Textures of the next biomes now, not in a hitch mid-run.
+    if (track.switching) for (let n = 1; n <= 2; n++) this.prewarm(n);
     if (track.waterLevel !== null && this.kit.waterMat && track.base.water) {
       const size = (track.base.fogFar * 2 + FT_M) * 2; // full reach, whatever the graphics
       const geo = colorGeo(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), track.base.water.color);
@@ -370,20 +407,54 @@ export class EndlessView {
   }
 
   // ---------------------------------------------------------------- palettes
-  private palK(k0: number, k1: number, step: number): Pal {
-    const key = k0 * 64 + step;
+  private palK(k0: number, k1: number, step: number, n: number): Pal {
+    const key = (k0 * 64 + step) * 65536 + n;
     let p = this.palCache.get(key);
     if (!p) {
-      const a = makePal(this.track.dressedFor(k0));
-      p = step === 0 || k0 === k1 ? a : lerpPal(a, makePal(this.track.dressedFor(k1)), step / 16);
+      const tr = this.track;
+      const a = makePal(tr.dressedAt(k0, n), n, tr.legBiome(n));
+      p = step === 0 || k0 === k1 ? a : lerpPal(a, makePal(tr.dressedAt(k1, n), n, tr.legBiome(n)), step / 16);
       this.palCache.set(key, p);
     }
     return p;
   }
 
+  private legPals = new Map<number, Pal>();
   private palAt(i: number): Pal {
     const m = this.track.mixAt(i, this.mix);
-    return this.palK(m.k0, m.k1, m.k0 === m.k1 ? 0 : Math.round(m.t * 16));
+    const step = m.k0 === m.k1 ? 0 : Math.round(m.t * 16);
+    const l = this.track.legMixAt(i, this.lmix);
+    const a = this.palK(m.k0, m.k1, step, l.n0);
+    if (l.n0 === l.n1) return a;
+    // Across a biome change: the two legs' palettes in 16 steps.
+    const ls = Math.round(l.t * 16);
+    const key = ((m.k0 * 64 + step) * 65536 + l.n0) * 17 + ls;
+    let p = this.legPals.get(key);
+    if (!p) this.legPals.set(key, (p = lerpPal(a, this.palK(m.k0, m.k1, step, l.n1), ls / 16)));
+    return p;
+  }
+
+  /** Builds the shared textures leg n will need (tree cards, grass, road). */
+  private prewarm(n: number): void {
+    const bm = this.track.legBiome(n);
+    this.kit.cards(bm.snowCaps, bm);
+    this.kit.roadMat(0, bm.roadKind);
+  }
+
+  /** Lakes take the colour of the biome the car is in. */
+  private tintWater(progress: number): void {
+    if (!this.water) return;
+    const l = this.track.legMixAt(progress, this.lmix);
+    const key = l.n0 * 64 + (l.n0 === l.n1 ? 0 : Math.round(l.t * 32));
+    if (key === this.waterMix) return;
+    this.waterMix = key;
+    const col = (n: number) => new THREE.Color(this.track.legBiome(n).water?.color ?? this.track.base.water?.color ?? 0x22404a);
+    const c = col(l.n0);
+    if (l.n0 !== l.n1) c.lerp(col(l.n1), l.t);
+    const attr = this.water.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+    if (!attr) return;
+    for (let i = 0; i < attr.count; i++) attr.setXYZ(i, c.r, c.g, c.b);
+    attr.needsUpdate = true;
   }
 
   // ---------------------------------------------------------------- shading
@@ -397,7 +468,7 @@ export class EndlessView {
     if (f > 0) out.lerp(p.floor, f * 0.6);
     const steep = smoothstep(0.86, 0.64, ny);
     out.lerp(p.rock, steep);
-    if (y > b.snowLine) out.lerp(p.white, smoothstep(b.snowLine, b.snowLine + 50, y) * (1 - steep * 0.45));
+    if (y > p.snowLine) out.lerp(p.white, smoothstep(p.snowLine, p.snowLine + 50, y) * (1 - steep * 0.45));
     const coast = this.track.coast;
     if (!coast && water !== null && y < water + 1.5) out.lerp(p.shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
     let dirt = smoothstep(0.25, 0.6, fbm(x / 14, z / 14, b.seed + 41, 2)) * 0.35;
@@ -459,6 +530,19 @@ export class EndlessView {
     return s;
   }
 
+  private rockTints = new Map<number, THREE.Color>();
+  /** Tint turning the start biome's rock colour into that of leg n. */
+  private rockTint(n: number): THREE.Color {
+    let c = this.rockTints.get(n);
+    if (!c) {
+      const a = new THREE.Color(this.track.base.rockColor);
+      const b = new THREE.Color(this.track.legBiome(n).rockColor);
+      const k = (x: number, y: number) => Math.min(2.5, y / Math.max(0.04, x));
+      this.rockTints.set(n, (c = new THREE.Color(k(a.r, b.r), k(a.g, b.g), k(a.b, b.b))));
+    }
+    return c;
+  }
+
   /** The terrain's own colour and mix at any point, as its tiles draw it. */
   private groundSampler(): (x: number, z: number) => number[] {
     const tr = this.track;
@@ -475,7 +559,7 @@ export class EndlessView {
       const nl = Math.hypot(tr.heightAt(x - CELL, z) - tr.heightAt(x + CELL, z), 2 * CELL, tr.heightAt(x, z - CELL) - tr.heightAt(x, z + CELL));
       const [m0, m1] = this.groundAt(p, x, z, tr.heightAt(x, z), (2 * CELL) / nl, tr.distanceToRoad(x, z), c, near < 0 ? ROAD_HALF : tr.halfAt(near));
       c.multiplyScalar(this.shadeAt(x, z, p));
-      cache.set(key, (v = [c.r, c.g, c.b, m0, m1]));
+      cache.set(key, (v = tr.switching ? [c.r, c.g, c.b, m0, m1, p.kind[0], p.kind[1]] : [c.r, c.g, c.b, m0, m1]));
       return v;
     };
     return (x, z) => {
@@ -549,6 +633,7 @@ export class EndlessView {
     const nor = new Float32Array(nv * 3);
     const col = new Float32Array(nv * 3);
     const mix = new Float32Array(nv * 2);
+    const kinds = tr.switching ? new Float32Array(nv * 2) : null;
     const nrm = { x: 0, y: 1, z: 0 };
     const tmp = new THREE.Color();
     for (let j = 0; j < TV; j++)
@@ -582,13 +667,17 @@ export class EndlessView {
         col[k + 2] = tmp.b;
         mix[idx * 2] = m0;
         mix[idx * 2 + 1] = m1;
+        if (kinds) {
+          kinds[idx * 2] = p.kind[0];
+          kinds[idx * 2 + 1] = p.kind[1];
+        }
       }
     // Triangles only as fine as the ground needs. Tile borders always keep every
     // vertex, so neighbouring tiles meet without knowing each other's layout.
     const grid = { nx: TV, nz: TV, height: t.height, col, nor, mix, dist: t.pdist };
     const blocks = TILE / BLOCK;
     const steps = new Uint8Array(blocks * blocks);
-    for (let bj = 0; bj < blocks; bj++) for (let bi = 0; bi < blocks; bi++) steps[bj * blocks + bi] = blockStep(grid, bi * BLOCK, bj * BLOCK);
+    for (let bj = 0; bj < blocks; bj++) for (let bi = 0; bi < blocks; bi++) steps[bj * blocks + bi] = blockStep(grid, bi * BLOCK, bj * BLOCK, this.reach < 1 ? 2 : 1);
     const stepAt = (bi: number, bj: number) => (bi < 0 || bj < 0 || bi >= blocks || bj >= blocks ? 1 : steps[bj * blocks + bi]);
     const idxs: number[] = [];
     for (let bj = 0; bj < blocks; bj++)
@@ -608,6 +697,10 @@ export class EndlessView {
           col[sv * 3] = col[src * 3] * 0.8;
           col[sv * 3 + 1] = col[src * 3 + 1] * 0.8;
           col[sv * 3 + 2] = col[src * 3 + 2] * 0.8;
+          if (kinds) {
+            kinds[sv * 2] = kinds[src * 2];
+            kinds[sv * 2 + 1] = kinds[src * 2 + 1];
+          }
           sv++;
         }
         // Both windings so it shows from either side.
@@ -623,13 +716,14 @@ export class EndlessView {
     geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setAttribute('aMix', new THREE.BufferAttribute(mix, 2));
+    if (kinds) geo.setAttribute('aKind', new THREE.BufferAttribute(kinds, 2));
     geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(nv * 2), 2));
     geo.setIndex(idxs);
     geo.computeBoundingSphere();
     group.add(new THREE.Mesh(geo, this.kit.terrainMat));
 
     // Background forest and scrub.
-    const trees: (Inst & { sp: Species })[] = t.trees.map((o) => ({
+    const trees: TreeInst[] = t.trees.map((o) => ({
       x: o.x,
       z: o.z,
       y: tr.heightAt(o.x, o.z) - 0.15,
@@ -637,28 +731,35 @@ export class EndlessView {
       s: o.scale,
       sp: o.sp ?? 'pine',
       bright: o.bright ?? 1,
+      leg: o.leg ?? 0,
     }));
-    for (const sc of t.scrub) trees.push({ x: sc.x, z: sc.z, y: tr.heightAt(sc.x, sc.z) - 0.1, rot: sc.r * 6.28, s: sc.s, sp: tr.pickSpecies(sc.r), bright: 0.8 + sc.r * 0.3 });
+    for (const sc of t.scrub) trees.push({ x: sc.x, z: sc.z, y: tr.heightAt(sc.x, sc.z) - 0.1, rot: sc.r * 6.28, s: sc.s, sp: tr.pickSpecies(sc.r, tr.legBiome(sc.leg)), bright: 0.8 + sc.r * 0.3, leg: sc.leg });
     yield t.version;
-    this.addTrees(group, trees, repPal.snow);
+    this.addTrees(group, trees, repPal);
   }
 
-  private addTrees(group: THREE.Object3D, trees: (Inst & { sp: Species })[], snow: boolean): void {
-    const by = new Map<Species, (Inst & { sp: Species })[]>();
+  /** Trees from the shared card texture of their biome: one draw call per biome. */
+  private addTrees(group: THREE.Object3D, trees: TreeInst[], pal: Pal): void {
+    const legs = new Map<number, Map<Species, TreeInst[]>>();
     for (const t of trees) {
+      let by = legs.get(t.leg);
+      if (!by) legs.set(t.leg, (by = new Map()));
       let l = by.get(t.sp);
       if (!l) by.set(t.sp, (l = []));
       l.push(t);
     }
-    // All of them from the shared card texture: one draw call.
-    const set = this.kit.cards(snow);
-    const all: CardInst[] = [];
-    for (const [sp, list] of by) {
-      const rects = set.rects.get(sp) ?? set.rects.get('pine')!;
-      const [w, h] = TREE_DIM[sp];
-      list.forEach((it, i) => all.push({ ...it, card: rects[i % rects.length], w, h, wind: TREE_WIND[sp] }));
+    for (const [leg, by] of legs) {
+      const bm = this.track.legBiome(leg);
+      // Snow on the branches as the palette has it, but only in snowy country.
+      const set = this.kit.cards(leg === pal.leg ? pal.snow : bm.snowCaps, bm);
+      const all: CardInst[] = [];
+      for (const [sp, list] of by) {
+        const rects = set.rects.get(sp) ?? set.rects.get('pine')!;
+        const [w, h] = TREE_DIM[sp];
+        list.forEach((it, i) => all.push({ ...it, card: rects[i % rects.length], w, h, wind: TREE_WIND[sp] }));
+      }
+      if (all.length) instancedCards(group, set.mat, all, 1e6);
     }
-    if (all.length) instancedCards(group, set.mat, all, 1e6);
   }
 
   // ---------------------------------------------------------------- road pieces
@@ -671,6 +772,9 @@ export class EndlessView {
     const b = tr.base;
     const mid = (pc.a + pc.b) >> 1;
     const midPal = this.palAt(mid);
+    /** The piece's biome (the one with the upper hand at its middle), dressed. */
+    const mb = midPal.biome;
+    const md = tr.dressedAt(tr.sectorOf(mid), midPal.leg);
     const nrm = { x: 0, y: 1, z: 0 };
     const dry = (x: number, z: number, margin = 0.4) => tr.waterLevel === null || tr.heightAt(x, z) > tr.waterLevel + margin;
 
@@ -683,10 +787,12 @@ export class EndlessView {
       const verts: DV[] = [];
       const tmp = new THREE.Color();
       const iceCol = new THREE.Color(0xb8cede);
-      const rut = b.roadKind === 'tarmac' ? 1 : RUT;
+      // Where the road surface changes kind (a biome change), the ribbon is cut in two.
+      const cut = tr.legEdgesIn(pc.a, pc.b).map((e) => e.at).find((at) => at > pc.a && at < pc.b && tr.biomeAt(at - 1).roadKind !== tr.biomeAt(at + 1).roadKind) ?? Infinity;
       const wear = { brake: 0, cut: 0 };
       for (const i of rows) {
         const p = this.palAt(i);
+        const rut = p.biome.roadKind === 'tarmac' ? 1 : RUT;
         const px = tr.xs[i];
         const pz = tr.zs[i];
         const sx = -tr.dzs[i];
@@ -708,7 +814,7 @@ export class EndlessView {
           if (c === 2 || c === 4) tmp.multiplyScalar(rut);
           // Brake streaks before slow corners and the line worn through them.
           if (c === 2 || c === 4) tmp.multiplyScalar(1 - 0.32 * wear.brake);
-          if (wear.cut !== 0 && b.roadKind !== 'tarmac') {
+          if (wear.cut !== 0 && p.biome.roadKind !== 'tarmac') {
             if (c === (wear.cut > 0 ? 1 : 5) || c === (wear.cut > 0 ? 2 : 4)) tmp.multiplyScalar(1 - 0.18 * Math.abs(wear.cut));
             if (c === (wear.cut > 0 ? 5 : 1)) tmp.lerp(p.road2, 0.35 * Math.abs(wear.cut)).multiplyScalar(1 + 0.12 * Math.abs(wear.cut));
           }
@@ -719,11 +825,18 @@ export class EndlessView {
       }
       // Draping is spread over several steps to keep frames even.
       const drape = new Drape(tr, 0.03, [3, 2], 0.018);
+      const after = Number.isFinite(cut) ? new Drape(tr, 0.03, [3, 2], 0.018) : drape;
       for (let r = 0; r < rows.length - 1; r++) {
         if (r % 16 === 0) yield;
-        strip(drape, verts.slice(r * C, (r + 1) * C), verts.slice((r + 1) * C, (r + 2) * C));
+        strip(rows[r] < cut ? drape : after, verts.slice(r * C, (r + 1) * C), verts.slice((r + 1) * C, (r + 2) * C));
       }
-      group.add(new THREE.Mesh(drape.geometry(['color', 'uv']), kit.roadMat(midPal.sheen)));
+      if (after === drape) group.add(new THREE.Mesh(drape.geometry(['color', 'uv']), kit.roadMat(midPal.sheen, mb.roadKind)));
+      else
+        for (const [d, at] of [
+          [drape, cut - 1],
+          [after, cut + 1],
+        ] as const)
+          if (d.attr[0].length) group.add(new THREE.Mesh(d.geometry(['color', 'uv']), kit.roadMat(midPal.sheen, tr.biomeAt(at).roadKind)));
     }
     yield;
 
@@ -740,7 +853,7 @@ export class EndlessView {
         inner.copy(p.verge).multiplyScalar(this.shadeAt(ex, ez, p));
         return vergeSection(side, hw, half, fbm(i / 5, side * 3.3, b.seed + 73, 2) * 0.35, at, ground, inner);
       };
-      const drape = new Drape(tr, 0.012, [3, 2]);
+      const drape = new Drape(tr, 0.012, tr.switching ? [3, 2, 2] : [3, 2]);
       for (const side of [-1, 1]) {
         let prev = section(pc.a, side);
         for (let i = pc.a; i < pc.b; i += 2) {
@@ -750,7 +863,7 @@ export class EndlessView {
           prev = next;
         }
       }
-      group.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), kit.vergeMat));
+      group.add(new THREE.Mesh(drape.geometry(tr.switching ? ['color', 'aMix', 'aKind'] : ['color', 'aMix']), kit.vergeMat));
     }
     yield;
 
@@ -772,18 +885,25 @@ export class EndlessView {
 
     // ---- roadside trees and rocks
     {
-      const trees: (Inst & { sp: Species })[] = [];
+      const trees: TreeInst[] = [];
       const rocks: Inst[] = [];
+      // Rocks take on the colour of their biome's stone.
+      const stone = (leg: number) => (leg === 0 ? undefined : this.rockTint(leg));
       for (const o of pc.obstacles) {
-        if (o.kind === 'tree') trees.push({ x: o.x, z: o.z, y: tr.heightAt(o.x, o.z) - 0.15, rot: (o.bright ?? 1) * 20, s: o.scale, sp: o.sp ?? 'pine', bright: o.bright });
-        else if (o.kind === 'rock') rocks.push({ x: o.x, z: o.z, y: tr.heightAt(o.x, o.z) - 0.3, rot: (o.x * 1.7) % 6.28, s: o.scale, bright: 0.85 + (((o.z * 3.1) % 1) + 1) % 1 * 0.3 });
+        if (o.kind === 'tree') trees.push({ x: o.x, z: o.z, y: tr.heightAt(o.x, o.z) - 0.15, rot: (o.bright ?? 1) * 20, s: o.scale, sp: o.sp ?? 'pine', bright: o.bright, leg: o.leg ?? 0 });
+        else if (o.kind === 'rock') {
+          const bright = 0.85 + (((o.z * 3.1) % 1) + 1) % 1 * 0.3;
+          const tint = stone(o.leg ?? 0)?.clone().multiplyScalar(bright);
+          rocks.push({ x: o.x, z: o.z, y: tr.heightAt(o.x, o.z) - 0.3, rot: (o.x * 1.7) % 6.28, s: o.scale, bright, tint });
+        }
       }
-      this.addTrees(group, trees, midPal.snow);
+      this.addTrees(group, trees, midPal);
       yield;
       const rng = mulberry32(b.seed * 17 + pc.index * 131 + 1);
       // Pebbles in the verge.
       const small: Inst[] = [];
-      const ns = Math.round(135 * q * (b.groundKind === 'snow' ? 0.3 : 1));
+      const pebble = stone(midPal.leg);
+      const ns = Math.round(135 * q * (mb.groundKind === 'snow' ? 0.3 : 1));
       for (let k = 0; k < ns; k++) {
         const i = pc.a + Math.floor(rng() * (pc.b - pc.a));
         const side = rng() < 0.5 ? -1 : 1;
@@ -791,7 +911,8 @@ export class EndlessView {
         const x = tr.xs[i] - tr.dzs[i] * side * off;
         const z = tr.zs[i] + tr.dxs[i] * side * off;
         if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 1 || tr.tunnelIdx(i, 3)) continue;
-        small.push({ x, z, y: tr.heightAt(x, z) - 0.2, rot: rng() * 6.28, s: 0.12 + rng() * 0.25, bright: 0.8 + rng() * 0.4 });
+        const bright = 0.8 + rng() * 0.4;
+        small.push({ x, z, y: tr.heightAt(x, z) - 0.2, rot: rng() * 6.28, s: 0.12 + rng() * 0.25, bright, tint: pebble?.clone().multiplyScalar(bright) });
       }
       const r0 = rocks.filter((_, i) => i % 2 === 0);
       const r1 = rocks.filter((_, i) => i % 2 === 1);
@@ -800,9 +921,9 @@ export class EndlessView {
       if (small.length) instanced(group, kit.rockGeos[2], kit.rockMat, small, 1e6);
 
       // Undergrowth bushes.
-      if (b.species.leafy || b.species.pine) {
+      if (mb.species.leafy || mb.species.pine) {
         const list: Inst[] = [];
-        const n = Math.round(175 * q * (b.groundKind === 'snow' ? 0.4 : 1));
+        const n = Math.round(175 * q * (mb.groundKind === 'snow' ? 0.4 : 1));
         for (let k = 0; k < n; k++) {
           const i = pc.a + Math.floor(rng() * (pc.b - pc.a));
           const side = rng() < 0.5 ? -1 : 1;
@@ -817,7 +938,7 @@ export class EndlessView {
       yield;
 
       // Grass and flowers.
-      const n = Math.round(1700 * q * b.grass);
+      const n = Math.round(1700 * q * tr.blendAt(mid, (x) => x.grass));
       const plain: Inst[] = [];
       const flowery: Inst[] = [];
       for (let k = 0; k < n; k++) {
@@ -835,8 +956,8 @@ export class EndlessView {
         if (midPal.flowers && rng() < 0.18) flowery.push(it);
         else plain.push(it);
       }
-      if (plain.length) instanced(group, kit.tuftGeo, kit.tuft(false, midPal.grass), plain, 1e6);
-      if (flowery.length) instanced(group, kit.tuftGeo, kit.tuft(true, midPal.grass), flowery, 1e6);
+      if (plain.length) instanced(group, kit.tuftGeo, kit.tuft(false, midPal.grass, mb), plain, 1e6);
+      if (flowery.length) instanced(group, kit.tuftGeo, kit.tuft(true, midPal.grass, mb), flowery, 1e6);
     }
     yield;
 
@@ -890,16 +1011,16 @@ export class EndlessView {
     // ---- set pieces and landmarks (a piece draws those that start within it)
     {
       const mine = (i: number) => i >= pc.a && i < pc.b;
-      const road: RoadLike = { biome: tr.biome, xs: tr.xs, zs: tr.zs, ys: tr.ys, dxs: tr.dxs, dzs: tr.dzs, halfAt: (i) => tr.halfAt(i), groundAt: (x, z) => tr.heightAt(x, z) };
+      const road: RoadLike = { biome: tr.switching ? md : tr.biome, xs: tr.xs, zs: tr.zs, ys: tr.ys, dxs: tr.dxs, dzs: tr.dzs, halfAt: (i) => tr.halfAt(i), groundAt: (x, z) => tr.heightAt(x, z) };
       addFords(group, road, tr.fords.filter((f) => mine(f.i)));
       addTunnels(group, road, tr.tunnels.filter((t) => mine(t.a)));
       const arches = tr.arches.filter(mine);
-      if (arches.length) addArches(group, road, arches, rockGeometry, retroMaterial({ map: T.rockTexture(b.seed + 52), texGain: 1.6 }), b);
+      if (arches.length) addArches(group, road, arches, rockGeometry, retroMaterial({ map: T.rockTexture(b.seed + 52), texGain: 1.6 }), tr.switching ? md : b);
       if (pc.rails.length) {
         const gb = new GB();
         const metal = new GB();
         // Only the heights are asked of the track by these.
-        pc.rails.forEach((rl, k) => addRail(gb, metal, rl, tr as unknown as Stage, tr.biome, k * 31 + pc.index));
+        pc.rails.forEach((rl, k) => addRail(gb, metal, rl, tr as unknown as Stage, tr.switching ? md : tr.biome, k * 31 + pc.index));
         for (const [g, mat] of [
           [gb, retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas() })],
           [metal, retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30, atlas: surfaceAtlas() })],
@@ -920,7 +1041,7 @@ export class EndlessView {
       const aqs = tr.aqueducts.filter(mineV);
       const towns = tr.hilltops.filter(mineV);
       const runs = tr.skiRuns.filter(mineV);
-      const g: VistaGround = { ...heights, biome: tr.dressedFor(tr.sectorOf(mid)), groundAt: (x, z) => tr.heightAt(x, z), clearance: (x, z) => tr.clearance(x, z) };
+      const g: VistaGround = { ...heights, biome: md, groundAt: (x, z) => tr.heightAt(x, z), clearance: (x, z) => tr.clearance(x, z) };
       for (let k = 0; k < Math.max(1, towns.length, runs.length); k++) vistaMeshes(group, g, { aqueducts: k === 0 ? aqs : [], hilltop: towns[k] ?? null, ski: runs[k] ?? null }, true);
     }
 
@@ -941,7 +1062,8 @@ export class EndlessView {
 
   private buildFar(fi: number, fj: number, pal: Pal): THREE.Object3D | null {
     const tr = this.track;
-    const b = tr.base;
+    // Far away the land is that of the biome where the car is.
+    const b = tr.switching ? pal.biome : tr.base;
     const x0 = fi * FT_M;
     const z0 = fj * FT_M;
     const V = FT + 1;
@@ -972,6 +1094,7 @@ export class EndlessView {
     const nor = new Float32Array(V * V * 3);
     const col = new Float32Array(V * V * 3);
     const mix = new Float32Array(V * V * 2);
+    const kinds = tr.switching ? new Float32Array(V * V * 2).fill(0) : null;
     const nv = new THREE.Vector3();
     const tmp = new THREE.Color();
     const H = (i: number, j: number) => hs[(j + 1) * (V + 2) + (i + 1)];
@@ -989,19 +1112,24 @@ export class EndlessView {
         nor[k + 1] = nv.y;
         nor[k + 2] = nv.z;
         const [m0, m1] = this.groundAt(pal, x, z, y, nv.y, 1e9, tmp, ROAD_HALF);
-        const f = tr.forestAt(x, z);
-        if (f > 0) tmp.lerp(pal.tree, f * 0.7 * (b.groundKind === 'snow' ? 0.6 : 1));
+        const f = tr.forestAt(x, z, -1);
+        if (f > 0) tmp.lerp(pal.tree, f * 0.7 * (1 - pal.kind[0] * 0.4));
         col[k] = tmp.r;
         col[k + 1] = tmp.g;
         col[k + 2] = tmp.b;
         mix[(j * V + i) * 2] = m0;
         mix[(j * V + i) * 2 + 1] = m1;
+        if (kinds) {
+          kinds[(j * V + i) * 2] = pal.kind[0];
+          kinds[(j * V + i) * 2 + 1] = pal.kind[1];
+        }
       }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setAttribute('aMix', new THREE.BufferAttribute(mix, 2));
+    if (kinds) geo.setAttribute('aKind', new THREE.BufferAttribute(kinds, 2));
     geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(V * V * 2), 2));
     geo.setIndex(idx);
     geo.computeBoundingSphere();
@@ -1052,12 +1180,17 @@ export class EndlessView {
     const tr = this.track;
     let done = tr.advance(progress, this.ahead, deadline);
 
-    // Far colours follow the weather: rebuild the ring when the sector changes.
+    // Far colours follow the weather and the biome: rebuild the ring when the sector or biome changes.
+    tr.focus = progress;
     const sector = tr.sectorOf(progress);
-    if (sector !== this.farSector) {
+    const leg = tr.legAt(progress);
+    if (sector !== this.farSector || leg !== this.farLeg) {
       this.farSector = sector;
+      if (leg !== this.farLeg && this.farLeg >= 0 && tr.switching) this.prewarm(leg + 2);
+      this.farLeg = leg;
       for (const k of this.farViews.keys()) this.farDirty.add(k);
     }
+    if (tr.switching) this.tintWater(progress);
 
     // Road pieces (each built over several steps; shown once complete).
     for (;;) {
@@ -1124,8 +1257,12 @@ export class EndlessView {
       }
     }
 
-    // Far ring around the camera.
-    const pal = this.palAt(progress);
+    // Far ring around the camera (across a biome change, all of the one with the upper hand).
+    let pal = this.palAt(progress);
+    if (tr.switching && this.lmix.n0 !== this.lmix.n1) {
+      const m = tr.mixAt(progress, this.mix);
+      pal = this.palK(m.k0, m.k1, m.k0 === m.k1 ? 0 : Math.round(m.t * 16), pal.leg);
+    }
     const R = this.farR;
     const fi0 = Math.floor((camX - R) / FT_M);
     const fi1 = Math.floor((camX + R) / FT_M);
@@ -1240,6 +1377,7 @@ export class EndlessView {
 
   /** Sets how far ahead (share of the normal view distance) scenery is built. */
   setReach(reach: number): void {
+    this.reach = reach;
     this.ahead = Math.round(Math.min(1800, this.track.base.fogFar * reach * 1.35));
     this.farR = this.track.base.fogFar * reach * 2;
   }

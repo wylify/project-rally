@@ -78,6 +78,10 @@ const vertex = /* glsl */ `
     attribute vec2 aMix;
     varying vec2 vMix;
   #endif
+  #ifdef KINDS
+    attribute vec2 aKind;
+    varying vec2 vKind;
+  #endif
   #ifdef ATLAS
     attribute float aCell;
     varying float vCell;
@@ -129,6 +133,9 @@ const vertex = /* glsl */ `
     #ifdef TERRAIN
       vMix = aMix;
     #endif
+    #ifdef KINDS
+      vKind = aKind;
+    #endif
 
     vec4 viewPos = viewMatrix * world;
     vec4 clip = projectionMatrix * viewPos;
@@ -169,6 +176,12 @@ const fragment = /* glsl */ `
   uniform float uTime;
   #ifdef TERRAIN
     varying vec2 vMix;
+  #endif
+  #ifdef KINDS
+    // Ground textures blended across a biome change: [snow, sand] weights (the rest is uMap).
+    uniform sampler2D uMap4;
+    uniform sampler2D uMap5;
+    varying vec2 vKind;
   #endif
   #ifdef ATLAS
     varying float vCell;
@@ -221,6 +234,10 @@ const fragment = /* glsl */ `
     #endif
     #ifdef MAP
       vec4 t = texture2D(uMap, uv);
+      #ifdef KINDS
+        // Terrain samples one texel here as an overall tint: blend it too.
+        t.rgb = mix(mix(t.rgb, texture2D(uMap4, uv).rgb, vKind.x), texture2D(uMap5, uv).rgb, vKind.y);
+      #endif
       #ifdef ALPHATEST
         if (t.a < 0.3) discard;
       #endif
@@ -235,6 +252,10 @@ const fragment = /* glsl */ `
       vec3 g = texture2D(uMap, p * 0.16).rgb;
       // Break up tiling with a much larger sample of the same texture.
       g *= 0.7 + 0.6 * texture2D(uMap, p * 0.011).g;
+      #ifdef KINDS
+        if (vKind.x > 0.004) g = mix(g, texture2D(uMap4, p * 0.16).rgb * (0.7 + 0.6 * texture2D(uMap4, p * 0.011).g), vKind.x);
+        if (vKind.y > 0.004) g = mix(g, texture2D(uMap5, p * 0.16).rgb * (0.7 + 0.6 * texture2D(uMap5, p * 0.011).g), vKind.y);
+      #endif
       vec3 d = texture2D(uMap2, p * 0.2).rgb;
       d *= 0.75 + 0.5 * texture2D(uMap, p * 0.017 + 0.5).g;
       // Rock: the side projection plus a second, rotated one so slabs don't
@@ -344,6 +365,8 @@ export interface RetroOptions {
   wind?: number;
   /** Terrain blend: uMap ground, map2 verge dirt, map3 rock, mix weights in `aMix`. */
   terrain?: { map2: THREE.Texture; map3: THREE.Texture };
+  /** With `terrain`: snow and sand ground blended over uMap by the `aKind` weights. */
+  kinds?: { snow: THREE.Texture; sand: THREE.Texture };
   water?: boolean;
   /** Road ribbon (u 0..1 across): break up its outer edge. */
   roadEdge?: boolean;
@@ -364,6 +387,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.foliage) defines.FOLIAGE = '';
   if (opts.wind) defines.WIND = '';
   if (opts.terrain) defines.TERRAIN = '';
+  if (opts.terrain && opts.kinds) defines.KINDS = '';
   if (opts.water) defines.WATER = '';
   if (opts.roadEdge) defines.ROAD_EDGE = '';
   if (opts.cards) defines.CARDS = '';
@@ -381,6 +405,8 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
       uMap: { value: opts.atlas ?? (opts.terrain ? opts.map : (opts.map ?? null)) },
       uMap2: { value: opts.terrain?.map2 ?? null },
       uMap3: { value: opts.terrain?.map3 ?? null },
+      uMap4: { value: opts.kinds?.snow ?? null },
+      uMap5: { value: opts.kinds?.sand ?? null },
       uUvScale: { value: opts.uvScale ?? 1 },
       uOpacity: { value: opacity },
       uTexGain: { value: opts.texGain ?? 1.6 },

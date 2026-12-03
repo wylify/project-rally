@@ -30,6 +30,10 @@ export interface SavedRoute extends SavedBase {
   changing: boolean;
   time: string;
   weather: string;
+  /** Km between biome changes (missing or 0: the biome stays). */
+  biomeKm?: number;
+  /** Weather change rate (missing: 1). */
+  weatherRate?: number;
 }
 
 export type Saved = SavedSeed | SavedRoute;

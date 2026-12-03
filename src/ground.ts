@@ -212,6 +212,9 @@ export function strip(drape: Drape, prev: DV[], next: DV[]): void {
   }
 }
 
+/** How far the road surface is drawn above the ground it lies on (the wheels roll on it). */
+export const ROAD_LIFT = 0.03;
+
 /** How dark the lip of earth in the verge is drawn. */
 export const LIP = 0.7;
 /** How dark the wheel tracks of a loose road are drawn. */
@@ -227,9 +230,11 @@ export function vergeSection(side: number, hw: number, half: number, wobble: num
   const [lx, lz] = at(hw + 2.1 + wobble);
   const [ox, oz] = at(hw + 3.6 + wobble * 2);
   const lip = ground(lx, lz);
+  // Anything the sampler gives past colour and mix (ground texture weights) carries over.
+  const rest = lip.slice(5);
   const row: DV[] = [
-    { x: ix, z: iz, a: [inner.r, inner.g, inner.b, 0, 1] },
-    { x: lx, z: lz, a: [lip[0] * LIP, lip[1] * LIP, lip[2] * LIP, lip[3], Math.max(0.7, lip[4])] },
+    { x: ix, z: iz, a: [inner.r, inner.g, inner.b, 0, 1, ...rest] },
+    { x: lx, z: lz, a: [lip[0] * LIP, lip[1] * LIP, lip[2] * LIP, lip[3], Math.max(0.7, lip[4]), ...rest] },
     { x: ox, z: oz, a: ground(ox, oz) },
   ];
   // Columns run from -side to +side so the triangles face up on both sides.
@@ -254,8 +259,11 @@ export interface GroundGrid {
   dist: ArrayLike<number>;
 }
 
-/** Step for the block whose first cell is (i0, j0): the coarsest that stays true. */
-export function blockStep(g: GroundGrid, i0: number, j0: number): number {
+/**
+ * Step for the block whose first cell is (i0, j0): the coarsest that stays true.
+ * `loose` scales the allowed error away from the road (2 on ULTRA LOW).
+ */
+export function blockStep(g: GroundGrid, i0: number, j0: number, loose = 1): number {
   if (i0 + BLOCK > g.nx - 1 || j0 + BLOCK > g.nz - 1) return 1;
   let d = Infinity;
   for (let j = j0; j <= j0 + BLOCK; j++) for (let i = i0; i <= i0 + BLOCK; i++) d = Math.min(d, g.dist[j * g.nx + i]);
@@ -263,9 +271,10 @@ export function blockStep(g: GroundGrid, i0: number, j0: number): number {
   if (d < 10) return 1;
   // Allowed error grows with distance from the road.
   const far = Math.min(1, (d - 10) / 35);
-  const hTol = 0.08 + 0.27 * far;
-  const cTol = 0.05 + 0.05 * far;
-  const nTol = 0.12 + 0.13 * far;
+  const k = 1 + (loose - 1) * far;
+  const hTol = (0.08 + 0.27 * far) * k;
+  const cTol = (0.05 + 0.05 * far) * k;
+  const nTol = (0.12 + 0.13 * far) * k;
   for (let s = BLOCK; s > 1; s >>= 1) if (fits(g, i0, j0, s, hTol, cTol, nTol)) return s;
   return 1;
 }

@@ -5,11 +5,16 @@
 // created only near the road. The centreline is global (index = metres from
 // the start) so pace notes, progress and splits work as on a fixed stage.
 // The run is split into sectors; each sector has its own time of day and
-// weather, blended smoothly across the sector boundaries. The biome stays.
+// weather, blended smoothly across the sector boundaries. Optionally the run
+// also passes from one landscape into a neighbouring one every few km (biome
+// legs): through a tunnel where the road allows one, else blended gradually.
+// The lie of the land (hills, lakes) stays that of the starting biome.
 //
 // Rendering lives in endlessMesh.ts; this file is pure data and physics.
 
+import { BIOMES } from './biomes';
 import type { Biome, Surface } from './biomes';
+import { applySeason, nativeSeason } from './seasons';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { Coast, SEA_LEVEL, SHORE_KEEP, reliefFor } from './coast';
 import { FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
@@ -52,6 +57,8 @@ export interface EObstacle extends Obstacle {
   owner: number;
   sp?: Species;
   bright?: number;
+  /** Biome leg whose trees these are (cards are per biome). */
+  leg?: number;
 }
 
 export interface EndlessConfig {
@@ -67,7 +74,71 @@ export interface EndlessConfig {
   ultra?: boolean;
   /** Time of day and weather evolve from sector to sector. */
   changing: boolean;
+  /** How often the weather changes between sectors (1 = normal, 0 = never; time of day still moves on). */
+  weatherRate?: number;
+  /** Distance between biome changes in km (0 = the biome stays). */
+  biomeKm?: number;
 }
+
+/** Landscapes a run may pass into from each biome (inland ones only: the
+ *  coastal biomes shape the whole run around the sea). */
+const NEIGHBOURS: Record<string, string[]> = {
+  forest: ['alpine', 'farmland', 'lakes', 'moor'],
+  alpine: ['forest', 'moor', 'lakes'],
+  farmland: ['forest', 'tuscany', 'lakes', 'moor'],
+  tuscany: ['farmland', 'desert'],
+  desert: ['tuscany', 'farmland'],
+  moor: ['forest', 'alpine', 'farmland', 'lakes'],
+  lakes: ['forest', 'farmland', 'moor', 'alpine'],
+  jungle: ['karst', 'asia'],
+  karst: ['jungle', 'asia'],
+  asia: ['karst', 'jungle'],
+};
+
+/** Can an endless run starting in this biome move on into others? */
+export function biomeCanChange(b: Biome): boolean {
+  return !b.shore && !!NEIGHBOURS[b.id];
+}
+
+/** Shortest distance between biome changes, as a multiple of the sector length and in km. */
+export const BIOME_MIN_SECTORS = 2;
+export const BIOME_MIN_KM = 3;
+
+/** The distance actually used between biome changes (0 = none). */
+export function biomeEvery(b: Biome, biomeKm: number | undefined, sectorKm: number): number {
+  if (!biomeKm || !biomeCanChange(b)) return 0;
+  return Math.max(biomeKm, sectorKm * BIOME_MIN_SECTORS, BIOME_MIN_KM);
+}
+
+/** One edge between two biome legs: blend centre and half width (samples). */
+interface LegEdge {
+  at: number;
+  half: number;
+  /** A tunnel hides the change. */
+  tunnel: boolean;
+  /** Placed for good (set pieces of its stretch chosen). */
+  settled: boolean;
+}
+
+/** Half width of a biome change in the open, in samples (m). */
+const LEG_BLEND = 350;
+/** A biome change through a tunnel finishes this far past each mouth. */
+const LEG_TUNNEL_PAD = 45;
+
+export interface LegMix {
+  n0: number;
+  n1: number;
+  t: number;
+}
+
+const mixSurface = (x: Surface, y: Surface, t: number): Surface => ({
+  name: t < 0.5 ? x.name : y.name,
+  grip: lerp(x.grip, y.grip, t),
+  rolling: lerp(x.rolling, y.rolling, t),
+  slipPeak: lerp(x.slipPeak, y.slipPeak, t),
+  falloff: lerp(x.falloff, y.falloff, t),
+  bumpiness: lerp(x.bumpiness, y.bumpiness, t),
+});
 
 export class Tile {
   readonly key: number;
@@ -88,7 +159,7 @@ export class Tile {
   reachMax = -1;
   populated = false;
   trees: EObstacle[] = [];
-  scrub: { x: number; z: number; s: number; r: number }[] = [];
+  scrub: { x: number; z: number; s: number; r: number; leg: number }[] = [];
 
   constructor(key: number, ti: number, tj: number, land: (x: number, z: number) => number) {
     this.key = key;
@@ -122,7 +193,7 @@ const tileKey = (ti: number, tj: number) => (ti + 32768) * 65536 + (tj + 32768);
 const obsKey = (i: number, j: number) => (i + 500000) * 1000000 + (j + 500000);
 
 /** Next sector's conditions: time moves on now and then, weather wanders. */
-function evolve(c: Conditions, b: Biome, rnd: () => number, sectorKm: number): Conditions {
+function evolve(c: Conditions, b: Biome, rnd: () => number, sectorKm: number, rate = 1): Conditions {
   let time = c.time;
   if (rnd() < Math.min(0.8, 0.2 + sectorKm * 0.18)) time = TIMES[(TIMES.indexOf(time) + 1) % TIMES.length];
   const P: Record<Weather, [Weather, number][]> = {
@@ -132,7 +203,7 @@ function evolve(c: Conditions, b: Biome, rnd: () => number, sectorKm: number): C
     precip: [['precip', 0.45], ['cloudy', 0.45], ['fog', 0.1]],
   };
   let weather = c.weather;
-  if (rnd() < Math.min(0.85, 0.35 + sectorKm * 0.2)) {
+  if (rnd() < Math.min(0.85, 0.35 + sectorKm * 0.2) * rate) {
     let r = rnd();
     for (const [w, p] of P[c.weather]) {
       if ((r -= p) <= 0) {
@@ -245,6 +316,17 @@ export class EndlessTrack implements Track {
   private dressed: Biome[] = [];
   private condRng: () => number;
   private surfCache = new Map<number, { road: Surface; verge: Surface; ice: number }>();
+  // ---- biome legs
+  /** Samples between biome changes (Infinity = the biome stays). */
+  readonly legLen: number;
+  /** Undressed biome of each leg (leg 0 is `base`). */
+  private legs: Biome[] = [];
+  private legRng: () => number;
+  /** Edges whose place is settled (edge n lies between legs n - 1 and n). */
+  private edges = new Map<number, LegEdge>();
+  private legDressed = new Map<number, { cond: Conditions; dressed: Biome }>();
+  /** Where the car is (sample), for things far from the road. */
+  focus = START;
 
   constructor(cfg: EndlessConfig) {
     this.cfg = cfg;
@@ -253,6 +335,10 @@ export class EndlessTrack implements Track {
     const shore = this.base.shore;
     this.coast = shore ? new Coast(this.base.seed, cfg.seed % 2 ? 1 : -1, shore.cliffs, (z) => this.guideX(z)) : null;
     if (this.coast) this.coast.isles = this.base.isles ?? 0;
+    const every = this.coast ? 0 : biomeEvery(this.base, cfg.biomeKm, cfg.sectorKm);
+    this.legLen = every > 0 ? Math.round(every * 1000) : Infinity;
+    this.legs.push(this.base);
+    this.legRng = mulberry32(cfg.seed ^ 0x1b873593);
     this.rng = mulberry32(cfg.seed);
     // Each run has its own character: how twisty, and the mix of sections along it.
     const tr = mulberry32(cfg.seed ^ 0x3c6ef372);
@@ -261,7 +347,7 @@ export class EndlessTrack implements Track {
     this.condRng = mulberry32(cfg.seed ^ 0x5bd1e995);
     // Switchbacks: on ultra hilly runs, and in the mountains anyway.
     this.switchRng = mulberry32(cfg.seed ^ 0x6c8e9cf5);
-    if (!this.coast && (cfg.ultra || this.base.id === 'alpine' || this.base.id === 'moor')) this.nextSwitch = 1500 + Math.floor(this.switchRng() * 1200);
+    if (!this.coast && (cfg.ultra || this.base.id === 'alpine' || this.base.id === 'moor' || Number.isFinite(this.legLen))) this.nextSwitch = 1500 + Math.floor(this.switchRng() * 1200);
     this.sectorLen = Math.round(cfg.sectorKm * 1000);
     this.blend = clamp(this.sectorLen * 0.35, 120, 450);
     const total = cfg.lengthKm > 0 ? Math.round(cfg.lengthKm * 1000) : Infinity;
@@ -322,7 +408,7 @@ export class EndlessTrack implements Track {
   condFor(k: number): Conditions {
     while (this.conds.length <= k) {
       const prev = this.conds[this.conds.length - 1];
-      const next = this.cfg.changing ? evolve(prev, this.base, this.condRng, this.cfg.sectorKm) : prev;
+      const next = this.cfg.changing ? evolve(prev, this.base, this.condRng, this.cfg.sectorKm, this.cfg.weatherRate ?? 1) : prev;
       this.conds.push(next);
       this.dressed.push(applyConditions(this.base, next));
     }
@@ -357,25 +443,28 @@ export class EndlessTrack implements Track {
   }
 
   private tmpMix = { k0: 0, k1: 0, t: 0 };
+  private tmpLeg: LegMix = { n0: 0, n1: 0, t: 0 };
   /** Road / verge surfaces and ice amount at sample `i` (cached, 8 blend steps). */
   surfacesAt(i: number): { road: Surface; verge: Surface; ice: number } {
     const m = this.mixAt(i, this.tmpMix);
+    const l = this.legMixAt(i, this.tmpLeg);
     const step = Math.round(m.t * 8);
-    const key = m.k0 * 100 + step;
+    const lstep = l.n0 === l.n1 ? 0 : Math.round(l.t * 8);
+    const key = ((m.k0 * 9 + step) * 65536 + l.n0) * 9 + lstep;
     let s = this.surfCache.get(key);
     if (!s) {
-      const a = this.dressedFor(m.k0);
-      const b = this.dressedFor(m.k1);
       const t = step / 8;
-      const mixS = (x: Surface, y: Surface): Surface => ({
-        name: t < 0.5 ? x.name : y.name,
-        grip: lerp(x.grip, y.grip, t),
-        rolling: lerp(x.rolling, y.rolling, t),
-        slipPeak: lerp(x.slipPeak, y.slipPeak, t),
-        falloff: lerp(x.falloff, y.falloff, t),
-        bumpiness: lerp(x.bumpiness, y.bumpiness, t),
-      });
-      s = { road: mixS(a.road, b.road), verge: mixS(a.verge, b.verge), ice: lerp(a.ice?.amount ?? 0, b.ice?.amount ?? 0, t) };
+      const side = (n: number) => {
+        const a = this.dressedAt(m.k0, n);
+        const b = this.dressedAt(m.k1, n);
+        return { road: mixSurface(a.road, b.road, t), verge: mixSurface(a.verge, b.verge, t), ice: lerp(a.ice?.amount ?? 0, b.ice?.amount ?? 0, t) };
+      };
+      s = side(l.n0);
+      if (lstep > 0) {
+        const o = side(l.n1);
+        const u = lstep / 8;
+        s = { road: mixSurface(s.road, o.road, u), verge: mixSurface(s.verge, o.verge, u), ice: lerp(s.ice, o.ice, u) };
+      }
       this.surfCache.set(key, s);
     }
     return s;
@@ -383,7 +472,166 @@ export class EndlessTrack implements Track {
 
   iceSurface(): Surface | null {
     for (const d of this.dressed) if (d.ice) return d.ice.surface;
+    for (const e of this.legDressed.values()) if (e.dressed.ice) return e.dressed.ice.surface;
     return null;
+  }
+
+  // ---------------------------------------------------------------- biome legs
+  /** Does this run pass from one biome into others? */
+  get switching(): boolean {
+    return Number.isFinite(this.legLen);
+  }
+
+  /** Where edge n would be, kept clear of the sector gantries. */
+  private nominalEdge(n: number): number {
+    return START + n * this.legLen + (Math.min(this.sectorLen, SLOT) >> 1);
+  }
+
+  /** Edge n, between legs n - 1 and n (n >= 1). */
+  private edge(n: number): LegEdge {
+    let e = this.edges.get(n);
+    if (!e) this.edges.set(n, (e = { at: this.nominalEdge(n), half: LEG_BLEND, tunnel: false, settled: false }));
+    return e;
+  }
+
+  /** Biome legs at sample `i` as a blend of two: (n0, n1, t). */
+  legMixAt(i: number, out: LegMix): LegMix {
+    out.n0 = out.n1 = 0;
+    out.t = 0;
+    if (!this.switching) return out;
+    // Settled edges stay within a stretch of road of their nominal place.
+    let n = Math.max(0, Math.floor((i - START) / this.legLen));
+    if (n > 0 && i < this.edge(n).at) n--;
+    const e0 = n > 0 ? this.edge(n) : null;
+    const e1 = this.edge(n + 1);
+    if (e0 && i < e0.at + e0.half) {
+      out.n0 = n - 1;
+      out.n1 = n;
+      out.t = smoothstep(e0.at - e0.half, e0.at + e0.half, i);
+    } else if (i > e1.at - e1.half) {
+      out.n0 = n;
+      out.n1 = n + 1;
+      out.t = smoothstep(e1.at - e1.half, e1.at + e1.half, i);
+    } else out.n0 = out.n1 = n;
+    return out;
+  }
+
+  /** The leg that has the upper hand at sample `i`. */
+  legAt(i: number): number {
+    const l = this.legMixAt(i, this.tmpLeg);
+    return l.t < 0.5 ? l.n0 : l.n1;
+  }
+
+  /** A leg picked at random by its share at sample `i` (r in 0..1): scenery thins out and mixes across a change. */
+  ditherLeg(i: number, r: number): number {
+    const l = this.legMixAt(i, this.tmpLeg);
+    return r < l.t ? l.n1 : l.n0;
+  }
+
+  /** Undressed biome at sample `i` (the leg with the upper hand). */
+  biomeAt(i: number): Biome {
+    return this.legBiome(this.legAt(i));
+  }
+
+  /** Undressed biome of leg n, chosen among the neighbours of the one before. */
+  legBiome(n: number): Biome {
+    while (this.legs.length <= n) {
+      const prev = this.legs[this.legs.length - 1];
+      const before = this.legs.length > 1 ? this.legs[this.legs.length - 2].id : '';
+      const all = NEIGHBOURS[prev.id] ?? [this.base.id];
+      // Onward, not straight back where it came from.
+      const fresh = all.filter((id) => id !== before);
+      const opts = fresh.length ? fresh : all;
+      this.legs.push(this.makeLeg(opts[Math.floor(this.legRng() * opts.length)]));
+    }
+    return this.legs[n];
+  }
+
+  private makeLeg(id: string): Biome {
+    const raw = BIOMES.find((b) => b.id === id)!;
+    const startRaw = BIOMES.find((b) => b.id === this.base.id) ?? this.base;
+    // A chosen season holds for the whole run; else each biome has its usual one.
+    const season = this.base.season && this.base.season !== nativeSeason(startRaw) ? this.base.season : nativeSeason(raw);
+    const b = applySeason(raw, season);
+    // The lie of the land (and its lakes) stays that of the start.
+    return { ...b, seed: this.base.seed, hilliness: this.base.hilliness, mountains: b.mountains * (this.cfg.ultra ? 1.3 : 1), water: b.water ?? (this.base.water ? { ...this.base.water } : null) };
+  }
+
+  /** Name of the biome at sample `i`. */
+  biomeNameAt(i: number): string {
+    return this.biomeAt(i).name;
+  }
+
+  /** Biome changes (edge sample, through a tunnel?) whose blend reaches [a, b). */
+  legEdgesIn(a: number, b: number): LegEdge[] {
+    if (!this.switching) return [];
+    const out: LegEdge[] = [];
+    for (let n = Math.max(1, Math.floor((a - START) / this.legLen) - 1); this.nominalEdge(n) - 400 < b; n++) {
+      const e = this.edge(n);
+      if (e.at + e.half > a && e.at - e.half < b) out.push(e);
+    }
+    return out;
+  }
+
+  /** Conditions of sector k in leg n. */
+  condAt(k: number, n: number): Conditions {
+    return n === 0 ? this.condFor(k) : this.legCond(k, n).cond;
+  }
+
+  /** Biome of leg n dressed for sector k's time and weather. */
+  dressedAt(k: number, n: number): Biome {
+    return n === 0 ? this.dressedFor(k) : this.legCond(k, n).dressed;
+  }
+
+  private legCond(k: number, n: number): { cond: Conditions; dressed: Biome } {
+    const key = k * 65536 + n;
+    let e = this.legDressed.get(key);
+    if (!e) {
+      const c = this.condFor(k);
+      const b = this.legBiome(n);
+      const cond = conditionsFor(b, c.time, c.weather);
+      this.legDressed.set(key, (e = { cond, dressed: applyConditions(b, cond) }));
+    }
+    return e;
+  }
+
+  /** Settles edge n in stretch k of the road: through a tunnel near its nominal
+   *  place if the road is straight enough there for a bore. */
+  private settleEdge(n: number, k: number): boolean {
+    const e = this.edge(n);
+    if (e.settled) return false;
+    e.settled = true;
+    const half = 38;
+    const lim = 0.008;
+    const lo = Math.max(k * SLOT + 130, e.at - 220);
+    const hi = Math.min((k + 1) * SLOT, this.final, e.at + 220) - 130;
+    let best = -1;
+    let bd = Infinity;
+    for (let i = lo; i <= hi; i += 3) {
+      if (Math.abs(i - e.at) >= bd || i > this.finishIndex - 150) continue;
+      const gantry = START + Math.round((i - START) / this.sectorLen) * this.sectorLen;
+      if (Math.abs(i - gantry) < half + 40) continue;
+      if (this.switchbacks.some((sw) => i > sw.a - 150 && i < sw.b + 150)) continue;
+      if (this.tunnels.some((t) => i > t.a - 150 && i < t.b + 150)) continue;
+      let straight = true;
+      for (let j = i - half; j <= i + half && straight; j += 4) straight = this.bend(j) <= lim;
+      if (!straight) continue;
+      best = i;
+      bd = Math.abs(i - e.at);
+    }
+    if (best < 0) return false;
+    this.placeTunnel(best, half);
+    e.at = best;
+    e.half = half + LEG_TUNNEL_PAD;
+    e.tunnel = true;
+    return true;
+  }
+
+  private placeTunnel(i: number, half: number): void {
+    this.tunnels.push({ a: i - half, b: i + half });
+    for (let j = i - half - 20; j <= i + half + 20; j++) this.widths[j] = lerp(this.halfAt(j), 3.7, smoothstep(half + 20, half, Math.abs(j - i)));
+    this.raiseHill(makeTunnelHill(this, i - half, i + half, this.final, this.base.seed), half);
+    this.addCall({ index: i - half - 14, dir: 1, severity: 0, length: half * 2, kind: 'tunnel' });
   }
 
   // ---------------------------------------------------------------- land
@@ -593,6 +841,8 @@ export class EndlessTrack implements Track {
 
   /** Appends one straight + corner (same recipe as the fixed stages). */
   private generateSegment(): void {
+    // Runs that change biome have hairpins only in the mountains (unless ultra hilly).
+    if (this.xs.length >= this.nextSwitch && this.switching && !this.cfg.ultra && !['alpine', 'moor'].includes(this.biomeAt(this.xs.length).id)) this.nextSwitch = this.xs.length + 300;
     if (this.xs.length >= this.nextSwitch) {
       // Only when heading onward, and with room left before the finish.
       const slope = (this.guideX(this.gz + 50) - this.guideX(this.gz - 50)) / 100;
@@ -792,7 +1042,7 @@ export class EndlessTrack implements Track {
     const from = Math.max(0, f0 - 300);
     const to = Math.min(this.heads.length, f1 + 300);
     const tarmac = this.base.roadKind === 'tarmac';
-    const b = bankProfile(this.heads, () => tarmac, this.base.seed, from, to);
+    const b = bankProfile(this.heads, this.switching ? (i) => this.biomeAt(i).roadKind === 'tarmac' : () => tarmac, this.base.seed, from, to);
     for (let i = f0; i < f1; i++) {
       let k = i < START + 40 ? 0 : 1;
       for (const sw of this.switchbacks) if (i > sw.a - 30 && i < sw.b + 30) k = 0;
@@ -915,7 +1165,8 @@ export class EndlessTrack implements Track {
   private dressVistas(k: number): void {
     if (k === 0) return;
     const rng = mulberry32((this.base.seed + 29) * 7919 + k * 104729);
-    const id = this.base.id;
+    const bm = this.biomeAt(k * SLOT + (SLOT >> 1));
+    const id = bm.id;
     const lo = k * SLOT + 60;
     const hi = Math.min((k + 1) * SLOT, this.final) - 60;
     if (hi <= lo || hi > this.finishIndex - 120) return;
@@ -924,7 +1175,7 @@ export class EndlessTrack implements Track {
     const r = rng();
     const aq = AQUEDUCT_CHANCE[id] ?? 0;
     const hill = HILLTOP_CHANCE[id] ?? 0;
-    const snowy = this.base.groundKind === 'snow' && (this.base.hilliness > 0.5 || !!this.cfg.ultra);
+    const snowy = bm.groundKind === 'snow' && (bm.hilliness > 0.5 || !!this.cfg.ultra);
     if (r < aq) {
       if (since(this.aqueducts, 2500)) this.placeAqueduct(lo, hi, rng);
     } else if (r < aq + hill) {
@@ -1190,8 +1441,17 @@ export class EndlessTrack implements Track {
   /** Perhaps a tunnel, a ford or a rock arch somewhere in stretch `k` of the road. */
   private dressSlot(k: number): void {
     if (k === 0) return;
+    // A biome change in this stretch goes through a tunnel if it can.
+    if (this.switching) {
+      let placed = false;
+      for (let n = Math.max(1, Math.floor((k * SLOT - START) / this.legLen)); this.nominalEdge(n) < (k + 1) * SLOT; n++) {
+        const at = this.nominalEdge(n);
+        if (at >= k * SLOT && !this.edge(n).settled) placed = this.settleEdge(n, k) || placed;
+      }
+      if (placed) return;
+    }
     const rng = mulberry32((this.base.seed + 17) * 131 + k * 9973);
-    const id = this.base.id;
+    const id = this.biomeAt(k * SLOT + (SLOT >> 1)).id;
     const roll = rng();
     const kind = roll < 0.14 ? 'tunnel' : roll < 0.25 ? 'ford' : roll < 0.38 ? 'arch' : null;
     if (!kind) return;
@@ -1233,10 +1493,8 @@ export class EndlessTrack implements Track {
       if (this.switchbacks.some((sw) => i > sw.a - 150 && i < sw.b + 150)) continue;
       if (kind === 'tunnel') {
         if (this.coast && this.coast.inland(this.xs[i], this.zs[i]) < 60) continue;
-        this.tunnels.push({ a: i - half, b: i + half });
-        for (let j = i - half - 20; j <= i + half + 20; j++) this.widths[j] = lerp(this.halfAt(j), 3.7, smoothstep(half + 20, half, Math.abs(j - i)));
-        this.raiseHill(makeTunnelHill(this, i - half, i + half, this.final, this.base.seed), half);
-        this.addCall({ index: i - half - 14, dir: 1, severity: 0, length: half * 2, kind: 'tunnel' });
+        if (this.legEdgesIn(i - half - 150, i + half + 150).some((e) => e.tunnel)) continue;
+        this.placeTunnel(i, half);
       } else if (kind === 'ford') {
         // Level the road through it, then dip it into the stream.
         const a = i - 10;
@@ -1282,7 +1540,7 @@ export class EndlessTrack implements Track {
       if (Math.abs(across) > 7 || Math.abs(this.ys[i] - this.raw[i]) > 3.5) continue;
       const c = makeCreek({ i, cx: this.xs[i], cz: this.zs[i], dx: this.dxs[i], dz: this.dzs[i] }, this.ys[i] - 0.95, this.halfAt(i), land, this.otherRoad(i));
       if (Math.min(c.up, c.down) < 12) continue;
-      const score = Math.min(c.up, c.down) + 0.3 * (c.up + c.down) - c.cut * 25 - (this.ys[i] - min) * 20 + forestAtFor(this.base, this.xs[i], this.zs[i]) * 45;
+      const score = Math.min(c.up, c.down) + 0.3 * (c.up + c.down) - c.cut * 25 - (this.ys[i] - min) * 20 + (this.switching ? this.forestAt(this.xs[i], this.zs[i], i) : forestAtFor(this.base, this.xs[i], this.zs[i])) * 45;
       if (score > bs) {
         bs = score;
         best = i;
@@ -1609,9 +1867,22 @@ export class EndlessTrack implements Track {
     return iceAtFor(this.base.seed, this.surfacesAt(i).ice, x, z);
   }
 
-  forestAt(x: number, z: number): number {
+  /** How wooded the land is here; `i` is the nearest road sample if known
+   *  (-1 for none: far from the road, the biome where the car is counts). */
+  forestAt(x: number, z: number, i = -2): number {
     if (this.coast && this.coast.inland(x, z) < 46) return 0;
-    return forestAtFor(this.base, x, z);
+    if (!this.switching) return forestAtFor(this.base, x, z);
+    if (i === -2) i = this.nearestIndex(x, z);
+    const f = this.blendAt(i < 0 ? this.focus : i, (b) => b.forest);
+    // As forestAtFor, with the forest share blended across a biome change.
+    return f > 0 ? smoothstep(0.02, 0.2, fbm(x / 210, z / 210, this.base.seed + 77, 3)) * f : 0;
+  }
+
+  /** A number of the biome, blended across a biome change at sample `i`. */
+  blendAt(i: number, get: (b: Biome) => number): number {
+    const l = this.legMixAt(i, this.tmpLeg);
+    const a = get(this.legBiome(l.n0));
+    return l.n0 === l.n1 ? a : lerp(a, get(this.legBiome(l.n1)), l.t);
   }
 
   // ---------------------------------------------------------------- obstacles
@@ -1667,8 +1938,8 @@ export class EndlessTrack implements Track {
   }
 
   // ---------------------------------------------------------------- species
-  pickSpecies(r: number): Species {
-    const sp = this.base.species;
+  pickSpecies(r: number, b: Biome = this.base): Species {
+    const sp = b.species;
     const list = (Object.keys(sp) as Species[]).filter((k) => (sp[k] ?? 0) > 0);
     const sum = list.reduce((a, k) => a + (sp[k] ?? 0), 0);
     let acc = 0;
@@ -1789,11 +2060,12 @@ export class EndlessTrack implements Track {
         add({ x: p.x, z: p.z, r: 0.12, kind: 'post', scale: 1 });
       }
 
-    // Roadside trees and rocks.
-    const bm = this.base;
-    const spacing = 10 / Math.max(0.05, bm.treeDensity);
-    scatterRoadside(rng, bm.seed, spacing, a, b, (s, side, beyond) => {
+    // Roadside trees and rocks (in the biome of each spot: they mix across a change).
+    const spacing = 10 / Math.max(0.05, this.blendAt((a + b) >> 1, (x) => x.treeDensity));
+    scatterRoadside(rng, this.base.seed, spacing, a, b, (s, side, beyond) => {
       const i = clamp(Math.floor(s), 0, n - 1);
+      const leg = this.switching ? this.ditherLeg(i, rng()) : 0;
+      const bm = this.legBiome(leg);
       const off = this.halfAt(i) + beyond;
       const x = this.xs[i] - this.dzs[i] * side * off + (rng() - 0.5) * 3;
       const z = this.zs[i] + this.dxs[i] * side * off + (rng() - 0.5) * 3;
@@ -1802,29 +2074,31 @@ export class EndlessTrack implements Track {
       const isRock = rng() < (bm.id === 'desert' ? 0.55 : 0.12);
       const scale = 0.6 + rng() * 0.95;
       const h = rng();
-      let sp = this.pickSpecies(h);
+      let sp = this.pickSpecies(h, bm);
       // Only palms grow on the sand.
       if (!isRock && this.coast && this.coast.sandAt(x, z) > 0.4) {
         if (!bm.species.palm) return;
         sp = 'palm';
       }
-      add({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale, sp, bright: 0.85 + h * 0.3 });
+      add({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale, sp, bright: 0.85 + h * 0.3, leg });
     });
   }
 
   /** Tunnel walls, arch feet, trees along the creeks and switchback guard rails within a piece. */
   private placeSetPieces(piece: Piece, add: (o: Omit<EObstacle, 'owner'>) => void): void {
     const { a, b } = piece;
-    if (this.base.treeDensity > 0.3)
-      for (const f of this.fords) {
-        if (f.i < a || f.i >= b) continue;
-        const rng = mulberry32(f.i * 31 + 5);
-        creekBanks(f, rng, (x, z) => {
-          if (this.roadWithin(x, z) < this.halfAt(f.i) + 5 || !this.freeSpot(x, z, 1.6)) return;
-          const s = 0.7 + rng() * 0.8;
-          add({ x, z, r: 0.35 * s, kind: 'tree', scale: s, sp: this.pickSpecies(rng()), bright: 0.8 + rng() * 0.3 });
-        });
-      }
+    for (const f of this.fords) {
+      if (f.i < a || f.i >= b) continue;
+      const leg = this.legAt(f.i);
+      const bm = this.legBiome(leg);
+      if (bm.treeDensity <= 0.3) continue;
+      const rng = mulberry32(f.i * 31 + 5);
+      creekBanks(f, rng, (x, z) => {
+        if (this.roadWithin(x, z) < this.halfAt(f.i) + 5 || !this.freeSpot(x, z, 1.6)) return;
+        const s = 0.7 + rng() * 0.8;
+        add({ x, z, r: 0.35 * s, kind: 'tree', scale: s, sp: this.pickSpecies(rng(), bm), bright: 0.8 + rng() * 0.3, leg });
+      });
+    }
     const at = (i: number, side: number, off: number) => ({ x: this.xs[i] - this.dzs[i] * side * off, z: this.zs[i] + this.dxs[i] * side * off });
     for (const t of this.tunnels)
       for (let i = Math.max(a, t.a - 2); i <= Math.min(b - 1, t.b + 2); i++) for (const side of [-1, 1]) add({ ...at(i, side, this.halfAt(i) + TUNNEL_WALL + 0.45), r: 0.5, kind: 'wall', scale: 1, h: 9 });
@@ -1877,7 +2151,8 @@ export class EndlessTrack implements Track {
     const { a, b, index } = piece;
     if (b - a < 100 || a < 200) return;
     const rng = mulberry32(this.base.seed * 23 + index * 4513 + 7);
-    const id = this.base.id;
+    const bm = this.switching ? this.legBiome(this.ditherLeg((a + b) >> 1, rng())) : this.base;
+    const id = bm.id;
     const coast = this.coast;
     const roll = rng();
     const windy = id === 'farmland' || id === 'moor' || id === 'coast' || id === 'beach' || id === 'lakes';
@@ -1894,7 +2169,7 @@ export class EndlessTrack implements Track {
       }
     };
     // Karst country: limestone towers stand near the road, besides the far ones.
-    if (this.base.karst) {
+    if (bm.karst) {
       const pr = mulberry32(this.base.seed * 29 + index * 7919 + 3);
       for (let k = 0, tries = 0; k < 2 && tries < 12; tries++) {
         const i = a + Math.floor(pr() * (b - a));
@@ -1917,7 +2192,7 @@ export class EndlessTrack implements Track {
         k++;
       }
     }
-    if (this.base.houseStyle === 'asian') {
+    if (bm.houseStyle === 'asian') {
       // A pagoda on a rise, a walled temple, or a little market by the road.
       const kind: Landmark['kind'] | null = roll < 0.13 ? 'pagoda' : roll < 0.2 ? 'temple' : roll < 0.3 ? 'market' : null;
       if (!kind) return;
@@ -1986,7 +2261,12 @@ export class EndlessTrack implements Track {
     const rng = mulberry32(b.seed * 31 + t.ti * 7349 + t.tj * 1931);
     const nrm = { x: 0, y: 1, z: 0 };
     const dry = (x: number, z: number) => this.waterLevel === null || this.heightAt(x, z) > this.waterLevel + 0.4;
-    if (b.forest > 0) {
+    // Across a biome change each spot takes one of the two at random, by its share.
+    const sw = this.switching;
+    // (Runs that keep their biome draw no extra numbers: their scenery stays as it was.)
+    const legOf = (x: number, z: number) => (sw ? this.ditherLeg(Math.max(0, this.nearestIndex(x, z)), rng()) : 0);
+    const forested = sw ? true : b.forest > 0;
+    if (forested) {
       const attempts = Math.round(300 * quality);
       for (let k = 0; k < attempts; k++) {
         const x = t.x0 + rng() * TILE_M;
@@ -1999,9 +2279,12 @@ export class EndlessTrack implements Track {
         if (this.inCalm(this.nearestIndex(x, z)) && this.distanceToRoad(x, z) < 55 + rng() * 55) continue;
         this.normalAt(x, z, nrm);
         if (nrm.y < 0.8 || !dry(x, z) || this.clearSpot(x, z)) continue;
-        const sp: Species = b.species.pine ? (r < 0.8 ? 'pine' : this.pickSpecies(rng())) : this.pickSpecies(r);
+        const leg = legOf(x, z);
+        const lb = this.legBiome(leg);
+        if (lb.forest <= 0) continue;
+        const sp: Species = lb.species.pine ? (r < 0.8 ? 'pine' : this.pickSpecies(rng(), lb)) : this.pickSpecies(r, lb);
         const scale = 0.85 + rng() * 0.75;
-        const o: EObstacle = { x, z, r: 0.35 * scale, kind: 'tree', scale, sp, bright: 0.75 + rng() * 0.35, owner: -1 - t.key };
+        const o: EObstacle = { x, z, r: 0.35 * scale, kind: 'tree', scale, sp, bright: 0.75 + rng() * 0.35, owner: -1 - t.key, leg };
         t.trees.push(o);
         this.addObstacle(o);
       }
@@ -2020,7 +2303,7 @@ export class EndlessTrack implements Track {
         this.addObstacle(o);
       }
     }
-    if (b.species.shrub || b.species.cactus) {
+    if (sw || b.species.shrub || b.species.cactus) {
       const n = Math.round(26 * quality);
       for (let k = 0; k < n; k++) {
         const x = t.x0 + rng() * TILE_M;
@@ -2028,11 +2311,14 @@ export class EndlessTrack implements Track {
         if (this.distanceToRoad(x, z) < this.halfAt(this.nearestIndex(x, z)) + 5 || !dry(x, z) || (coast && coast.sandAt(x, z) > 0.5) || this.clearSpot(x, z)) continue;
         const s = 0.7 + rng() * 0.7;
         const r = rng();
-        const sp = this.pickSpecies(r);
-        if (sp === 'shrub') t.scrub.push({ x, z, s, r });
+        const leg = legOf(x, z);
+        const lb = this.legBiome(leg);
+        if (!lb.species.shrub && !lb.species.cactus) continue;
+        const sp = this.pickSpecies(r, lb);
+        if (sp === 'shrub') t.scrub.push({ x, z, s, r, leg });
         else {
           // Cacti and the odd tree among the scrub: solid, like the forest.
-          const o: EObstacle = { x, z, r: 0.35 * s, kind: 'tree', scale: s, sp, bright: 0.8 + r * 0.3, owner: -1 - t.key };
+          const o: EObstacle = { x, z, r: 0.35 * s, kind: 'tree', scale: s, sp, bright: 0.8 + r * 0.3, owner: -1 - t.key, leg };
           t.trees.push(o);
           this.addObstacle(o);
         }

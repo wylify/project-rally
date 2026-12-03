@@ -10,8 +10,8 @@ import { CHAMPIONSHIPS, RIVALS, TRACKS, biomeById, describeSpec, referenceTime, 
 import type { Championship } from './tracks';
 import { SEASONS, SEASON_LABEL, applySeason, nativeSeason } from './seasons';
 import type { Season } from './biomes';
-import { buildSky, buildStageScene } from './stageMesh';
-import { EndlessTrack } from './endless';
+import { buildSky, buildStageScene, TerrainStream } from './stageMesh';
+import { BIOME_MIN_SECTORS, EndlessTrack, biomeCanChange, biomeEvery } from './endless';
 import type { EndlessConfig } from './endless';
 import { EndlessView } from './endlessMesh';
 import { RetroPipeline, retroMaterial, retroUniforms } from './retro';
@@ -220,6 +220,8 @@ let champRun: { champ: Championship; round: number } | null = null;
 let maxProgress = 0;
 let offTrackTimer = 0;
 let lastSector = -1;
+/** Biome leg the HUD last showed (endless runs that change biome). */
+let lastLeg = -1;
 let resets = 0;
 
 function disposeGroup(g: THREE.Object3D): void {
@@ -257,7 +259,7 @@ function applyGraphics(rebuild: boolean): void {
     scene.remove(stageGroup);
     disposeGroup(stageGroup);
     knock.clear();
-    stageGroup = buildStageScene(stage, g.density);
+    stageGroup = buildStageScene(stage, g.density, g.fog);
     scene.add(stageGroup);
   }
 }
@@ -356,21 +358,36 @@ function blendLook(a: Biome, b: Biome, t: number): Biome {
 const mixTmp = { k0: 0, k1: 0, t: 0 };
 let precipKind: 'rain' | 'snow' | null | undefined;
 /** Endless runs: blend light and weather to the car's place on the road. */
+const legTmp = { n0: 0, n1: 0, t: 0 };
+const precipShare = new Map<'rain' | 'snow' | null, number>();
 function updateEndlessLook(): void {
   if (!endless) return;
   const tr = endless.track;
   // The light changes over a wider stretch than the ground colours.
   const m = tr.mixAt(progress, mixTmp, 1.6);
-  const a = tr.dressedFor(m.k0);
-  const b = tr.dressedFor(m.k1);
-  const look = blendLook(a, b, m.t);
+  // Across a biome change too: four corners, (sector, biome) each.
+  const l = tr.legMixAt(progress, legTmp);
+  const corners: [Biome, number][] = [
+    [tr.dressedAt(m.k0, l.n0), (1 - m.t) * (1 - l.t)],
+    [tr.dressedAt(m.k1, l.n0), m.t * (1 - l.t)],
+    [tr.dressedAt(m.k0, l.n1), (1 - m.t) * l.t],
+    [tr.dressedAt(m.k1, l.n1), m.t * l.t],
+  ];
+  const side = (a: number) => blendLook(corners[a][0], corners[a + 1][0], m.t);
+  const look = l.n0 === l.n1 ? side(0) : blendLook(side(0), side(2), l.t);
   applyLook(look);
-  retroUniforms.uNight.value = (a.night ? 1 : 0) * (1 - m.t) + (b.night ? 1 : 0) * m.t;
+  retroUniforms.uNight.value = corners.reduce((s, [b, w]) => s + (b.night ? w : 0), 0);
   // Rain / snow fades out and in across the boundary.
-  const pa = a.precip ?? null;
-  const pb = b.precip ?? null;
-  const kind = pa === pb ? pa : m.t < 0.5 ? pa : pb;
-  const amount = pa === pb ? 1 : m.t < 0.5 ? 1 - m.t * 2 : m.t * 2 - 1;
+  precipShare.clear();
+  for (const [b, w] of corners) precipShare.set(b.precip ?? null, (precipShare.get(b.precip ?? null) ?? 0) + w);
+  let kind: 'rain' | 'snow' | null = null;
+  let share = -1;
+  for (const [k, w] of precipShare)
+    if (w > share) {
+      share = w;
+      kind = k;
+    }
+  const amount = precipShare.size === 1 ? 1 : Math.max(0, share * 2 - 1);
   if (kind !== precipKind) {
     precipKind = kind;
     precip.set(kind, new THREE.Color(look.fog).lerp(new THREE.Color(0xffffff), look.night ? 0.15 : 0.45));
@@ -408,7 +425,7 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   const b = applyConditions(base, cond);
   const st = new Stage(b, spec);
   stage = st;
-  stageGroup = buildStageScene(st, GFX[settings.graphics].density);
+  stageGroup = buildStageScene(st, GFX[settings.graphics].density, GFX[settings.graphics].fog);
   scene.add(stageGroup);
   life = new Life(st, b, spec.seed);
   scene.add(life.root);
@@ -451,6 +468,8 @@ function endlessConfig(seed: number): EndlessConfig {
     sectorKm: settings.endlessSector,
     changing: settings.endlessChanging,
     ultra: settings.endlessUltra,
+    biomeKm: settings.endlessBiomeKm,
+    weatherRate: WEATHER_RATE[settings.endlessWeatherRate] ?? 1,
   };
 }
 
@@ -458,7 +477,9 @@ function endlessConfig(seed: number): EndlessConfig {
 function endlessKey(cfg: EndlessConfig): string {
   const b = cfg.biome;
   const ss = b.season && b.season !== nativeSeason(biomeById(b.id)) ? `:${b.season}` : '';
-  const hs = cfg.ultra ? ':ultra' : '';
+  const every = biomeEvery(b, cfg.biomeKm, cfg.sectorKm);
+  const wr = cfg.changing && (cfg.weatherRate ?? 1) !== 1 ? `:wx${cfg.weatherRate}` : '';
+  const hs = (cfg.ultra ? ':ultra' : '') + (every ? `:biome${every}` : '') + wr;
   return cfg.lengthKm > 0 ? `endless:${b.id}:${cfg.lengthKm}${ss}${hs}` : `endless-dist:${b.id}${ss}${hs}`;
 }
 
@@ -483,6 +504,7 @@ function loadEndless(cfg: EndlessConfig): void {
   dust.color = new THREE.Color(b.roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
   cond = track.condFor(0);
   lastSector = -1;
+  lastLeg = -1;
   updateEndlessLabel();
   const tr = track;
   if (Number.isFinite(tr.finishIndex)) setProgressMarks(tr.checkpoints.map((c) => (c - tr.startIndex) / (tr.finishIndex - tr.startIndex)));
@@ -495,16 +517,22 @@ function loadEndless(cfg: EndlessConfig): void {
 function updateEndlessLabel(): void {
   if (!endless) return;
   const tr = endless.track;
-  const k = tr.sectorOf(Math.max(progress, tr.startIndex));
-  if (k === lastSector) return;
+  const at = Math.max(progress, tr.startIndex);
+  const k = tr.sectorOf(at);
+  const leg = tr.legAt(at);
+  if (k === lastSector && leg === lastLeg) return;
   const announce = lastSector >= 0;
+  const newBiome = announce && leg !== lastLeg;
   lastSector = k;
-  const c = tr.condFor(k);
+  lastLeg = leg;
+  const c = tr.condAt(k, leg);
+  const name = tr.legBiome(leg).name.toUpperCase();
   const total = Number.isFinite(tr.finishIndex) ? `${endless.cfg.lengthKm} KM` : 'ENDLESS';
   const of = Number.isFinite(tr.sectorCount) ? `/${tr.sectorCount}` : '';
-  $('stageName').innerHTML = `${tr.base.name.toUpperCase()} · ${total} · SECTOR ${k + 1}${of} · <span id="km"></span><br><span class="cond">${c.label} · ${c.grip} · ${TIRE_SPECS[tire].name} TYRES</span>`;
+  $('stageName').innerHTML = `${name} · ${total} · SECTOR ${k + 1}${of} · <span id="km"></span><br><span class="cond">${c.label} · ${c.grip} · ${TIRE_SPECS[tire].name} TYRES</span>`;
   lastKm = -1;
-  if (announce && state === 'running') toast(`SECTOR ${k + 1}${of} · ${c.label} · ${c.grip}`);
+  if (newBiome) dust.color = new THREE.Color(tr.dressedAt(k, leg).roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
+  if (announce && state === 'running') toast(newBiome ? `${name} · ${c.label} · ${c.grip}` : `SECTOR ${k + 1}${of} · ${c.label} · ${c.grip}`);
 }
 
 /** iOS only grants motion access from a tap, and again after each reload. */
@@ -812,10 +840,15 @@ function startEndless(cfg: EndlessConfig, back: () => void = () => openEndlessMe
   loadEndless(cfg);
   const tr = endless!.track;
   const n = Math.min(Number.isFinite(tr.sectorCount) ? tr.sectorCount : 6, 12);
-  const sectors = Array.from({ length: n }, (_, k) => tr.dressedFor(k));
-  const conds = [...new Set(Array.from({ length: n }, (_, k) => { const c = tr.condFor(k); return `${c.label} · ${c.grip}`; }))];
+  // Each sector in the biome it mostly runs through.
+  const legOf = (k: number) => tr.legAt(tr.startIndex + Math.round((k + 0.5) * tr.sectorLen));
+  const sectors = Array.from({ length: n }, (_, k) => tr.dressedAt(k, legOf(k)));
+  const conds = [...new Set(Array.from({ length: n }, (_, k) => { const c = tr.condAt(k, legOf(k)); return `${c.label} · ${c.grip}`; }))];
   const what = conds.length === 1 ? conds[0] : `${conds[0]} · then ${conds.length - 1} more condition${conds.length > 2 ? 's' : ''}${Number.isFinite(tr.sectorCount) ? '' : ' (first sectors)'}`;
-  openTireMenu(tr.base.name.toUpperCase(), what, sectors, () => {
+  // The biomes ahead (those the run reaches, the first few on a forever run).
+  const ahead = !tr.switching ? 0 : Number.isFinite(tr.finishIndex) ? Math.min(3, Math.floor((tr.finishIndex - tr.startIndex - 300) / tr.legLen)) : 3;
+  const lands = ahead > 0 ? ` · THEN ${Array.from({ length: ahead }, (_, i) => tr.legBiome(i + 1).name.toUpperCase()).join(', ')}${ahead === 3 ? '…' : ''}` : '';
+  openTireMenu(`${tr.base.name.toUpperCase()}${lands}`, what, sectors, () => {
     askTilt();
     void requestPersistence();
     startRun();
@@ -967,7 +1000,7 @@ function routeOf(cfg: EndlessConfig): SavedRoute {
   const b = cfg.biome;
   return {
     kind: 'endless',
-    key: `endless:${b.id}:${b.season}:${cfg.seed}:${cfg.lengthKm}:${cfg.ultra ? 1 : 0}`,
+    key: `endless:${b.id}:${b.season}:${cfg.seed}:${cfg.lengthKm}:${cfg.ultra ? 1 : 0}${cfg.biomeKm ? `:b${cfg.biomeKm}` : ''}${(cfg.weatherRate ?? 1) !== 1 ? `:w${cfg.weatherRate}` : ''}`,
     name: `${b.name} ${cfg.lengthKm > 0 ? `${cfg.lengthKm} km` : 'forever'}`,
     saved: new Date().toISOString(),
     seed: cfg.seed,
@@ -979,6 +1012,8 @@ function routeOf(cfg: EndlessConfig): SavedRoute {
     changing: cfg.changing,
     time: cfg.time,
     weather: cfg.weather,
+    biomeKm: cfg.biomeKm ?? 0,
+    weatherRate: cfg.weatherRate ?? 1,
   };
 }
 
@@ -993,6 +1028,8 @@ function routeConfig(r: SavedRoute): EndlessConfig {
     sectorKm: r.sectorKm,
     changing: r.changing,
     ultra: r.ultra,
+    biomeKm: r.biomeKm ?? 0,
+    weatherRate: r.weatherRate ?? 1,
   };
 }
 
@@ -1003,7 +1040,7 @@ function describeSaved(s: Saved): string {
     return `${biomeById(spec.biome).name} · ${describeSpec(spec)} · seed ${s.seed}${bst ? ` · best ${fmt(bst.time)}` : ''}`;
   }
   const b = biomeById(s.biome);
-  return `ENDLESS · ${b.name} · ${SEASON_LABEL[s.season as Season] ?? ''} · ${s.lengthKm > 0 ? `${s.lengthKm} KM` : 'FOREVER'}${s.ultra ? ' · ULTRA HILLY' : ''} · route ${s.seed}`;
+  return `ENDLESS · ${b.name} · ${SEASON_LABEL[s.season as Season] ?? ''} · ${s.lengthKm > 0 ? `${s.lengthKm} KM` : 'FOREVER'}${s.ultra ? ' · ULTRA HILLY' : ''}${s.biomeKm && biomeEvery(b, s.biomeKm, s.sectorKm) ? ` · NEW BIOME EVERY ${biomeEvery(b, s.biomeKm, s.sectorKm)} KM` : ''} · route ${s.seed}`;
 }
 
 function openSavedList(sel: number | string = 0): void {
@@ -1310,6 +1347,21 @@ function startChampRound(c: Championship, round: number): void {
 
 const ENDLESS_LENGTHS = [2, 5, 10, 20, 50, 0];
 const SECTOR_LENGTHS = [0.5, 1, 2, 3, 5];
+/** Km between biome changes (0 = off); never more often than every other sector. */
+const BIOME_EVERY = [0, 3, 5, 10, 20];
+/** Weather change rates: odds of a change at each sector boundary, relative to normal. */
+const WEATHER_RATE: Record<string, number> = { off: 0, rare: 0.4, normal: 1, often: 1.8 };
+const WEATHER_RATE_LABEL: Record<string, string> = { off: 'OFF · WEATHER STAYS', rare: 'RARE', normal: 'NORMAL', often: 'OFTEN' };
+
+function biomeChangeLabel(b: Biome): string {
+  const km = settings.endlessBiomeKm;
+  if (!km) return 'OFF · THE BIOME STAYS';
+  if (!biomeCanChange(b)) return `EVERY ${km} KM · NOT FROM THE COAST: IT STAYS`;
+  const every = biomeEvery(b, km, settings.endlessSector);
+  const why = every > km ? ` (MIN ${BIOME_MIN_SECTORS} SECTORS)` : '';
+  const short = settings.endlessLength > 0 && every >= settings.endlessLength ? ' · LONGER THAN THE RUN' : ' · MOSTLY VIA A TUNNEL';
+  return `EVERY ${every} KM${why}${short}`;
+}
 const kmLabel = (km: number) => (km === 0 ? 'FOREVER' : `${km} KM`);
 
 function openEndlessMenu(sel: number | string = 0): void {
@@ -1355,6 +1407,15 @@ function openEndlessMenu(sel: number | string = 0): void {
       },
     },
     {
+      label: 'BIOME CHANGES',
+      sub: biomeChangeLabel(biome),
+      action: () => {
+        settings.endlessBiomeKm = cycle(BIOME_EVERY, settings.endlessBiomeKm);
+        saveSettings();
+        reopen('BIOME CHANGES');
+      },
+    },
+    {
       label: 'START TIME',
       sub: settings.endlessTime === 'random' ? 'RANDOM' : TIME_LABEL[settings.endlessTime as TimeOfDay],
       action: () => {
@@ -1379,6 +1440,16 @@ function openEndlessMenu(sel: number | string = 0): void {
         settings.endlessChanging = !settings.endlessChanging;
         saveSettings();
         reopen('CONDITIONS');
+      },
+    },
+    {
+      label: 'WEATHER CHANGES',
+      sub: settings.endlessChanging ? (WEATHER_RATE_LABEL[settings.endlessWeatherRate] ?? 'NORMAL') : 'OFF · CONDITIONS STAY THE SAME',
+      action: () => {
+        settings.endlessWeatherRate = cycle(Object.keys(WEATHER_RATE), settings.endlessWeatherRate);
+        if (!settings.endlessChanging) settings.endlessChanging = true;
+        saveSettings();
+        reopen('WEATHER CHANGES');
       },
     },
     {
@@ -2149,6 +2220,11 @@ gui.add(actions, 'resetDefaults').name('reset to defaults');
 gui.add(actions, 'copyValues').name('copy values (JSON)');
 const debugEl = $('debug');
 const fpsEl = $('fps');
+/** Debug line: how much of the stage's detailed ground is built right now. */
+function terrainStats(): string {
+  const t = stageGroup?.userData.terrain as TerrainStream | undefined;
+  return t ? `\nterrain chunks ${t.stats.live}/${t.stats.total}` : '';
+}
 const FPS_LIMIT_LABEL: Record<Settings['fpsLimit'], string> = {
   auto: 'AUTO (30 on ULTRA LOW, else off)',
   off: 'OFF',
@@ -2273,6 +2349,7 @@ function frame(now: number): void {
   }
 
   const inp = input.update(dt);
+  if (state !== 'menu') (stageGroup?.userData.terrain as TerrainStream | undefined)?.update(car.p.x, car.p.z);
   if (input.consume('KeyT')) gui._hidden ? (gui.show(), debugEl.classList.remove('hidden')) : (gui.hide(), debugEl.classList.add('hidden'));
   if (input.consume('KeyM')) audio.setMuted(!audio.muted);
   if (input.consume('KeyV')) voiceOn = !voiceOn;
@@ -2478,7 +2555,8 @@ function frame(now: number): void {
       `fps ${fps}\nslip ${(car.slipAngle * 57.3).toFixed(1)}°  steer ${(car.steerAngle * 57.3).toFixed(1)}°\n` +
       `loads kN [FL FR RL RR] ${wl}\nrpm ${car.rpm.toFixed(0)} gear ${car.gearLabel}\n` +
       `surface ${car.wheels[0].surface?.name ?? '-'}  idx ${progress}/${stage.length}` +
-      (endless ? `\n${endless.view.stats()}\ndraw calls ${renderer.info.render.calls}  tris ${Math.round(renderer.info.render.triangles / 1000)}k` : '');
+      (endless ? `\n${endless.view.stats()}` : terrainStats()) +
+      `\ndraw calls ${renderer.info.render.calls}  tris ${Math.round(renderer.info.render.triangles / 1000)}k  geometries ${renderer.info.memory.geometries}`;
   }
   input.endFrame();
 }
@@ -2590,7 +2668,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(specById(id), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, get state() { return state; }, get endless() { return endless; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, ultra: false }); startRun(); } };
+(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(specById(id), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, get state() { return state; }, get endless() { return endless; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, ultra: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

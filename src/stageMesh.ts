@@ -17,7 +17,7 @@ import type { Biome } from './biomes';
 import { retroMaterial, skyMaterial } from './retro';
 import { clamp, fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
-import { BLOCK, Drape, RUT, blockStep, blockTriangles, onGround, sampleGrid, strip, vergeSection } from './ground';
+import { BLOCK, Drape, ROAD_LIFT, RUT, blockStep, blockTriangles, onGround, sampleGrid, strip, vergeSection } from './ground';
 import type { DV } from './ground';
 import { SEA_LEVEL } from './coast';
 import { fleet, lighthouse, parasol, surfGeometry, surfMaterial } from './coastMesh';
@@ -33,6 +33,143 @@ const CELL = 2.5;
 const FAR_CELL = 25;
 /** Trees and bushes are drawn in groups this big (m). */
 const TREE_CELL = 400;
+
+interface TerrainChunk {
+  /** Centre of the chunk. */
+  x: number;
+  z: number;
+  build: () => THREE.Group;
+}
+
+/**
+ * The detailed stage ground, streamed: chunks are built as the car comes
+ * within reach and let go once it is well past, so a long stage costs no more
+ * memory than the stretch in view.
+ */
+export class TerrainStream {
+  private live = new Map<number, THREE.Group>();
+
+  constructor(
+    private readonly root: THREE.Group,
+    private readonly chunks: TerrainChunk[],
+    private readonly radius: number,
+  ) {}
+
+  /** Everything in reach of (x, z), at once (before the start). */
+  prime(x: number, z: number): void {
+    this.update(x, z, Infinity);
+  }
+
+  /** Drops chunks well out of reach and builds up to `budget` of the nearest coming into it. */
+  update(x: number, z: number, budget = 1): void {
+    const r2 = this.radius ** 2;
+    const drop2 = (this.radius + 250) ** 2;
+    const d2 = (c: TerrainChunk) => (c.x - x) ** 2 + (c.z - z) ** 2;
+    for (const [k, g] of this.live) {
+      if (d2(this.chunks[k]) < drop2) continue;
+      this.root.remove(g);
+      g.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      this.live.delete(k);
+    }
+    // Right around the car (after a restart or a reset far along) nothing may wait.
+    for (let k = 0; k < this.chunks.length; k++) {
+      if (this.live.has(k) || d2(this.chunks[k]) > 450 ** 2) continue;
+      const g = this.chunks[k].build();
+      this.live.set(k, g);
+      this.root.add(g);
+    }
+    while (budget-- > 0) {
+      let best = -1;
+      let bd = r2;
+      for (let k = 0; k < this.chunks.length; k++) {
+        if (this.live.has(k)) continue;
+        const d = d2(this.chunks[k]);
+        if (d < bd) {
+          bd = d;
+          best = k;
+        }
+      }
+      if (best < 0) return;
+      const g = this.chunks[best].build();
+      this.live.set(best, g);
+      this.root.add(g);
+    }
+  }
+
+  /** Chunks built now / chunks with ground in them. */
+  get stats(): { live: number; total: number } {
+    return { live: this.live.size, total: this.chunks.length };
+  }
+}
+
+/** Trees (ULTRA LOW) are kept only this close to the road (m). */
+const TREE_REACH = 120;
+
+/**
+ * Distance to the road on a coarse grid of terrain blocks (BLOCK cells each).
+ * The stage's own distance field stops 42 m out; this one covers the stage.
+ */
+function roadDistance(stage: Stage): { d: Float32Array; at(x: number, z: number): number } {
+  const bnx = Math.ceil((stage.nx - 1) / BLOCK);
+  const bnz = Math.ceil((stage.nz - 1) / BLOCK);
+  const d = new Float32Array(bnx * bnz).fill(1e9);
+  for (let j = 0; j < stage.nz; j++)
+    for (let i = 0; i < stage.nx; i++) {
+      const v = stage.dist[j * stage.nx + i];
+      if (v > 1e8) continue;
+      const k = Math.min(bnz - 1, Math.floor(j / BLOCK)) * bnx + Math.min(bnx - 1, Math.floor(i / BLOCK));
+      if (v < d[k]) d[k] = v;
+    }
+  // Two-pass chamfer: each block is at most a step (or a diagonal) further than its neighbour.
+  const s = BLOCK * CELL;
+  const s2 = s * Math.SQRT2;
+  for (let j = 0; j < bnz; j++)
+    for (let i = 0; i < bnx; i++) {
+      const k = j * bnx + i;
+      let v = d[k];
+      if (i > 0) v = Math.min(v, d[k - 1] + s);
+      if (j > 0) {
+        v = Math.min(v, d[k - bnx] + s);
+        if (i > 0) v = Math.min(v, d[k - bnx - 1] + s2);
+        if (i < bnx - 1) v = Math.min(v, d[k - bnx + 1] + s2);
+      }
+      d[k] = v;
+    }
+  for (let j = bnz - 1; j >= 0; j--)
+    for (let i = bnx - 1; i >= 0; i--) {
+      const k = j * bnx + i;
+      let v = d[k];
+      if (i < bnx - 1) v = Math.min(v, d[k + 1] + s);
+      if (j < bnz - 1) {
+        v = Math.min(v, d[k + bnx] + s);
+        if (i < bnx - 1) v = Math.min(v, d[k + bnx + 1] + s2);
+        if (i > 0) v = Math.min(v, d[k + bnx - 1] + s2);
+      }
+      d[k] = v;
+    }
+  return {
+    d,
+    at(x: number, z: number): number {
+      const i = Math.floor((x - stage.ox) / s);
+      const j = Math.floor((z - stage.oz) / s);
+      if (i < 0 || j < 0 || i >= bnx || j >= bnz) return 1e9;
+      return d[j * bnx + i];
+    },
+  };
+}
+
+/**
+ * Lets go of the CPU copy of a geometry once it is on the graphics card: the
+ * terrain never changes and nothing reads it back, so this only saves memory.
+ * (Only for geometry made for this one mesh, never shared or cached.)
+ */
+function releaseAfterUpload(geo: THREE.BufferGeometry): void {
+  const drop = function (this: THREE.BufferAttribute) {
+    (this as { array: unknown }).array = null;
+  };
+  for (const a of Object.values(geo.attributes)) (a as THREE.BufferAttribute).onUpload(drop);
+  geo.index?.onUpload(drop);
+}
 
 export function colorGeo(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo;
@@ -314,9 +451,13 @@ function riverGeometry(river: River, color: number): THREE.BufferGeometry | null
   return colorGeo(geo, color);
 }
 
-export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
+export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Group {
   const root = new THREE.Group();
   const b = stage.biome;
+  // Detailed ground only in a corridor along the road: the rest of the
+  // stage's rectangle (most of it) is left to the coarse far land.
+  const nearReach = reach < 1 ? 110 : 260;
+  const road = roadDistance(stage);
   const rng = mulberry32(b.seed * 17 + 1);
   const sun = new THREE.Vector3(...b.sunDir).normalize();
   const water = stage.waterLevel;
@@ -405,6 +546,17 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       trees.push(it);
       solid(x, z, it.s, 'palm');
     }
+  }
+  if (reach < 1) {
+    // Short view (ULTRA LOW): trees well off the road are left out; the far
+    // land is already darker where the forest stands.
+    const keep = (x: number, z: number) => road.at(x, z) < TREE_REACH;
+    let n = 0;
+    for (const t of trees) if (keep(t.x, t.z)) trees[n++] = t;
+    trees.length = n;
+    n = 0;
+    for (const o of solids) if (keep(o.x, o.z)) solids[n++] = o;
+    solids.length = n;
   }
   stage.setSceneryColliders(solids);
 
@@ -583,59 +735,96 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   const terrainMat = retroMaterial(ground);
 
   // ---------------------------------------------------------------- terrain (near)
-  // Every grid vertex first, then triangles only as fine as the ground needs.
+  // Built a chunk at a time around the car (TerrainStream): only the ground in
+  // view range is ever in memory, and each chunk only as fine as it needs.
   const tmp = new THREE.Color();
   const { nx, nz } = stage;
-  const gNor = new Float32Array(nx * nz * 3);
-  const gCol = new Float32Array(nx * nz * 3);
-  const gMix = new Float32Array(nx * nz * 2);
-  for (let j = 0; j < nz; j++)
-    for (let i = 0; i < nx; i++) {
-      const g = j * nx + i;
-      const x = stage.ox + i * CELL;
-      const z = stage.oz + j * CELL;
-      stage.normalAt(x, z, nrm);
-      // Normals are undefined past the outermost row.
-      const ok = Number.isFinite(nrm.y);
-      gNor[g * 3] = ok ? nrm.x : 0;
-      gNor[g * 3 + 1] = ok ? nrm.y : 1;
-      gNor[g * 3 + 2] = ok ? nrm.z : 0;
-      const ni = stage.nearest[g];
-      // Convexity over a few cells: + on crests and edges, - in hollows.
-      const H = stage.height;
-      const e = 2;
-      const curv = i >= e && j >= e && i < nx - e && j < nz - e ? (4 * H[g] - H[g - e] - H[g + e] - H[g - e * nx] - H[g + e * nx]) / (e * CELL) ** 2 * 4 : 0;
-      const [m0, m1] = groundAt(x, z, stage.height[g], gNor[g * 3 + 1], stage.dist[g], tmp, ni >= 0 ? stage.hw[ni] : ROAD_HALF, curv);
-      tmp.multiplyScalar(shade[g]);
-      gCol[g * 3] = tmp.r;
-      gCol[g * 3 + 1] = tmp.g;
-      gCol[g * 3 + 2] = tmp.b;
-      gMix[g * 2] = m0;
-      gMix[g * 2 + 1] = m1;
-    }
-  const grid = { nx, nz, height: stage.height, col: gCol, nor: gNor, mix: gMix, dist: stage.dist };
   const bnx = Math.ceil((nx - 1) / BLOCK);
   const bnz = Math.ceil((nz - 1) / BLOCK);
-  const steps = new Uint8Array(bnx * bnz);
-  for (let bj = 0; bj < bnz; bj++) for (let bi = 0; bi < bnx; bi++) steps[bj * bnx + bi] = blockStep(grid, bi * BLOCK, bj * BLOCK);
-  const stepAt = (bi: number, bj: number) => (bi < 0 || bj < 0 || bi >= bnx || bj >= bnz ? 1 : steps[bj * bnx + bi]);
-  for (let cj = 0; cj < nz - 1; cj += CHUNK) {
-    for (let ci = 0; ci < nx - 1; ci += CHUNK) {
-      const full: number[] = [];
-      for (let j = cj; j < Math.min(cj + CHUNK, nz - 1); j += BLOCK)
-        for (let i = ci; i < Math.min(ci + CHUNK, nx - 1); i += BLOCK) {
-          const bi = i / BLOCK;
-          const bj = j / BLOCK;
-          blockTriangles(full, nx, i, j, Math.min(BLOCK, nx - 1 - i), Math.min(BLOCK, nz - 1 - j), stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)]);
-        }
+  const drawn = (bi: number, bj: number) => bi >= 0 && bj >= 0 && bi < bnx && bj < bnz && road.d[bj * bnx + bi] < nearReach;
+  // Blocks on the corridor's edge stay at full detail, so the skirt meets them exactly.
+  const onEdge = (bi: number, bj: number) => !drawn(bi - 1, bj) || !drawn(bi + 1, bj) || !drawn(bi, bj - 1) || !drawn(bi, bj + 1);
+  const steps = new Int8Array(bnx * bnz).fill(-1);
+  const loose = reach < 1 ? 2 : 1;
+  const skirtMat = retroMaterial({ side: THREE.DoubleSide });
+  const skirtCol = new THREE.Color(b.groundColor2).multiplyScalar(0.8).getHex();
+  const cellNrm = { x: 0, y: 1, z: 0 };
+  /** Ground look at grid vertex (i, j): normal into nor[n*3], colour into col[n*3], mix into mix[n*2]. */
+  const lookTmp = new THREE.Color(); // its own: callers may hold `tmp`
+  const cellLook = (i: number, j: number, nor: Float32Array | null, col: Float32Array, mix: Float32Array, n: number): void => {
+    const H = stage.height;
+    const e = 2;
+    const g = j * nx + i;
+    const x = stage.ox + i * CELL;
+    const z = stage.oz + j * CELL;
+    stage.normalAt(x, z, cellNrm);
+    // Normals are undefined past the outermost row.
+    const ok = Number.isFinite(cellNrm.y);
+    const ny = ok ? cellNrm.y : 1;
+    if (nor) {
+      nor[n * 3] = ok ? cellNrm.x : 0;
+      nor[n * 3 + 1] = ny;
+      nor[n * 3 + 2] = ok ? cellNrm.z : 0;
+    }
+    const ni = stage.nearest[g];
+    // Convexity over a few cells: + on crests and edges, - in hollows.
+    const curv = i >= e && j >= e && i < nx - e && j < nz - e ? (4 * H[g] - H[g - e] - H[g + e] - H[g - e * nx] - H[g + e * nx]) / (e * CELL) ** 2 * 4 : 0;
+    const [m0, m1] = groundAt(x, z, H[g], ny, stage.dist[g], lookTmp, ni >= 0 ? stage.hw[ni] : ROAD_HALF, curv);
+    lookTmp.multiplyScalar(shade[g]);
+    col[n * 3] = lookTmp.r;
+    col[n * 3 + 1] = lookTmp.g;
+    col[n * 3 + 2] = lookTmp.b;
+    mix[n * 2] = m0;
+    mix[n * 2 + 1] = m1;
+  };
+  const buildChunk = (ci: number, cj: number): THREE.Group => {
+    const out = new THREE.Group();
+    // The chunk plus a block all round, so the neighbours' steps are known too.
+    const wi0 = Math.max(0, ci - BLOCK);
+    const wj0 = Math.max(0, cj - BLOCK);
+    const lnx = Math.min(nx - 1, ci + CHUNK + BLOCK) - wi0 + 1;
+    const lnz = Math.min(nz - 1, cj + CHUNK + BLOCK) - wj0 + 1;
+    const ln = lnx * lnz;
+    const height = new Float32Array(ln);
+    const dist = new Float32Array(ln);
+    const gNor = new Float32Array(ln * 3);
+    const gCol = new Float32Array(ln * 3);
+    const gMix = new Float32Array(ln * 2);
+    const H = stage.height;
+    for (let lj = 0; lj < lnz; lj++)
+      for (let li = 0; li < lnx; li++) {
+        const i = wi0 + li;
+        const j = wj0 + lj;
+        const g = j * nx + i;
+        const l = lj * lnx + li;
+        height[l] = H[g];
+        dist[l] = stage.dist[g];
+        cellLook(i, j, gNor, gCol, gMix, l);
+      }
+    const grid = { nx: lnx, nz: lnz, height, col: gCol, nor: gNor, mix: gMix, dist };
+    const stepAt = (bi: number, bj: number): number => {
+      if (bi < 0 || bj < 0 || bi >= bnx || bj >= bnz) return 1;
+      const k = bj * bnx + bi;
+      if (steps[k] < 0) steps[k] = !drawn(bi, bj) || onEdge(bi, bj) ? 1 : blockStep(grid, bi * BLOCK - wi0, bj * BLOCK - wj0, loose);
+      return steps[k];
+    };
+    const full: number[] = [];
+    for (let j = cj; j < Math.min(cj + CHUNK, nz - 1); j += BLOCK)
+      for (let i = ci; i < Math.min(ci + CHUNK, nx - 1); i += BLOCK) {
+        const bi = i / BLOCK;
+        const bj = j / BLOCK;
+        if (!drawn(bi, bj)) continue;
+        blockTriangles(full, lnx, i - wi0, j - wj0, Math.min(BLOCK, nx - 1 - i), Math.min(BLOCK, nz - 1 - j), stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)]);
+      }
+    if (full.length) {
       // Keep only the vertices the triangles use.
       const local = new Map<number, number>();
       const used: number[] = [];
-      const idx = full.map((g) => {
-        let k = local.get(g);
+      const idx = full.map((l) => {
+        let k = local.get(l);
         if (k === undefined) {
-          local.set(g, (k = used.length));
-          used.push(g);
+          local.set(l, (k = used.length));
+          used.push(l);
         }
         return k;
       });
@@ -643,13 +832,13 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       const nor = new Float32Array(used.length * 3);
       const col = new Float32Array(used.length * 3);
       const mix = new Float32Array(used.length * 2);
-      used.forEach((g, k) => {
-        pos[k * 3] = stage.ox + (g % nx) * CELL;
-        pos[k * 3 + 1] = stage.height[g];
-        pos[k * 3 + 2] = stage.oz + Math.floor(g / nx) * CELL;
-        nor.set(gNor.subarray(g * 3, g * 3 + 3), k * 3);
-        col.set(gCol.subarray(g * 3, g * 3 + 3), k * 3);
-        mix.set(gMix.subarray(g * 2, g * 2 + 2), k * 2);
+      used.forEach((l, k) => {
+        pos[k * 3] = stage.ox + (wi0 + (l % lnx)) * CELL;
+        pos[k * 3 + 1] = height[l];
+        pos[k * 3 + 2] = stage.oz + (wj0 + Math.floor(l / lnx)) * CELL;
+        nor.set(gNor.subarray(l * 3, l * 3 + 3), k * 3);
+        col.set(gCol.subarray(l * 3, l * 3 + 3), k * 3);
+        mix.set(gMix.subarray(l * 2, l * 2 + 2), k * 2);
       });
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -659,12 +848,11 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
       geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(used.length * 2), 2));
       geo.setIndex(idx);
       geo.computeBoundingSphere();
-      root.add(new THREE.Mesh(geo, terrainMat));
+      releaseAfterUpload(geo);
+      out.add(new THREE.Mesh(geo, terrainMat));
     }
-  }
-  // Curtain around the near terrain so no gap shows where the far ring meets it.
-  {
-    const pos: number[] = [];
+    // Skirt along the corridor's edge so no gap shows where the far land meets it.
+    const sp: number[] = [];
     const edge = (i0: number, j0: number, di: number, dj: number, n: number) => {
       for (let k = 0; k < n; k++) {
         const ia = i0 + di * k;
@@ -675,22 +863,49 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         const za = stage.oz + ja * CELL;
         const xb = stage.ox + ib * CELL;
         const zb = stage.oz + jb * CELL;
-        const ya = stage.height[ja * stage.nx + ia];
-        const yb = stage.height[jb * stage.nx + ib];
-        pos.push(xa, ya, za, xb, yb, zb, xa, ya - 12, za, xb, yb, zb, xb, yb - 12, zb, xa, ya - 12, za);
+        const ya = H[ja * nx + ia];
+        const yb = H[jb * nx + ib];
+        sp.push(xa, ya, za, xb, yb, zb, xa, ya - 12, za, xb, yb, zb, xb, yb - 12, zb, xa, ya - 12, za);
       }
     };
-    edge(0, 0, 1, 0, stage.nx - 1);
-    edge(0, stage.nz - 1, 1, 0, stage.nx - 1);
-    edge(0, 0, 0, 1, stage.nz - 1);
-    edge(stage.nx - 1, 0, 0, 1, stage.nz - 1);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const n = pos.length / 3;
-    geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-    colorGeo(geo, new THREE.Color(b.groundColor2).multiplyScalar(0.8).getHex());
-    geo.setAttribute('aMix', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
-    root.add(new THREE.Mesh(geo, retroMaterial({ side: THREE.DoubleSide })));
+    for (let j = cj; j < Math.min(cj + CHUNK, nz - 1); j += BLOCK)
+      for (let i = ci; i < Math.min(ci + CHUNK, nx - 1); i += BLOCK) {
+        const bi = i / BLOCK;
+        const bj = j / BLOCK;
+        if (!drawn(bi, bj)) continue;
+        const w = Math.min(BLOCK, nx - 1 - i);
+        const h = Math.min(BLOCK, nz - 1 - j);
+        if (!drawn(bi, bj - 1)) edge(i, j, 1, 0, w);
+        if (!drawn(bi, bj + 1)) edge(i, j + h, 1, 0, w);
+        if (!drawn(bi - 1, bj)) edge(i, j, 0, 1, h);
+        if (!drawn(bi + 1, bj)) edge(i + w, j, 0, 1, h);
+      }
+    if (sp.length) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+      const n = sp.length / 3;
+      geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+      colorGeo(geo, skirtCol);
+      geo.setAttribute('aMix', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+      geo.computeBoundingSphere();
+      releaseAfterUpload(geo);
+      out.add(new THREE.Mesh(geo, skirtMat));
+    }
+    return out;
+  };
+  {
+    const list: TerrainChunk[] = [];
+    for (let cj = 0; cj < nz - 1; cj += CHUNK)
+      for (let ci = 0; ci < nx - 1; ci += CHUNK) {
+        let any = false;
+        for (let bj = cj / BLOCK; !any && bj < Math.min(bnz, (cj + CHUNK) / BLOCK); bj++)
+          for (let bi = ci / BLOCK; !any && bi < Math.min(bnx, (ci + CHUNK) / BLOCK); bi++) any = drawn(bi, bj);
+        if (any) list.push({ x: stage.ox + (ci + CHUNK / 2) * CELL, z: stage.oz + (cj + CHUNK / 2) * CELL, build: () => buildChunk(ci, cj) });
+      }
+    // Out to where the haze is all but solid, plus the reach of a chunk's corner.
+    const terrain = new TerrainStream(root, list, b.fogFar * reach * 1.6 + CHUNK * CELL * 0.71);
+    terrain.prime(stage.xs[stage.startIndex], stage.zs[stage.startIndex]);
+    root.userData.terrain = terrain;
   }
 
   // ---------------------------------------------------------------- terrain (far ring)
@@ -699,7 +914,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
   const z0 = stage.oz;
   const x1 = stage.ox + W;
   const z1 = stage.oz + H;
-  const ext = b.fogFar * 2;
+  const ext = b.fogFar * 2 * reach;
   const fx0 = Math.floor((x0 - ext) / FAR_CELL) * FAR_CELL;
   const fz0 = Math.floor((z0 - ext) / FAR_CELL) * FAR_CELL;
   const fnx = Math.ceil((x1 + ext - fx0) / FAR_CELL) + 1;
@@ -716,8 +931,10 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         const out = Math.hypot(dx, dz);
         const k = j * fnx + i;
         if (x > x0 && x < x1 && z > z0 && z < z1) {
-          inside[k] = 1;
-          hs[k] = stage.heightAt(x, z) - 3;
+          // Under the detailed corridor it hides 3 m down; out past it, it is the ground.
+          const d = road.at(x, z);
+          inside[k] = d < nearReach - 40 ? 1 : 0;
+          hs[k] = stage.heightAt(x, z) - 3 * (1 - smoothstep(nearReach - 40, nearReach + 30, d));
         } else hs[k] = stage.farHeight(x, z, out);
       }
     // Big chunks: the far land is cheap to draw, but every chunk costs a draw call.
@@ -781,6 +998,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
         geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(vx * vz * 2), 2));
         geo.setIndex(idx);
         geo.computeBoundingSphere();
+        releaseAfterUpload(geo);
         root.add(new THREE.Mesh(geo, terrainMat));
       }
   }
@@ -914,7 +1132,7 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     for (let e = 0; e < ends.length - 1; e++) {
       const r0 = ends[e];
       const r1 = ends[e + 1];
-      const drape = new Drape(stage, 0.03, [3, 2], 0.018);
+      const drape = new Drape(stage, ROAD_LIFT, [3, 2], 0.018);
       for (let r = r0; r < r1; r++) {
         // Over the gap the road rides the deck; at the ends the ground carries it.
         const deck = overGap(r * step) || overGap((r + 1) * step);
@@ -944,11 +1162,37 @@ export function buildStageScene(stage: Stage, quality = 1): THREE.Group {
     // ---- verge: a band that follows the road edge, through the ditch and into
     // the surrounding ground, where it matches the terrain exactly.
     const vergeMat = onGround(retroMaterial(ground), 1);
+    // The ground's look at the cells the verge meets, worked out as needed
+    // (the terrain itself is built later, a chunk at a time).
+    const looks = new Map<number, number>();
+    let lCol = new Float32Array(3 * 4096);
+    let lMix = new Float32Array(2 * 4096);
+    const lookIdx = (i: number, j: number): number => {
+      const g = j * nx + i;
+      let k = looks.get(g);
+      if (k === undefined) {
+        k = looks.size;
+        if (k * 3 >= lCol.length) {
+          const c = new Float32Array(lCol.length * 2);
+          c.set(lCol);
+          lCol = c;
+          const m = new Float32Array(lMix.length * 2);
+          m.set(lMix);
+          lMix = m;
+        }
+        cellLook(i, j, null, lCol, lMix, k);
+        looks.set(g, k);
+      }
+      return k;
+    };
     const fromGrid = (x: number, z: number): number[] => {
       const fx = (x - stage.ox) / CELL;
       const fz = (z - stage.oz) / CELL;
-      const at = (arr: Float32Array, n: number, k: number) => sampleGrid(arr, n, k, nx, fx, fz);
-      return [at(gCol, 3, 0), at(gCol, 3, 1), at(gCol, 3, 2), at(gMix, 2, 0), at(gMix, 2, 1)];
+      const i = Math.floor(fx);
+      const j = Math.floor(fz);
+      const q = [lookIdx(i, j), lookIdx(i + 1, j), lookIdx(i, j + 1), lookIdx(i + 1, j + 1)];
+      const at = (arr: Float32Array, n: number, k: number) => sampleGrid([arr[q[0] * n + k], arr[q[1] * n + k], arr[q[2] * n + k], arr[q[3] * n + k]], 1, 0, 2, fx - i, fz - j);
+      return [at(lCol, 3, 0), at(lCol, 3, 1), at(lCol, 3, 2), at(lMix, 2, 0), at(lMix, 2, 1)];
     };
     const vergeRow = (r: number, side: number): DV[] => {
       const i = r * step;
