@@ -60,6 +60,9 @@ export interface Settings {
   minimapSize: number;
   minimapPos: MinimapPos;
   minimapOpacity: number;
+  /** Co-driver call text: size multiplier and screen spot. */
+  noteSize: number;
+  notePos: NotePos;
   /** FPS counter in the corner, in menus and on the road. */
   showFps: boolean;
   /** Frame rate cap: 'auto' is 30 on ULTRA LOW graphics and off otherwise. */
@@ -67,6 +70,8 @@ export interface Settings {
   /** The device check has run once (it may have picked ULTRA LOW graphics). */
   gfxChecked: boolean;
 }
+
+export type NotePos = 'bottom-left' | 'bottom' | 'middle' | 'top-left';
 
 export type MinimapPos = 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
 
@@ -105,6 +110,8 @@ const defaults: Settings = {
   minimapSize: 1,
   minimapPos: 'top',
   minimapOpacity: 1,
+  noteSize: 1,
+  notePos: 'bottom-left',
   showFps: false,
   fpsLimit: 'auto',
   gfxChecked: false,

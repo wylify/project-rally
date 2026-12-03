@@ -44,9 +44,12 @@
       .gear { font-size: 26px; color: var(--accent); }
       .rpm { width: 200px; height: 10px; border: 2px solid #fff; margin-top: 6px; margin-left: auto; box-shadow: var(--shadow); position: relative; }
       .rpm > i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #4f4 0%, #ff4 70%, #f44 90%); }
-      .note { font-size: 30px; display: flex; align-items: center; gap: 12px; }
-      .note .arrow { font-size: 40px; color: var(--accent); }
-      .note .dist { font-size: 16px; opacity: 0.85; }
+      .note { --ns: 1; font-size: calc(30px * var(--ns)); display: flex; align-items: center; gap: calc(12px * var(--ns)); }
+      .note .arrow { font-size: calc(40px * var(--ns)); color: var(--accent); }
+      .note .dist { font-size: calc(16px * var(--ns)); opacity: 0.85; }
+      .hud .bl[data-pos='bottom'] { left: 0; right: 0; display: flex; justify-content: center; }
+      .hud .bl[data-pos='middle'] { bottom: auto; top: 22%; left: 0; right: 0; display: flex; justify-content: center; }
+      .hud .bl[data-pos='top-left'] { bottom: auto; top: 84px; }
       /* A round pixel-art disc drawn by src/minimap.ts; size, spot and opacity come from Settings → Minimap. */
       .minimap { --mm: 140px; position: absolute; top: 6px; left: 50%; transform: translateX(-50%); width: calc(var(--mm) * var(--mm-scale, 1)); height: calc(var(--mm) * var(--mm-scale, 1)); image-rendering: pixelated; }
       /* Other spots (Settings → Minimap), clear of the timer, stage name, pace notes and speed. */
@@ -142,12 +145,12 @@
       /* HUD moves out of the way of the pedals in touch mode */
       body.touch .hud .br { bottom: auto; top: 70px; right: 22px; }
       body.touch .hud .br .speed { font-size: 36px; }
-      body.touch .hud .bl { bottom: auto; top: 110px; left: 22px; }
-      body.touch .hud .note { font-size: 20px; }
+      body.touch .hud .bl[data-pos='bottom-left'] { bottom: auto; top: 110px; left: 22px; }
+      body.touch .hud .note { font-size: calc(20px * var(--ns)); }
       body.touch .hud .minimap { --mm: 80px; }
       /* The touch buttons move down to make room for the map. */
       #touch .t-top { top: max(122px, env(safe-area-inset-top)); }
-      body.touch .hud .note .arrow { font-size: 26px; }
+      body.touch .hud .note .arrow { font-size: calc(26px * var(--ns)); }
       body.touch .lil-gui.root { display: none; }
       @media (max-height: 500px) {
         .panel { min-width: 0; }
@@ -187,7 +190,7 @@
         <div class="progress" id="progress"><i></i></div>
       </div>
       <canvas class="minimap" id="minimap"></canvas>
-      <div class="bl"><div class="note" id="note"></div></div>
+      <div class="bl" id="noteBox" data-pos="bottom-left"><div class="note" id="note"></div></div>
       <div class="br">
         <div class="damage hidden" id="damage">
           <span id="dmgText"></span>

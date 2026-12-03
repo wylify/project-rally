@@ -41,7 +41,7 @@ import type { Conditions, TimeOfDay, Weather } from './weather';
 import { GhostRecorder, loadBest, sampleGhost, saveBest, BestRun } from './ghost';
 import { BindingDetector, REMAP_STEPS, clearMapping, describeBinding, firstPad, padName, saveMapping } from './gamepad';
 import { capabilitiesHtml, detectCapabilities } from './capabilities';
-import { MinimapPos, PadMapping, saveSettings, Settings, settings, TouchSteer } from './settings';
+import { MinimapPos, NotePos, PadMapping, saveSettings, Settings, settings, TouchSteer } from './settings';
 import { canInstall, install, onInstallChange } from './install';
 import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from './update';
 import { exportSave, importSave, isPersisted, requestPersistence } from './save';
@@ -1491,6 +1491,60 @@ function applyMinimap(): void {
 }
 applyMinimap();
 
+const NOTE_SIZES: [number, string][] = [
+  [0.75, 'SMALL'],
+  [1, 'MEDIUM'],
+  [1.3, 'LARGE'],
+  [1.6, 'EXTRA LARGE'],
+];
+const NOTE_POS: [NotePos, string][] = [
+  ['bottom-left', 'BOTTOM LEFT'],
+  ['bottom', 'BOTTOM'],
+  ['middle', 'MIDDLE'],
+  ['top-left', 'TOP LEFT'],
+];
+const noteSizeLabel = () => NOTE_SIZES.find(([v]) => v === settings.noteSize)?.[1] ?? `${Math.round(settings.noteSize * 100)}%`;
+const notePosLabel = () => NOTE_POS.find(([v]) => v === settings.notePos)?.[1] ?? 'BOTTOM LEFT';
+
+/** Size and spot of the co-driver calls from the settings. */
+function applyNoteStyle(): void {
+  $('noteBox').dataset.pos = settings.notePos;
+  $('note').style.setProperty('--ns', String(settings.noteSize));
+}
+applyNoteStyle();
+
+function openNoteSettings(back: () => void, sel: number | string = 0): void {
+  const toSettings = () => openSettings(back, 'CO-DRIVER CALLS');
+  const reopen = (label: string) => () => openNoteSettings(back, label);
+  menuBack = toSettings;
+  showOverlay('settings');
+  const items: MenuItem[] = [
+    {
+      label: 'TEXT SIZE',
+      sub: noteSizeLabel(),
+      action: () => {
+        const sizes = NOTE_SIZES.map(([v]) => v);
+        settings.noteSize = sizes[(sizes.indexOf(settings.noteSize) + 1) % sizes.length];
+        saveSettings();
+        applyNoteStyle();
+        reopen('TEXT SIZE')();
+      },
+    },
+    {
+      label: 'POSITION',
+      sub: notePosLabel(),
+      action: () => {
+        settings.notePos = cycle(NOTE_POS.map(([v]) => v), settings.notePos);
+        saveSettings();
+        applyNoteStyle();
+        reopen('POSITION')();
+      },
+    },
+    { label: 'BACK', action: toSettings },
+  ];
+  setMenu($('settingsList'), items, typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel);
+}
+
 function openMinimapSettings(back: () => void, sel: number | string = 0): void {
   const toSettings = () => openSettings(back, 'MINIMAP');
   const reopen = (label: string) => () => openMinimapSettings(back, label);
@@ -1548,6 +1602,11 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       label: 'MINIMAP',
       sub: `${sizeLabel()} · ${posLabel()} · ${Math.round(settings.minimapOpacity * 100)}%`,
       action: () => openMinimapSettings(back),
+    },
+    {
+      label: 'CO-DRIVER CALLS',
+      sub: `${noteSizeLabel()} · ${notePosLabel()}`,
+      action: () => openNoteSettings(back),
     },
     {
       label: 'CAMERA',
@@ -1995,8 +2054,18 @@ function noteText(n: PaceNote): string {
   if (n.long && n.shape !== 'hairpin') call += ' LONG';
   if (n.crest) call = `OVER CREST, ${call}`;
   if (n.extra) call += ` ${n.extra}`;
-  if (n.into) call += ' INTO';
+  if (n.into && intoNeeded(n)) call += ' INTO';
   return call;
+}
+
+/**
+ * "INTO" only when the two calls come straight after each other: the next
+ * corner is called within ~2 s of this one at the current speed.
+ */
+function intoNeeded(n: PaceNote): boolean {
+  const gap = Math.max(35, car.speed * 2);
+  const ahead = endless ? endless.track.notesIn(n.index + 1, n.index + gap + 1) : stage?.notes.filter((x) => x.index > n.index && x.index <= n.index + gap);
+  return !!ahead?.some((x) => !x.kind);
 }
 function speak(text: string): void {
   if (!voiceOn || !('speechSynthesis' in window)) return;
