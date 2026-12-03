@@ -14,7 +14,7 @@ import { buildSky, buildStageScene, TerrainStream } from './stageMesh';
 import { BIOME_MIN_SECTORS, EndlessTrack, biomeCanChange, biomeEvery } from './endless';
 import type { EndlessConfig } from './endless';
 import { EndlessView } from './endlessMesh';
-import { RetroPipeline, retroMaterial, retroUniforms } from './retro';
+import { RetroPipeline, retroUniforms } from './retro';
 import { Vehicle, defaultParams, DriveInput } from './vehicle';
 import { Minimap } from './minimap';
 import { Life } from './life';
@@ -27,7 +27,6 @@ import { Debris } from './cars/debris';
 import { knock } from './knock';
 import { Damage, noEffects } from './damage';
 import type { DamageMode } from './damage';
-import { colorGeo } from './stageMesh';
 import { CAM_LABEL, CAM_MODES, CamMode, ChaseCamera } from './camera';
 import { Input } from './input';
 import { CarAudio } from './audio';
@@ -49,6 +48,7 @@ import { initBackGuard, warnBeforeLeaving } from './back';
 import { isSaved, loadSaved, removeEntry, renameEntry, saveEntry } from './library';
 import type { Saved, SavedRoute } from './library';
 import { TIRES, TIRE_SPECS, rateTires, recommendTire } from './tires';
+import { MenuBackdrop, PARK_Y } from './menuScene';
 import type { TireId } from './tires';
 
 THREE.ColorManagement.enabled = false;
@@ -249,7 +249,9 @@ function applyGraphics(rebuild: boolean): void {
   pipeline.glow = g.glow;
   retroCfg.resolution = g.res;
   resize();
-  if (world) applyLook(world);
+  // In the menus the backdrop has the light; the world gets its own back when they close.
+  if (backdrop.active) backdrop.refreshLook();
+  else if (world) applyLook(world);
   if (rebuild && endless) {
     endless.view.quality = g.density;
     endless.view.setReach(g.fog);
@@ -294,9 +296,9 @@ function unloadWorld(): void {
   }
 }
 
-/** Light, fog, sky and weather effects for a (dressed) biome. */
-function applyLook(b: Biome): void {
-  world = b;
+/** The light and fog of a (dressed) biome in the shared shader settings
+ *  (the world and the menu backdrop both use them). */
+function setLook(b: Biome): void {
   retroUniforms.uNight.value = b.night ? 1 : 0;
   retroUniforms.uFogColor.value.set(b.fog);
   const fog = GFX[settings.graphics].fog;
@@ -311,6 +313,13 @@ function applyLook(b: Biome): void {
   renderer.setClearColor(b.fog);
   // Golden grade on clear days; cloud and fresh snow keep it cool and clean.
   pipeline.setLight(b.sun, b.ambient, b.night ? 0 : Math.max(0.15, 1 - b.cloudiness * 0.8) * (b.groundKind === 'snow' ? 0.5 : 1));
+}
+
+/** Light, fog, sky and weather effects for a (dressed) biome. */
+function applyLook(b: Biome): void {
+  world = b;
+  setLook(b);
+  const fog = GFX[settings.graphics].fog;
   if (chase.camera.far !== b.fogFar * fog * 2.4) {
     chase.camera.far = b.fogFar * fog * 2.4;
     chase.camera.updateProjectionMatrix();
@@ -609,6 +618,7 @@ type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'remap' | 'whatsnew
 const OVERLAYS: OverlayId[] = ['menu', 'pause', 'results', 'settings', 'remap', 'whatsnew', 'endless', 'list', 'cars'];
 function showOverlay(id: OverlayId | null): void {
   if (id !== 'cars') closeShowroom();
+  focus.wait = 0; // where the car fits changes with the menu
   for (const o of OVERLAYS) $(o).classList.toggle('hidden', o !== id);
   updateTouchVisibility();
 }
@@ -1089,69 +1099,98 @@ function openSavedPage(s: Saved): void {
   if (spec) showPreview(spec);
 }
 
-// ------------------------------------------------------------------ car picker
-/** A turntable with its own scene, drawn instead of the world while choosing. */
-const showroom = {
-  scene: new THREE.Scene(),
-  camera: new THREE.PerspectiveCamera(30, 1, 0.1, 400),
-  open: false,
-  index: 0,
-  angle: 0.6,
-  /** The light to give back when leaving. */
-  previous: null as Biome | null,
-};
-showroom.scene.add(buildSky(BIOMES[0]));
-{
-  const floor = new THREE.Mesh(colorGeo(new THREE.CircleGeometry(60, 48).rotateX(-Math.PI / 2), 0x6d6a66), retroMaterial());
-  floor.position.y = -0.58;
-  showroom.scene.add(floor);
+// ------------------------------------------------------------------ menu backdrop & car picker
+/** Behind every menu: a car parked on a road somewhere, the camera circling it. */
+const backdrop = new MenuBackdrop(renderer, pipeline, (b) => {
+  setLook(b);
+  retroUniforms.uHead.value = 0;
+});
+const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+/** The car picker: open, and which car is being looked at. */
+const garage = { open: false, index: 0 };
+
+/** A moving backdrop, or a still picture (ULTRA LOW and reduced motion, unless chosen). */
+function menuSceneLive(): boolean {
+  if (settings.menuScene !== 'auto') return settings.menuScene === 'live';
+  return settings.graphics !== 'ultra' && !reducedMotion?.matches;
 }
 
-function showroomCar(): CarModel {
-  return garageCar(CARS[showroom.index]).model;
+const MENU_SCENE_LABEL: Record<Settings['menuScene'], string> = { auto: 'AUTO', live: 'MOVING SCENE', static: 'STILL PICTURE' };
+function menuSceneLabel(): string {
+  const now = menuSceneLive() ? 'MOVING SCENE' : 'STILL PICTURE';
+  return settings.menuScene === 'auto' ? `AUTO · ${now}` : MENU_SCENE_LABEL[settings.menuScene];
+}
+
+/** Parks the car to show (the one in the picker, else the player's) on the backdrop's road. */
+function syncParkedCar(): void {
+  const { model, wreck: w } = garageCar(garage.open ? CARS[garage.index] : carSpec);
+  if (backdrop.carModel !== model || model.root.parent !== backdrop.scene) {
+    w.repair();
+    model.updateRigid(new THREE.Vector3(), new THREE.Quaternion(), 0);
+    model.restShadow(PARK_Y);
+    model.lightsOn = false;
+    model.braking = false;
+    model.root.visible = true;
+    backdrop.setCar(model);
+  }
+  // The player's car belongs in the world when it isn't the one parked.
+  if (carMesh !== model && carMesh.root.parent !== scene) {
+    carMesh.root.visible = false;
+    scene.add(carMesh.root);
+  }
+}
+
+/** The menus closed: the world (if any) is drawn again and the backdrop's scenery is freed. */
+function leaveBackdrop(): void {
+  backdrop.deactivate(true);
+  if (carMesh.root.parent !== scene) scene.add(carMesh.root);
+  carMesh.root.visible = !!stage;
+  if (stage) applyLook(world);
+  document.body.classList.remove('scenic');
+}
+
+/** Where the car should sit on screen: in the room the open menu leaves. */
+const focus = { x: 0, y: 0, wait: 0 };
+function menuFocus(dt: number): void {
+  if ((focus.wait -= dt) > 0) return;
+  focus.wait = 0.2;
+  const W = innerWidth;
+  const H = innerHeight;
+  focus.x = W / 2;
+  focus.y = H * (garage.open ? 0.5 : 0.56);
+  const panel = document.querySelector('.overlay:not(.hidden) .panel');
+  if (!panel) return;
+  const r = panel.getBoundingClientRect();
+  if (W - r.right >= W * 0.3) focus.x = (r.right + W) / 2;
+  else if (r.top >= H * 0.3) focus.y = r.top / 2;
+  else if (H - r.bottom >= H * 0.3) focus.y = (r.bottom + H) / 2;
 }
 
 function previewCar(index: number): void {
-  if (showroom.open) {
-    const old = showroomCar();
-    showroom.scene.remove(old.root);
-    if (old === carMesh) scene.add(old.root);
-  }
-  showroom.index = (index + CARS.length) % CARS.length;
-  const spec = CARS[showroom.index];
-  const { model, wreck: w } = garageCar(spec);
-  w.repair();
-  model.updateRigid(new THREE.Vector3(), new THREE.Quaternion(), 0);
-  model.restShadow(-0.58);
-  model.lightsOn = false;
-  model.braking = false;
-  model.root.visible = true;
-  showroom.scene.add(model.root);
-  showroom.open = true;
+  garage.index = (index + CARS.length) % CARS.length;
+  const spec = CARS[garage.index];
   $('carName').textContent = spec.name;
-  $('carBlurb').textContent = `${showroom.index + 1}/${CARS.length} · ${spec.blurb} · ${spec.driver}`;
+  $('carBlurb').textContent = `${garage.index + 1}/${CARS.length} · ${spec.blurb} · ${spec.driver}`;
 }
 
 function openCarMenu(sel = 0): void {
   state = 'menu';
   menuBack = () => openMainMenu('CAR');
   showOverlay('cars');
-  if (!showroom.open) {
-    showroom.previous = world;
-    applyLook(BIOMES[0]);
-    retroUniforms.uHead.value = 0;
+  if (!garage.open) {
+    garage.open = true;
     previewCar(CARS.indexOf(carSpec));
   }
   const step = (d: number, again: number) => () => {
-    previewCar(showroom.index + d);
+    previewCar(garage.index + d);
     openCarMenu(again);
   };
   setMenu($('carList'), [
     {
       label: 'DRIVE THIS CAR',
-      sub: CARS[showroom.index] === carSpec ? 'selected' : '',
+      sub: CARS[garage.index] === carSpec ? 'selected' : '',
       action: () => {
-        const spec = CARS[showroom.index];
+        const spec = CARS[garage.index];
         closeShowroom();
         // A run left behind the menu belongs to the old car: clear it away.
         if (spec !== carSpec) unloadWorld();
@@ -1168,34 +1207,9 @@ function openCarMenu(sel = 0): void {
   ], sel);
 }
 
+/** Leaves the car picker (the player's own car goes back on the road). */
 function closeShowroom(): void {
-  if (!showroom.open) return;
-  showroom.open = false;
-  const shown = showroomCar();
-  showroom.scene.remove(shown.root);
-  if (shown === carMesh) {
-    // It now sits at the turntable's origin: hidden until the next run loads.
-    shown.root.visible = false;
-    scene.add(shown.root);
-  }
-  if (showroom.previous) applyLook(showroom.previous);
-}
-
-function renderShowroom(dt: number): void {
-  flames.clear();
-  showroom.angle += dt * 0.5;
-  const aspect = innerWidth / innerHeight;
-  const cam = showroom.camera;
-  const dist = Math.max(10, 13 / Math.min(aspect, 1.5));
-  cam.aspect = aspect;
-  cam.position.set(Math.sin(showroom.angle) * dist, dist * 0.22, Math.cos(showroom.angle) * dist);
-  // Aim low so the car sits above the panel.
-  cam.lookAt(0, aspect < 1 ? -1.1 : -0.55, 0);
-  // Wide screens: slide the picture right, clear of the panel.
-  if (aspect > 1.2) cam.setViewOffset(innerWidth, innerHeight, -innerWidth * 0.17, 0, innerWidth, innerHeight);
-  else cam.clearViewOffset();
-  cam.updateProjectionMatrix();
-  pipeline.render(renderer, showroom.scene, cam);
+  garage.open = false;
 }
 
 // ------------------------------------------------------------------ damage
@@ -1695,6 +1709,15 @@ function openSettings(back: () => void, sel: number | string = 0): void {
         saveSettings();
         applyGraphics(true);
         reopen('GRAPHICS')();
+      },
+    },
+    {
+      label: 'MENU BACKGROUND',
+      sub: menuSceneLabel(),
+      action: () => {
+        settings.menuScene = cycle<Settings['menuScene']>(['auto', 'live', 'static'], settings.menuScene);
+        saveSettings();
+        reopen('MENU BACKGROUND')();
       },
     },
     {
@@ -2404,7 +2427,8 @@ function frame(now: number): void {
     const behind = tr.placedTo < Math.min(progress + 500, tr.final - 2);
     const t0 = performance.now();
     endless.view.update(progress, car.p.x, car.p.z, chase.camera.position.x, chase.camera.position.z, t0 + (behind ? 14 : state === 'running' || state === 'countdown' ? 2.5 : 6));
-    updateEndlessLook();
+    // (In the menus the backdrop has the light.)
+    if (state !== 'menu') updateEndlessLook();
     updateEndlessLabel();
   }
 
@@ -2542,11 +2566,20 @@ function frame(now: number): void {
     }
   }
 
-  if (showroom.open) renderShowroom(dt);
-  else if (stage) pipeline.render(renderer, scene, chase.camera);
-  else {
-    renderer.setClearColor(0x101420);
-    renderer.clear();
+  if (state === 'menu') {
+    // Menus: the parked car in its landscape.
+    if (!backdrop.active) document.body.classList.add('scenic');
+    syncParkedCar();
+    menuFocus(dt);
+    const g = GFX[settings.graphics];
+    backdrop.update(dt, { mode: garage.open ? 'garage' : 'home', live: menuSceneLive(), focusX: focus.x, focusY: focus.y, quality: g.density, reach: g.fog });
+  } else {
+    if (backdrop.active) leaveBackdrop();
+    if (stage) pipeline.render(renderer, scene, chase.camera);
+    else {
+      renderer.setClearColor(0x101420);
+      renderer.clear();
+    }
   }
 
   if (!gui._hidden && stage) {
@@ -2668,7 +2701,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(specById(id), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, get state() { return state; }, get endless() { return endless; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, ultra: false, biomeKm }); startRun(); } };
+(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(specById(id), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, ultra: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

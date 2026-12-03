@@ -73,6 +73,8 @@ export interface Settings {
   fpsLimit: 'auto' | 'off' | '60' | '30';
   /** The device check has run once (it may have picked ULTRA LOW graphics). */
   gfxChecked: boolean;
+  /** Menu background: a moving scene or a still picture ('auto': still on ULTRA LOW). */
+  menuScene: 'auto' | 'live' | 'static';
 }
 
 export type NotePos = 'bottom-left' | 'bottom' | 'middle' | 'top-left';
@@ -121,6 +123,7 @@ const defaults: Settings = {
   showFps: false,
   fpsLimit: 'auto',
   gfxChecked: false,
+  menuScene: 'auto',
 };
 
 function load(): Settings {

@@ -356,6 +356,28 @@ export const TREE_DIM: Record<Species, [number, number]> = {
   bamboo: [7.5, 13],
 };
 
+/** Kinds of tree in the order their cards are packed. */
+const CARD_ORDER: Species[] = ['pine', 'leafy', 'birch', 'cactus', 'palm', 'cypress', 'jungle', 'bamboo', 'shrub'];
+
+/** The card pictures (variants) of one kind of tree, coloured for the biome. */
+export function treeCardTextures(b: Biome, sp: Species): THREE.Texture[] {
+  const cards: Record<Species, () => THREE.Texture[]> = {
+    pine: () => [
+      T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, b.snowCaps),
+      T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, b.snowCaps),
+    ],
+    leafy: () => T.broadleafCards(b, false),
+    birch: () => T.broadleafCards(b, true),
+    cactus: () => [T.cactusCard(b.seed + 6)],
+    palm: () => [T.palmCard(b.seed + 10, b.treeColor, b.trunkColor), T.palmCard(b.seed + 11, b.treeColor2, b.trunkColor)],
+    cypress: () => [T.cypressCard(b.seed + 12, b.treeColor, b.treeColor2, b.trunkColor, !!b.snowCaps), T.cypressCard(b.seed + 13, b.treeColor2, b.treeColor, b.trunkColor, !!b.snowCaps)],
+    jungle: () => [T.jungleCard(b.seed + 14, b.leafColor, b.leafColor2, b.trunkColor), T.jungleCard(b.seed + 15, b.leafColor2, b.leafColor, b.trunkColor)],
+    bamboo: () => [T.bambooCard(b.seed + 16, BAMBOO[0], BAMBOO[1]), T.bambooCard(b.seed + 17, BAMBOO[1], BAMBOO[0])],
+    shrub: () => [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)],
+  };
+  return cards[sp]();
+}
+
 /** A lumpy boulder (unit-ish size, base at y≈0). */
 export function rockGeometry(seed: number, color: number): THREE.BufferGeometry {
   const g = new THREE.IcosahedronGeometry(1.3, 1);
@@ -1220,27 +1242,13 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
 
   // ---------------------------------------------------------------- trees & bushes
   {
-    const cards: Record<Species, () => THREE.Texture[]> = {
-      pine: () => [
-        T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, b.snowCaps),
-        T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, b.snowCaps),
-      ],
-      leafy: () => T.broadleafCards(b, false),
-      birch: () => T.broadleafCards(b, true),
-      cactus: () => [T.cactusCard(b.seed + 6)],
-      palm: () => [T.palmCard(b.seed + 10, b.treeColor, b.trunkColor), T.palmCard(b.seed + 11, b.treeColor2, b.trunkColor)],
-      cypress: () => [T.cypressCard(b.seed + 12, b.treeColor, b.treeColor2, b.trunkColor, !!b.snowCaps), T.cypressCard(b.seed + 13, b.treeColor2, b.treeColor, b.trunkColor, !!b.snowCaps)],
-      jungle: () => [T.jungleCard(b.seed + 14, b.leafColor, b.leafColor2, b.trunkColor), T.jungleCard(b.seed + 15, b.leafColor2, b.leafColor, b.trunkColor)],
-      bamboo: () => [T.bambooCard(b.seed + 16, BAMBOO[0], BAMBOO[1]), T.bambooCard(b.seed + 17, BAMBOO[1], BAMBOO[0])],
-      shrub: () => [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)],
-    };
     // Every kind of tree, and the undergrowth, from one shared texture: one
     // draw call per cell however mixed the woods.
     const texs: THREE.Texture[] = [];
     const cardsOf = new Map<Species, number[]>();
-    for (const sp of Object.keys(cards) as Species[]) {
+    for (const sp of CARD_ORDER) {
       if (!trees.some((t) => t.sp === sp)) continue;
-      const own = cards[sp]();
+      const own = treeCardTextures(b, sp);
       cardsOf.set(sp, own.map((_, k) => texs.length + k));
       texs.push(...own);
     }

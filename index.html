@@ -105,6 +105,16 @@
       #cars .panel { min-width: min(320px, 100%); }
       #cars h2 { margin-bottom: 2px; font-size: 24px; font-style: italic; color: var(--accent); }
       @media (orientation: portrait) { #cars { justify-content: center; } }
+      /* Menu backdrop (src/menuScene.ts): a parked car in a landscape. The menus dim it less, and on
+         wide screens the main menu moves left so the car has the right-hand side. */
+      .veil { position: fixed; inset: 0; background: #0a0e18; pointer-events: none; opacity: 1; }
+      .scene-tag { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); font-size: 11px; font-weight: 800; letter-spacing: 1px; opacity: 0.75; text-shadow: var(--shadow); pointer-events: none; white-space: nowrap; }
+      body.scenic .overlay { background: rgba(0, 0, 0, 0.3); }
+      body.scenic #cars { background: none; }
+      @media (min-aspect-ratio: 6/5) and (min-width: 700px) {
+        body.scenic #menu { justify-content: flex-start; background: linear-gradient(90deg, rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.12) 60%, rgba(0, 0, 0, 0)); }
+      }
+      @media (max-height: 380px), (max-width: 520px) { .scene-tag { display: none; } }
       @media (max-height: 500px) { #cars .sub { margin-bottom: 4px; } #cars .item { padding: 3px 10px; } }
       .damage { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-bottom: 6px; }
       .damage svg { width: 34px; height: 62px; filter: drop-shadow(2px 2px 0 #000); }
@@ -180,6 +190,8 @@
   </head>
   <body>
     <canvas id="game"></canvas>
+    <div class="veil hidden" id="veil"></div>
+    <div class="scene-tag hidden" id="sceneTag"></div>
     <div class="hud hidden" id="hud">
       <div class="tl">
         <div class="time" id="time">0:00.00</div>
