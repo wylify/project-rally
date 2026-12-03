@@ -15,6 +15,18 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.16.0',
+    date: '2026-12-03',
+    title: 'Changing landscapes',
+    notes: [
+      'Endless rally can now move on into a neighbouring landscape every 3, 5, 10 or 20 km (forest to alpine, farmland to Tuscany, jungle to karst…), through a tunnel where the road allows, else blending over about 700 m. Records with biome changes are kept apart.',
+      'New endless setting for how often the weather changes: off, rare, normal or often.',
+      'Stages need much less memory and load faster: the detailed ground is only built along the road and around the car. On Ultra Low, trees far from the road are left out and distant ground is simpler.',
+      'Wheels no longer look cut off by the ground: the car is drawn over its shadow and the tyres sit on the road surface.',
+      'Co-driver: INTO is only called when one corner really runs into the next, and the call text size and position can be set.',
+    ],
+  },
+  {
     version: '0.15.0',
     date: '2026-12-02',
     title: 'Roads with character',
