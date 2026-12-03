@@ -582,6 +582,8 @@ function startRun(): void {
   raceTime = 0;
   countdown = 3.2;
   progress = lastGood = maxProgress = stage.startIndex;
+  wrongWayTime = 0;
+  wrongWayShown = false;
   offTrackTimer = 0;
   resets = 0;
   lastSector = -1;
@@ -2296,6 +2298,7 @@ function simStep(inp: DriveInput): void {
     if (progress > maxProgress) maxProgress = progress;
     if (stage.surfaceAt(car.p.x, car.p.z).onRoad && car.up.y > 0.7) lastGood = idx;
   }
+  if (state === 'running') checkWrongWay();
   if (state === 'running') {
     while (splitIdx < stage.checkpoints.length && progress >= stage.checkpoints[splitIdx] && progress - stage.checkpoints[splitIdx] < 40) {
       splits.push(raceTime);
@@ -2592,6 +2595,30 @@ function frame(now: number): void {
       `\ndraw calls ${renderer.info.render.calls}  tris ${Math.round(renderer.info.render.triangles / 1000)}k  geometries ${renderer.info.memory.geometries}`;
   }
   input.endFrame();
+}
+
+/** Seconds spent driving against the road's direction (decays when not). */
+let wrongWayTime = 0;
+let wrongWayShown = false;
+/** Warns, and keeps warning, while the car travels back along the road. */
+function checkWrongWay(): void {
+  if (!stage) return;
+  const i = Math.max(0, Math.min(stage.length - 1, progress));
+  const vx = car.v.x;
+  const vz = car.v.z;
+  const sp = Math.hypot(vx, vz);
+  // Moving at least ~11 km/h, more than ~120° away from the road's heading.
+  const against = sp > 3 && (vx * stage.dxs[i] + vz * stage.dzs[i]) / (sp * Math.hypot(stage.dxs[i], stage.dzs[i]) || 1) < -0.5;
+  wrongWayTime = against ? wrongWayTime + DT : Math.max(0, wrongWayTime - DT * 3);
+  if (wrongWayTime > 1.2) {
+    if (!wrongWayShown) {
+      toast('⚠ WRONG WAY · TURN AROUND');
+      toastTimer = 0;
+    }
+    wrongWayShown = true;
+    // Held only while it lasts: gone half a second after turning round.
+    toastTimer = Math.max(toastTimer, 0.5);
+  } else if (wrongWayTime < 0.3) wrongWayShown = false;
 }
 
 /** Puts the car back when it is far off the road, on its roof, stuck, or

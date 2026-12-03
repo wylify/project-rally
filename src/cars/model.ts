@@ -730,7 +730,15 @@ function wheelGeometry(spec: CarSpec): THREE.BufferGeometry {
       const r = (j: number) => (j >= 3 && j <= 4 && i % 2 ? prof[j][0] - 0.009 : prof[j][0]);
       // Dusty rubber: the tread blocks pick up the road, the grooves stay dark.
       const hex = tread ? (i % 2 ? 0x121110 : 0x35312c) : 0x24221f;
-      m.quad([at(i, k, r(k)), at(i, k + 1, r(k + 1)), at(i + 1, k, r(k)), at(i + 1, k + 1, r(k + 1))], null, v((prof[k][1] + prof[k + 1][1]) / 2, 0, 0), hex);
+      // Point just inside this band of the profile, so each face (the steep
+      // sidewalls too) is wound to face out of the tyre.
+      const dr = prof[k + 1][0] - prof[k][0];
+      const dx = prof[k + 1][1] - prof[k][1];
+      const len = Math.hypot(dr, dx);
+      const mid = (i + 0.5) / SEG * Math.PI * 2;
+      const ir = (prof[k][0] + prof[k + 1][0]) / 2 - (dx / len) * 0.05;
+      const ix = (prof[k][1] + prof[k + 1][1]) / 2 + (dr / len) * 0.05;
+      m.quad([at(i, k, r(k)), at(i, k + 1, r(k + 1)), at(i + 1, k, r(k)), at(i + 1, k + 1, r(k + 1))], null, v(ix, Math.cos(mid) * ir, Math.sin(mid) * ir), hex);
     }
   const face = (g: THREE.BufferGeometry, x: number) => g.rotateY(Math.PI / 2).translate(x, 0, 0);
   // Lettering band on the sidewall, inner side cap.

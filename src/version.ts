@@ -15,6 +15,18 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.17.0',
+    date: '2026-12-03',
+    title: 'Scenic garage',
+    notes: [
+      'The main menu now sits in one of six daytime scenes (forest, alpine winter, desert, Tuscany in autumn, jungle and a beach) in random weather, with your car parked on the road and the camera slowly circling it. The car picker uses the same scene.',
+      'New setting for the menu background: live, a still picture, or auto (a still picture on Ultra Low).',
+      'A WRONG WAY warning shows while you drive back along the road.',
+      'Tyres no longer look see-through from the side.',
+      'Trees and plants sway more gently in the wind, with a light flutter of the leaves.',
+    ],
+  },
+  {
     version: '0.16.0',
     date: '2026-12-03',
     title: 'Changing landscapes',
