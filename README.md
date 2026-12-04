@@ -135,18 +135,28 @@ With Node instead of Deno: `npm install`, then `npm run dev` (HTTPS) or `npm run
 
 | | Keyboard | Controller | Touch |
 |---|---|---|---|
-| Throttle / brake (reverse after a short stop) | ↑ / ↓ or W / S | RT / LT (analog), or right stick | GAS / BRAKE |
+| Throttle / brake (reverse after a short stop) | ↑ / ↓ or W / S | RT / LT (analog) | GAS / BRAKE |
 | Steer | ← → or A D | Left stick (analog) or D-pad | Drag on the left half, ◀ ▶ buttons, or tilt |
 | Handbrake | Space | A / B / RB | HAND BRAKE |
+| Look around | Q / E, X back, mouse drag | Right stick; X looks behind, R3 recentres | Drag in the middle |
+| Co-driver voice | V | Back | |
 | Reset to road | R | Y | ↺ |
 | Camera view (Chase, Far, Close, Bonnet) | C | LB | CAM |
 | Pause | Esc / P | Start | II |
 | Tuning panel | T | | |
 | Co-driver voice / mute | V / M | | |
 
-**Settings** (main menu or pause): touch steering mode, auto-accelerate, touch sensitivity,
-stick deadzone, steering response curve, vibration, and **Remap controller**, which works
-for wheels, pedals and any controller without the standard layout. Mappings are saved per controller.
+**Settings** (main menu or pause): touch steering mode, auto-accelerate, touch sensitivity and
+**Controller**, which shows a live pixel-art pad with the raw axis values and has:
+
+- **Bindings**: change any control one at a time, or **Set up all** in turn (for wheels, pedals
+  and controllers without the standard layout). Mappings are saved per controller.
+- **Sticks & triggers**: layout (default, southpaw, right stick as pedals), deadzones, steering
+  response and sensitivity.
+- **Camera stick**: look (swings back) or orbit (stays where you put it), speed, deadzone,
+  inversion.
+- **Vibration & icons**: strength, and Xbox, PlayStation or Nintendo button pictures.
+- **Test controls**: try every button and stick.
 
 **Playing on a phone:** open the `https://<your-mac-ip>:5180` Network URL on a phone on the same Wi-Fi.
 Safari warns that the connection isn't private (the certificate is self-signed): tap **Show Details →

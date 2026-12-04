@@ -125,7 +125,18 @@
       .lil-gui { --font-family: ui-monospace, Menlo, monospace; }
       .lil-gui.root { position: fixed; top: 10px; right: 10px; z-index: 10; }
       .remap-step { font-size: 13px; opacity: 0.7; }
-      .remap-prompt { font-size: 30px; color: var(--accent); margin: 10px 0 6px; }
+      .remap-prompt { font-size: clamp(16px, 3.6vmin, 22px); font-weight: 800; color: var(--accent); margin: 4px 0; }
+      .remap-prompt:empty, .remap-step:empty { display: none; }
+      /* Controller screen (src/controllerMenu.ts): the pixel-art pad beside its menu, or above it. */
+      #controller .panel { max-width: min(100%, 940px); width: min(100%, 940px); }
+      .padscreen { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; }
+      .padview { flex: 1 1 240px; max-width: 336px; margin: 0 auto; text-align: center; position: sticky; top: 0; }
+      #padArt { width: 100%; height: auto; image-rendering: pixelated; }
+      #padList { flex: 2 1 320px; min-width: 0; }
+      #padList .item { font-size: clamp(13px, 2.4vmin, 16px); padding-top: clamp(3px, 0.9vmin, 7px); padding-bottom: clamp(3px, 0.9vmin, 7px); }
+      .padicon { image-rendering: pixelated; vertical-align: middle; margin-left: 4px; }
+      @media (max-width: 660px) { .padview { position: static; max-width: 260px; } #padList { flex-basis: 100%; } }
+      @media (max-height: 500px) and (min-width: 661px) { .padview { max-width: 250px; } }
       .remap-note { font-size: 13px; min-height: 18px; opacity: 0.85; }
       .toast { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 20; background: rgba(10, 14, 24, 0.9); border: 2px solid #fff; padding: 8px 14px; font-weight: 800; font-size: 13px; text-shadow: var(--shadow); max-width: 90vw; text-align: center; pointer-events: none; }
 
@@ -241,8 +252,8 @@
           <b>↑/W</b> throttle &nbsp; <b>↓/S</b> brake/reverse &nbsp; <b>←→/AD</b> steer &nbsp; <b>SPACE</b> handbrake<br />
           <b>R</b> reset to road &nbsp; <b>C</b> camera (chase / far / close / bonnet) &nbsp; <b>V</b> co-driver voice &nbsp; <b>M</b> mute &nbsp; <b>T</b> tuning panel &nbsp; <b>ESC</b> pause<br />
           Look around: hold a mouse button and drag · <b>Q/E</b> look left/right · <b>X</b> look back<br />
-          Controller: stick/wheel steer · RT/LT (analog) throttle/brake · A/B/RB handbrake · right stick look around · Y reset · LB camera · Start pause<br />
-          Wheels, pedals and other controllers: Settings → Remap controller
+          Controller: stick/wheel steer · RT/LT (analog) throttle/brake · A/B/RB handbrake · right stick camera (R3 recentres) · X look back · Y reset · LB camera · Back co-driver · Start pause<br />
+          Change any of it, or set up wheels and pedals: Settings → Controller
         </div>
       </div>
     </div>
@@ -291,14 +302,19 @@
       </div>
     </div>
 
-    <div class="overlay hidden" id="remap">
+    <div class="overlay hidden" id="controller">
       <div class="panel">
-        <h2>REMAP CONTROLLER</h2>
-        <p class="sub" id="remapPad"></p>
-        <div class="remap-step" id="remapStep"></div>
-        <div class="remap-prompt" id="remapPrompt"></div>
-        <div class="remap-note" id="remapNote"></div>
-        <div id="remapList" style="margin-top: 14px"></div>
+        <h2>CONTROLLER</h2>
+        <p class="sub" id="padName"></p>
+        <div class="padscreen">
+          <div class="padview">
+            <canvas id="padArt" width="112" height="96" aria-label="Controller"></canvas>
+            <div class="remap-step" id="remapStep"></div>
+            <div class="remap-prompt" id="remapPrompt"></div>
+            <div class="remap-note" id="remapNote"></div>
+          </div>
+          <div id="padList"></div>
+        </div>
       </div>
     </div>
 

@@ -90,6 +90,12 @@ export class ChaseCamera {
   private vTime = 0;
   /** Look-around request from the player, -1..1 (x: right, y: up). */
   lookIn = { x: 0, y: 0 };
+  /** Camera stick in orbit mode, -1..1: how fast the camera moves round. */
+  orbitIn = { x: 0, y: 0 };
+  /** Player's camera speed setting. */
+  lookSpeed = 1;
+  private orbitYaw = 0;
+  private orbitPitch = 0;
   private lookYaw = 0;
   private lookPitch = 0;
   /** Bonnet camera sway amount (0 = rigid, 1 = strong). Position only. */
@@ -338,29 +344,46 @@ export class ChaseCamera {
     }
   }
 
-  /** Turns the view by the player's look-around input: the chase views orbit
-   *  the car (full stick looks behind), the bonnet view turns the head. */
+  /** Puts an orbited camera back behind the car, the short way round. */
+  recentre(): void {
+    this.lookYaw -= this.orbitYaw;
+    this.lookYaw = Math.atan2(Math.sin(this.lookYaw), Math.cos(this.lookYaw));
+    this.lookPitch -= this.orbitPitch;
+    this.orbitYaw = this.orbitPitch = 0;
+  }
+
+  /** Moves the view by the player's look-around input: the chase views orbit
+   *  the car (full stick looks behind; up looks up from lower down, down looks
+   *  down from higher up), the bonnet view turns the head. */
   private applyLook(dt: number, cp: THREE.Vector3, stage: Stage): void {
-    const wantYaw = -this.lookIn.x * (this.inside ? 1.75 : Math.PI);
-    const wantPitch = this.lookIn.y * (this.inside ? 0.5 : 0.35);
-    const k = 1 - Math.exp(-dt * 9);
+    const side = this.inside ? 1.75 : Math.PI;
+    const up = this.inside ? 0.5 : 0.28; // most it tilts upwards
+    const down = this.inside ? 0.5 : 0.75; // and downwards
+    this.orbitYaw -= this.orbitIn.x * 2.4 * this.lookSpeed * dt;
+    this.orbitPitch = clamp(this.orbitPitch + this.orbitIn.y * 0.9 * this.lookSpeed * dt, -down, up);
+    const wantYaw = this.orbitYaw - this.lookIn.x * side;
+    const wantPitch = clamp(this.orbitPitch + this.lookIn.y * (this.lookIn.y > 0 ? up : down), -down, up);
+    const k = 1 - Math.exp(-dt * 9 * this.lookSpeed);
     this.lookYaw = lerp(this.lookYaw, wantYaw, k);
     this.lookPitch = lerp(this.lookPitch, wantPitch, k);
     if (Math.abs(this.lookYaw) < 1e-4 && Math.abs(this.lookPitch) < 1e-4) return;
     const cam = this.camera;
+    const axis = this.hr.set(0, 1, 0);
     if (this.inside) {
-      cam.rotateOnWorldAxis(this.hr.set(0, 1, 0), this.lookYaw);
+      cam.rotateOnWorldAxis(axis, this.lookYaw);
       cam.rotateX(this.lookPitch);
       return;
     }
-    if (Math.abs(this.lookYaw) > 1e-4) {
-      const up = this.hr.set(0, 1, 0);
-      const off = this.tmp.subVectors(cam.position, cp).applyAxisAngle(up, this.lookYaw);
-      cam.position.copy(cp).add(off);
-      cam.position.y = Math.max(cam.position.y, stage.heightAt(cam.position.x, cam.position.z) + 0.8);
-      cam.rotateOnWorldAxis(up, this.lookYaw);
-    }
-    cam.rotateX(this.lookPitch);
+    const off = this.tmp.subVectors(cam.position, cp).applyAxisAngle(axis, this.lookYaw);
+    cam.rotateOnWorldAxis(axis, this.lookYaw);
+    // Swing over or under the car, about the camera's own sideways axis.
+    const right = this.pu.set(1, 0, 0).applyQuaternion(cam.quaternion).setY(0).normalize();
+    off.applyAxisAngle(right, this.lookPitch);
+    cam.rotateOnWorldAxis(right, this.lookPitch);
+    cam.position.copy(cp).add(off);
+    const floor = stage.heightAt(cam.position.x, cam.position.z) + 0.8;
+    const roof = (stage.ceilingAt?.(cam.position.x, cam.position.z) ?? Infinity) - 0.5;
+    cam.position.y = Math.min(Math.max(cam.position.y, floor), Math.max(roof, floor));
   }
 
   /** Vertical FOV: wider with speed (it sells velocity), and on narrow screens. */

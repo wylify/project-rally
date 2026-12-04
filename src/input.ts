@@ -4,6 +4,7 @@
 import type { DriveInput } from './vehicle';
 import { clamp } from './noise';
 import { GamepadInput } from './gamepad';
+import { settings } from './settings';
 import { TouchControls, isTouchDevice } from './touch';
 
 export type InputSource = 'keyboard' | 'gamepad' | 'touch';
@@ -17,6 +18,8 @@ export class Input {
   state: DriveInput = { steer: 0, throttle: 0, brake: 0, handbrake: 0 };
   /** Look-around request, -1..1 (x: right, y: up); 0 = straight ahead. */
   look = { x: 0, y: 0 };
+  /** Camera stick in orbit mode: turns the camera, which stays put. */
+  orbit = { x: 0, y: 0 };
   private mouseId: number | null = null;
   private mouse0 = { x: 0, y: 0 };
   private mouseAt = { x: 0, y: 0 };
@@ -131,8 +134,15 @@ export class Input {
 
     // Look: the right stick, a mouse drag, Q/E/X keys, or a drag in the
     // middle of the touch screen.
-    let lx = pad.lookX;
-    let ly = pad.lookY;
+    const orbiting = settings.padCamStick === 'orbit';
+    this.orbit.x = orbiting ? pad.lookX : 0;
+    this.orbit.y = orbiting ? pad.lookY : 0;
+    let lx = orbiting ? 0 : pad.lookX;
+    let ly = orbiting ? 0 : pad.lookY;
+    if (pad.lookBack) {
+      lx = 1;
+      ly = 0;
+    }
     if (!lx && !ly && this.mouseId !== null) {
       // Dragging across 40% of the window turns the view fully round.
       lx = clamp((this.mouseAt.x - this.mouse0.x) / (innerWidth * 0.4), -1, 1);

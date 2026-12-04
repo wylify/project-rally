@@ -15,6 +15,18 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.18.1',
+    date: '2026-12-04',
+    title: 'Controller overhaul',
+    notes: [
+      'New Settings → Controller screen with a live pixel-art controller, button icons (Xbox, PlayStation or Nintendo) and a test mode.',
+      'Change any binding on its own, including the camera stick, look behind, view, reset, pause and co-driver; or set up everything in turn.',
+      'The right stick now works on more controllers, and can be set up by hand. Up and down move the camera over or under the car.',
+      'Camera stick modes: look (swings back) or orbit (stays put, R3 recentres), with speed, deadzone and inversion. It also turns the camera in the menus.',
+      'More options: southpaw or right-stick pedals layouts, steering sensitivity, trigger deadzone and vibration strength.',
+    ],
+  },
+  {
     version: '0.18.0',
     date: '2026-12-04',
     title: 'Mountains and hairpins',

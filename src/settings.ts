@@ -13,12 +13,30 @@ export interface PadBinding {
   full?: number;
 }
 
-export interface PadMapping {
-  steer?: PadBinding; // axis: rest = centre, full = full right
-  throttle?: PadBinding;
-  brake?: PadBinding;
-  handbrake?: PadBinding;
-}
+/** Everything on a controller that can be bound. */
+export type PadControl =
+  | 'steer' // axis: rest = centre, full = full right
+  | 'throttle'
+  | 'brake'
+  | 'handbrake'
+  | 'lookX' // axis: full = camera right
+  | 'lookY' // axis: full = camera up
+  | 'lookBack'
+  | 'recentre'
+  | 'camera'
+  | 'reset'
+  | 'pause'
+  | 'voice';
+
+/** Per controller. Missing: the default; null: deliberately not bound. */
+export type PadMapping = Partial<Record<PadControl, PadBinding | null>>;
+
+/** 'southpaw': right stick steers, left looks. 'pedals': right stick up/down is throttle/brake. */
+export type StickLayout = 'default' | 'southpaw' | 'pedals';
+/** 'hold': the view follows the stick and swings back. 'orbit': the stick moves
+ *  the camera and it stays there. */
+export type CamStick = 'hold' | 'orbit' | 'off';
+export type PadIcons = 'auto' | 'xbox' | 'playstation' | 'nintendo';
 
 export interface Settings {
   touchSteer: TouchSteer;
@@ -27,6 +45,18 @@ export interface Settings {
   padDeadzone: number;
   padCurve: number; // steering response exponent (1 = linear)
   rumble: boolean;
+  /** Vibration strength, 0..1. */
+  rumbleLevel: number;
+  padLayout: StickLayout;
+  padSteerSens: number;
+  padTriggerDeadzone: number;
+  padCamStick: CamStick;
+  padLookDeadzone: number;
+  padLookSpeed: number;
+  padInvertX: boolean;
+  padInvertY: boolean;
+  /** Button pictures. */
+  padIcons: PadIcons;
   driftAssist: boolean;
   camera: string;
   graphics: 'high' | 'low' | 'ultra';
@@ -103,6 +133,16 @@ const defaults: Settings = {
   padDeadzone: 0.08,
   padCurve: 1.35,
   rumble: true,
+  rumbleLevel: 1,
+  padLayout: 'default',
+  padSteerSens: 1,
+  padTriggerDeadzone: 0.04,
+  padCamStick: 'hold',
+  padLookDeadzone: 0.15,
+  padLookSpeed: 1,
+  padInvertX: false,
+  padInvertY: false,
+  padIcons: 'auto',
   driftAssist: true,
   camera: 'chase',
   // Phones start on the lighter setting.

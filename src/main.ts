@@ -40,9 +40,11 @@ import { Precip } from './precip';
 import { TIMES, TIME_LABEL, WEATHERS, WEATHER_LABEL, applyConditions, conditionsFor, randomConditions } from './weather';
 import type { Conditions, TimeOfDay, Weather } from './weather';
 import { GhostRecorder, loadBest, sampleGhost, saveBest, BestRun } from './ghost';
-import { BindingDetector, REMAP_STEPS, clearMapping, describeBinding, firstPad, padName, saveMapping } from './gamepad';
+import { bindingsFor, firstPad, padName } from './gamepad';
+import { bindingName } from './padArt';
+import { ControllerMenu } from './controllerMenu';
 import { capabilitiesHtml, detectCapabilities } from './capabilities';
-import { MinimapPos, NotePos, PadMapping, saveSettings, Settings, settings, TouchSteer } from './settings';
+import { MinimapPos, NotePos, saveSettings, Settings, settings, TouchSteer } from './settings';
 import { canInstall, install, onInstallChange } from './install';
 import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from './update';
 import { exportSave, importSave, isPersisted, requestPersistence } from './save';
@@ -598,6 +600,7 @@ function startRun(): void {
   stuckTimer = 0;
   best = endless ? loadBest(endlessKey(endless.cfg)) : loadBest(currentSpec.id);
   recorder.reset();
+  chase.recentre();
   state = 'countdown';
   acc = 0;
   showOverlay(null);
@@ -619,8 +622,8 @@ let menuItems: MenuItem[] = [];
 let menuSel = 0;
 let menuEl: HTMLElement | null = null;
 
-type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'remap' | 'whatsnew' | 'endless' | 'list' | 'cars';
-const OVERLAYS: OverlayId[] = ['menu', 'pause', 'results', 'settings', 'remap', 'whatsnew', 'endless', 'list', 'cars'];
+type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'controller' | 'whatsnew' | 'endless' | 'list' | 'cars';
+const OVERLAYS: OverlayId[] = ['menu', 'pause', 'results', 'settings', 'controller', 'whatsnew', 'endless', 'list', 'cars'];
 function showOverlay(id: OverlayId | null): void {
   if (id !== 'cars') closeShowroom();
   focus.wait = 0; // where the car fits changes with the menu
@@ -1635,11 +1638,6 @@ function resume(): void {
 
 // ------------------------------------------------------------------ settings
 const STEER_LABEL: Record<TouchSteer, string> = { drag: 'DRAG', buttons: 'BUTTONS', tilt: 'TILT' };
-const CURVES: [number, string][] = [
-  [1, 'LINEAR'],
-  [1.35, 'SMOOTH'],
-  [1.8, 'PRECISE'],
-];
 const VOLUME_ROWS = [
   ['MASTER', 'volume'],
   ['ENGINE', 'engineVolume'],
@@ -1928,52 +1926,11 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       },
     },
     {
-      label: 'STICK DEADZONE',
-      sub: `${Math.round(settings.padDeadzone * 100)}%`,
-      action: () => {
-        settings.padDeadzone = cycle([0.03, 0.06, 0.08, 0.12, 0.16], settings.padDeadzone);
-        saveSettings();
-        reopen('STICK DEADZONE')();
-      },
-    },
-    {
-      label: 'STEERING RESPONSE',
-      sub: (CURVES.find((c) => c[0] === settings.padCurve) ?? CURVES[1])[1],
-      action: () => {
-        const i = CURVES.findIndex((c) => c[0] === settings.padCurve);
-        settings.padCurve = CURVES[(i + 1) % CURVES.length][0];
-        saveSettings();
-        reopen('STEERING RESPONSE')();
-      },
-    },
-    {
-      label: 'VIBRATION',
-      sub: settings.rumble ? 'ON' : 'OFF',
-      action: () => {
-        settings.rumble = !settings.rumble;
-        saveSettings();
-        if (settings.rumble) input.pad.rumble(0.6, 0.6, 200);
-        reopen('VIBRATION')();
-      },
-    },
-    {
-      label: 'REMAP CONTROLLER',
-      sub: pad ? padName(pad) : 'none connected',
-      action: () => {
-        if (pad) startRemap(back);
-        else toast('Connect a controller and press any button');
-      },
+      label: 'CONTROLLER',
+      sub: pad ? `${padName(pad)} · bindings, sticks, camera` : 'bindings, sticks, camera, vibration',
+      action: () => controllerMenu.open(() => openSettings(back, 'CONTROLLER')),
     },
   ];
-  if (pad && settings.padMappings[pad.id])
-    items.push({
-      label: 'RESET CONTROLLER MAPPING',
-      action: () => {
-        clearMapping(pad);
-        toast('Controller mapping reset');
-        reopen('REMAP CONTROLLER')(); // the reset item disappears once used
-      },
-    });
   items.push(
     {
       label: 'BACK UP PROGRESS',
@@ -2006,79 +1963,29 @@ function applyDriftSetting(): void {
   gui.controllersRecursive().forEach((c) => c.updateDisplay());
 }
 
-// ------------------------------------------------------------------ controller remap
-interface RemapState {
-  pad: Gamepad;
-  detector: BindingDetector | null;
-  delay: number;
-  step: number;
-  mapping: PadMapping;
-  back: () => void;
-}
-let remap: RemapState | null = null;
+// ------------------------------------------------------------------ controller
+const controllerMenu = new ControllerMenu({
+  show: () => showOverlay('controller'),
+  setMenu: (container, items, sel) => setMenu(container, items, sel),
+  setBack: (back) => (menuBack = back),
+  toast: (msg) => toast(msg),
+  rumble: (strong, weak, ms) => input.pad.rumble(strong, weak, ms),
+});
+const controllerOpen = () => !$('controller').classList.contains('hidden');
 
-function startRemap(back: () => void): void {
-  const pad = firstPad();
-  if (!pad) return;
-  remap = { pad, detector: null, delay: 0.6, step: 0, mapping: {}, back };
-  showOverlay('remap');
-  $('remapPad').textContent = padName(pad);
-  setMenu($('remapList'), [
-    { label: 'SKIP THIS STEP', action: () => remapAdvance(undefined) },
-    { label: 'CANCEL', action: endRemap },
-  ]);
-  renderRemap('');
+/** The camera stick as it turns the menu scene (not southpaw's, which is the
+ *  left stick and moves through the menus). */
+function menuStick(): { x: number; y: number } {
+  const p = input.pad.state;
+  return settings.padLayout === 'southpaw' ? { x: 0, y: 0 } : { x: p.lookX, y: p.lookY };
 }
 
-function renderRemap(note: string): void {
-  if (!remap) return;
-  const st = REMAP_STEPS[remap.step];
-  $('remapPrompt').textContent = st ? st.prompt : 'Saved!';
-  $('remapStep').textContent = st ? `STEP ${remap.step + 1} / ${REMAP_STEPS.length}` : '';
-  $('remapNote').textContent = note;
-}
-
-function remapAdvance(b: PadMapping[keyof PadMapping]): void {
-  if (!remap) return;
-  const key = REMAP_STEPS[remap.step].key;
-  if (b) remap.mapping[key] = b;
-  remap.step++;
-  remap.detector?.next();
-  if (remap.step >= REMAP_STEPS.length) {
-    saveMapping(remap.pad, remap.mapping);
-    const parts = REMAP_STEPS.map((s) => `${s.key}: ${describeBinding(remap!.mapping[s.key])}`).join(' · ');
-    toast('Controller saved — ' + parts);
-    endRemap();
-    return;
-  }
-  renderRemap(b ? `${key}: ${describeBinding(b)}` : `${key}: kept default`);
-}
-
-function endRemap(): void {
-  const back = remap?.back ?? openMainMenu;
-  remap = null;
-  openSettings(back, 'REMAP CONTROLLER');
-}
-
-function updateRemap(dt: number): void {
-  if (!remap) return;
-  if (remap.delay > 0) {
-    // Let go of the button that opened this screen before reading the pad.
-    remap.delay -= dt;
-    if (remap.delay <= 0) {
-      remap.detector = new BindingDetector(remap.pad);
-      remap.detector.next();
-    }
-    return;
-  }
-  const b = remap.detector!.poll(dt);
-  if (!b) return;
-  if (REMAP_STEPS[remap.step].key === 'steer' && b.kind === 'button') {
-    renderRemap('Steering needs a stick or wheel (an axis), not a button. Try again.');
-    remap.detector!.next();
-    return;
-  }
-  remapAdvance(b);
+/** The key and button that put the car back on the road. */
+function resetHint(): string {
+  const pad = input.source === 'gamepad' ? firstPad() : null;
+  if (!pad) return 'PRESS R TO RESET';
+  const b = bindingsFor(pad, 'reset')[0];
+  return b ? `PRESS ${bindingName(b, pad)} TO RESET` : 'PRESS R TO RESET';
 }
 
 // ------------------------------------------------------------------ toasts & help
@@ -2109,6 +2016,7 @@ input.onSourceChange = () => {
 input.pad.onConnect = (name, connected) => {
   toast(connected ? `Controller connected: ${name}` : `Controller disconnected: ${name}`);
   if (!$('settings').classList.contains('hidden') && menuBack) openSettings(menuBack, menuSel);
+  if (controllerOpen()) controllerMenu.refresh();
 };
 
 function finishRun(): void {
@@ -2247,12 +2155,12 @@ function menuInput(): void {
     renderMenu();
   }
   if (input.consume('Enter', 'Space', 'pad:0', 'pad:9')) menuItems[menuSel]?.action();
-  else if (input.consume('Escape', 'KeyP', 'pad:1', 'touch:pause') && menuBack) menuBack();
+  else if (input.consume('Escape', 'KeyP', 'pad:1', 'touch:pause', ...(state === 'paused' ? ['act:pause'] : [])) && menuBack) menuBack();
 }
 
 /** The system or browser "back": up one level in menus, pause while driving. */
 function goBack(): void {
-  if (remap) endRemap();
+  if (controllerMenu.busy) controllerMenu.cancel();
   else if (state === 'menu' || state === 'paused') menuBack?.();
   else if (state === 'finished') {
     // The last item on the results screen leads out of it.
@@ -2508,25 +2416,32 @@ function frame(now: number): void {
   if (input.consume('KeyT')) gui._hidden ? (gui.show(), debugEl.classList.remove('hidden')) : (gui.hide(), debugEl.classList.add('hidden'));
   if (input.consume('KeyM')) audio.setMuted(!audio.muted);
   if (input.consume('KeyV')) voiceOn = !voiceOn;
-  if (input.consume('KeyC', 'pad:4', 'touch:cam')) setCamera(CAM_MODES[(CAM_MODES.indexOf(chase.mode) + 1) % CAM_MODES.length]);
+  const driving = state === 'running' || state === 'countdown';
+  if (driving && input.consume('act:voice')) {
+    voiceOn = !voiceOn;
+    toast(`CO-DRIVER VOICE ${voiceOn ? 'ON' : 'OFF'}`);
+  }
+  if (input.consume('act:recentre')) chase.recentre();
+  if (input.consume('KeyC', 'touch:cam', ...(driving ? ['act:camera'] : []))) setCamera(CAM_MODES[(CAM_MODES.indexOf(chase.mode) + 1) % CAM_MODES.length]);
   if (toastTimer > 0 && (toastTimer -= dt) <= 0) $('toast').classList.add('hidden');
 
-  if (remap) {
-    updateRemap(dt);
-    // Only explicit skip/cancel from keyboard or taps while remapping.
-    if (input.consume('Escape')) endRemap();
+  if (controllerMenu.busy) {
+    // Only taps, clicks and ESC while binding or testing.
+    if (input.consume('Escape')) controllerMenu.cancel();
   } else if (state === 'menu' || state === 'paused') {
     menuInput();
   } else if (state === 'finished' && !$('results').classList.contains('hidden')) {
     menuInput();
-  } else if (input.consume('Escape', 'KeyP', 'pad:9', 'touch:pause')) {
+  } else if (input.consume('Escape', 'KeyP', 'act:pause', 'touch:pause')) {
     pausedFrom = state;
     openPause();
   }
-  if ((state === 'running' || state === 'countdown') && input.consume('KeyR', 'pad:3', 'touch:reset')) resetToRoad();
+  // (Not on the frame a menu press resumed the game.)
+  if (driving && (state === 'running' || state === 'countdown') && input.consume('KeyR', 'act:reset', 'touch:reset')) resetToRoad();
+  if (controllerOpen()) controllerMenu.update(dt);
   updateTouchVisibility();
   checkTilt();
-  audio.setActive(!document.hidden && !remap && state !== 'menu' && state !== 'paused');
+  audio.setActive(!document.hidden && !controllerOpen() && state !== 'menu' && state !== 'paused');
 
   const simulating = stage && (state === 'running' || state === 'countdown' || state === 'finished');
   if (simulating && stage) {
@@ -2649,6 +2564,9 @@ function frame(now: number): void {
       }
       chase.lookIn.x = input.look.x;
       chase.lookIn.y = input.look.y;
+      chase.orbitIn.x = input.orbit.x;
+      chase.orbitIn.y = input.orbit.y;
+      chase.lookSpeed = settings.padLookSpeed;
       chase.update(dt, car, stage, rough * 10, { p: renderP, q: renderQ });
       // Console only: a fixed camera to look at the scenery (game.view = [x, y, z, tx, ty, tz]).
       if (debugView) {
@@ -2669,7 +2587,7 @@ function frame(now: number): void {
     const offBy = stage.distanceToRoad(car.p.x, car.p.z);
     const stuck = car.up.y < 0.3 || (state === 'running' && car.speed < 1 && offBy > 8);
     stuckTimer = stuck ? stuckTimer + dt : 0;
-    $('hint').textContent = stuckTimer > 1.5 ? 'PRESS R / Y TO RESET' : offTrackTimer > 0.8 ? 'TOO FAR FROM THE ROAD' : '';
+    $('hint').textContent = stuckTimer > 1.5 ? resetHint() : offTrackTimer > 0.8 ? 'TOO FAR FROM THE ROAD' : '';
     if (state === 'running') autoReset(dt, offBy);
 
     updateHud(dt);
@@ -2704,7 +2622,7 @@ function frame(now: number): void {
     syncParkedCar();
     menuFocus(dt);
     const g = GFX[settings.graphics];
-    backdrop.update(dt, { mode: garage.open ? 'garage' : 'home', live: menuSceneLive(), focusX: focus.x, focusY: focus.y, quality: g.density, reach: g.fog });
+    backdrop.update(dt, { mode: garage.open ? 'garage' : 'home', live: menuSceneLive(), focusX: focus.x, focusY: focus.y, quality: g.density, reach: g.fog, stickX: menuStick().x, stickY: menuStick().y });
   } else {
     if (backdrop.active) leaveBackdrop();
     if (stage) pipeline.render(renderer, scene, chase.camera);

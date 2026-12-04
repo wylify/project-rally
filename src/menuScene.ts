@@ -496,6 +496,9 @@ export interface BackdropFrame {
   /** Where on screen (px) the car should sit, clear of the menu. */
   focusX: number;
   focusY: number;
+  /** The controller's camera stick, -1..1 (x: right, y: up). */
+  stickX: number;
+  stickY: number;
   /** Scenery amount (graphics setting). */
   quality: number;
   /** View distance factor (graphics setting). */
@@ -514,7 +517,9 @@ export class MenuBackdrop {
   private order: number[];
   private next = 0;
   private car: CarModel | null = null;
-  private angle = 0.9;
+  private angle = 0.95;
+  /** Camera height added by the player, metres. */
+  private lift = 0;
   private age = 0;
   /** Camera framing, eased towards the mode's. */
   private cam = { fov: 40, dist: 9.5, height: 2, look: 0.1, fx: 0, fy: 0, set: false };
@@ -637,7 +642,13 @@ export class MenuBackdrop {
       if (Math.abs(target.fx - c.fx) > 0.5 || Math.abs(target.fy - c.fy) > 0.5) this.dirty = true;
     }
     if (moving) this.angle += dt * (garage ? 0.5 : 0.075);
-    else if (!this.dirty) return; // the still picture is already on screen
+    const steered = f.stickX !== 0 || f.stickY !== 0;
+    if (steered) {
+      this.angle += f.stickX * dt * 1.8;
+      this.lift = Math.max(-1.4, Math.min(5, this.lift - f.stickY * dt * 4));
+      this.dirty = true;
+    }
+    if (!moving && !this.dirty) return; // the still picture is already on screen
 
     // Home scenes are drawn at up to 30 fps: the camera moves slowly.
     this.sinceRender += dt;
@@ -646,12 +657,12 @@ export class MenuBackdrop {
     this.dirty = false;
 
     const cam = this.camera;
-    const a = moving ? this.angle : 0.95;
+    const a = this.angle;
     const bob = moving && !garage ? Math.sin(this.angle * 1.7) * 0.35 : 0;
     const x = Math.sin(a) * c.dist;
     const z = Math.cos(a) * c.dist;
     const ground = this.current.land.height(x, z);
-    cam.position.set(x, Math.max(c.height + bob, ground - PARK_Y + 1.2), z);
+    cam.position.set(x, Math.max(c.height + bob + this.lift, ground - PARK_Y + 1.2), z);
     cam.fov = c.fov;
     cam.aspect = aspect;
     cam.far = this.current.biome.fogFar * f.reach * 2.4;
