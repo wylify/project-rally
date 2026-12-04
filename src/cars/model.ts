@@ -983,6 +983,10 @@ export class CarModel {
     this.glowState();
   }
 
+  get braking(): boolean {
+    return this.stopping;
+  }
+
   set braking(on: boolean) {
     this.stopping = on;
     this.glowState();

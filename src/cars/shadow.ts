@@ -3,6 +3,7 @@
 // Everything is one mesh in world space whose vertices follow the ground.
 
 import * as THREE from 'three';
+import { retroUniforms } from '../retro';
 import { WHEEL_R, WHEEL_X } from './shape';
 
 /** What the shadow needs to know about the ground. */
@@ -65,14 +66,18 @@ export class CarShadow {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     const material = new THREE.ShaderMaterial({
+      uniforms: { uNight: retroUniforms.uNight },
       vertexShader: `attribute float aAlpha; attribute float aKind; varying vec2 vUv; varying float vAlpha; varying float vKind;
         void main(){ vUv = uv; vAlpha = aAlpha; vKind = aKind; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
       // A soft rounded rectangle for the body, a soft disc for a tyre.
-      fragmentShader: `varying vec2 vUv; varying float vAlpha; varying float vKind;
+      // At night there is little sky light to shade, and the car's own lamps
+      // reach in under it, so the body's shadow is much fainter.
+      fragmentShader: `uniform float uNight; varying vec2 vUv; varying float vAlpha; varying float vKind;
         void main(){
           vec2 d = abs(vUv * 2.0 - 1.0);
           float shape = vKind < 0.5 ? 1.0 - smoothstep(0.66, 1.0, pow(pow(d.x, 4.0) + pow(d.y, 4.0), 0.25)) : 1.0 - smoothstep(0.35, 1.0, length(d));
-          gl_FragColor = vec4(0.0, 0.0, 0.0, shape * vAlpha);
+          float night = vKind < 0.5 ? 1.0 - 0.6 * uNight : 1.0;
+          gl_FragColor = vec4(0.0, 0.0, 0.0, shape * vAlpha * night);
         }`,
       // Blended, but drawn with the solid things: after the ground (render
       // order 1) and before the car (2), so the car is always drawn over it.

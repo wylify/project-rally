@@ -15,6 +15,16 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.18.4',
+    date: '2026-12-04',
+    title: 'Better car lights',
+    notes: [
+      'Headlights now throw two beams, one from each lamp, that merge a short way ahead. A broken headlamp puts out its own side.',
+      'Tail lamps cast red light on the road behind the car, much more of it under braking.',
+      'The shadow under the car is fainter at night.',
+    ],
+  },
+  {
     version: '0.18.3',
     date: '2026-12-04',
     title: 'Less memory, fewer stutters',

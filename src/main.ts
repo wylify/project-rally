@@ -474,6 +474,7 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   scene.add(sky);
   applyLook(b);
   retroUniforms.uHead.value = 0;
+  retroUniforms.uTail.value = 0;
   precipKind = undefined;
   precip.set(b.precip ?? null, new THREE.Color(b.fog).lerp(new THREE.Color(0xffffff), b.night ? 0.15 : 0.45));
   dust.color = new THREE.Color(b.roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
@@ -543,6 +544,7 @@ function loadEndless(cfg: EndlessConfig): void {
   progress = track.startIndex;
   updateEndlessLook();
   retroUniforms.uHead.value = 0;
+  retroUniforms.uTail.value = 0;
   dust.color = new THREE.Color(b.roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
   cond = track.condFor(0);
   lastSector = -1;
@@ -1249,6 +1251,7 @@ function openSavedPage(s: Saved): void {
 const backdrop = new MenuBackdrop(renderer, pipeline, (b) => {
   setLook(b);
   retroUniforms.uHead.value = 0;
+  retroUniforms.uTail.value = 0;
 });
 const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 /** The car picker: open, and which car is being looked at. */
@@ -2632,8 +2635,8 @@ function frame(now: number): void {
     updateHud(dt);
     if (sky) sky.position.copy(chase.camera.position);
     precip.update(chase.camera.position);
-    // Headlights: a cone from the front of the drawn car, angled slightly down.
-    // Each broken headlamp takes some of the beam with it.
+    // Headlights: two beams from the front of the drawn car, angled slightly
+    // down. A broken headlamp all but puts its own beam out.
     const inTunnel = Number.isFinite(stage.ceilingAt?.(car.p.x, car.p.z) ?? Infinity);
     // No rain or snow under a tunnel roof.
     const roofed = Number.isFinite(stage.ceilingAt?.(chase.camera.position.x, chase.camera.position.z) ?? Infinity);
@@ -2645,13 +2648,26 @@ function frame(now: number): void {
       precip.points.visible = !!(endless ? precipKind : world.precip);
       wasRoofed = false;
     }
-    carMesh.lightsOn = inTunnel || (world.headlights ?? 0) > 0;
-    const hl = Math.max(world.headlights ?? 0, inTunnel ? 0.8 : 0) * (1 - (damage.headL ? 0.35 : 0) - (damage.headR ? 0.35 : 0));
+    const lit = inTunnel || (world.headlights ?? 0) > 0;
+    carMesh.lightsOn = lit;
+    // Tail lamps: a faint red glow on whatever is behind while the lights are
+    // on, and a much stronger one under braking.
+    const tail = carMesh.braking ? 1.53 : lit ? 0.5 : 0;
+    retroUniforms.uTail.value = damage.tailL && damage.tailR ? 0 : tail;
+    if (tail > 0) {
+      retroUniforms.uTailDir.value.set(0, 0, -1).applyQuaternion(renderQ);
+      retroUniforms.uTailPos.value.set(0, 0.15, -2.15).applyQuaternion(renderQ).add(renderP);
+      retroUniforms.uTailSide.value.set(1, 0, 0).applyQuaternion(renderQ);
+      retroUniforms.uTailLamps.value.set(damage.tailL ? 0 : 1, damage.tailR ? 0 : 1);
+    }
+    const hl = Math.max(world.headlights ?? 0, inTunnel ? 0.8 : 0);
     retroUniforms.uHead.value = hl;
     if (hl > 0) {
       const f = tmpV.set(0, -0.08, 1).applyQuaternion(renderQ).normalize();
       retroUniforms.uHeadDir.value.copy(f);
       retroUniforms.uHeadPos.value.copy(renderP).addScaledVector(f, 2.2).add(tmpV.set(0, 0.15, 0));
+      retroUniforms.uHeadSide.value.set(1, 0, 0).applyQuaternion(renderQ);
+      retroUniforms.uHeadLamps.value.set(damage.headL ? 0.15 : 1, damage.headR ? 0.15 : 1);
     }
   }
 

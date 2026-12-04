@@ -23,10 +23,18 @@ export const retroUniforms = {
   uFogFar: { value: 700 },
   uTime: { value: 0 },
   uNight: { value: 0 },
-  // Car headlights: a spotlight cone from the front of the car.
-  uHeadPos: { value: new THREE.Vector3() },
+  // Car headlights: a beam from each of the two headlamps.
+  uHeadPos: { value: new THREE.Vector3() }, // midway between the lamps
   uHeadDir: { value: new THREE.Vector3(0, 0, 1) },
+  uHeadSide: { value: new THREE.Vector3(1, 0, 0) }, // towards the left lamp
+  uHeadLamps: { value: new THREE.Vector2(1, 1) }, // left, right: 1 = whole
   uHead: { value: 0 },
+  // Tail lamps: red light spilling behind the car, more of it under braking.
+  uTailPos: { value: new THREE.Vector3() }, // midway between the lamps
+  uTailDir: { value: new THREE.Vector3(0, 0, -1) }, // out of the back
+  uTailSide: { value: new THREE.Vector3(1, 0, 0) }, // towards the left lamp
+  uTailLamps: { value: new THREE.Vector2(1, 1) }, // left, right: 1 = whole
+  uTail: { value: 0 },
   // Exhaust flames: a brief orange point light behind the car.
   uFlamePos: { value: new THREE.Vector3() },
   uFlame: { value: 0 },
@@ -171,7 +179,14 @@ const fragment = /* glsl */ `
   uniform vec3 uGroundAmb;
   uniform vec3 uHeadPos;
   uniform vec3 uHeadDir;
+  uniform vec3 uHeadSide;
+  uniform vec2 uHeadLamps;
   uniform float uHead;
+  uniform vec3 uTailPos;
+  uniform vec3 uTailDir;
+  uniform vec3 uTailSide;
+  uniform vec2 uTailLamps;
+  uniform float uTail;
   uniform vec3 uFlamePos;
   uniform float uFlame;
   uniform sampler2D uMap;
@@ -324,9 +339,43 @@ const fragment = /* glsl */ `
           vec3 Lh = uHeadPos - vWorld;
           float dh = length(Lh);
           Lh /= dh;
-          float cone = smoothstep(0.8, 0.95, dot(-Lh, uHeadDir));
-          float facing = 0.35 + 0.65 * max(dot(N, Lh), 0.0);
-          light += vec3(1.0, 0.95, 0.82) * (uHead * 2.6 * cone * facing / (1.0 + dh * dh * 0.0035));
+          // The point as seen from the car: metres ahead, to the left and up.
+          vec3 rel = vWorld - uHeadPos;
+          float ahead = dot(rel, uHeadDir);
+          if (ahead > 0.0) {
+            float inv = 1.0 / max(ahead, 0.1);
+            float side = dot(rel, uHeadSide);
+            float rise = dot(rel, cross(uHeadDir, uHeadSide)) * inv;
+            // One beam per lamp, 0.55 m off centre and toed out a little, so
+            // there are two pools just ahead of the car that soon merge.
+            vec2 across = (side - vec2(0.55, -0.55)) * inv - vec2(0.075, -0.075);
+            vec2 r = sqrt(across * across * 35.0 + rise * rise * 25.0);
+            float beams = dot(1.0 - smoothstep(0.45, 1.3, r), uHeadLamps);
+            // And a weak wide spill that keeps the verges readable.
+            float spill = 1.0 - smoothstep(0.55, 1.25, length(vec2(side * inv * 1.5, rise * 2.2)));
+            spill *= 0.5 * (uHeadLamps.x + uHeadLamps.y);
+            float facing = 0.35 + 0.65 * max(dot(N, Lh), 0.0);
+            light += vec3(1.0, 0.95, 0.82) * (uHead * (1.9 * beams + 0.9 * spill) * facing / (1.0 + dh * dh * 0.0035));
+          }
+        }
+        if (uTail > 0.0) {
+          vec3 rel = vWorld - uTailPos;
+          // Behind the lamps, easing in from just under the tail of the car.
+          float back = smoothstep(-0.7, 0.8, dot(rel, uTailDir));
+          if (back > 0.0) {
+            vec3 off = uTailSide * 0.55;
+            vec3 La = off - rel;
+            vec3 Lb = -off - rel;
+            float da = dot(La, La);
+            float db = dot(Lb, Lb);
+            float glow = uTailLamps.x * (0.35 + 0.65 * max(dot(N, La * inversesqrt(da)), 0.0)) / (1.0 + da * 0.2)
+              + uTailLamps.y * (0.35 + 0.65 * max(dot(N, Lb * inversesqrt(db)), 0.0)) / (1.0 + db * 0.2);
+            // Fades right out by about 10 m.
+            glow *= back * (1.0 - smoothstep(25.0, 110.0, min(da, db)));
+            // Washed out in daylight.
+            float dusk = 1.0 - smoothstep(0.25, 1.1, dot(uSunColor, vec3(0.33)));
+            light += vec3(1.0, 0.06, 0.02) * (uTail * (0.2 + 0.8 * dusk) * glow);
+          }
         }
         if (uFlame > 0.0) {
           vec3 Lf = uFlamePos - vWorld;
