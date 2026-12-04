@@ -114,6 +114,8 @@ export interface Settings {
   showFps: boolean;
   /** Frame rate cap: 'auto' is 30 on ULTRA LOW graphics and off otherwise. */
   fpsLimit: 'auto' | 'off' | '60' | '30';
+  /** Render height (lines); 'auto' follows the graphics setting. */
+  resolution: 'auto' | '320' | '240' | '200';
   /** The device check has run once (it may have picked ULTRA LOW graphics). */
   gfxChecked: boolean;
   /** Menu background: a moving scene or a still picture ('auto': still on ULTRA LOW). */
@@ -182,6 +184,7 @@ const defaults: Settings = {
   notePos: 'bottom-left',
   showFps: false,
   fpsLimit: 'auto',
+  resolution: 'auto',
   gfxChecked: false,
   menuScene: 'auto',
 };

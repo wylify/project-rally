@@ -255,11 +255,20 @@ function viewShare(fogFar: number): number {
   return Math.max(GFX[settings.graphics].fog, Math.min(1, MIN_VIEW / fogFar));
 }
 
+/** Lines drawn: the chosen resolution, or the graphics setting's own. */
+function renderHeight(): number {
+  return settings.resolution === 'auto' ? GFX[settings.graphics].res : Number(settings.resolution);
+}
+
+function resolutionLabel(): string {
+  return settings.resolution === 'auto' ? `AUTO · ${renderHeight()}p` : `${renderHeight()}p`;
+}
+
 function applyGraphics(rebuild: boolean): void {
   const g = GFX[settings.graphics];
-  pipeline.verticalRes = g.res;
+  pipeline.verticalRes = renderHeight();
   pipeline.glow = g.glow;
-  retroCfg.resolution = g.res;
+  retroCfg.resolution = renderHeight();
   resize();
   // In the menus the backdrop has the light; the world gets its own back when they close.
   if (backdrop.active) backdrop.refreshLook();
@@ -1842,6 +1851,16 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       },
     },
     {
+      label: 'RESOLUTION',
+      sub: resolutionLabel(),
+      action: () => {
+        settings.resolution = cycle<Settings['resolution']>(['auto', '320', '240', '200'], settings.resolution);
+        saveSettings();
+        applyGraphics(false);
+        reopen('RESOLUTION')();
+      },
+    },
+    {
       label: 'MENU BACKGROUND',
       sub: menuSceneLabel(),
       action: () => {
@@ -2265,7 +2284,7 @@ fE.add(P, 'downforce', 0, 3, 0.05);
 fE.close();
 const retroCfg = { resolution: 320, vertexSnap: false, affineTextures: true, dither: true, colorDepth: 64, glow: 0.3, grade: 1, camera: 'chase' };
 const fR = gui.addFolder('Retro look');
-fR.add(retroCfg, 'resolution', { '240p (PS1)': 240, '320p': 320, '448p (PS2)': 448, native: 0 }).onChange((v: number) => {
+fR.add(retroCfg, 'resolution', { '200p': 200, '240p (PS1)': 240, '320p': 320, '448p (PS2)': 448, native: 0 }).onChange((v: number) => {
   pipeline.verticalRes = v === 0 ? innerHeight : v;
   resize();
 });
@@ -2704,11 +2723,32 @@ function upcomingNote(): PaceNote | undefined {
 }
 
 const minimap = new Minimap($('minimap') as HTMLCanvasElement);
+/** Minimap redraws per second on ULTRA LOW (every frame otherwise). */
+const MINIMAP_HZ_ULTRA = 15;
+let minimapDrawn = 0;
+function drawMinimap(): void {
+  if (!stage) return;
+  if (settings.graphics === 'ultra') {
+    const now = performance.now();
+    // (Slack of a few ms, so a 30 fps cap gives every other frame.)
+    if (now - minimapDrawn < 1000 / MINIMAP_HZ_ULTRA - 4) return;
+    minimapDrawn = now;
+  }
+  minimap.draw(stage, car, progress);
+}
+
+/** The pace note as last written, so the page only changes when it does. */
+let noteShown = '';
+function showNote(html: string): void {
+  if (html === noteShown) return;
+  noteShown = html;
+  $('note').innerHTML = html;
+}
 let lastKm = -1;
 function updateHud(dt: number): void {
   if (!stage) return;
   $('time').textContent = fmt(raceTime);
-  minimap.draw(stage, car, progress);
+  drawMinimap();
   $('speed').textContent = String(Math.round(car.kmh));
   $('gear').textContent = car.gearLabel;
   $('rpm').style.width = `${Math.min(100, (car.rpm / car.params.redline) * 100)}%`;
@@ -2739,18 +2779,19 @@ function updateHud(dt: number): void {
   } else drift.classList.add('hidden');
   // Next pace note within ~150 m.
   const note = upcomingNote();
-  const el = $('note');
   if (note && state !== 'finished') {
     const dist = Math.max(0, note.index - progress);
+    // Shown in 5 m steps: fewer redraws, and easier to read.
+    const shown = Math.round(dist / 5) * 5;
     const arrow = note.kind ? (note.kind === 'jump' || note.kind === 'crest' ? '▲' : '!') : note.dir < 0 ? '◀' : '▶';
-    el.innerHTML = `<span class="arrow">${arrow}</span><span>${noteText(note)}</span><span class="dist">${dist > 5 ? dist + 'm' : ''}</span>`;
+    showNote(`<span class="arrow">${arrow}</span><span>${noteText(note)}</span><span class="dist">${dist > 5 ? shown + 'm' : ''}</span>`);
     // Call it ~3 s ahead.
     const callDist = Math.max(45, car.speed * 3);
     if (state === 'running' && dist < callDist && lastCalled !== note.index) {
       lastCalled = note.index;
       speak(noteText(note).replace("DON'T", 'dont').replace('!', ','));
     }
-  } else el.innerHTML = '';
+  } else showNote('');
 }
 
 addEventListener('resize', resize);

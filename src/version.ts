@@ -15,6 +15,16 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.18.2',
+    date: '2026-12-04',
+    title: 'Lighter on weak devices',
+    notes: [
+      'Ultra Low has a much shorter view and fog distance, and holds less scenery in memory.',
+      'New setting: resolution (auto, 320p, 240p or 200p).',
+      'Pace notes redraw only when they change, with the distance in 5 m steps. On Ultra Low the minimap redraws less often.',
+    ],
+  },
+  {
     version: '0.18.1',
     date: '2026-12-04',
     title: 'Controller overhaul',
