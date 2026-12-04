@@ -53,6 +53,8 @@ export class TerrainStream {
     private readonly root: THREE.Group,
     private readonly chunks: TerrainChunk[],
     private readonly radius: number,
+    /** Chunks are let go this far beyond the radius. */
+    private readonly slack = 250,
   ) {}
 
   /** Everything in reach of (x, z), at once (before the start). */
@@ -63,7 +65,8 @@ export class TerrainStream {
   /** Drops chunks well out of reach and builds up to `budget` of the nearest coming into it. */
   update(x: number, z: number, budget = 1): void {
     const r2 = this.radius ** 2;
-    const drop2 = (this.radius + 250) ** 2;
+    const drop2 = (this.radius + this.slack) ** 2;
+    const now2 = Math.min(450, this.radius) ** 2;
     const d2 = (c: TerrainChunk) => (c.x - x) ** 2 + (c.z - z) ** 2;
     for (const [k, g] of this.live) {
       if (d2(this.chunks[k]) < drop2) continue;
@@ -73,7 +76,7 @@ export class TerrainStream {
     }
     // Right around the car (after a restart or a reset far along) nothing may wait.
     for (let k = 0; k < this.chunks.length; k++) {
-      if (this.live.has(k) || d2(this.chunks[k]) > 450 ** 2) continue;
+      if (this.live.has(k) || d2(this.chunks[k]) > now2) continue;
       const g = this.chunks[k].build();
       this.live.set(k, g);
       this.root.add(g);
@@ -925,7 +928,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         if (any) list.push({ x: stage.ox + (ci + CHUNK / 2) * CELL, z: stage.oz + (cj + CHUNK / 2) * CELL, build: () => buildChunk(ci, cj) });
       }
     // Out to where the haze is all but solid, plus the reach of a chunk's corner.
-    const terrain = new TerrainStream(root, list, b.fogFar * reach * 1.6 + CHUNK * CELL * 0.71);
+    const terrain = new TerrainStream(root, list, b.fogFar * reach * 1.6 + CHUNK * CELL * 0.71, reach < 1 ? 120 : 250);
     terrain.prime(stage.xs[stage.startIndex], stage.zs[stage.startIndex]);
     root.userData.terrain = terrain;
   }

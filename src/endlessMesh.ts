@@ -1291,7 +1291,10 @@ export class EndlessView {
     if (farBuilds >= maxFar) done = false;
 
     // Forget what is far behind.
-    const behind = progress - BEHIND;
+    // A short view keeps less behind the car too.
+    const short = this.reach < 0.6;
+    const behind = progress - (short ? 450 : BEHIND);
+    const keepNear = short ? 450 : 700;
     while (this.firstPiece < tr.pieces.length && (this.firstPiece + 1) * PIECE < behind) {
       const v = this.pieceViews.get(this.firstPiece);
       if (v) this.disposeObj(v);
@@ -1303,7 +1306,7 @@ export class EndlessView {
       if (t.reachMax >= behind || t.reachMax < 0) continue;
       const dx = t.x0 + TILE_M / 2 - carX;
       const dz = t.z0 + TILE_M / 2 - carZ;
-      if (dx * dx + dz * dz < 700 * 700) continue;
+      if (dx * dx + dz * dz < keepNear * keepNear) continue;
       const v = this.tileViews.get(t.key);
       if (v) this.disposeObj(v.obj);
       this.tileViews.delete(t.key);

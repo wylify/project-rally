@@ -242,10 +242,18 @@ function disposeGroup(g: THREE.Object3D): void {
 const GFX = {
   high: { res: 320, density: 1, glow: 0.3, fog: 1, label: 'HIGH' },
   low: { res: 320, density: 0.45, glow: 0, fog: 1, label: 'LOW (faster)' },
-  // Weak hardware: fewer pixels and a shorter view, so less is drawn and built.
-  ultra: { res: 240, density: 0.45, glow: 0, fog: 0.6, label: 'ULTRA LOW (240p, short view)' },
+  // Weak hardware: fewer pixels and a much shorter view, so less is drawn, built and held in memory.
+  ultra: { res: 240, density: 0.45, glow: 0, fog: 0.4, label: 'ULTRA LOW (240p, very short view)' },
 } as const;
 const GFX_ORDER = ['high', 'low', 'ultra'] as const;
+
+/** Fog is never pulled in closer than this (m), so corners can still be read in fog and snow. */
+const MIN_VIEW = 130;
+
+/** Share of a biome's view distance drawn at the current graphics setting. */
+function viewShare(fogFar: number): number {
+  return Math.max(GFX[settings.graphics].fog, Math.min(1, MIN_VIEW / fogFar));
+}
 
 function applyGraphics(rebuild: boolean): void {
   const g = GFX[settings.graphics];
@@ -258,14 +266,14 @@ function applyGraphics(rebuild: boolean): void {
   else if (world) applyLook(world);
   if (rebuild && endless) {
     endless.view.quality = g.density;
-    endless.view.setReach(g.fog);
+    endless.view.setReach(viewShare(endless.track.base.fogFar));
     endless.view.clearViews();
     endless.view.prime(progress, car.p.x, car.p.z);
   } else if (rebuild && stage instanceof Stage && stageGroup) {
     scene.remove(stageGroup);
     disposeGroup(stageGroup);
     knock.clear();
-    stageGroup = buildStageScene(stage, g.density, g.fog);
+    stageGroup = buildStageScene(stage, g.density, viewShare(stage.biome.fogFar));
     scene.add(stageGroup);
   }
 }
@@ -305,7 +313,7 @@ function unloadWorld(): void {
 function setLook(b: Biome): void {
   retroUniforms.uNight.value = b.night ? 1 : 0;
   retroUniforms.uFogColor.value.set(b.fog);
-  const fog = GFX[settings.graphics].fog;
+  const fog = viewShare(b.fogFar);
   retroUniforms.uFogNear.value = b.fogNear * fog;
   retroUniforms.uFogFar.value = b.fogFar * fog;
   retroUniforms.uSunColor.value.set(b.sun);
@@ -323,7 +331,7 @@ function setLook(b: Biome): void {
 function applyLook(b: Biome): void {
   world = b;
   setLook(b);
-  const fog = GFX[settings.graphics].fog;
+  const fog = viewShare(b.fogFar);
   if (chase.camera.far !== b.fogFar * fog * 2.4) {
     chase.camera.far = b.fogFar * fog * 2.4;
     chase.camera.updateProjectionMatrix();
@@ -438,7 +446,7 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   const b = applyConditions(base, cond);
   const st = new Stage(b, spec);
   stage = st;
-  stageGroup = buildStageScene(st, GFX[settings.graphics].density, GFX[settings.graphics].fog);
+  stageGroup = buildStageScene(st, GFX[settings.graphics].density, viewShare(b.fogFar));
   scene.add(stageGroup);
   life = new Life(st, b, spec.seed);
   scene.add(life.root);
@@ -501,7 +509,7 @@ function loadEndless(cfg: EndlessConfig): void {
   unloadWorld();
   carMesh.root.visible = true;
   const track = new EndlessTrack(cfg);
-  const view = new EndlessView(track, GFX[settings.graphics].density, GFX[settings.graphics].fog);
+  const view = new EndlessView(track, GFX[settings.graphics].density, viewShare(track.base.fogFar));
   endless = { track, view, cfg };
   stage = track;
   scene.add(view.root);
@@ -2471,7 +2479,8 @@ function frame(now: number): void {
   if (endless) {
     // Stream scenery within a small per-frame budget; more if it falls behind.
     const tr = endless.track;
-    const behind = tr.placedTo < Math.min(progress + 500, tr.final - 2);
+    // (Short views build less far ahead, so "behind" starts closer.)
+    const behind = tr.placedTo < Math.min(progress + Math.min(500, endless.view.ahead - 100), tr.final - 2);
     const t0 = performance.now();
     endless.view.update(progress, car.p.x, car.p.z, chase.camera.position.x, chase.camera.position.z, t0 + (behind ? 14 : state === 'running' || state === 'countdown' ? 2.5 : 6));
     // (In the menus the backdrop has the light.)
