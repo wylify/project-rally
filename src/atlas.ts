@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { mulberry32 } from './noise';
-import { hash, makeCanvas, normalizeMean, paint, pfbm, pnoise, rgb, smoothstep, worley, wrapped } from './textures';
+import { hash, makeCanvas, normalizeMean, paint, pfbm, pnoise, rgb, smoothstep, worley, wrapped, halfTextures, sized } from './textures';
 
 export const SURF = {
   GRAIN: 0,
@@ -496,10 +496,13 @@ function timber(seed: number): HTMLCanvasElement {
 // ------------------------------------------------------------------ atlas
 
 let atlas: THREE.Texture | null = null;
+let atlasHalf = false;
 
 /** The shared surface atlas (built once, kept for the session). */
 export function surfaceAtlas(): THREE.Texture {
-  if (atlas) return atlas;
+  if (atlas && atlasHalf === halfTextures()) return atlas;
+  atlas?.dispose();
+  atlasHalf = halfTextures();
   const tiles: HTMLCanvasElement[] = [
     grain(11),
     plaster(12),
@@ -532,7 +535,7 @@ export function surfaceAtlas(): THREE.Texture {
     for (const dx of [-T, 0, T]) for (const dy of [-T, 0, T]) ctx.drawImage(t, cx + dx, cy + dy);
     ctx.restore();
   });
-  const t = new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(sized(c));
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;

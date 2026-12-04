@@ -19,6 +19,7 @@ import { EndlessView } from './endlessMesh';
 import { RetroPipeline, retroUniforms } from './retro';
 import { Vehicle, defaultParams, DriveInput } from './vehicle';
 import { Minimap } from './minimap';
+import { setHalfTextures } from './textures';
 import { Life } from './life';
 import { drawPreview } from './preview';
 import { CarModel } from './cars/model';
@@ -228,13 +229,22 @@ let lastSector = -1;
 let lastLeg = -1;
 let resets = 0;
 
+/** Frees a stage's or sky's geometry, materials and textures. */
 function disposeGroup(g: THREE.Object3D): void {
+  const free = (mat: THREE.Material) => {
+    // A material does not take its textures with it (shared ones are marked to keep).
+    for (const u of Object.values((mat as THREE.ShaderMaterial).uniforms ?? {})) {
+      const tex = u.value as THREE.Texture | null;
+      if (tex?.isTexture && !tex.userData.keep) tex.dispose();
+    }
+    mat.dispose();
+  };
   g.traverse((o) => {
     const m = o as THREE.Mesh;
     if (m.geometry) m.geometry.dispose();
     const mat = m.material as THREE.Material | THREE.Material[] | undefined;
-    if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-    else mat?.dispose();
+    if (Array.isArray(mat)) mat.forEach(free);
+    else if (mat) free(mat);
   });
 }
 
@@ -266,6 +276,7 @@ function resolutionLabel(): string {
 
 function applyGraphics(rebuild: boolean): void {
   const g = GFX[settings.graphics];
+  setHalfTextures(settings.graphics === 'ultra');
   pipeline.verticalRes = renderHeight();
   pipeline.glow = g.glow;
   retroCfg.resolution = renderHeight();

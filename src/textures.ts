@@ -15,8 +15,30 @@ export function makeCanvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
   return [c, c.getContext('2d')!];
 }
 
-export function toTexture(c: HTMLCanvasElement, repeat = true): THREE.CanvasTexture {
-  const t = new THREE.CanvasTexture(c);
+let halfSize = false;
+
+/** ULTRA LOW keeps textures at half size: a quarter of the memory. Applies to textures made from now on. */
+export function setHalfTextures(on: boolean): void {
+  halfSize = on;
+}
+
+export function halfTextures(): boolean {
+  return halfSize;
+}
+
+/** The canvas a texture is made from: scaled to half when textures are kept
+ *  small. Small ones (signs, banners) stay, to remain readable. */
+export function sized(c: HTMLCanvasElement): HTMLCanvasElement {
+  if (!halfSize || Math.min(c.width, c.height) < 64) return c;
+  const [m, ctx] = makeCanvas(c.width >> 1, c.height >> 1);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(c, 0, 0, m.width, m.height);
+  return m;
+}
+
+/** `exact` keeps the canvas as it is (it was put together from sized ones). */
+export function toTexture(c: HTMLCanvasElement, repeat = true, exact = false): THREE.CanvasTexture {
+  const t = new THREE.CanvasTexture(exact ? c : sized(c));
   t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -823,8 +845,9 @@ function bareCard(seed: number, trunk: number, birch: boolean): THREE.Texture {
  *  twigs don't drop below the alpha cut and vanish in the distance. */
 function thinCardTexture(c: HTMLCanvasElement): THREE.CanvasTexture {
   const t = cardTexture(c);
-  const mips: HTMLCanvasElement[] = [c];
-  let prev = c;
+  const base = t.image as HTMLCanvasElement;
+  const mips: HTMLCanvasElement[] = [base];
+  let prev = base;
   while (prev.width > 1 || prev.height > 1) {
     const [m, ctx] = makeCanvas(Math.max(1, prev.width >> 1), Math.max(1, prev.height >> 1));
     ctx.drawImage(prev, 0, 0, m.width, m.height);
@@ -1377,7 +1400,7 @@ export function packCards(texs: THREE.Texture[]): CardAtlas {
     levels.push(c);
     if (lw === 1 && lh === 1) break;
   }
-  const tex = toTexture(c0, false);
+  const tex = toTexture(c0, false, true);
   tex.anisotropy = 1;
   tex.mipmaps = levels;
   tex.generateMipmaps = false;

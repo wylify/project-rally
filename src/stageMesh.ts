@@ -38,8 +38,14 @@ interface TerrainChunk {
   /** Centre of the chunk. */
   x: number;
   z: number;
-  build: () => THREE.Group;
+  /** Builds the chunk in steps, so one can be spread over several frames. */
+  build: () => Generator<void, THREE.Group, void>;
 }
+
+/** A chunk centred this close to the car (m) is built at once if it is still missing. */
+const MUST_BUILD = 320;
+/** Ground is streamed at least this far out (m), so chunks have time to be built before they are needed. */
+const MIN_STREAM = 480;
 
 /**
  * The detailed stage ground, streamed: chunks are built as the car comes
@@ -48,6 +54,8 @@ interface TerrainChunk {
  */
 export class TerrainStream {
   private live = new Map<number, THREE.Group>();
+  /** The chunk being built, a few steps each frame. */
+  private job: { k: number; steps: Generator<void, THREE.Group, void> } | null = null;
 
   constructor(
     private readonly root: THREE.Group,
@@ -62,11 +70,11 @@ export class TerrainStream {
     this.update(x, z, Infinity);
   }
 
-  /** Drops chunks well out of reach and builds up to `budget` of the nearest coming into it. */
-  update(x: number, z: number, budget = 1): void {
+  /** Drops chunks well out of reach and spends about `ms` on the nearest coming into it. */
+  update(x: number, z: number, ms = 2): void {
     const r2 = this.radius ** 2;
     const drop2 = (this.radius + this.slack) ** 2;
-    const now2 = Math.min(450, this.radius) ** 2;
+    const must2 = Math.min(MUST_BUILD, this.radius) ** 2;
     const d2 = (c: TerrainChunk) => (c.x - x) ** 2 + (c.z - z) ** 2;
     for (const [k, g] of this.live) {
       if (d2(this.chunks[k]) < drop2) continue;
@@ -74,29 +82,53 @@ export class TerrainStream {
       g.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
       this.live.delete(k);
     }
+    if (this.job && d2(this.chunks[this.job.k]) >= drop2) this.job = null;
     // Right around the car (after a restart or a reset far along) nothing may wait.
     for (let k = 0; k < this.chunks.length; k++) {
-      if (this.live.has(k) || d2(this.chunks[k]) > now2) continue;
-      const g = this.chunks[k].build();
-      this.live.set(k, g);
-      this.root.add(g);
-    }
-    while (budget-- > 0) {
-      let best = -1;
-      let bd = r2;
-      for (let k = 0; k < this.chunks.length; k++) {
-        if (this.live.has(k)) continue;
-        const d = d2(this.chunks[k]);
-        if (d < bd) {
-          bd = d;
-          best = k;
-        }
+      if (this.live.has(k) || d2(this.chunks[k]) > must2) continue;
+      if (this.job?.k !== k) this.finish(k, this.chunks[k].build());
+      else {
+        this.finish(k, this.job.steps);
+        this.job = null;
       }
-      if (best < 0) return;
-      const g = this.chunks[best].build();
-      this.live.set(best, g);
-      this.root.add(g);
     }
+    const start = performance.now();
+    for (;;) {
+      if (!this.job) {
+        let best = -1;
+        let bd = r2;
+        for (let k = 0; k < this.chunks.length; k++) {
+          if (this.live.has(k)) continue;
+          const d = d2(this.chunks[k]);
+          if (d < bd) {
+            bd = d;
+            best = k;
+          }
+        }
+        if (best < 0) return;
+        this.job = { k: best, steps: this.chunks[best].build() };
+      }
+      const step = this.job.steps.next();
+      if (step.done) {
+        this.add(this.job.k, step.value);
+        this.job = null;
+      }
+      // More time for one that is getting close.
+      const urgent = this.job && d2(this.chunks[this.job.k]) < (MUST_BUILD + 80) ** 2;
+      if (performance.now() - start >= (urgent ? ms * 3 : ms)) return;
+    }
+  }
+
+  /** Runs the rest of a chunk's steps now. */
+  private finish(k: number, steps: Generator<void, THREE.Group, void>): void {
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    this.add(k, step.value);
+  }
+
+  private add(k: number, g: THREE.Group): void {
+    this.live.set(k, g);
+    this.root.add(g);
   }
 
   /** Chunks built now / chunks with ground in them. */
@@ -106,7 +138,7 @@ export class TerrainStream {
 }
 
 /** Trees (ULTRA LOW) are kept only this close to the road (m). */
-const TREE_REACH = 120;
+const TREE_REACH = 75;
 
 /**
  * Distance to the road on a coarse grid of terrain blocks (BLOCK cells each).
@@ -802,7 +834,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     mix[n * 2] = m0;
     mix[n * 2 + 1] = m1;
   };
-  const buildChunk = (ci: number, cj: number): THREE.Group => {
+  const buildChunk = function* (ci: number, cj: number): Generator<void, THREE.Group, void> {
     const out = new THREE.Group();
     // The chunk plus a block all round, so the neighbours' steps are known too.
     const wi0 = Math.max(0, ci - BLOCK);
@@ -816,7 +848,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const gCol = new Float32Array(ln * 3);
     const gMix = new Float32Array(ln * 2);
     const H = stage.height;
-    for (let lj = 0; lj < lnz; lj++)
+    for (let lj = 0; lj < lnz; lj++) {
       for (let li = 0; li < lnx; li++) {
         const i = wi0 + li;
         const j = wj0 + lj;
@@ -826,6 +858,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         dist[l] = stage.dist[g];
         cellLook(i, j, gNor, gCol, gMix, l);
       }
+      yield;
+    }
     const grid = { nx: lnx, nz: lnz, height, col: gCol, nor: gNor, mix: gMix, dist };
     const stepAt = (bi: number, bj: number): number => {
       if (bi < 0 || bj < 0 || bi >= bnx || bj >= bnz) return 1;
@@ -834,13 +868,15 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       return steps[k];
     };
     const full: number[] = [];
-    for (let j = cj; j < Math.min(cj + CHUNK, nz - 1); j += BLOCK)
+    for (let j = cj; j < Math.min(cj + CHUNK, nz - 1); j += BLOCK) {
       for (let i = ci; i < Math.min(ci + CHUNK, nx - 1); i += BLOCK) {
         const bi = i / BLOCK;
         const bj = j / BLOCK;
         if (!drawn(bi, bj)) continue;
         blockTriangles(full, lnx, i - wi0, j - wj0, Math.min(BLOCK, nx - 1 - i), Math.min(BLOCK, nz - 1 - j), stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)]);
       }
+      yield;
+    }
     if (full.length) {
       // Keep only the vertices the triangles use.
       const local = new Map<number, number>();
@@ -875,6 +911,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       geo.computeBoundingSphere();
       releaseAfterUpload(geo);
       out.add(new THREE.Mesh(geo, terrainMat));
+      yield;
     }
     // Skirt along the corridor's edge so no gap shows where the far land meets it.
     const sp: number[] = [];
@@ -928,7 +965,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         if (any) list.push({ x: stage.ox + (ci + CHUNK / 2) * CELL, z: stage.oz + (cj + CHUNK / 2) * CELL, build: () => buildChunk(ci, cj) });
       }
     // Out to where the haze is all but solid, plus the reach of a chunk's corner.
-    const terrain = new TerrainStream(root, list, b.fogFar * reach * 1.6 + CHUNK * CELL * 0.71, reach < 1 ? 120 : 250);
+    const terrain = new TerrainStream(root, list, Math.max(MIN_STREAM, b.fogFar * reach * 1.6 + CHUNK * CELL * 0.71), reach < 1 ? 120 : 250);
     terrain.prime(stage.xs[stage.startIndex], stage.zs[stage.startIndex]);
     root.userData.terrain = terrain;
   }

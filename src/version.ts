@@ -15,6 +15,16 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.18.3',
+    date: '2026-12-04',
+    title: 'Less memory, fewer stutters',
+    notes: [
+      'Fixed: memory no longer grows with every stage you load.',
+      'Stage ground is built a little at a time while you drive, for fewer stutters.',
+      'Ultra Low keeps textures at half size and, on stages, trees only near the road.',
+    ],
+  },
+  {
     version: '0.18.2',
     date: '2026-12-04',
     title: 'Lighter on weak devices',
