@@ -11,6 +11,7 @@
 import { River } from './river';
 import type { Follow } from './river';
 import type { Barrier, Biome, Season, Surface } from './biomes';
+import { END_CLEAR, Massif, STAGE_SWELL, TUNNEL_EVEN, evenStretch, evenTunnel, boxBlur, capGrade, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, swellAt, type RoadFeature } from './relief';
 import { Coast, SEA_LEVEL, SHORE_KEEP, reliefFor, ultraOf } from './coast';
 import type { CoastSpec } from './coast';
 import { FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
@@ -19,6 +20,8 @@ import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
 import { pisteDistOf, planSki } from './ski';
+import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm, turningPerKm, twistLevelFor } from './levels';
+import type { Levels } from './levels';
 import { RoadPlanner, bankProfile, wearAt } from './roadgen';
 import type { PlannedCorner, PlannedEvent } from './roadgen';
 import { asianSolids } from './asian';
@@ -37,6 +40,12 @@ const BEYOND = 190;
 const CROSS_CLEAR = 7;
 /** Horizontal metres per metre of rise of the banks under an overpass. */
 const UNDER_BANK = 1.1;
+/** How near a rated road may run to itself: `beside` metres within `recent`
+ *  samples of road (a hairpin's legs), `apart` metres from anything older.
+ *  Steeper levels keep further apart, or the banks between would be cliffs. */
+export function ratedSpacing(hills: number): { beside: number; recent: number; apart: number } {
+  return hills >= 5 ? { beside: 20, recent: 220, apart: 70 } : hills === 4 ? { beside: 18, recent: 260, apart: 62 } : { beside: 15, recent: 340, apart: 48 };
+}
 const HILL: HillGround = { rise: 0, base: 0, w: 0, out: 0 };
 
 /** Everything needed to build a stage. The same spec always gives the same stage. */
@@ -93,6 +102,9 @@ export interface TrackSpec {
   summit?: boolean;
   /** Loops that bring the road back over itself on a bridge (0 or 1). */
   crossings?: number;
+  /** Twistiness, elevation and hairpin width: builds a rated road (levels.ts).
+   *  Unset builds the road as it was before levels. */
+  levels?: Levels;
   /** Driven the other way: built as usual, then run from its far end back
    *  (a summit-to-shore descent from a shore-to-summit climb). */
   reverse?: boolean;
@@ -323,7 +335,9 @@ export interface PaceNote {
   extra?: string;
   /** A corner that tightens: the severity it starts at ("4 TIGHTENS 2"). */
   entry?: number;
-  shape?: 'tightens' | 'opens' | 'square' | 'hairpin';
+  shape?: 'tightens' | 'opens' | 'square' | 'hairpin' | 'acute';
+  /** For a hairpin: open or tight (unset: regular). */
+  bend?: 'open' | 'tight';
   /** Turns through a long way. */
   long?: boolean;
   /** Over a crest into it. */
@@ -371,11 +385,19 @@ export function crestsBeforeCorners(ys: number[], notes: PaceNote[], hills: numb
   }
 }
 
+/** Whether a call rules out putting a blind crest or a dip beside it: a corner
+ *  too sharp to be arrived at blind, or a crest or jump already there. */
+export function unseen(n: PaceNote): boolean {
+  if (n.crest || n.bump || n.kind === 'jump') return true;
+  return !n.kind && (n.severity <= 2 || n.shape === 'hairpin' || n.shape === 'acute' || n.shape === 'square');
+}
+
 /** The pace note for a planned corner of a piece starting at sample `start`. */
 export function cornerNote(start: number, c: PlannedCorner): PaceNote {
   const n: PaceNote = { index: start + c.at, dir: -c.dir as -1 | 1, severity: c.severity, length: c.length };
   if (c.entry) n.entry = c.entry;
   if (c.shape && c.shape !== 'double') n.shape = c.shape;
+  if (c.bend) n.bend = c.bend;
   if (c.long) n.long = true;
   if (c.crest) n.crest = true;
   if (c.into) n.into = true;
@@ -448,6 +470,7 @@ export function terrainRawFor(b: Biome, x: number, z: number): number {
   const s = b.seed;
   let hgt = fbm(x / 260, z / 260, s, 5) * b.hilliness;
   hgt += Math.abs(fbm(x / 90, z / 90, s + 99, 3)) * b.hilliness * 0.25;
+  if (b.swell) hgt += b.swell * swellAt(s, x, z);
   return hgt;
 }
 
@@ -637,7 +660,9 @@ export class Stage implements Track {
     // Elevation scales the landscape itself (and with it the far ranges).
     const e = Math.min(1, spec.elevation);
     const ultra = (this.ultra = legacy ? 0 : ultraOf(spec.elevation));
-    this.biome = legacy ? biome : { ...biome, seed: spec.seed, hilliness: biome.hilliness * lerp(0.45, 2.0, e) * (1 + 0.3 * ultra), mountains: biome.mountains * lerp(0.8, 1.35, e) * (1 + 0.25 * ultra) };
+    if (legacy) this.biome = biome;
+    else if (spec.levels) this.biome = { ...biome, seed: spec.seed, ...ratedLand(biome, spec.levels.hills) };
+    else this.biome = { ...biome, seed: spec.seed, hilliness: biome.hilliness * lerp(0.45, 2.0, e) * (1 + 0.3 * ultra), mountains: biome.mountains * lerp(0.8, 1.35, e) * (1 + 0.25 * ultra) };
     this.coast = spec.coast ? new Coast(spec.seed, spec.coast.side, spec.coast.cliffs) : null;
     if (this.coast) this.coast.isles = spec.coast?.isles ?? biome.isles ?? 0;
     // Shore to summit starts on a low coastal plain.
@@ -649,8 +674,10 @@ export class Stage implements Track {
     this.townSurf = b.roadKind === 'snow' ? b.road : { ...TOWN_SURFACE, grip: TOWN_SURFACE.grip * ((b.wet ?? 0) > 0.5 ? 0.8 : 1) };
     this.apronSurf = b.roadKind === 'snow' ? b.road : roadSurface('gravel', b);
 
-    this.generateCentreline();
+    if (spec.levels && !legacy) this.layRatedRoad(spec.levels);
+    else this.generateCentreline();
     this.finishIndex = this.runOutAt + 50;
+    if (spec.levels && !legacy) this.fitRelief(spec.levels);
     const span = this.finishIndex - this.startIndex;
     this.checkpoints = [0.25, 0.5, 0.75].map((f) => Math.round(this.startIndex + span * f));
     this.computeWidths();
@@ -662,19 +689,13 @@ export class Stage implements Track {
       this.coast.cove = { z: this.zs[mid], half: 150 };
     }
     this.callNarrows();
-    if (!legacy && spec.climb) {
-      // A descent is the same land as the climb it was built from: the ramp
-      // runs from the bottom up.
-      const i0 = spec.reverse ? this.finishIndex : this.startIndex;
-      const i1 = spec.reverse ? this.startIndex : this.finishIndex;
-      const ux = this.xs[i1] - this.xs[i0];
-      const uz = this.zs[i1] - this.zs[i0];
-      const len = Math.hypot(ux, uz) || 1;
-      this.ramp = { x: this.xs[i0], z: this.zs[i0], ux: ux / len, uz: uz / len, len };
-    }
+    if (!legacy && spec.climb) this.ramp = this.climbRamp();
     this.computeRoadHeights();
     if (!legacy) this.pickFords();
-    if (this.ultra > 0) this.fitLandToRoad();
+    if (spec.levels && !legacy) this.evenTunnels();
+    if (spec.levels && !legacy) this.ys = capGrade(this.ys, spec.levels.hills, gradeEase(this.biome.roadKind));
+    if (this.ultra > 0 || (spec.levels && !legacy)) this.fitLandToRoad();
+    if (spec.levels && !legacy) this.raiseMassif(spec.levels.hills);
     if (!legacy) this.makeBridges();
     this.makeOverpasses();
     this.shapeCreeks();
@@ -857,7 +878,7 @@ export class Stage implements Track {
       }
       if (this.inTownIdx(mid)) continue;
       // The crowd knows where the action is: the signature corners and the big stops, both sides.
-      if (note.moment || bigStop || note.shape === 'hairpin') {
+      if (note.moment || bigStop || note.shape === 'hairpin' || note.shape === 'acute') {
         this.crowd(mid, note.dir, 22 + Math.floor(rng() * 14), rng, hw);
         this.crowd(clamp(mid - 25, 0, n - 1), -note.dir, 10 + Math.floor(rng() * 8), rng, hw);
       } else if (note.severity <= 4 && crowdToggle++ % 2 === 0) this.crowd(mid, note.dir, 14 + Math.floor(rng() * 10), rng, hw);
@@ -928,13 +949,81 @@ export class Stage implements Track {
     return this.nearTunnel(x, z) || (this.fords.length > 0 && this.inFord(x, z));
   }
 
+  /** The even slope that gives the stage its net climb. */
+  private climbRamp(): { x: number; z: number; ux: number; uz: number; len: number } {
+    // A descent is the same land as the climb it was built from: the ramp
+    // runs from the bottom up.
+    const i0 = this.spec.reverse ? this.finishIndex : this.startIndex;
+    const i1 = this.spec.reverse ? this.startIndex : this.finishIndex;
+    const ux = this.xs[i1] - this.xs[i0];
+    const uz = this.zs[i1] - this.zs[i0];
+    const len = Math.hypot(ux, uz) || 1;
+    return { x: this.xs[i0], z: this.zs[i0], ux: ux / len, uz: uz / len, len };
+  }
+
+  /**
+   * Rated roads: long hills are raised under the road, as big as it takes for
+   * it to climb what its level asks.
+   */
+  private fitRelief(levels: Levels): void {
+    if (this.spec.climb) this.ramp = this.climbRamp();
+    const swell = fitSwell((a) => {
+      this.biome.swell = a;
+      this.switchBase = null;
+      // Crests before corners add to it (on a copy of the calls).
+      const ys = this.roadProfile();
+      crestsBeforeCorners(ys, this.notes.map((n) => ({ ...n })), this.spec.elevation, this.spec.seed, (i) => i < this.startIndex + 60 || i > this.finishIndex - 40);
+      rhythm(ys, levels.hills, this.spec.seed, (p, q) => this.openRoad(p, q));
+      return climbingPerKm(softenCrests(ys, levels.hills, gradeEase(this.biome.roadKind)), this.startIndex, this.finishIndex);
+    }, HILL_LEVELS[levels.hills].target, STAGE_SWELL);
+    this.biome.swell = swell;
+    this.switchBase = null;
+    this.ramp = null;
+  }
+
+  /**
+   * Rated roads: the layout is tried, rated, and laid again, steering harder
+   * toward the level, until it turns as much as its twistiness level asks and
+   * is as long as the stage should be. The same spec always takes the same tries.
+   */
+  private layRatedRoad(levels: Levels): void {
+    const target = TWIST_LEVELS[levels.twist].target;
+    let aim = 1;
+    let best = { aim, attempt: 0, miss: Infinity };
+    let laid = -1;
+    for (let attempt = 0; attempt < 16; attempt++) {
+      this.generateCentreline(aim, attempt);
+      laid = attempt;
+      const finish = this.runOutAt + 50;
+      const got = turningPerKm(this.dxs, this.dzs, this.startIndex, finish);
+      const short = finish - this.startIndex < this.spec.length - 150;
+      const onLevel = twistLevelFor(got) === levels.twist && !short;
+      // The twisty levels promise hairpins or acute turns (where the land allows).
+      const sharp = this.notes.filter((n) => n.shape === 'hairpin' || n.shape === 'acute').length;
+      const dull = sharp < (levels.twist >= 4 ? levels.twist - 2 : 0);
+      const miss = Math.abs(Math.log((got + 1) / (target + 1))) + (onLevel ? 0 : 1) + (short ? 2 : 0) + (dull ? 0.5 : 0);
+      if (miss < best.miss) best = { aim, attempt, miss };
+      // (By the sea the road often can't turn that sharply: don't keep trying.)
+      if (onLevel && (!dull || (this.coast && attempt >= 5))) break;
+      // Gentler steps as it goes: the layout answers the steering only roughly.
+      aim = clamp(aim * clamp(((target + 1) / (got + 1)) ** (attempt < 5 ? 0.9 : 0.5), 0.6, 1.7), 0.35, 3);
+    }
+    if (laid !== best.attempt) this.generateCentreline(best.aim, best.attempt);
+  }
+
   // ---------------------------------------------------------------- centreline
-  private generateCentreline(): void {
+  /** @param aim, attempt: rated roads only (see layRatedRoad) */
+  private generateCentreline(aim = 1, attempt = 0): void {
+    // Start over, if this is another try.
+    for (const list of [this.xs, this.zs, this.dxs, this.dzs, this.notes, this.crossings]) list.length = 0;
+    this.switchbacks = null;
+    // Later tries also take another path.
+    const layout = this.spec.seed ^ Math.imul(attempt >> 1, 0x6a09e667);
     const spec = this.spec;
     const legacy = !!spec.legacy;
-    const rng = mulberry32(spec.seed);
+    const rng = mulberry32(layout);
     const target = legacy ? 2600 : 80 + spec.length + 15;
-    const conflictR = 75;
+    const conflictR = spec.levels ? ratedSpacing(spec.levels.hills).apart : 75;
     const hash = new Map<number, number[]>();
     const key = (x: number, z: number) => (Math.floor(x / 50) + 1000) * 4096 + (Math.floor(z / 50) + 1000);
 
@@ -951,7 +1040,19 @@ export class Stage implements Track {
     const hi = Math.round(target + 50 - 140);
     const villageAt = !legacy && spec.town >= 0 && hi - lo > 300 ? Math.round(lo + (hi - lo - 260) * spec.town) : -1;
     this.plannedTown = villageAt >= 0 ? [villageAt, villageAt + 260] : null;
-    const planner = legacy ? null : new RoadPlanner(spec.seed, { twist: spec.twist, elevation: spec.elevation, village: this.plannedTown, length: target, start: 80 });
+    const planner = legacy ? null : new RoadPlanner(layout, { twist: spec.twist, elevation: spec.elevation, village: this.plannedTown, length: target, start: 80, levels: spec.levels });
+    // Rated roads may run closer beside themselves: the legs of a tight hairpin
+    // stay near for longer than the sweeping roads of before ever did.
+    const spacing = spec.levels ? ratedSpacing(spec.levels.hills) : null;
+    const beside = spacing?.beside ?? 19;
+    const recentFor = spacing?.recent ?? 160;
+    /** Degrees per km the road has turned from the start straight on (rated roads). */
+    const turningSoFar = (): number | undefined => {
+      if (!spec.levels || xs.length < 380) return undefined;
+      let sum = 0;
+      for (let i = 85; i < xs.length; i += 5) sum += Math.abs(headings[i] - headings[i - 5]);
+      return (sum * (180 / Math.PI) * 1000) / (xs.length - 80) / aim;
+    };
 
     let x = 0;
     let z = 0;
@@ -972,14 +1073,14 @@ export class Stage implements Track {
           for (const k of list) {
             // Recent road may be close (a hairpin's legs), but never on top of
             // this: a tight run of corners must not loop back across itself.
-            const recent = k > idx - 160;
+            const recent = k > idx - recentFor;
             if (recent && (legacy || k > idx - 45)) continue;
             // Leaving the top of the switchbacks, their legs are close by on purpose.
             const sw = this.switchbacks;
             if (sw && idx < sw.b + 220 && k >= sw.a - 120 && k <= sw.b) continue;
             const ddx = xs[k] - px;
             const ddz = zs[k] - pz;
-            const r = recent ? 19 : conflictR;
+            const r = recent ? beside : conflictR;
             if (ddx * ddx + ddz * ddz < r * r) return true;
           }
         }
@@ -1047,7 +1148,9 @@ export class Stage implements Track {
       const saved = { x, z, h, notes: this.notes.length };
       const h0 = h;
       const side = rng() < 0.5 ? 1 : -1;
-      const R = 18;
+      const width = spec.levels?.hairpins;
+      const bend = width === 'tight' ? 'tight' : width === 'open' ? 'open' : undefined;
+      const R = bend === 'tight' ? 15 : bend === 'open' ? 24 : 18;
       const LEG = 85;
       const turns: number[] = []; // sample at the middle of each hairpin
       let ok = true;
@@ -1062,7 +1165,7 @@ export class Stage implements Track {
         }
       };
       const corner = (radius: number, angle: number, severity: number, dir: number, shape?: 'hairpin') => {
-        this.notes.push({ index: xs.length, dir: -dir as -1 | 1, severity, length: Math.round(Math.abs(angle) * radius), shape });
+        this.notes.push({ index: xs.length, dir: -dir as -1 | 1, severity, length: Math.round(Math.abs(angle) * radius), shape, ...(shape && bend ? { bend } : {}) });
         go(Math.round(Math.abs(angle) * radius), angle * dir);
       };
       corner(26, Math.PI / 2, 3, side);
@@ -1250,7 +1353,9 @@ export class Stage implements Track {
           // On the coast no corner turns further than is needed to line up again.
           maxAngle: onShore() ? Math.max(0.25, Math.abs(drift) + 0.6) : undefined,
           simple: fails > 8,
-          noLong: onShore(),
+          // Near the end of a rated stage, no long straight to run it far over length.
+          noLong: onShore() || (!!spec.levels && xs.length > target - 450),
+          turning: turningSoFar(),
         });
         let ok = true;
         for (let s = 0; s < piece.curv.length && ok; s++) {
@@ -1359,7 +1464,7 @@ export class Stage implements Track {
         nt.dir = -nt.dir as -1 | 1;
       }
       this.notes.reverse();
-      const sw = this.switchbacks;
+      const sw = this.switchbacks as Switchbacks | null;
       if (sw) {
         [sw.a, sw.b] = [N - 1 - sw.b, N - 1 - sw.a];
         sw.legs = sw.legs.map((l) => ({ a: N - 1 - l.b, b: N - 1 - l.a })).reverse();
@@ -2294,16 +2399,31 @@ export class Stage implements Track {
     }
     const r = this.ramp;
     const climb = r ? (this.spec.reverse ? -this.spec.climb : this.spec.climb) * smoothstep(-0.12, 1.12, ((x - r.x) * r.ux + (z - r.z) * r.uz) / r.len) : 0;
-    return this.coast ? this.coast.height(x, z, h, b.hilliness, climb) : h + climb + (this.landFit ? this.landFit(x, z) : 0);
+    const fit = this.landFit ? this.landFit(x, z) : 0;
+    if (!this.coast) return h + climb + fit + (this.massif ? this.massif.height(x, z) : 0);
+    // By the sea only rated roads are corrected, and not down to the shore.
+    const inland = fit && this.spec.levels ? fit * smoothstep(30, 110, this.coast.inland(x, z)) : 0;
+    const away = this.massif ? this.massif.height(x, z) * smoothstep(60, 220, this.coast.inland(x, z)) : 0;
+    return this.coast.height(x, z, h, coastRise(b), climb) + inland + away;
   }
 
   private switchBase: number | null = null;
 
-  /** Broad correction of the landscape toward the road (ultra hilly only). */
+  /** Broad correction of the landscape toward the road (rated and ultra hilly roads). */
   private landFit: ((x: number, z: number) => number) | null = null;
+  /** Rated stages: mountainsides and valleys standing back from the road. */
+  private massif: Massif | null = null;
+
+  private raiseMassif(l: Levels['hills']): void {
+    const m = new Massif(l, this.spec.seed);
+    if (!m.amp) return;
+    for (let i = 0; i < this.length; i += 7) m.add(this.xs[i], this.zs[i]);
+    for (const i of [this.startIndex, this.finishIndex]) m.add(this.xs[i], this.zs[i], END_CLEAR);
+    this.massif = m;
+  }
 
   /**
-   * A steep road cannot follow every ridge of an ultra hilly landscape. Where
+   * A road cannot follow every ridge of a hilly landscape. Where
    * it would end up deep in a trench or high on an embankment, raise or lower
    * the land around it, broadly enough that it still reads as natural hills.
    */
@@ -2327,7 +2447,7 @@ export class Stage implements Track {
           c[1] += w;
         }
     }
-    const strength = Math.min(1, this.ultra * 2) * 0.9;
+    const strength = this.spec.levels ? 0.65 : Math.min(1, this.ultra * 2) * 0.9;
     const at = (i: number, j: number) => {
       const c = sum.get(key(i, j));
       return c ? (c[0] / (c[1] + 0.3)) * strength : 0;
@@ -2341,27 +2461,18 @@ export class Stage implements Track {
     };
   }
 
-  private computeRoadHeights(): void {
-    const n = this.length;
+  /** The road's height from the land under it: smoothed and kept drivable. */
+  private roadProfile(): number[] {
+    // The centreline's length (also before the heights exist).
+    const n = this.xs.length;
     const legacy = !!this.spec.legacy;
     const e = Math.min(1, this.spec.elevation);
     const ultra = this.ultra;
     let ys = new Array<number>(n);
     for (let i = 0; i < n; i++) ys[i] = this.terrainRaw(this.xs[i], this.zs[i]);
+    if (this.spec.levels && !legacy) return ratedProfile(ys, this.spec.levels.hills, gradeEase(this.biome.roadKind));
     // Smooth along the road (box blur x3 ≈ gaussian).
-    const blur = (src: number[], r: number) => {
-      const out = new Array<number>(n);
-      for (let i = 0; i < n; i++) {
-        let sum = 0;
-        let c = 0;
-        for (let k = Math.max(0, i - r); k <= Math.min(n - 1, i + r); k++) {
-          sum += src[k];
-          c++;
-        }
-        out[i] = sum / c;
-      }
-      return out;
-    };
+    const blur = (src: number[], r: number) => boxBlur(src, r);
     const R = (a: number, b: number) => (legacy ? a : Math.round(lerp(a * 1.15, b, e) * (1 - 0.2 * ultra)));
     ys = blur(blur(blur(ys, R(22, 12)), R(22, 12)), R(12, 7));
     // Limit grade so it stays drivable (steeper on mountain stages), then re-smooth for crests.
@@ -2371,9 +2482,26 @@ export class Stage implements Track {
     ys = blur(blur(blur(ys, R(28, 14)), R(28, 14)), R(20, 9));
     // Ultra hilly: short rises and dips on top of the long climbs.
     if (ultra > 0) for (let i = 0; i < n; i++) ys[i] += ultra * 3.2 * fbm(i / 55, 9.3, this.spec.seed + 505, 2);
+    return ys;
+  }
+
+  private computeRoadHeights(): void {
+    const n = this.length;
+    const legacy = !!this.spec.legacy;
+    const e = Math.min(1, this.spec.elevation);
+    const ultra = this.ultra;
+    let ys = this.roadProfile();
     if (!legacy) crestsBeforeCorners(ys, this.notes, e + ultra * 0.5, this.spec.seed, (i) => this.inTownIdx(i) || i < this.startIndex + 60 || i > this.finishIndex - 40);
+    const rated = legacy ? undefined : this.spec.levels;
+    let shapes: RoadFeature[] = [];
+    if (rated) {
+      const busy = (p: number, q: number) =>
+        this.jumpAt.some((j) => j > p - 60 && j < q + 60) || this.tunnels.some((t) => t.a < q + 60 && t.b > p - 60) || this.crossings.some((c) => [c.a, c.b].some((k) => k > p - 180 && k < q + 180)) || [p, (p + q) >> 1, q].some((i) => this.inTownIdx(i));
+      shapes = rhythm(ys, rated.hills, this.spec.seed, (p, q) => this.openRoad(p, q) && !busy(p, q));
+      ys = softenCrests(ys, rated.hills, gradeEase(this.biome.roadKind));
+    }
     // The coast road stays clear of the water.
-    if (this.coast) ys = blur(ys.map((y) => Math.max(y, SEA_LEVEL + 2.4)), 10).map((y) => Math.max(y, SEA_LEVEL + 2.2));
+    if (this.coast) ys = boxBlur(ys.map((y) => Math.max(y, SEA_LEVEL + 2.4)), 10).map((y) => Math.max(y, SEA_LEVEL + 2.2));
     // Where the road crosses itself, one leg passes over the other.
     for (const c of this.crossings) {
       const [up, low] = ys[c.b] >= ys[c.a] ? [c.b, c.a] : [c.a, c.b];
@@ -2402,12 +2530,38 @@ export class Stage implements Track {
       }
     }
     // Flatten the start and finish areas.
-    const s0 = ys[this.startIndex];
-    for (let i = 0; i < this.startIndex + 70; i++) ys[i] = lerp(s0, ys[i], smoothstep(this.startIndex, this.startIndex + 70, i));
+    if (rated) levelStart(ys, this.startIndex + 10, this.startIndex + 150);
+    else {
+      const s0 = ys[this.startIndex];
+      for (let i = 0; i < this.startIndex + 70; i++) ys[i] = lerp(s0, ys[i], smoothstep(this.startIndex, this.startIndex + 70, i));
+    }
     this.joinRunOff(ys);
     this.ys = ys;
     if (this.switchbacks) this.levelProfile(this.switchbacks.a, this.switchbacks.b, 60);
+    for (const f of shapes) this.notes.push({ index: f.at - 40, dir: 1, severity: 0, length: 20, kind: 'crest', extra: f.call });
     if (!legacy) this.callCrests();
+  }
+
+  /** Rated roads run through a tunnel at one even slope: no crests, dips or
+   *  jumps in the dark. */
+  private evenTunnels(): void {
+    for (const t of this.tunnels) {
+      const a = t.a - TUNNEL_EVEN;
+      const b = t.b + TUNNEL_EVEN;
+      evenTunnel(this.ys, t.a, t.b);
+      const inside = (i: number) => i > a - 20 && i < b;
+      this.notes = this.notes.filter((n) => !((n.kind === 'crest' || n.kind === 'jump') && inside(n.index + 14)));
+      this.jumpAt = this.jumpAt.filter((j) => !inside(j));
+    }
+  }
+
+  /** Room for a crest or a dip between samples `p` and `q`: away from the ends,
+   *  the hairpin ladders, and corners too sharp to be arrived at blind. */
+  private openRoad(p: number, q: number): boolean {
+    if (p < this.startIndex + 170 || q > this.finishIndex - 60) return false;
+    const sw = this.switchbacks;
+    if (sw && p < sw.b + 40 && q > sw.a - 40) return false;
+    return !this.notes.some((n) => n.index < q + 30 && n.index + n.length > p - 15 && unseen(n));
   }
 
   /** How the road leans through its corners (none in the village, on bridges, in tunnels). */
@@ -2452,7 +2606,7 @@ export class Stage implements Track {
       if (r < 1.3 || r < rise(i - 4) || r < rise(i + 4) || i - last < 180) continue;
       if (this.inTownIdx(i) || this.jumpAt.some((j) => Math.abs(j - i) < 60)) continue;
       // Already called with the corner beyond it.
-      if (this.notes.some((nt) => (nt.crest && nt.index - i > -10 && nt.index - i < 50) || (nt.bump && Math.abs(nt.index - i) < 120))) continue;
+      if (this.notes.some((nt) => (nt.crest && nt.index - i > -10 && nt.index - i < 50) || ((nt.bump || nt.kind === 'crest') && Math.abs(nt.index - i) < 120))) continue;
       last = i;
       this.notes.push({ index: i - 10, dir: 1, severity: 0, length: 20, kind: 'crest' });
     }
@@ -2480,6 +2634,7 @@ export class Stage implements Track {
 
   /** Makes the road profile a straight ramp across [a, b], easing in either side. */
   private levelProfile(a: number, b: number, ease: number): void {
+    if (this.spec.levels && !this.spec.legacy) return evenStretch(this.ys, a, b, ease);
     const ya = this.ys[a];
     const slope = (this.ys[b] - ya) / (b - a);
     for (let k = Math.max(0, a - ease); k <= Math.min(this.length - 1, b + ease); k++) {
@@ -2787,7 +2942,9 @@ export class Stage implements Track {
             // they would spill onto a bridge deck).
             const banks = this.bridges.some((br) => Math.abs(br.i - n) < br.half + 6) ? 0 : snow;
             if (banks > 0) side = Math.max(side * (1 - banks), 0) + banks * (0.75 + 0.35 * (fbm(n / 40, 2.2, this.spec.seed, 2) * 0.5 + 0.5)) * Math.exp(-(((d - (hw + 2.1)) / 1.35) ** 2));
-            t = lerp(ry, t, w) + side * (1 - w) * (1 - tk);
+            let ground = lerp(ry, t, w);
+            if (this.spec.levels) ground = openVerge(ground, ry, d, hw, this.spec.levels.hills, this.spec.seed, n, ex * this.dzs[n] - ez * this.dxs[n] >= 0 ? 1 : -1, STAMP_RADIUS);
+            t = ground + side * (1 - w) * (1 - tk);
           }
         }
         // The public roads at the ends, and the levelled ground of the service park and stop control.

@@ -6,7 +6,9 @@ import GUI from 'lil-gui';
 import { BIOMES, Biome } from './biomes';
 import { Stage } from './stage';
 import type { PaceNote, Track, TrackSpec } from './stage';
-import { CHAMPIONSHIPS, RIVALS, TRACKS, biomeById, describeSpec, referenceTime, rivalTime, specById, specFromSeed } from './tracks';
+import { CHAMPIONSHIPS, RIVALS, STAGE_LEVELS, TRACKS, biomeById, describeSpec, referenceTime, rivalTime, specById, specFromSeed, withLevels } from './tracks';
+import { HAIRPIN_LABEL, HAIRPIN_STYLES, HILL_LEVELS, LEVELS, TWIST_LEVELS, decodeLevels, encodeLevels, hillLabel, rangeLabel, rateRoad, twistLabel } from './levels';
+import type { Level } from './levels';
 import type { Championship } from './tracks';
 import { SEASONS, SEASON_LABEL, applySeason, nativeSeason } from './seasons';
 import type { Season } from './biomes';
@@ -476,9 +478,10 @@ function endlessConfig(seed: number): EndlessConfig {
     lengthKm: settings.endlessLength,
     sectorKm: settings.endlessSector,
     changing: settings.endlessChanging,
-    ultra: settings.endlessUltra,
+    ultra: !ratedRoads() && settings.endlessUltra,
     biomeKm: settings.endlessBiomeKm,
     weatherRate: WEATHER_RATE[settings.endlessWeatherRate] ?? 1,
+    levels: ratedRoads() ? { twist: settings.endlessTwist, hills: settings.endlessHills, hairpins: settings.endlessHairpins } : undefined,
   };
 }
 
@@ -488,7 +491,7 @@ function endlessKey(cfg: EndlessConfig): string {
   const ss = b.season && b.season !== nativeSeason(biomeById(b.id)) ? `:${b.season}` : '';
   const every = biomeEvery(b, cfg.biomeKm, cfg.sectorKm);
   const wr = cfg.changing && (cfg.weatherRate ?? 1) !== 1 ? `:wx${cfg.weatherRate}` : '';
-  const hs = (cfg.ultra ? ':ultra' : '') + (every ? `:biome${every}` : '') + wr;
+  const hs = (cfg.ultra ? ':ultra' : '') + (every ? `:biome${every}` : '') + wr + (cfg.levels ? `:r${encodeLevels(cfg.levels)}` : '');
   return cfg.lengthKm > 0 ? `endless:${b.id}:${cfg.lengthKm}${ss}${hs}` : `endless-dist:${b.id}${ss}${hs}`;
 }
 
@@ -888,9 +891,101 @@ function openTireMenu(title: string, conditions: string, dressed: Biome[], go: (
   openList(`${title} · TYRES`, 'pick tyres for these conditions · ★ = best match', body, items, back, TIRES.indexOf(rec));
 }
 
+// ------------------------------------------------------------------ road levels
+const ratedRoads = () => settings.roads === 'rated';
+/** A stage on whichever roads are switched on. */
+const onRoads = (spec: TrackSpec) => (ratedRoads() ? withLevels(spec) : spec);
+const stageSpecs = () => TRACKS.map(onRoads);
+/** The stage of the seed in STAGE FROM SEED, with the levels chosen there. */
+function seededSpec(): TrackSpec {
+  const spec = specFromSeed(settings.stageSeed);
+  return ratedRoads() ? withLevels(spec, { twist: settings.stageTwist, hills: settings.stageHills, hairpins: settings.stageHairpins }) : spec;
+}
+/** The levels in a rated id that differ from the seed's own ("34t"), if any. */
+function chosenLevels(spec: TrackSpec): string | undefined {
+  return spec.levels && spec.id !== withLevels(specFromSeed(spec.seed)).id ? spec.id.split('~')[1] : undefined;
+}
+/** A saved seed: with its chosen levels, else on the roads switched on now. */
+function savedSpecOf(s: { seed: number; name: string; levels?: string }): TrackSpec {
+  const spec = specFromSeed(s.seed);
+  return { ...(s.levels ? withLevels(spec, decodeLevels(s.levels)) : onRoads(spec)), name: s.name };
+}
+
+const ROADS_LABEL = () => (ratedRoads() ? 'RATED · built to twistiness and elevation levels' : 'PREVIOUS · the roads as before, with their records');
+function roadsItem(reopen: () => void): MenuItem {
+  return {
+    label: 'ROADS',
+    sub: ROADS_LABEL(),
+    action: () => {
+      settings.roads = ratedRoads() ? 'previous' : 'rated';
+      saveSettings();
+      reopen();
+    },
+  };
+}
+
+/** Rows that cycle a level through AUTO and 1..5, and the hairpin width. */
+function levelItems(prefix: 'stage' | 'endless', reopen: (label: string) => void, auto: string): MenuItem[] {
+  const twist = `${prefix}Twist` as const;
+  const hills = `${prefix}Hills` as const;
+  const pins = `${prefix}Hairpins` as const;
+  const row = (label: string, sub: string, change: () => void): MenuItem => ({
+    label,
+    sub,
+    action: () => {
+      change();
+      saveSettings();
+      reopen(label);
+    },
+  });
+  const t = settings[twist] as Level;
+  const h = settings[hills] as Level;
+  return [
+    row('TWISTINESS', t ? `${twistLabel(t)} · ${TWIST_LEVELS[t].blurb}` : auto, () => (settings[twist] = (settings[twist] + 1) % 6)),
+    row('ELEVATION', h ? `${hillLabel(h)} · ${HILL_LEVELS[h].blurb}` : auto, () => (settings[hills] = (settings[hills] + 1) % 6)),
+    row('HAIRPINS', HAIRPIN_LABEL[settings[pins]], () => (settings[pins] = cycle(HAIRPIN_STYLES, settings[pins]))),
+  ];
+}
+
+/** Rows under a preview: how the road that was built rates. */
+function ratingRows(st: Stage): string {
+  const r = rateRoad(st);
+  const notes = st.notes.filter((n) => !n.kind && n.index >= st.startIndex && n.index <= st.finishIndex);
+  const count = (f: (n: PaceNote) => boolean) => notes.filter(f).length;
+  const pins = ([['OPEN', count((n) => n.bend === 'open')], ['REGULAR', count((n) => n.shape === 'hairpin' && !n.bend)], ['TIGHT', count((n) => n.bend === 'tight')]] as const).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(' · ');
+  const row = (a: string, b: string) => `<div><span>${a}</span><span>${b}</span></div>`;
+  return [
+    row('TWISTINESS', `${twistLabel(r.twist)} <small>${Math.round(r.turning)}°/KM</small>`),
+    row('ELEVATION', `${hillLabel(r.hills)} <small>${Math.round(r.climbing)} M/KM</small>`),
+    row('HAIRPINS', pins || 'NONE'),
+    row('ACUTE TURNS', String(count((n) => n.shape === 'acute') || 'NONE')),
+  ].join('');
+}
+
+/** The rating scales and what every stage on the list rates. */
+function openRatingGuide(back: () => void): void {
+  const row = (a: string, b: string) => `<div><span>${a}</span><span>${b}</span></div>`;
+  const head = (a: string, b: string) => `<div class="head"><span>${a}</span><span>${b}</span></div>`;
+  const body = [
+    head('TWISTINESS', 'TURNING PER KM'),
+    ...LEVELS.map((l) => row(`${twistLabel(l)} <small>${TWIST_LEVELS[l].blurb}</small>`, rangeLabel(TWIST_LEVELS, l, '°'))),
+    head('ELEVATION', 'CLIMB + DROP PER KM'),
+    ...LEVELS.map((l) => row(`${hillLabel(l)} <small>${HILL_LEVELS[l].blurb}</small>`, rangeLabel(HILL_LEVELS, l, 'M'))),
+    head('STAGE', ratedRoads() ? 'RATING' : 'RATED ROADS'),
+    ...TRACKS.map((t) => withLevels(t))
+      .map((s) => ({ s, l: s.levels ?? decodeLevels((STAGE_LEVELS[s.id] ?? [3, 2]).join('') + 'm') }))
+      .sort((a, b) => a.l.twist - b.l.twist || a.l.hills - b.l.hills)
+      .map(({ s, l }) => row(s.name.toUpperCase(), `T${l.twist} · E${l.hills}`)),
+  ].join('');
+  openList('RATING GUIDE', 'twistiness T1–T5 · elevation E1–E5', body, [{ label: 'BACK', action: back }], back);
+  // The scales are at the top; only BACK below is selectable.
+  const panel = $('listBody').closest('.panel');
+  if (panel) panel.scrollTop = 0;
+}
+
 function openStageList(sel: number | string = 0): void {
   champRun = null;
-  const items: MenuItem[] = TRACKS.map((t) => {
+  const items: MenuItem[] = stageSpecs().map((t) => {
     const bst = loadBest(t.id);
     return {
       label: t.name.toUpperCase(),
@@ -898,12 +993,15 @@ function openStageList(sel: number | string = 0): void {
       action: () => openStagePage(t),
     };
   });
-  items.unshift(...conditionItems((label) => openStageList(label)));
+  items.unshift(roadsItem(() => openStageList('ROADS')), ...conditionItems((label) => openStageList(label)));
+  items.push({ label: 'RATING GUIDE', sub: 'what T1–T5 and E1–E5 mean', action: () => openRatingGuide(() => openStageList('RATING GUIDE')) });
   items.push({ label: 'BACK', action: () => openMainMenu('STAGES') });
   openList('STAGES', 'TIME OF DAY and WEATHER apply to every stage', '', items, () => openMainMenu('STAGES'), sel);
 }
 
 const previewCanvas = '<canvas class="preview"></canvas>';
+/** Filled in with the road's rating once the preview has built the stage. */
+const ratingSlot = '<div class="rating"></div>';
 /** Stages built for the preview, kept so that going back and forth is quick. */
 const previews = new Map<string, Stage>();
 function showPreview(spec: TrackSpec): void {
@@ -918,6 +1016,8 @@ function showPreview(spec: TrackSpec): void {
       previews.set(spec.id, (st = new Stage(seasoned(spec), spec)));
     }
     drawPreview(canvas, st);
+    const slot = $('listBody').querySelector<HTMLElement>('.rating');
+    if (slot) slot.innerHTML = ratingRows(st);
   }, 30);
 }
 
@@ -925,7 +1025,7 @@ function showPreview(spec: TrackSpec): void {
 function openStagePage(t: TrackSpec): void {
   const bst = loadBest(t.id);
   const back = () => openStageList(t.name.toUpperCase());
-  openList(t.name.toUpperCase(), `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : 'no record yet'}`, previewCanvas, [
+  openList(t.name.toUpperCase(), `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : 'no record yet'}`, ratingSlot + previewCanvas, [
     { label: 'START', sub: forecast(seasoned(t)), action: () => startStage(t, undefined, () => openStagePage(t)) },
     { label: 'BACK', action: back },
   ], back);
@@ -934,7 +1034,7 @@ function openStagePage(t: TrackSpec): void {
 
 function openSeedMenu(sel: number | string = 0): void {
   champRun = null;
-  const spec = specFromSeed(settings.stageSeed);
+  const spec = seededSpec();
   const bst = loadBest(spec.id);
   const yes = (v: boolean) => (v ? 'yes' : '—');
   const row = (a: string, b: string) => `<div><span>${a}</span><span>${b}</span></div>`;
@@ -948,6 +1048,7 @@ function openSeedMenu(sel: number | string = 0): void {
     row('CLIMB', `${spec.climb > 0 ? '+' : ''}${spec.climb} M`),
     row('VILLAGE · BRIDGES · JUMPS', `${yes(spec.town >= 0)} · ${spec.bridges} · ${spec.jumps}`),
     row('BEST', bst ? fmt(bst.time) : '—'),
+    ratingSlot,
     previewCanvas,
   ].join('');
   const reopen = (label: string) => openSeedMenu(label);
@@ -975,6 +1076,8 @@ function openSeedMenu(sel: number | string = 0): void {
       },
     },
     saveSeedItem(spec, () => reopen('SAVE STAGE')),
+    roadsItem(() => reopen('ROADS')),
+    ...(ratedRoads() ? levelItems('stage', reopen, "AUTO · the seed's own") : []),
     ...conditionItems(reopen),
     { label: 'BACK', action: () => openMainMenu('STAGE FROM SEED') },
   ], () => openMainMenu('STAGE FROM SEED'), sel);
@@ -993,7 +1096,8 @@ function askName(current: string): string | null {
 /** SAVE STAGE for a seeded stage (or SAVED, to rename it). */
 function saveSeedItem(spec: TrackSpec, after: () => void): MenuItem {
   const seed = spec.seed;
-  const key = `seed:${seed}`;
+  const levels = chosenLevels(spec);
+  const key = `seed:${seed}${levels ? `~${levels}` : ''}`;
   const saved = isSaved(key);
   return {
     label: 'SAVE STAGE',
@@ -1001,7 +1105,7 @@ function saveSeedItem(spec: TrackSpec, after: () => void): MenuItem {
     action: () => {
       const name = askName(saved ? (loadSaved().find((s) => s.key === key)?.name ?? spec.name) : spec.name);
       if (name === null) return;
-      toast(saveEntry({ kind: 'seed', key, seed, name, saved: new Date().toISOString() }) ? `Saved as ${name}` : 'Could not save: storage is full');
+      toast(saveEntry({ kind: 'seed', key, seed, name, saved: new Date().toISOString(), ...(levels ? { levels } : {}) }) ? `Saved as ${name}` : 'Could not save: storage is full');
       after();
     },
   };
@@ -1012,7 +1116,7 @@ function routeOf(cfg: EndlessConfig): SavedRoute {
   const b = cfg.biome;
   return {
     kind: 'endless',
-    key: `endless:${b.id}:${b.season}:${cfg.seed}:${cfg.lengthKm}:${cfg.ultra ? 1 : 0}${cfg.biomeKm ? `:b${cfg.biomeKm}` : ''}${(cfg.weatherRate ?? 1) !== 1 ? `:w${cfg.weatherRate}` : ''}`,
+    key: `endless:${b.id}:${b.season}:${cfg.seed}:${cfg.lengthKm}:${cfg.ultra ? 1 : 0}${cfg.biomeKm ? `:b${cfg.biomeKm}` : ''}${(cfg.weatherRate ?? 1) !== 1 ? `:w${cfg.weatherRate}` : ''}${cfg.levels ? `:r${encodeLevels(cfg.levels)}` : ''}`,
     name: `${b.name} ${cfg.lengthKm > 0 ? `${cfg.lengthKm} km` : 'forever'}`,
     saved: new Date().toISOString(),
     seed: cfg.seed,
@@ -1026,6 +1130,7 @@ function routeOf(cfg: EndlessConfig): SavedRoute {
     weather: cfg.weather,
     biomeKm: cfg.biomeKm ?? 0,
     weatherRate: cfg.weatherRate ?? 1,
+    ...(cfg.levels ? { levels: encodeLevels(cfg.levels) } : {}),
   };
 }
 
@@ -1042,17 +1147,24 @@ function routeConfig(r: SavedRoute): EndlessConfig {
     ultra: r.ultra,
     biomeKm: r.biomeKm ?? 0,
     weatherRate: r.weatherRate ?? 1,
+    levels: r.levels ? decodeLevels(r.levels) : undefined,
   };
+}
+
+/** "T4 TWISTY · AUTO ELEVATION" for a rated endless route's levels. */
+function describeRouteLevels(code: string): string {
+  const l = decodeLevels(code);
+  return [l.twist ? twistLabel(l.twist as Level) : 'AUTO TWISTINESS', l.hills ? hillLabel(l.hills as Level) : 'AUTO ELEVATION', ...(l.hairpins === 'mixed' ? [] : [`${l.hairpins.toUpperCase()} HAIRPINS`])].join(' · ');
 }
 
 function describeSaved(s: Saved): string {
   if (s.kind === 'seed') {
-    const spec = specFromSeed(s.seed);
+    const spec = savedSpecOf(s);
     const bst = loadBest(spec.id);
     return `${biomeById(spec.biome).name} · ${describeSpec(spec)} · seed ${s.seed}${bst ? ` · best ${fmt(bst.time)}` : ''}`;
   }
   const b = biomeById(s.biome);
-  return `ENDLESS · ${b.name} · ${SEASON_LABEL[s.season as Season] ?? ''} · ${s.lengthKm > 0 ? `${s.lengthKm} KM` : 'FOREVER'}${s.ultra ? ' · ULTRA HILLY' : ''}${s.biomeKm && biomeEvery(b, s.biomeKm, s.sectorKm) ? ` · NEW BIOME EVERY ${biomeEvery(b, s.biomeKm, s.sectorKm)} KM` : ''} · route ${s.seed}`;
+  return `ENDLESS · ${b.name} · ${SEASON_LABEL[s.season as Season] ?? ''} · ${s.lengthKm > 0 ? `${s.lengthKm} KM` : 'FOREVER'}${s.levels ? ` · ${describeRouteLevels(s.levels)}` : ` · PREVIOUS ROADS${s.ultra ? ' · ULTRA HILLY' : ''}`}${s.biomeKm && biomeEvery(b, s.biomeKm, s.sectorKm) ? ` · NEW BIOME EVERY ${biomeEvery(b, s.biomeKm, s.sectorKm)} KM` : ''} · route ${s.seed}`;
 }
 
 function openSavedList(sel: number | string = 0): void {
@@ -1065,7 +1177,7 @@ function openSavedList(sel: number | string = 0): void {
 
 function openSavedPage(s: Saved): void {
   const back = () => openSavedList(s.name.toUpperCase());
-  const spec = s.kind === 'seed' ? { ...specFromSeed(s.seed), name: s.name } : null;
+  const spec = s.kind === 'seed' ? savedSpecOf(s) : null;
   const start: MenuItem =
     s.kind === 'seed'
       ? { label: 'START', sub: forecast(seasoned(spec!)), action: () => startStage(spec!) }
@@ -1097,7 +1209,7 @@ function openSavedPage(s: Saved): void {
     ...(s.kind === 'seed' ? conditionItems(() => openSavedPage(s)) : []),
     { label: 'BACK', action: back },
   ];
-  openList(s.name.toUpperCase(), describeSaved(s), s.kind === 'seed' ? previewCanvas : '', items, back);
+  openList(s.name.toUpperCase(), describeSaved(s), s.kind === 'seed' ? ratingSlot + previewCanvas : '', items, back);
   if (spec) showPreview(spec);
 }
 
@@ -1271,7 +1383,10 @@ interface ChampSave {
   times: number[]; // player's time per finished round
   refs: number[]; // reference pace per finished round (for the rivals)
 }
-const champKey = (c: Championship) => `retro-rally:champ:${c.id}`;
+/** Championships on rated roads are kept apart from those on the previous ones. */
+const champId = (c: Championship) => (ratedRoads() ? `${c.id}~rated` : c.id);
+const champKey = (c: Championship) => `retro-rally:champ:${champId(c)}`;
+const champSpec = (id: string) => onRoads(specById(id));
 function loadChamp(c: Championship): ChampSave {
   try {
     const v = JSON.parse(localStorage.getItem(champKey(c)) ?? 'null') as ChampSave | null;
@@ -1325,10 +1440,10 @@ function openChampMenu(c: Championship, sel: number | string = 0): void {
   const cs = loadChamp(c);
   const done = cs.times.length >= c.stages.length;
   const next = Math.min(cs.times.length, c.stages.length - 1);
-  const rec = loadBest(`champ:${c.id}`);
+  const rec = loadBest(`champ:${champId(c)}`);
   const rounds = c.stages
     .map((r, i) => {
-      const spec = specById(r.spec);
+      const spec = champSpec(r.spec);
       const t = cs.times[i];
       return `<div class="${i === cs.times.length ? 'me' : ''}"><span>${i + 1}. ${r.title} · ${spec.name.toUpperCase()} <small>${TIME_LABEL[r.time]} · ${WEATHER_LABEL[r.weather]}</small></span><span>${t !== undefined ? fmt(t) : '—'}</span></div>`;
     })
@@ -1337,7 +1452,7 @@ function openChampMenu(c: Championship, sel: number | string = 0): void {
   const items: MenuItem[] = [];
   if (!done) {
     const r = c.stages[next];
-    const spec = specById(r.spec);
+    const spec = champSpec(r.spec);
     items.push({ label: cs.times.length ? `ROUND ${next + 1}: ${r.title}` : 'START CHAMPIONSHIP', sub: `${spec.name} · ${describeSpec(spec)}`, action: () => startChampRound(c, next) });
   }
   if (cs.times.length)
@@ -1352,13 +1467,13 @@ function openChampMenu(c: Championship, sel: number | string = 0): void {
   const back = () => openChampList(c.name.toUpperCase());
   items.push({ label: 'BACK', action: back });
   openList(c.name.toUpperCase(), `${c.blurb} · record ${rec ? fmt(rec.time) : '—'}`, body, items, back, sel);
-  if (!done) showPreview(specById(c.stages[next].spec));
+  if (!done) showPreview(champSpec(c.stages[next].spec));
 }
 
 function startChampRound(c: Championship, round: number): void {
   const r = c.stages[round];
   champRun = { champ: c, round };
-  startStage(specById(r.spec), { time: r.time, weather: r.weather });
+  startStage(champSpec(r.spec), { time: r.time, weather: r.weather });
 }
 
 const ENDLESS_LENGTHS = [2, 5, 10, 20, 50, 0];
@@ -1413,15 +1528,20 @@ function openEndlessMenu(sel: number | string = 0): void {
         reopen('SEASON');
       },
     },
-    {
-      label: 'HILLS',
-      sub: settings.endlessUltra ? 'ULTRA' : 'NORMAL',
-      action: () => {
-        settings.endlessUltra = !settings.endlessUltra;
-        saveSettings();
-        reopen('HILLS');
-      },
-    },
+    roadsItem(() => reopen('ROADS')),
+    ...(ratedRoads()
+      ? levelItems('endless', reopen, 'AUTO · a new one each route')
+      : [
+          {
+            label: 'HILLS',
+            sub: settings.endlessUltra ? 'ULTRA' : 'NORMAL',
+            action: () => {
+              settings.endlessUltra = !settings.endlessUltra;
+              saveSettings();
+              reopen('HILLS');
+            },
+          },
+        ]),
     {
       label: 'BIOME CHANGES',
       sub: biomeChangeLabel(biome),
@@ -1683,7 +1803,9 @@ function openSettings(back: () => void, sel: number | string = 0): void {
   showOverlay('settings');
   const pad = firstPad();
   const reopen = (label: string) => () => openSettings(back, label);
+  // Not from the pause menu: the stage being driven keeps its road.
   const items: MenuItem[] = [
+    ...(state === 'paused' ? [] : [roadsItem(reopen('ROADS'))]),
     { label: 'SOUND', sub: settings.volume ? `${Math.round(settings.volume * 100)}%` : 'OFF', action: () => openSound(back) },
     {
       label: 'MINIMAP',
@@ -2012,10 +2134,10 @@ function finishRun(): void {
     if (cr.round === cr.champ.stages.length - 1) {
       champDone = true;
       const total = cs.times.reduce((a, t) => a + t, 0);
-      const prev = loadBest(`champ:${cr.champ.id}`);
+      const prev = loadBest(`champ:${champId(cr.champ)}`);
       if (!prev || total < prev.time) {
         champRecord = true;
-        saveBest(`champ:${cr.champ.id}`, { time: total, splits: [...cs.times], frames: [] });
+        saveBest(`champ:${champId(cr.champ)}`, { time: total, splits: [...cs.times], frames: [] });
       }
     }
   }
@@ -2067,11 +2189,17 @@ function finishRun(): void {
       setMenu($('resList'), [
         { label: 'RETRY', action: startRun },
         ...(currentSpec.id.startsWith('seed:')
-          ? [saveSeedItem(currentSpec, () => {}), { label: 'NEXT SEED', action: () => { settings.stageSeed = (settings.stageSeed + 1) % 2 ** 31; saveSettings(); startStage(specFromSeed(settings.stageSeed), undefined, () => openSeedMenu()); } }]
-          : [{ label: 'NEXT STAGE', sub: TRACKS[(TRACKS.indexOf(currentSpec) + 1) % TRACKS.length].name, action: () => { const nx = TRACKS[(TRACKS.indexOf(currentSpec) + 1) % TRACKS.length]; startStage(nx, undefined, () => openStageList(nx.name.toUpperCase())); } }]),
+          ? [saveSeedItem(currentSpec, () => {}), { label: 'NEXT SEED', action: () => { settings.stageSeed = (settings.stageSeed + 1) % 2 ** 31; saveSettings(); startStage(seededSpec(), undefined, () => openSeedMenu()); } }]
+          : [nextStageItem()]),
         { label: 'MENU', action: () => (currentSpec.id.startsWith('seed:') ? openSeedMenu() : openStageList(currentSpec.name.toUpperCase())) },
       ]);
   }, 1500);
+}
+
+function nextStageItem(): MenuItem {
+  const at = TRACKS.findIndex((t) => t.id === currentSpec.id.split('~')[0]);
+  const nx = onRoads(TRACKS[(at + 1) % TRACKS.length]);
+  return { label: 'NEXT STAGE', sub: nx.name, action: () => startStage(nx, undefined, () => openStageList(nx.name.toUpperCase())) };
 }
 
 /** Results of a championship round: stage classification and the overall standings. */
@@ -2097,7 +2225,7 @@ function champResults(cr: { champ: Championship; round: number }, time: number, 
   ];
   $('resBody').innerHTML = `<div class="standings">${rows.join('')}</div>`;
   const items: MenuItem[] = [];
-  if (!done) items.push({ label: `NEXT: ROUND ${cr.round + 2}`, sub: `${c.stages[cr.round + 1].title} · ${specById(c.stages[cr.round + 1].spec).name}`, action: () => startChampRound(c, cr.round + 1) });
+  if (!done) items.push({ label: `NEXT: ROUND ${cr.round + 2}`, sub: `${c.stages[cr.round + 1].title} · ${champSpec(c.stages[cr.round + 1].spec).name}`, action: () => startChampRound(c, cr.round + 1) });
   items.push({ label: 'RETRY ROUND', sub: 'replaces this time', action: () => startChampRound(c, cr.round) });
   items.push({ label: 'CHAMPIONSHIP', action: () => openChampMenu(c) });
   setMenu($('resList'), items);
@@ -2142,7 +2270,8 @@ function noteText(n: PaceNote): string {
   if (n.kind) return n.extra ?? KIND_CALL[n.kind];
   const side = n.dir < 0 ? 'LEFT' : 'RIGHT';
   let call: string;
-  if (n.shape === 'hairpin') call = `${side} HAIRPIN`;
+  if (n.shape === 'hairpin') call = `${n.bend ? `${n.bend.toUpperCase()} ` : ''}${side} HAIRPIN`;
+  else if (n.shape === 'acute') call = `${side} ACUTE`;
   else if (n.shape === 'square') call = `${side} SQUARE`;
   else if (n.shape === 'tightens' && n.entry) call = `${side} ${SEV[n.entry]} TIGHTENS ${SEV[n.severity]}`;
   else if (n.shape === 'opens') call = `${side} ${SEV[n.severity]} OPENS`;

@@ -37,6 +37,7 @@ export interface Biome {
   trunkColor: number;
   treeDensity: number; // trees per 10m of road, each side
   hilliness: number; // terrain amplitude in metres
+  swell?: number; // rated roads only: the long hills over it (relief.ts)
   treeShape: 'pine' | 'round';
   snowCaps: boolean;
   // ---- look

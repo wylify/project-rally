@@ -1,5 +1,7 @@
 // Player settings persisted in localStorage.
 
+import type { HairpinStyle } from './levels';
+
 export type TouchSteer = 'drag' | 'buttons' | 'tilt';
 
 export interface PadBinding {
@@ -51,6 +53,17 @@ export interface Settings {
   endlessWeatherRate: string;
   /** Last seed used for STAGE FROM SEED. */
   stageSeed: number;
+  /** 'rated': roads built to twistiness and elevation levels. 'previous': the
+   *  roads as they were before, with their own records. */
+  roads: 'rated' | 'previous';
+  /** Levels chosen for STAGE FROM SEED (0: whatever the seed rolls). */
+  stageTwist: number;
+  stageHills: number;
+  stageHairpins: HairpinStyle;
+  /** The same for endless runs (rated roads). */
+  endlessTwist: number;
+  endlessHills: number;
+  endlessHairpins: HairpinStyle;
   /** Selected car id. */
   car: string;
   /** Crash damage: looks and handling, looks only, or none. */
@@ -109,6 +122,13 @@ const defaults: Settings = {
   endlessBiomeKm: 0,
   endlessWeatherRate: 'normal',
   stageSeed: 1234,
+  roads: 'rated',
+  stageTwist: 0,
+  stageHills: 0,
+  stageHairpins: 'mixed',
+  endlessTwist: 0,
+  endlessHills: 0,
+  endlessHairpins: 'mixed',
   car: 'kestrel',
   damage: 'full',
   volume: 1,

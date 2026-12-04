@@ -12,7 +12,9 @@
 import { BIOMES } from './biomes';
 import type { Biome, Season } from './biomes';
 import type { RoadKind } from './features';
-import { mulberry32 } from './noise';
+import { HAIRPIN_LABEL, HILL_LEVELS, TWIST_LEVELS, decodeLevels, encodeLevels, hillLabel, twistLabel } from './levels';
+import type { HairpinStyle, Level, Levels } from './levels';
+import { clamp, mulberry32 } from './noise';
 import { SEASONS, SEASON_LABEL } from './seasons';
 import { ROAD_HALF, legacySpec } from './stage';
 import type { Stage, TrackSpec } from './stage';
@@ -75,6 +77,74 @@ const HILLTOP: Record<string, number> = { tuscany: 0.9, coast: 0.5, alpine: 0.5,
 const AQUEDUCT: Record<string, number> = { tuscany: 0.75, coast: 0.2, desert: 0.18, farmland: 0.15, moor: 0.1 };
 const ADJ_TWIST = ['FLOWING', 'FAST', 'MIXED', 'TWISTY', 'VERY TWISTY'];
 const ADJ_HILLS = ['FLAT', 'ROLLING', 'HILLY', 'MOUNTAIN'];
+
+/** What each fixed stage is built to on rated roads: twistiness, elevation and
+ *  hairpin width (unset: mixed). The three classic stages keep their old roads;
+ *  their levels here are what those roads rate. */
+export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
+  forest: [4, 2],
+  alpine: [4, 2],
+  desert: [3, 2],
+  'farm-spring': [3, 2],
+  'coast-sea': [4, 3],
+  'forest-autumn': [4, 3],
+  'lakes-summer': [1, 2, 'open'],
+  'lakes-winter': [2, 2, 'open'],
+  'moor-autumn': [4, 4, 'regular'],
+  'alpine-summer': [5, 4, 'tight'],
+  'desert-spring': [1, 3, 'open'],
+  'farm-winter': [2, 1],
+  'beach-summer': [3, 1, 'open'],
+  'forest-ultra': [2, 5],
+  'alpine-ultra': [5, 5, 'tight'],
+  'tuscany-summer': [3, 3],
+  'tuscany-autumn': [4, 3],
+  'jungle-summer': [5, 3, 'tight'],
+  'karst-spring': [3, 2],
+  'islands-summer': [4, 3],
+  'shore-summit': [4, 5],
+  'summit-shore': [5, 5],
+  'forest-crossover': [3, 3],
+  'ski-winter': [2, 4, 'open'],
+  'asia-spring': [4, 4],
+  'asia-autumn': [5, 4],
+  'harbour-autumn': [3, 2],
+};
+
+/** The levels a spec gets when none are chosen: from the table for a fixed
+ *  stage, else read off what its seed rolled. */
+export function defaultLevels(spec: TrackSpec): Levels {
+  const fixed = STAGE_LEVELS[spec.id.split('~')[0]];
+  if (fixed) return { twist: fixed[0], hills: fixed[1], hairpins: fixed[2] ?? 'mixed' };
+  const e = spec.elevation;
+  const hills: Level = e < 0.22 ? 1 : e < 0.52 ? 2 : e < 0.84 ? 3 : e <= 1.1 ? 4 : 5;
+  return { twist: clamp(1 + Math.floor(spec.twist * 5), 1, 5) as Level, hills, hairpins: 'mixed' };
+}
+
+/**
+ * The rated version of a stage: its road is built to twistiness and elevation
+ * levels (any of them may be chosen; 0 or 'mixed' leaves the stage's own).
+ * It has an id of its own, so records for the previous road are kept apart and
+ * come back when the previous roads are switched back on. The classic stages
+ * are left as they are.
+ */
+export function withLevels(spec: TrackSpec, choice: { twist?: number; hills?: number; hairpins?: HairpinStyle } = {}): TrackSpec {
+  if (spec.legacy || spec.levels) return spec;
+  const own = defaultLevels(spec);
+  const levels: Levels = {
+    twist: (choice.twist || own.twist) as Level,
+    hills: (choice.hills || own.hills) as Level,
+    hairpins: choice.hairpins && choice.hairpins !== 'mixed' ? choice.hairpins : own.hairpins,
+  };
+  const hill = HILL_LEVELS[levels.hills];
+  // The net climb can't be more than the elevation level allows for.
+  const most = Math.round((hill.target * 0.65 * spec.length) / 1000);
+  const out: TrackSpec = { ...spec, id: `${spec.id}~${encodeLevels(levels)}`, levels, twist: TWIST_LEVELS[levels.twist].twist, elevation: hill.elevation, climb: clamp(spec.climb, -most, most) };
+  // Ladders of hairpins belong on steep, twisty stages.
+  if (!spec.summit && (levels.hills < 4 || levels.twist < 3)) delete out.switchbacks;
+  if (levels.hills === 1) delete out.ski;
+  return out;
+}
 
 /** Things in view of a seeded stage (rolled on their own: they leave the road as it was). */
 function vistas(seed: number, b: Biome, season: Season, elevation: number): Partial<TrackSpec> {
@@ -176,13 +246,20 @@ export function specFromSeed(seed: number): TrackSpec {
   return spec;
 }
 
-/** One line describing a spec, e.g. "SPRING · 3.2 KM · TWISTY · HILLY · NARROW". */
+/** One line describing a spec, e.g. "SPRING · 3.2 KM · T4 TWISTY · E3 HILLY · NARROW". */
 export function describeSpec(s: TrackSpec): string {
-  if (s.legacy) return `${SEASON_LABEL[s.season]} · CLASSIC`;
-  const parts = [SEASON_LABEL[s.season], `${(s.length / 1000).toFixed(1)} KM`, ADJ_TWIST[Math.min(4, Math.floor(s.twist * 5))], s.elevation > 1 ? 'ULTRA HILLY' : ADJ_HILLS[Math.min(3, Math.floor(s.elevation * 4))]];
+  if (s.legacy) {
+    const [t, h] = STAGE_LEVELS[s.id] ?? [3, 2];
+    return `${SEASON_LABEL[s.season]} · CLASSIC · ${twistLabel(t)} · ${hillLabel(h)}`;
+  }
+  const parts = [SEASON_LABEL[s.season], `${(s.length / 1000).toFixed(1)} KM`];
+  if (s.levels) {
+    parts.push(twistLabel(s.levels.twist), hillLabel(s.levels.hills));
+    if (s.levels.hairpins !== 'mixed') parts.push(`${HAIRPIN_LABEL[s.levels.hairpins].split(' ')[0]} HAIRPINS`);
+  } else parts.push(ADJ_TWIST[Math.min(4, Math.floor(s.twist * 5))], s.elevation > 1 ? 'ULTRA HILLY' : ADJ_HILLS[Math.min(3, Math.floor(s.elevation * 4))]);
   if (s.coast?.until !== undefined) parts.push(s.reverse ? 'SUMMIT TO SHORE' : 'SHORE TO SUMMIT');
   else if (s.coast) parts.push(s.coast.cliffs < 0.4 ? 'BEACH' : 'COASTAL');
-  if (s.switchbacks !== undefined) parts.push('HAIRPINS');
+  if (s.switchbacks !== undefined) parts.push(s.levels ? 'SWITCHBACKS' : 'HAIRPINS');
   if (s.crossings) parts.push('CROSSOVER');
   if (s.surfaces) parts.push('MIXED SURFACE');
   if (s.fords) parts.push('FORDS');
@@ -262,9 +339,11 @@ export const CHAMPIONSHIPS: Championship[] = [
   },
 ];
 
+/** A stage by id; a "~34t" ending asks for its rated road with those levels. */
 export function specById(id: string): TrackSpec {
-  if (id.startsWith('seed:')) return specFromSeed(Number(id.slice(5)));
-  return TRACKS.find((t) => t.id === id) ?? TRACKS[0];
+  const [base, code] = id.split('~');
+  const spec = base.startsWith('seed:') ? specFromSeed(Number(base.slice(5))) : (TRACKS.find((t) => t.id === base) ?? TRACKS[0]);
+  return code ? withLevels(spec, decodeLevels(code)) : spec;
 }
 
 /** Fictional rivals: pace relative to the reference driver. */

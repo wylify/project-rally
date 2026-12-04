@@ -5,7 +5,7 @@
 const KEY = 'retro-rally:saved-stages';
 
 interface SavedBase {
-  /** Unique key: `seed:<n>` or `endless:<biome>:<n>:...`. */
+  /** Unique key: `seed:<n>[~levels]` or `endless:<biome>:<n>:...`. */
   key: string;
   name: string;
   /** When it was saved (ISO date). */
@@ -16,6 +16,9 @@ interface SavedBase {
 export interface SavedSeed extends SavedBase {
   kind: 'seed';
   seed: number;
+  /** Levels chosen for it ("34t", see encodeLevels); unset: the seed's own,
+   *  on whichever roads are switched on. */
+  levels?: string;
 }
 
 /** An endless route: its seed and everything that shapes it. */
@@ -34,6 +37,8 @@ export interface SavedRoute extends SavedBase {
   biomeKm?: number;
   /** Weather change rate (missing: 1). */
   weatherRate?: number;
+  /** A rated route's levels ("34t"); missing: built on the previous roads. */
+  levels?: string;
 }
 
 export type Saved = SavedSeed | SavedRoute;

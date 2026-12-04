@@ -12,7 +12,7 @@ works offline after the first visit.
 ## Modes
 
 - **Stages**: twenty-seven point-to-point stages across thirteen biomes (Tuscan hills, rainforest, karst towers, an island coast and the Bamboo Hills among them) and all four seasons, with ghosts and records, including coast and beach roads beside the sea and two ultra hilly stages. Picking one shows its map and height profile first. Some have surface changes, creeks to splash through, tunnels, rock arches or a stack of switchback hairpins; windmills, ruined castles, harbours and piers stand by the road (pagodas, walled temples and village street markets in the Bamboo Hills), with sheep, gulls and a helicopter. Roman aqueducts cross valleys (sometimes over the road), walled towns stand on distant hilltops, winter stages can have a ski run with its chairlift over the road, Shore to Summit climbs from a beach to a mountain top and Summit to Shore descends the other way, and Crossover Woods loops round to pass over its own road on a bridge. Every stage starts from a public road beside a service park and ends at a stop control before another road.
-  The first three (forest, alpine, desert) are the original stages; their route and hills are unchanged (road width and scenery vary), so old records are kept.
+  The first three (forest, alpine, desert) are the original stages; their route and hills are unchanged (road width and scenery vary), so old records are kept. Every other stage is built to a twistiness and an elevation level (see **Road levels**).
 - **Championship**: the Four Seasons Rally (five rounds), the Mediterranean Cup (four rounds from the vineyards to a summit), the Jade Mountain Cup (four rounds through bamboo, pagodas and limestone towers) and the Coast Trophy (three rounds by the sea), with fixed conditions. Times add up; fictional rivals get
   times from a reference pace computed for each stage (corner radii, grip, slopes), and the standings update after
   each round. Progress is saved; a championship is defined in `CHAMPIONSHIPS` in `src/tracks.ts`, so another one is
@@ -32,6 +32,58 @@ works offline after the first visit.
   Tunnels, fords, rock arches and landmarks turn up along the way, and switchbacks on ultra hilly and mountain runs
   (no villages or surface changes in endless).
   Code: `src/endless.ts` (road, ground tiles, sectors) and `src/endlessMesh.ts` (streamed scenery).
+
+## Road levels
+
+Stages, seeds and endless runs are rated on two scales, measured on the road from start to finish.
+STAGES → RATING GUIDE shows the scales and every stage's rating; a stage's page and the seed menu
+show the measured figures.
+
+| Twistiness | Turning per km | | Elevation | Climb + drop per km |
+| --- | --- | --- | --- | --- |
+| T1 FAST | under 260° | | E1 FLAT | under 23 m |
+| T2 FLOWING | 260–350° | | E2 ROLLING | 23–48 m |
+| T3 MIXED | 350–450° | | E3 HILLY | 48–84 m |
+| T4 TWISTY | 450–570° | | E4 MOUNTAIN | 84–126 m |
+| T5 SERPENTINE | 570° and more | | E5 EXTREME | 126 m and more |
+
+The generator steers toward the level, and a fixed or seeded stage is laid again until it rates it
+(a coast road, which may not turn far, can occasionally miss). Endless runs get one go at each
+stretch, so they stay near their level rather than being guaranteed it.
+
+Hills on rated roads (`src/relief.ts`) are long swells in the land, hundreds of metres from bottom to
+top, raised as high as it takes for the road to climb what its level asks. The road is held to a
+steepest grade of 4.5 % (E1), 7 %, 13 %, 19 % and 25 % (E5), a little gentler on snow roads; brows
+and jumps are briefly steeper.
+From E2 up, brows, runs of crests, dips and crest-into-dip plunges are laid along the road, bigger
+and closer together at each level, never right beside a hairpin or other very sharp corner, and
+called in the pace notes.
+The ground beside it mostly stays open: one side or the other is held low for the view while the
+hill climbs on the other, with short rock cuttings on E4 and E5. From E3 up, mountainsides and
+valleys stand back from the road, bigger at each level. Endless runs raise them behind the road as
+it is generated, and from E3 keep the road further from stretches driven long before, so the land
+there stays put. The PREVIOUS roads keep their own hills, ultra hilly ones included.
+
+Rated roads run through a tunnel at one even slope, with no crests or jumps in it (it may still
+curve), and stay above lakes and the sea, on a low causeway where the land dips under; fords are the
+only water they cross by driving through it.
+
+| Corner | Radius | Turns through |
+| --- | --- | --- |
+| Open hairpin | 19–28 m | 150–182° |
+| Hairpin | 12–16 m | 158–182° |
+| Tight hairpin | 8–9.5 m | 155–172° |
+| Acute | 9.5–13 m | 112–142° |
+| Square | 11–16 m | 82–98° |
+
+HAIRPINS (seed and endless menus) picks MIXED, OPEN, REGULAR or TIGHT; switchback ladders follow it
+(24, 18 or 15 m). Low levels have few hairpins whatever the width.
+
+**Going back:** ROADS (in STAGES, the seed and endless menus, and Settings) switches between RATED
+and PREVIOUS. PREVIOUS builds the roads exactly as before levels existed. Records, ghosts and
+championships are kept separately for each, so nothing is lost by switching. In code, a `TrackSpec`
+without `levels` is built the previous way; the stages' levels are in `STAGE_LEVELS`
+(`src/tracks.ts`) and the level definitions in `src/levels.ts`.
 
 ## Cars and damage
 
@@ -106,8 +158,11 @@ of a stage. If tilt gets no data, the game says so after the start.
 
 - `src/vehicle.ts`: physics. A **turn assist** adds arcade cornering beyond tyre grip and keeps the front biting at full lock (tune under "Handling" in the tuning panel). Includes an **oversteer assist**: the handbrake or a brake tap with steering kicks the rear out; while sliding, steering into the corner tightens the line, centring lets the slide settle and countersteer opens the line. Toggle in Settings, tune under "Oversteer assist" in the tuning panel.
 - `src/stage.ts`: procedural point-to-point stage built from a `TrackSpec` (seed, length, twistiness, elevation, net climb, width range, village, farms, bridges, jumps, puddles, ditch depth, barriers): arcs + straights that never come near or across themselves, a tight run of corners included, nor past the finish (backs up when it boxes itself in), heightfield with the road, ditches, snow banks and river valleys carved in (and ledges and crags where steep ground turns to rock), bridge decks, surfaces, buildings, fences/walls/guard rails, trees/rocks, pace notes.
+- `src/roadgen.ts`: what comes next along the road (sections, corners, signature moments, hairpins and acute turns).
+- `src/levels.ts`: the twistiness and elevation levels and how a built road is rated.
+- `src/relief.ts`: the hills of rated roads: the swell in the land, the road's profile over it and the open verges.
 - `src/scenery.ts`: how road width varies along a road and where trees stand (shared with endless).
-- `src/coast.ts` and `src/coastMesh.ts`: the coastline (beaches and cliffs, shared with endless), the extra relief of ultra hilly roads, and surf, parasols, boats and the lighthouse. A spec is coastal when it has `coast`, and ultra hilly when `elevation` is above 1.
+- `src/coast.ts` and `src/coastMesh.ts`: the coastline (beaches and cliffs, shared with endless), the extra relief of ultra hilly roads (those without levels), and surf, parasols, boats and the lighthouse. A spec is coastal when it has `coast`, and ultra hilly when `elevation` is above 1.
 - `src/features.ts`, `src/featureMesh.ts`: surface changes, fords (each a creek traced along the low ground, its bed following the land downhill; `makeCreek`), tunnels, arches and switchbacks (placed by `src/stage.ts`; a spec asks for them with `surfaces`, `fords`, `tunnels`, `arches`, `switchbacks`).
 - `src/landmarkMesh.ts`: windmills, castle ruins, piers, harbours, karst pillars and the summit. `src/asian.ts` lays out the Bamboo Hills temples and markets; `src/asianMesh.ts` draws them, the pagodas, curved-roof houses, market stalls, lanterns and street gateways. `src/vistaMesh.ts`: aqueducts, the hilltop town and the ski run with its chairlift (placed by `placeVistas` in `src/stage.ts`; a spec asks with `aqueducts`, `hilltop`, `ski`, `summit`). `src/endsMesh.ts`: the public roads, service park and stop control at the ends of a stage (`planEnds`/`dressEnds`). `src/life.ts`: sheep, gulls and the helicopter.
 - `src/preview.ts`: the stage map and height profile in the menus.

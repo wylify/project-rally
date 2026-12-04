@@ -12,10 +12,17 @@
 // use this.
 
 import { clamp, lerp, mulberry32, smoothstep } from './noise';
+import { TWIST_LEVELS } from './levels';
+import type { Levels, TwistLevel } from './levels';
 
-/** Corner grade: 6 (barely a bend) .. 1 (very sharp), plus square and hairpin. */
-export type Grade = 1 | 2 | 3 | 4 | 5 | 6 | 'sq' | 'hp';
-export type CornerShape = 'tightens' | 'opens' | 'square' | 'hairpin' | 'double';
+/** Corner grade: 6 (barely a bend) .. 1 (very sharp), plus square and hairpin.
+ *  Rated roads also have acute turns and open ('hpo') and tight ('hpt') hairpins. */
+export type Grade = 1 | 2 | 3 | 4 | 5 | 6 | 'sq' | 'hp' | 'ac' | 'hpo' | 'hpt';
+export type CornerShape = 'tightens' | 'opens' | 'square' | 'hairpin' | 'acute' | 'double';
+/** A hairpin wider or tighter than usual. */
+export type Bend = 'open' | 'tight';
+const HAIRPINS: Grade[] = ['hp', 'hpo', 'hpt'];
+const isHairpin = (g: Grade) => HAIRPINS.includes(g);
 
 export interface PlannedCorner {
   /** Offset from the start of the piece (samples, 1 m apart). */
@@ -28,6 +35,8 @@ export interface PlannedCorner {
   /** For a corner that tightens: the severity it starts at. */
   entry?: number;
   shape?: CornerShape;
+  /** For a hairpin: open or tight (unset: regular). */
+  bend?: Bend;
   long?: boolean;
   /** A crest just before it hides the entry. */
   crest?: boolean;
@@ -89,6 +98,8 @@ export interface PlanOptions {
   length?: number;
   /** Where along it the stage proper starts. */
   start?: number;
+  /** Twistiness and elevation levels; unset builds roads as before levels. */
+  levels?: Levels;
 }
 
 type Weights = Partial<Record<Grade, number>>;
@@ -123,7 +134,13 @@ const GRADE: Record<Grade, { r: [number, number]; a: [number, number] }> = {
   1: { r: [16, 24], a: [45, 135] },
   sq: { r: [11, 16], a: [82, 98] },
   hp: { r: [10, 15], a: [150, 185] },
+  // Rated roads only.
+  ac: { r: [9.5, 13], a: [112, 142] },
+  hpo: { r: [19, 28], a: [150, 182] },
+  hpt: { r: [8, 9.5], a: [155, 172] },
 };
+/** A regular hairpin on a rated road (kept apart from the open and tight ones). */
+const REGULAR_HAIRPIN: { r: [number, number]; a: [number, number] } = { r: [12, 16], a: [158, 182] };
 
 /** Severity (1 .. 6) of a radius, the inverse of GRADE. */
 export function severityOf(radius: number): number {
@@ -131,6 +148,7 @@ export function severityOf(radius: number): number {
 }
 
 const ORDER: Grade[] = [6, 5, 4, 3, 2, 1, 'sq', 'hp'];
+type Force = { R?: number; A?: number; shape?: CornerShape; a?: number };
 
 export class RoadPlanner {
   private rng: () => number;
@@ -152,12 +170,18 @@ export class RoadPlanner {
   private moments: { at: number; kind: MomentKind; tries: number }[] = [];
   private momRng: () => number;
   private lastMoment = 0;
+  private levels: Levels | null;
+  private level: TwistLevel | null;
+  /** Rated roads: turning so far against the level's target (1: on target). */
+  private pace = 1;
 
   constructor(seed: number, opts: PlanOptions) {
     this.rng = mulberry32(seed ^ 0x2c1b3c6d);
     this.secRng = mulberry32(seed ^ 0x297a2d39);
     const t = mulberry32(seed ^ 0x51ed270b);
-    this.twist = clamp(opts.twist, 0, 1);
+    this.levels = opts.levels ?? null;
+    this.level = this.levels ? TWIST_LEVELS[this.levels.twist] : null;
+    this.twist = clamp(this.level ? this.level.twist : opts.twist, 0, 1);
     this.elevation = opts.elevation;
     this.village = opts.village ?? null;
     const like = () => 0.35 + t() * 1.6;
@@ -178,6 +202,8 @@ export class RoadPlanner {
         if (at.every((q) => Math.abs(q - p) > 500)) at.push(p);
       }
       for (const p of at.sort((a, b) => a - b)) this.moments.push({ at: Math.round(p), kind: this.pickMoment(), tries: 0 });
+      // The twistiest rated stages always get at least one hairpin moment.
+      if (this.levels && this.levels.twist >= 4 && !this.moments.some((m) => m.kind === 'zHairpins' || m.kind === 'longHairpin')) this.moments[0].kind = this.momRng() < 0.5 ? 'zHairpins' : 'longHairpin';
     }
   }
 
@@ -224,7 +250,7 @@ export class RoadPlanner {
       flatSweeper: 0.6 + (1 - t) * 1.2,
       rhythm: 1.4,
       blindCrest: 0.5 + e * 1.2,
-      zHairpins: e > 0.45 ? 0.4 + e * 0.8 : 0.05,
+      zHairpins: (e > 0.45 ? 0.4 + e * 0.8 : 0.05) * (this.level?.zed ?? 1),
       jumpCorner: 1,
       rollercoaster: 0.5 + e * 0.8,
       spiral: 0.6 + t * 0.6,
@@ -264,6 +290,7 @@ export class RoadPlanner {
       mixed: 0.7 * this.taste.mixed,
       calm: I < 0.3 ? 3 * (0.3 - I) * 10 : 0.02,
     };
+    if (this.level) for (const k of ['fast', 'flowing', 'technical', 'mixed'] as const) w[k] *= this.level.sections[k];
     // The same feel twice running is allowed, but less likely.
     if (prev && prev !== 'village') w[prev] *= 0.35;
     return pickWeighted(this.secRng, w);
@@ -273,10 +300,12 @@ export class RoadPlanner {
    * The next piece of road: a straight then a group of corners.
    * @param pos sample index the piece starts at
    * @param dir preferred turn direction of the first corner (+1 / -1)
-   * @param opts maxAngle: no corner turns further (radians); simple: one plain corner (the road is boxed in)
+   * @param opts maxAngle: no corner turns further (radians); simple: one plain corner (the road is boxed in);
+   *   turning: how much the road has turned so far, degrees per km (rated roads steer toward their level)
    */
-  next(pos: number, dir: 1 | -1, opts: { maxAngle?: number; simple?: boolean; noLong?: boolean } = {}): Piece {
+  next(pos: number, dir: 1 | -1, opts: { maxAngle?: number; simple?: boolean; noLong?: boolean; turning?: number } = {}): Piece {
     const rng = this.rng;
+    if (this.level) this.pace = opts.turning === undefined ? 1 : clamp(opts.turning / this.level.target, 0.4, 2.2);
     const kind = this.sectionAt(pos);
     const style = STYLES[kind];
     const curv: number[] = [];
@@ -311,11 +340,16 @@ export class RoadPlanner {
     else if (beforeVillage) straight = Math.max(0, v![0] - 45 - pos - rng() * 20);
     else {
       const t = this.twist;
-      const longP = opts.noLong ? 0 : style.long * lerp(1.6, 0.4, t);
-      if (rng() < longP) straight = 180 + rng() * lerp(450, 200, t);
+      const longP = opts.noLong ? 0 : style.long * lerp(1.6, 0.4, t) * (this.level ? this.level.long * clamp(this.pace ** 2.5, 0.15, 3.5) : 1);
+      if (rng() < longP) straight = this.level ? Math.min(560, (180 + rng() * lerp(450, 200, t)) * clamp(this.pace, 0.5, 1.3)) : 180 + rng() * lerp(450, 200, t);
       else {
         // Most are short, now and then one runs on: a long-tailed draw.
-        const m = style.straight * lerp(1.35, 0.7, t);
+        // A road turning more than its level asks for gets longer straights, and the reverse.
+        let level = this.level ? this.level.straight * clamp(this.pace ** 2, 0.3, 3) : 1;
+        // Along a shore, or boxed in, a rated road can't ask for longer straights: they would never fit.
+        if (this.level && opts.noLong) level = Math.min(1, level);
+        if (this.level && opts.simple) level = Math.min(0.4, level);
+        const m = style.straight * lerp(1.35, 0.7, t) * level;
         straight = Math.min(260, m * (-Math.log(1 - rng() * 0.985) / Math.LN2));
         if (rng() < 0.12) straight = rng() * 6; // corner straight after corner
       }
@@ -325,7 +359,7 @@ export class RoadPlanner {
 
     // ---- the corners
     if (beforeVillage) {
-      const g: Grade = rng() < 0.55 ? 'sq' : rng() < 0.5 ? 2 : 3;
+      const g: Grade = rng() < 0.55 ? (this.level && rng() < 0.3 ? 'ac' : 'sq') : rng() < 0.5 ? 2 : 3;
       this.corner(curv, corners, g, dir, opts.maxAngle, true);
       return { curv, corners, events };
     }
@@ -369,7 +403,7 @@ export class RoadPlanner {
       case 'into': {
         // A fast one into a slow one (or the other way round): the trap.
         const fast = pick(onlyGrades(grades, [6, 5, 4]));
-        const slow = pick(onlyGrades(grades, [3, 2, 1, 'sq', 'hp']));
+        const slow = pick(onlyGrades(grades, this.level ? [3, 2, 1, 'sq', 'ac', ...HAIRPINS.filter((g) => (grades[g] ?? 0) > 0)] : [3, 2, 1, 'sq', 'hp']));
         const [a, b] = rng() < 0.75 ? [fast, slow] : [slow, fast];
         this.corner(curv, corners, a, dir, opts.maxAngle);
         this.link(curv, corners, rng() * 20);
@@ -411,7 +445,8 @@ export class RoadPlanner {
     switch (kind) {
       case 'longHairpin': {
         this.straight(curv, Math.round(260 + rng() * 180));
-        this.corner(curv, corners, rng() < 0.7 ? 'hp' : 'sq', dir);
+        if (this.level) this.corner(curv, corners, rng() < 0.65 ? this.hairpinGrade() : rng() < 0.65 ? 'ac' : 'sq', dir);
+        else this.corner(curv, corners, rng() < 0.7 ? 'hp' : 'sq', dir);
         break;
       }
       case 'flatSweeper': {
@@ -439,16 +474,17 @@ export class RoadPlanner {
       }
       case 'blindCrest': {
         this.straight(curv, Math.round(90 + rng() * 70));
-        this.corner(curv, corners, rng() < 0.5 ? 2 : rng() < 0.6 ? 1 : 'sq', dir, undefined, true);
+        this.corner(curv, corners, rng() < 0.5 ? 2 : rng() < 0.6 ? 1 : this.level && rng() < 0.5 ? 'ac' : 'sq', dir, undefined, true);
         corners[0].crest = true;
         break;
       }
       case 'zHairpins': {
         this.straight(curv, Math.round(40 + rng() * 40));
-        this.corner(curv, corners, 'hp', dir);
+        const g = this.level ? this.hairpinGrade() : 'hp';
+        this.corner(curv, corners, g, dir);
         this.link(curv, corners, 35 + rng() * 20);
         corners[0].into = false;
-        this.corner(curv, corners, 'hp', -dir as 1 | -1);
+        this.corner(curv, corners, g, -dir as 1 | -1);
         break;
       }
       case 'jumpCorner': {
@@ -489,7 +525,33 @@ export class RoadPlanner {
       const slow = g === 'sq' || g === 'hp' ? 1 : (6 - (g as number)) / 5;
       out[g] = w * lerp(1.8, 0.4, t * (1 - slow) + (1 - t) * slow) * (g === 'hp' ? 0.4 + Math.min(1.4, this.elevation) * 0.7 : 1);
     }
+    const l = this.level;
+    if (!l) return out;
+    // Rated: hairpins split by width, and acute turns beside the squares.
+    let total = 0;
+    for (const v of Object.values(out) as number[]) total += v;
+    const hp = (base.hp ?? 0) * l.hairpin + (total * l.floor) / 6;
+    const mix = this.hairpinMix();
+    const sum = mix[0] + mix[1] + mix[2];
+    out.hpo = (hp * mix[0]) / sum;
+    out.hp = (hp * mix[1]) / sum;
+    out.hpt = (hp * mix[2]) / sum;
+    out.ac = (((base.sq ?? 0) + (base.hp ?? 0)) * 0.6 + (total * l.floor) / 10) * l.acute;
+    // Behind its level's turning: fewer barely-there bends. Ahead of it: more.
+    for (const g of [6, 5] as const) out[g] = (out[g] ?? 0) * clamp(this.pace ** 1.5, 0.5, 2);
     return out;
+  }
+
+  /** Shares of open, regular and tight hairpins on this rated road. */
+  private hairpinMix(): [number, number, number] {
+    const style = this.levels!.hairpins;
+    return style === 'open' ? [1, 0, 0] : style === 'regular' ? [0, 1, 0] : style === 'tight' ? [0, 0, 1] : this.level!.mix;
+  }
+
+  private hairpinGrade(): Grade {
+    const [o, r, t] = this.hairpinMix();
+    const x = this.rng() * (o + r + t);
+    return x < o ? 'hpo' : x < o + r ? 'hp' : 'hpt';
   }
 
   /** A straight that wanders very slightly when long, so it does not look ruled. */
@@ -519,16 +581,23 @@ export class RoadPlanner {
   }
 
   /** Appends one corner of grade `g` turning `dir`. */
-  private corner(curv: number[], corners: PlannedCorner[], g: Grade, dir: 1 | -1, maxAngle?: number, entering = false, force?: { R?: number; A?: number; shape?: CornerShape; a?: number }): void {
+  private corner(curv: number[], corners: PlannedCorner[], g: Grade, dir: 1 | -1, maxAngle?: number, entering = false, force?: Force): void {
     const rng = this.rng;
-    const spec = GRADE[g];
+    // Where a rated road may not turn far, no stub of a hairpin: the sharpest corner that fits.
+    if (this.level && maxAngle !== undefined) {
+      if (isHairpin(g) && maxAngle < 2.5) g = 'ac';
+      if (g === 'ac' && maxAngle < 1.9) g = maxAngle > 1.4 ? 'sq' : 2;
+    }
+    const spec = this.level && g === 'hp' ? REGULAR_HAIRPIN : GRADE[g];
     const R = force?.R ?? lerp(spec.r[0], spec.r[1], rng());
     let A = force?.A ?? lerp(spec.a[0], spec.a[1], Math.pow(rng(), 1.15)) * (Math.PI / 180);
+    if (this.level && typeof g === 'number' && !force) A = Math.min((170 * Math.PI) / 180, A * this.level.angle * clamp(this.pace ** -0.6, 0.65, 1.45));
     if (maxAngle !== undefined) A = Math.min(A, maxAngle);
     let shape: CornerShape | undefined;
     let a = 1; // relative curvature at the far end the corner tightens from
     if (g === 'sq') shape = 'square';
-    else if (g === 'hp') shape = 'hairpin';
+    else if (g === 'ac') shape = 'acute';
+    else if (isHairpin(g)) shape = 'hairpin';
     else if (force?.shape) {
       shape = force.shape;
       a = force.a ?? 0.5;
@@ -544,7 +613,7 @@ export class RoadPlanner {
       } else if (A > 1.0 && gn >= 3 && r < 0.5) shape = 'double';
     }
     // Ease in and out: fast corners over a long transition, tight ones abruptly.
-    const ramp = shape === 'square' ? 0.07 : shape === 'hairpin' ? 0.1 : lerp(0.14, 0.32, smoothstep(30, 200, R));
+    const ramp = shape === 'square' ? 0.07 : shape === 'acute' ? 0.08 : shape === 'hairpin' ? 0.1 : lerp(0.14, 0.32, smoothstep(30, 200, R));
     const dip = 0.3 + rng() * 0.25;
     const f = (u: number): number => {
       let v = smoothstep(0, ramp, u) * (1 - smoothstep(1 - ramp, 1, u));
@@ -559,7 +628,7 @@ export class RoadPlanner {
     const kmax = 1 / R;
     const L = Math.max(4, Math.round(A / (kmax * mean)));
     // Irregular: the curvature wavers a little along the corner.
-    const wob = shape === 'square' || shape === 'hairpin' ? this.wobble * 0.4 : this.wobble;
+    const wob = shape === 'square' || shape === 'hairpin' || shape === 'acute' ? this.wobble * 0.4 : this.wobble;
     const p1 = rng() * 6.28;
     const p2 = rng() * 6.28;
     const l1 = 10 + rng() * 25;
@@ -579,8 +648,10 @@ export class RoadPlanner {
       curv.push(dir * k * fix);
       tight = Math.max(tight, k * fix);
     }
-    const sev = g === 'hp' ? 1 : g === 'sq' ? 2 : severityOf(1 / tight);
+    const sev = isHairpin(g) || g === 'ac' ? 1 : g === 'sq' ? 2 : severityOf(1 / tight);
     const pc: PlannedCorner = { at, length: L, dir, severity: sev, shape };
+    if (g === 'hpo') pc.bend = 'open';
+    else if (g === 'hpt') pc.bend = 'tight';
     if (shape === 'tightens') {
       const e = severityOf(1 / (tight * a));
       if (e > sev) pc.entry = e;
@@ -588,7 +659,7 @@ export class RoadPlanner {
     }
     if (shape === 'opens' && sev >= 5) pc.shape = undefined;
     if (shape === 'double') pc.shape = undefined; // called as one corner; drives as two apexes
-    if (A > 2 && g !== 'hp') pc.long = true;
+    if (A > 2 && !isHairpin(g) && g !== 'ac') pc.long = true;
     else if (A > 1.75 && sev >= 3) pc.long = true;
     // A crest right before a corner: blind entry, on hilly roads mostly.
     if (sev >= 2 && sev <= 5 && rng() < 0.06 + Math.min(1.2, this.elevation) * 0.14) pc.crest = true;
@@ -609,6 +680,7 @@ function pickWeighted<K extends string | number>(rng: () => number, w: Partial<R
   return (isNaN(Number(k)) ? k : Number(k)) as K;
 }
 
+/** Just the grades in `keep` (each with a little floor, so one can always be picked). */
 function onlyGrades(w: Weights, keep: Grade[]): Weights {
   const out: Weights = {};
   for (const g of keep) out[g] = (w[g] ?? 0) + 0.05;

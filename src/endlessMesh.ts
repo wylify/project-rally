@@ -1079,7 +1079,7 @@ export class EndlessView {
         if (t && this.tileViews.has(t.key)) {
           h = tr.heightAt(x, z) - 3;
           if (i >= 0 && j >= 0 && i < V && j < V) inside[j * V + i] = 1;
-        } else h = farLandFor(b, x, z, Math.abs(x - tr.guideX(z)) - CORRIDOR, tr.land(x, z), tr.coast);
+        } else h = farLandFor(b, x, z, Math.abs(x - tr.guideX(z)) - CORRIDOR, tr.country(x, z), tr.coast);
         hs[(j + 1) * (V + 2) + (i + 1)] = h;
       }
     const idx: number[] = [];
