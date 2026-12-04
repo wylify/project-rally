@@ -15,6 +15,18 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.18.0',
+    date: '2026-12-04',
+    title: 'Mountains and hairpins',
+    notes: [
+      'Stages, seeds and endless runs are now rated for twistiness (T1 fast to T5 serpentine) and elevation (E1 flat to E5 extreme). Choose both for a seed or an endless run, and see every stage in STAGES → RATING GUIDE.',
+      'Hairpins can be open, regular, tight or mixed, and there is a new acute turn.',
+      'Hilly roads are rebuilt: steep climbs and fast descents, crests, dips and plunges, with mountainsides and valleys around them, in endless too.',
+      'Roads run through tunnels at an even slope, without crests or jumps, and stay above lakes and the sea.',
+      'Most stages have new roads. ROADS → PREVIOUS brings back the earlier ones; records, ghosts and championships are kept separately for each.',
+    ],
+  },
+  {
     version: '0.17.0',
     date: '2026-12-03',
     title: 'Scenic garage',
