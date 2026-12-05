@@ -254,6 +254,27 @@
       }
       /* Narrow phones: no forced minimum width, quieter help text. */
       @media (max-width: 420px) { .panel { min-width: 0; box-shadow: 3px 3px 0 #000; } .panel .sub, .controls { font-size: 11px; } }
+      /* Phones: the title row (with BACK) stays in view while the list scrolls,
+         descriptions read left to right under their label, and the arrows are
+         big enough to tap. */
+      @media (max-width: 560px), (max-height: 500px) {
+        .panel:has(> h2) { padding-top: 0; }
+        .panel > h2 { position: sticky; top: 0; z-index: 3; margin-left: calc(-1 * clamp(12px, 3.5vmin, 34px)); margin-right: calc(-1 * clamp(12px, 3.5vmin, 34px)); padding: 10px clamp(12px, 3.5vmin, 34px) 8px; background: rgb(10, 14, 24); border-bottom: 1px solid rgba(255, 255, 255, 0.15); }
+        .backbtn { padding: 8px 12px; margin-bottom: 0; }
+        .item { scroll-margin-top: 64px; scroll-margin-bottom: 8px; }
+        .item small.stepper button { padding: 9px 12px; font-size: 12px; }
+      }
+      @media (max-width: 560px) {
+        .panel { width: 100%; border-width: 2px; }
+        .item { display: block; }
+        .item > span { display: block; }
+        .item > small { display: block; margin: 3px 0 0; text-align: left; font-size: 12px; line-height: 1.35; }
+        .item > small.stepper, .item > small.slider { display: flex; }
+        .item small.stepper { justify-content: space-between; }
+        .item small.stepper .val { flex: 1; min-width: 0; }
+        .item small.slider input { flex: 1; width: auto; }
+        .group { margin-top: 12px; }
+      }
       /* Very short screens (landscape phones, letterboxed windows): the long key help would only push the menu off screen. */
       @media (max-height: 380px) { .controls { display: none; } .panel .sub { margin-bottom: 4px; } }
       #fps { position: fixed; left: 8px; bottom: 8px; z-index: 30; font-size: 12px; font-weight: 800; padding: 2px 6px; background: rgba(0, 0, 0, 0.55); text-shadow: 1px 1px 0 #000; pointer-events: none; }

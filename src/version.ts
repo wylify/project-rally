@@ -15,6 +15,17 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.20.2',
+    date: '2026-12-05',
+    title: 'Menus on phones and controllers',
+    notes: [
+      'On phones the title and BACK stay at the top while a menu scrolls, descriptions sit under their labels, and the arrows are bigger to tap.',
+      'With a controller, up and down scroll through long text a page at a time before moving on, and the right stick scrolls any menu.',
+      'In the RALLY BUILDER: X sets a setting back to AUTO, Y copies the stage code and LB saves the stage.',
+      'Saving and deleting work without a keyboard or touchscreen: a controller keeps the suggested name, and deleting asks you to press again.',
+    ],
+  },
+  {
     version: '0.20.1',
     date: '2026-12-05',
     title: 'Back button',

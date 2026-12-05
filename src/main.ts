@@ -711,10 +711,16 @@ function setMenu(container: HTMLElement, items: MenuItem[], sel = 0): void {
     if (title) title.prepend(btn);
     else panel.prepend(btn);
   }
-  renderMenu();
+  renderMenu(false);
+  // From the top when the first row is picked, so any text above the rows is
+  // read first (a controller scrolls on down to them); else to the row.
+  const sc = menuScroller();
+  const row = menuEl.querySelectorAll<HTMLElement>('.item')[menuSel];
+  if (sc && menuSel === 0) sc.scrollTop = 0;
+  else row?.scrollIntoView({ block: 'nearest' });
 }
 
-function renderMenu(): void {
+function renderMenu(scroll = true): void {
   if (!menuEl) return;
   menuEl.innerHTML = '';
   let group: string | undefined;
@@ -738,7 +744,7 @@ function renderMenu(): void {
     if (it.step) addStepper(d, it);
     menuEl!.appendChild(d);
   });
-  highlightMenu();
+  highlightMenu(scroll);
 }
 
 /** ◀ ▶ buttons around a row's value, for mouse and touch. */
@@ -807,13 +813,34 @@ function addSlider(row: HTMLElement, label: string, slider: NonNullable<MenuItem
   box.append(range, value);
 }
 
-function highlightMenu(): void {
+/** Playing with a controller (no keyboard to type with, no pointer to tap). */
+const padMode = () => input.source === 'gamepad';
+
+let pendingConfirm: { key: string; until: number } | null = null;
+/** confirm(), or with a controller: press the same row again within 4 s. */
+function confirmAction(key: string, question: string): boolean {
+  if (!padMode()) return confirm(question);
+  const now = performance.now();
+  if (pendingConfirm?.key === key && now < pendingConfirm.until) {
+    pendingConfirm = null;
+    return true;
+  }
+  pendingConfirm = { key, until: now + 4000 };
+  toast(`${question} Press again to confirm`);
+  return false;
+}
+
+function highlightMenu(scroll = true): void {
   menuEl?.querySelectorAll('.item').forEach((e, i) => {
     e.classList.toggle('sel', i === menuSel);
-    if (i === menuSel) e.scrollIntoView({ block: 'nearest' });
+    if (scroll && i === menuSel) e.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   });
   const hint = menuEl?.closest('.panel')?.querySelector<HTMLElement>('.menuhint');
-  if (hint) hint.textContent = menuItems[menuSel]?.hint ?? '';
+  if (hint) {
+    const it = menuItems[menuSel];
+    const pad = padMode() ? [it?.reset && it.chosen ? 'X: back to AUTO' : '', $('builder').classList.contains('hidden') ? '' : 'Y: copy code · LB: save'].filter(Boolean).join(' · ') : '';
+    hint.textContent = [it?.hint ?? '', pad].filter(Boolean).join(' · ');
+  }
 }
 
 /** Release notes screen; `back` returns to where it was opened from. */
@@ -1301,7 +1328,7 @@ function renderBuilder(sel: number | string = 0): void {
     reopen('SEED');
   };
   const savedItem = saveSeedItem(spec, () => reopen('SEED'));
-  $('builderCopy').onclick = () => void copyText(code).then((ok) => (ok ? toast(`Copied ${code}`) : prompt('Stage code:', code)));
+  $('builderCopy').onclick = () => void copyText(code).then((ok) => (ok ? toast(`Copied ${code}`) : padMode() ? toast(`Stage code: ${code}`) : prompt('Stage code:', code)));
   $('builderSave').textContent = savedItem.sub?.startsWith('saved') ? 'SAVED · RENAME' : 'SAVE';
   $('builderSave').onclick = savedItem.action;
   const own2 = withLevels(specById(spec.id.split('~')[0])).levels;
@@ -1336,6 +1363,7 @@ function renderBuilder(sel: number | string = 0): void {
       }),
     },
     { label: 'SEED', sub: String(seed), hint: '◀ ▶ step through seeds · press to type a seed or a code', step: seedStep, action: () => {
+      if (padMode()) return toast('◀ ▶ steps through seeds · typing a code needs a keyboard');
       const v = prompt('Seed or stage code (e.g. 1234 or 1234+L65J4):', code);
       if (v === null) return;
       if (!enterCode(v)) return toast('Not a seed or a stage code');
@@ -1500,6 +1528,8 @@ function renderEndlessBuilder(sel: number | string, modeItem: MenuItem, paramIte
 // ------------------------------------------------------------------ my stages
 /** Asks for a name; null if cancelled. */
 function askName(current: string): string | null {
+  // A controller cannot type: the name it suggests is kept.
+  if (padMode()) return current;
   const v = prompt('Name:', current);
   if (v === null) return null;
   const name = v.trim().slice(0, 40);
@@ -1613,7 +1643,7 @@ function openSavedPage(s: Saved): void {
       label: 'DELETE',
       sub: 'remove it from SAVED STAGES (records are kept)',
       action: () => {
-        if (!confirm(`Remove "${s.name}" from SAVED STAGES?`)) return;
+        if (!confirmAction(`delete:${s.key}`, `Remove "${s.name}" from SAVED STAGES?`)) return;
         removeEntry(s.key);
         openSavedList();
       },
@@ -2286,7 +2316,9 @@ const controllerOpen = () => !$('controller').classList.contains('hidden');
  *  left stick and moves through the menus). */
 function menuStick(): { x: number; y: number } {
   const p = input.pad.state;
-  return settings.padLayout === 'southpaw' ? { x: 0, y: 0 } : { x: p.lookX, y: p.lookY };
+  if (settings.padLayout === 'southpaw') return { x: 0, y: 0 };
+  // Up and down scroll a long menu instead of tilting the view behind it.
+  return { x: p.lookX, y: menuScroller() ? 0 : p.lookY };
 }
 
 /** The key and button that put the car back on the road. */
@@ -2448,15 +2480,74 @@ function champResults(cr: { champ: Championship; round: number }, time: number, 
   setMenu($('resList'), items);
 }
 
+/** The box the current menu scrolls in (the panel, or the builder's list). */
+function menuScroller(): HTMLElement | null {
+  for (let e = menuEl; e; e = e.parentElement) {
+    const oy = getComputedStyle(e).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && e.scrollHeight > e.clientHeight + 1) return e;
+    if (e.classList.contains('overlay')) break;
+  }
+  return null;
+}
+
+/**
+ * Up or down in a menu, for keys and controllers. Text between the rows (a
+ * guide, release notes, results) is never jumped over: where the next row is
+ * more than a page away, the menu scrolls a page toward it first, and past the
+ * last row it scrolls on to the end before wrapping round.
+ */
+function menuMove(dir: -1 | 1): void {
+  const sc = menuScroller();
+  const rows = menuEl ? [...menuEl.querySelectorAll<HTMLElement>('.item')] : [];
+  const n = menuItems.length;
+  if (!sc) {
+    if (n) menuSel = (menuSel + dir + n) % n;
+    return highlightMenu();
+  }
+  const box = sc.getBoundingClientRect();
+  // The title row stays stuck over the top of the list on small screens.
+  const head = sc.querySelector<HTMLElement>(':scope > h2');
+  const top = box.top + (head && getComputedStyle(head).position === 'sticky' ? head.offsetHeight : 0);
+  const page = Math.max(60, (box.bottom - top) * 0.7);
+  const next = rows[menuSel + dir];
+  if (next) {
+    const r = next.getBoundingClientRect();
+    if (dir > 0 ? r.bottom <= box.bottom + page : r.top >= top - page) {
+      menuSel += dir;
+      return highlightMenu();
+    }
+  }
+  const atEnd = dir > 0 ? sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2 : sc.scrollTop <= 1;
+  if (!atEnd) {
+    // (A short leftover goes with this page, not a press of its own.)
+    const left = dir > 0 ? sc.scrollHeight - sc.clientHeight - sc.scrollTop : sc.scrollTop;
+    sc.scrollBy({ top: dir * (left <= page * 1.3 ? left : page), behavior: 'smooth' });
+    return;
+  }
+  if (!n) return;
+  // At the end: round to the other end of the list.
+  menuSel = dir > 0 ? 0 : n - 1;
+  sc.scrollTo({ top: dir > 0 ? 0 : sc.scrollHeight, behavior: 'smooth' });
+  highlightMenu(false);
+}
+
+/** The right stick scrolls a long menu (seconds `dt`); true if it did. */
+function menuStickScroll(dt: number): boolean {
+  // (lookY is up-positive, and may be inverted for the camera: menus scroll
+  // the way the stick is pushed.)
+  const y = -input.pad.state.lookY * (settings.padInvertY ? -1 : 1);
+  if (Math.abs(y) < 0.25) return false;
+  // In the builder side by side, the stick reads the column under the map.
+  const side = $('builder').classList.contains('hidden') ? null : $('builder').querySelector<HTMLElement>('.bside');
+  const sc = side && side.scrollHeight > side.clientHeight + 1 ? side : menuScroller();
+  if (!sc) return false;
+  sc.scrollTop += Math.sign(y) * (Math.abs(y) - 0.2) * 1100 * dt;
+  return true;
+}
+
 function menuInput(): void {
-  if (input.consume('ArrowUp', 'KeyW', 'nav:up')) {
-    menuSel = (menuSel + menuItems.length - 1) % menuItems.length;
-    highlightMenu();
-  }
-  if (input.consume('ArrowDown', 'KeyS', 'nav:down')) {
-    menuSel = (menuSel + 1) % menuItems.length;
-    highlightMenu();
-  }
+  if (input.consume('ArrowUp', 'KeyW', 'nav:up')) menuMove(-1);
+  if (input.consume('ArrowDown', 'KeyS', 'nav:down')) menuMove(1);
   const slider = menuItems[menuSel]?.slider;
   const side = input.consume('ArrowLeft', 'KeyA', 'nav:left') ? -1 : input.consume('ArrowRight', 'KeyD', 'nav:right') ? 1 : 0;
   if (slider && side) {
@@ -2465,6 +2556,13 @@ function menuInput(): void {
   }
   const step = menuItems[menuSel]?.step;
   if (step && side) step(side as -1 | 1);
+  // X (or Delete): this row back to AUTO. In the builder, Y copies the code and LB saves.
+  const reset = menuItems[menuSel]?.reset;
+  if (input.consume('pad:2', 'Delete', 'Backspace') && reset && menuItems[menuSel]?.chosen) reset();
+  if (!$('builder').classList.contains('hidden')) {
+    if (input.consume('pad:3')) $('builderCopy').click();
+    if (input.consume('pad:4')) $('builderSave').click();
+  }
   if (input.consume('Enter', 'Space', 'pad:0', 'pad:9')) menuItems[menuSel]?.action();
   else if (input.consume('Escape', 'KeyP', 'pad:1', 'touch:pause', ...(state === 'paused' ? ['act:pause'] : [])) && menuBack) menuBack();
 }
@@ -2744,8 +2842,10 @@ function frame(now: number): void {
     // Only taps, clicks and ESC while binding or testing.
     if (input.consume('Escape')) controllerMenu.cancel();
   } else if (state === 'menu' || state === 'paused') {
+    menuStickScroll(dt);
     menuInput();
   } else if (state === 'finished' && !$('results').classList.contains('hidden')) {
+    menuStickScroll(dt);
     menuInput();
   } else if (input.consume('Escape', 'KeyP', 'act:pause', 'touch:pause')) {
     pausedFrom = state;
