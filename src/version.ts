@@ -15,6 +15,19 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.19.0',
+    date: '2026-12-05',
+    title: 'Rally Builder',
+    notes: [
+      'New RALLY BUILDER: build one stage from a seed, or switch MODE to drive an endless road. It replaces the Stage Builder and the Endless Rally menu.',
+      'Pick landscape, season, length (up to 12 km), road width and how much it changes, climb, surface, villages, jumps, tunnels, viaducts, sights in the distance and more. Leave anything on AUTO, and reset any setting with its ✕.',
+      'Every stage has a short code: COPY CODE to share it, and paste a code into SEED to drive the same stage.',
+      'All roads are now rated roads; the old ROADS switch is gone.',
+      'Menus renamed for clarity: SAVED STAGES, DEVICE CHECK.',
+      'Fixed: a sheet of water could stand up under an overpass.',
+    ],
+  },
+  {
     version: '0.18.4',
     date: '2026-12-04',
     title: 'Better car lights',

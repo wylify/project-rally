@@ -60,40 +60,30 @@ export interface Settings {
   driftAssist: boolean;
   camera: string;
   graphics: 'high' | 'low' | 'ultra';
-  /** Conditions for single stages (STAGES and STAGE FROM SEED). */
+  /** Conditions for single stages (STAGES and the RALLY BUILDER). */
   stageTime: string; // TimeOfDay or 'random'
   stageWeather: string; // Weather or 'random'
   padMappings: Record<string, PadMapping>;
   /** Put the car back on the road when it ends up far from it. */
   autoReset: boolean;
   // Endless (procedural) mode
-  endlessBiome: string;
-  endlessTime: string; // TimeOfDay or 'random'
-  endlessWeather: string; // Weather or 'random'
   endlessLength: number; // km, 0 = forever
   endlessSector: number; // km
   endlessChanging: boolean;
-  /** Season for endless runs ('native' = the biome's usual one). */
-  endlessSeason: string;
-  /** Ultra hilly endless routes. */
-  endlessUltra: boolean;
   /** Km between biome changes on endless runs (0 = the biome stays). */
   endlessBiomeKm: number;
   /** How often endless weather changes: 'off', 'rare', 'normal' or 'often'. */
   endlessWeatherRate: string;
-  /** Last seed used for STAGE FROM SEED. */
+  /** Last seed used in the RALLY BUILDER. */
   stageSeed: number;
-  /** 'rated': roads built to twistiness and elevation levels. 'previous': the
-   *  roads as they were before, with their own records. */
-  roads: 'rated' | 'previous';
-  /** Levels chosen for STAGE FROM SEED (0: whatever the seed rolls). */
+  /** The RALLY BUILDER's choices, as a builder code ("L65J4", see builder.ts). */
+  stageBuild: string;
+  /** RALLY BUILDER: one stage from a seed, or an endless road. */
+  buildMode: 'stage' | 'endless';
+  /** Levels chosen in the RALLY BUILDER (0: whatever the seed rolls). */
   stageTwist: number;
   stageHills: number;
   stageHairpins: HairpinStyle;
-  /** The same for endless runs (rated roads). */
-  endlessTwist: number;
-  endlessHills: number;
-  endlessHairpins: HairpinStyle;
   /** Selected car id. */
   car: string;
   /** Crash damage: looks and handling, looks only, or none. */
@@ -153,24 +143,18 @@ const defaults: Settings = {
   stageWeather: 'random',
   padMappings: {},
   autoReset: true,
-  endlessBiome: 'forest',
-  endlessTime: 'morning',
-  endlessWeather: 'clear',
   endlessLength: 10,
   endlessSector: 2,
   endlessChanging: true,
-  endlessSeason: 'native',
-  endlessUltra: false,
   endlessBiomeKm: 0,
   endlessWeatherRate: 'normal',
   stageSeed: 1234,
-  roads: 'rated',
+  // Set pieces turn up more often than on a bare seed.
+  stageBuild: 'G1',
+  buildMode: 'stage',
   stageTwist: 0,
   stageHills: 0,
   stageHairpins: 'mixed',
-  endlessTwist: 0,
-  endlessHills: 0,
-  endlessHairpins: 'mixed',
   car: 'kestrel',
   damage: 'full',
   volume: 1,

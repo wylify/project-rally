@@ -675,6 +675,7 @@ export class Stage implements Track {
     this.apronSurf = b.roadKind === 'snow' ? b.road : roadSurface('gravel', b);
 
     if (spec.levels && !legacy) this.layRatedRoad(spec.levels);
+    else if (spec.id.includes('+')) this.layFullLength();
     else this.generateCentreline();
     this.finishIndex = this.runOutAt + 50;
     if (spec.levels && !legacy) this.fitRelief(spec.levels);
@@ -979,6 +980,24 @@ export class Stage implements Track {
     this.biome.swell = swell;
     this.switchBase = null;
     this.ramp = null;
+  }
+
+  /**
+   * Stage builder roads (ids with a "+"): the layout is tried again, along
+   * other paths, until it is as long as asked (long stages box themselves in
+   * more often). Seeds' own stages keep their single layout.
+   */
+  private layFullLength(): void {
+    let best = { attempt: 0, got: -1 };
+    let laid = -1;
+    for (let attempt = 0; attempt < 12; attempt += 2) {
+      this.generateCentreline(1, attempt);
+      laid = attempt;
+      const got = this.runOutAt + 50 - this.startIndex;
+      if (got > best.got) best = { attempt, got };
+      if (got >= this.spec.length - 150) break;
+    }
+    if (laid !== best.attempt) this.generateCentreline(1, best.attempt);
   }
 
   /**
@@ -3828,7 +3847,9 @@ export class Stage implements Track {
         if (j < 4 || j > this.length - 5 || this.ys[j] >= this.ys[i]) break;
         i = j;
       }
-      if (this.inTownIdx(i) || this.bridges.some((br) => Math.abs(br.i - i) < br.half + 3)) continue;
+      // Not on a deck, nor under one: a puddle is draped over the top surface,
+      // and under an overpass that is the deck (it stood up as a wall of water).
+      if (this.inTownIdx(i) || this.bridges.some((br) => Math.abs(br.i - i) < br.half + 3 || (br.over !== undefined && Math.abs(br.over - i) < br.half + 12))) continue;
       if (this.tunnelIdx(i, 5) || this.fords.some((f) => Math.abs(f.i - i) < 20) || (this.paving.length && this.roadKindAt(i) === 'sand')) continue;
       const hw = this.hw[i];
       const lat = (rng() * 2 - 1) * Math.max(0.3, hw - 1.2);

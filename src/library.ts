@@ -5,7 +5,7 @@
 const KEY = 'retro-rally:saved-stages';
 
 interface SavedBase {
-  /** Unique key: `seed:<n>[~levels]` or `endless:<biome>:<n>:...`. */
+  /** Unique key: `seed:<n>[+build][~levels]` or `endless:<biome>:<n>:...`. */
   key: string;
   name: string;
   /** When it was saved (ISO date). */
@@ -19,6 +19,8 @@ export interface SavedSeed extends SavedBase {
   /** Levels chosen for it ("34t", see encodeLevels); unset: the seed's own,
    *  on whichever roads are switched on. */
   levels?: string;
+  /** RALLY BUILDER choices ("L65J4", see builder.ts); unset: the seed's own stage. */
+  build?: string;
 }
 
 /** An endless route: its seed and everything that shapes it. */

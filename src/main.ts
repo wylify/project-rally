@@ -51,6 +51,8 @@ import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from '
 import { exportSave, importSave, isPersisted, requestPersistence } from './save';
 import { initBackGuard, warnBeforeLeaving } from './back';
 import { isSaved, loadSaved, removeEntry, renameEntry, saveEntry } from './library';
+import { MAX_KM, PARAMS, buildSpec, decodeBuild, encodeBuild, findSeed, parseShareCode, randomBuild, shareCode, trimBuild } from './builder';
+import type { Build, Param } from './builder';
 import type { Saved, SavedRoute } from './library';
 import { TIRES, TIRE_SPECS, rateTires, recommendTire } from './tires';
 import { MenuBackdrop, PARK_Y } from './menuScene';
@@ -495,24 +497,24 @@ function setProgressMarks(fracs: number[]): void {
 }
 
 // ------------------------------------------------------------------ endless mode
-function endlessSeason(b: Biome): Season {
-  return settings.endlessSeason === 'native' ? nativeSeason(b) : (settings.endlessSeason as Season);
-}
-
+/** An endless run from the RALLY BUILDER's choices, shared with its stages:
+ *  landscape and season (AUTO: one picked by the run's seed), time, weather
+ *  and road rating. */
 function endlessConfig(seed: number): EndlessConfig {
-  const base = biomeById(settings.endlessBiome);
+  const b = builderChoices();
+  const base = b.B !== undefined && BIOMES[b.B] ? BIOMES[b.B] : BIOMES[Math.abs(seed) % BIOMES.length];
   return {
-    biome: applySeason(base, endlessSeason(base)),
+    biome: applySeason(base, b.S !== undefined && SEASONS[b.S] ? SEASONS[b.S] : nativeSeason(base)),
     seed,
-    time: settings.endlessTime as TimeOfDay | 'random',
-    weather: settings.endlessWeather as Weather | 'random',
+    time: settings.stageTime as TimeOfDay | 'random',
+    weather: settings.stageWeather as Weather | 'random',
     lengthKm: settings.endlessLength,
     sectorKm: settings.endlessSector,
     changing: settings.endlessChanging,
-    ultra: !ratedRoads() && settings.endlessUltra,
+    ultra: false,
     biomeKm: settings.endlessBiomeKm,
     weatherRate: WEATHER_RATE[settings.endlessWeatherRate] ?? 1,
-    levels: ratedRoads() ? { twist: settings.endlessTwist, hills: settings.endlessHills, hairpins: settings.endlessHairpins } : undefined,
+    levels: { twist: settings.stageTwist, hills: settings.stageHills, hairpins: settings.stageHairpins },
   };
 }
 
@@ -647,13 +649,25 @@ interface MenuItem {
   action: () => void;
   /** Shows a 0..1 slider; left and right move it. */
   slider?: { get: () => number; set: (v: number) => void };
+  /** A value stepped with left and right (and the ◀ ▶ buttons on the row). */
+  step?: (dir: -1 | 1) => void;
+  /** A heading drawn above the row when it starts a new group. */
+  group?: string;
+  /** Marks a row whose value was chosen (not left on AUTO). */
+  chosen?: boolean;
+  /** Shown in the menu's hint line (if it has one) while the row is selected. */
+  hint?: string;
+  /** Puts the row back to AUTO: a small ✕ by its value (shown while chosen). */
+  reset?: () => void;
+  /** Small buttons after the value (stepper rows). */
+  buttons?: { label: string; title: string; action: () => void }[];
 }
 let menuItems: MenuItem[] = [];
 let menuSel = 0;
 let menuEl: HTMLElement | null = null;
 
-type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'controller' | 'whatsnew' | 'endless' | 'list' | 'cars';
-const OVERLAYS: OverlayId[] = ['menu', 'pause', 'results', 'settings', 'controller', 'whatsnew', 'endless', 'list', 'cars'];
+type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'controller' | 'whatsnew' | 'list' | 'cars' | 'builder';
+const OVERLAYS: OverlayId[] = ['menu', 'pause', 'results', 'settings', 'controller', 'whatsnew', 'list', 'cars', 'builder'];
 function showOverlay(id: OverlayId | null): void {
   if (id !== 'cars') closeShowroom();
   focus.wait = 0; // where the car fits changes with the menu
@@ -674,9 +688,17 @@ function setMenu(container: HTMLElement, items: MenuItem[], sel = 0): void {
 function renderMenu(): void {
   if (!menuEl) return;
   menuEl.innerHTML = '';
+  let group: string | undefined;
   menuItems.forEach((it, i) => {
+    if (it.group && it.group !== group) {
+      const h = document.createElement('div');
+      h.className = 'group';
+      h.textContent = it.group;
+      menuEl!.appendChild(h);
+    }
+    group = it.group;
     const d = document.createElement('div');
-    d.className = 'item';
+    d.className = `item${it.chosen ? ' chosen' : ''}`;
     d.innerHTML = `<span>${it.label}</span><small>${it.sub ?? ''}</small>`;
     d.onmouseenter = () => {
       menuSel = i;
@@ -684,9 +706,50 @@ function renderMenu(): void {
     };
     d.onclick = () => it.action();
     if (it.slider) addSlider(d, it.label, it.slider);
+    if (it.step) addStepper(d, it);
     menuEl!.appendChild(d);
   });
   highlightMenu();
+}
+
+/** ◀ ▶ buttons around a row's value, for mouse and touch. */
+function addStepper(row: HTMLElement, it: MenuItem): void {
+  const { label, step } = it as MenuItem & { step: (dir: -1 | 1) => void };
+  const box = row.querySelector('small')!;
+  box.classList.add('stepper');
+  const value = document.createElement('span');
+  value.className = 'val';
+  value.innerHTML = box.innerHTML;
+  box.innerHTML = '';
+  const arrow = (dir: -1 | 1) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.tabIndex = -1;
+    b.textContent = dir < 0 ? '◀' : '▶';
+    b.setAttribute('aria-label', `${label}: ${dir < 0 ? 'previous' : 'next'}`);
+    b.onclick = (e) => {
+      e.stopPropagation();
+      step(dir);
+    };
+    return b;
+  };
+  box.append(arrow(-1), value, arrow(1));
+  const button = (text: string, title: string, cls: string, act: () => void) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.tabIndex = -1;
+    b.className = cls;
+    b.textContent = text;
+    b.title = title;
+    b.setAttribute('aria-label', `${label}: ${title}`);
+    b.onclick = (e) => {
+      e.stopPropagation();
+      act();
+    };
+    return b;
+  };
+  for (const x of it.buttons ?? []) box.append(button(x.label, x.title, 'act', x.action));
+  if (it.reset) box.append(button('✕', 'back to AUTO', `reset${it.chosen ? '' : ' off'}`, it.reset));
 }
 
 function addSlider(row: HTMLElement, label: string, slider: NonNullable<MenuItem['slider']>): void {
@@ -720,6 +783,8 @@ function highlightMenu(): void {
     e.classList.toggle('sel', i === menuSel);
     if (i === menuSel) e.scrollIntoView({ block: 'nearest' });
   });
+  const hint = menuEl?.closest('.panel')?.querySelector<HTMLElement>('.menuhint');
+  if (hint) hint.textContent = menuItems[menuSel]?.hint ?? '';
 }
 
 /** Release notes screen; `back` returns to where it was opened from. */
@@ -754,16 +819,15 @@ function openMainMenu(sel: number | string = 0): void {
   showCapWarning();
   const stages: MenuItem[] = [
     { label: 'CAR', sub: carSpec.name, action: () => openCarMenu() },
-    { label: 'STAGES', sub: `${TRACKS.length} stages · every season`, action: () => openStageList() },
-    { label: 'CHAMPIONSHIP', sub: CHAMPIONSHIPS.map((c) => c.name.toUpperCase()).join(' · '), action: () => openChampList() },
-    { label: 'STAGE FROM SEED', sub: 'any number makes a new stage', action: () => openSeedMenu() },
+    { label: 'STAGES', sub: `${TRACKS.length} ready-made stages · pick one and set a time`, action: () => openStageList() },
+    { label: 'CHAMPIONSHIP', sub: `${CHAMPIONSHIPS.length} series of stages against rival drivers`, action: () => openChampList() },
+    { label: 'RALLY BUILDER', sub: `make your own stage (up to ${MAX_KM} km), or drive an endless road`, action: () => openBuilder() },
   ];
   const mine = loadSaved().length;
-  stages.push({ label: 'MY STAGES', sub: mine ? `${mine} saved · seeds and endless routes` : 'save a seeded stage or an endless route to find it here', action: () => openSavedList() });
+  stages.push({ label: 'SAVED STAGES', sub: mine ? `${mine} saved · stages and endless routes you kept` : 'stages and routes you save in the RALLY BUILDER show up here', action: () => openSavedList() });
   stages.push(
-    { label: 'ENDLESS RALLY', sub: 'procedural road · set length & sectors', action: () => openEndlessMenu() },
-    { label: 'SETTINGS', sub: 'controls', action: () => openSettings(openMainMenu) },
-    { label: 'BROWSER INFO', sub: 'what your device and browser support', action: () => openBrowserInfo(() => openMainMenu('BROWSER INFO')) },
+    { label: 'SETTINGS', sub: 'controls, sound, graphics and more', action: () => openSettings(openMainMenu) },
+    { label: 'DEVICE CHECK', sub: 'what your device and browser support', action: () => openBrowserInfo(() => openMainMenu('DEVICE CHECK')) },
     { label: "WHAT'S NEW", sub: `v${VERSION}`, action: () => openWhatsNew(CHANGELOG.slice(0, 3), () => openMainMenu("WHAT'S NEW")) },
   );
   const update = updateAvailable();
@@ -793,25 +857,45 @@ function openMainMenu(sel: number | string = 0): void {
 
 /** TIME OF DAY and WEATHER rows for the single-stage screens. RANDOM rolls
  *  what suits each stage's biome and season. */
-function conditionItems(reopen: (label: string) => void): MenuItem[] {
+function conditionItems(reopen: (label: string) => void, group?: string): MenuItem[] {
+  const timeStep = (d: -1 | 1) => {
+    settings.stageTime = stepIn<string>(['random', ...TIMES], settings.stageTime, d);
+    saveSettings();
+    reopen('TIME OF DAY');
+  };
+  const weatherStep = (d: -1 | 1) => {
+    settings.stageWeather = stepIn<string>(['random', ...WEATHERS], settings.stageWeather, d);
+    saveSettings();
+    reopen('WEATHER');
+  };
   return [
     {
       label: 'TIME OF DAY',
       sub: settings.stageTime === 'random' ? 'RANDOM' : TIME_LABEL[settings.stageTime as TimeOfDay],
-      action: () => {
-        settings.stageTime = cycle<string>(['random', ...TIMES], settings.stageTime);
+      group,
+      hint: 'the light the stage is driven in',
+      chosen: settings.stageTime !== 'random',
+      reset: () => {
+        settings.stageTime = 'random';
         saveSettings();
         reopen('TIME OF DAY');
       },
+      step: timeStep,
+      action: () => timeStep(1),
     },
     {
       label: 'WEATHER',
       sub: settings.stageWeather === 'random' ? 'RANDOM · suits the place and season' : WEATHER_LABEL[settings.stageWeather as Weather],
-      action: () => {
-        settings.stageWeather = cycle<string>(['random', ...WEATHERS], settings.stageWeather);
+      group,
+      hint: 'rain, snow and fog change the grip',
+      chosen: settings.stageWeather !== 'random',
+      reset: () => {
+        settings.stageWeather = 'random';
         saveSettings();
         reopen('WEATHER');
       },
+      step: weatherStep,
+      action: () => weatherStep(1),
     },
   ];
 }
@@ -884,7 +968,7 @@ function startStage(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather
 }
 
 /** Endless: the route is built first so every sector's weather is known. */
-function startEndless(cfg: EndlessConfig, back: () => void = () => openEndlessMenu()): void {
+function startEndless(cfg: EndlessConfig, back: () => void = () => openBuilder('START')): void {
   loadEndless(cfg);
   const tr = endless!.track;
   const n = Math.min(Number.isFinite(tr.sectorCount) ? tr.sectorCount : 6, 12);
@@ -925,58 +1009,54 @@ function openTireMenu(title: string, conditions: string, dressed: Biome[], go: (
 }
 
 // ------------------------------------------------------------------ road levels
-const ratedRoads = () => settings.roads === 'rated';
-/** A stage on whichever roads are switched on. */
-const onRoads = (spec: TrackSpec) => (ratedRoads() ? withLevels(spec) : spec);
+/** A stage on rated roads, built to its twistiness and elevation levels. */
+const onRoads = (spec: TrackSpec) => withLevels(spec);
 const stageSpecs = () => TRACKS.map(onRoads);
-/** The stage of the seed in STAGE FROM SEED, with the levels chosen there. */
+/** Everything chosen in the RALLY BUILDER, as the player set it. */
+const builderChoices = (): Build => decodeBuild(settings.stageBuild);
+/** The stage of the builder's seed, with its choices and the levels chosen there.
+ *  Choices the seed rolls by itself are left out, so its id stays the seed's own. */
 function seededSpec(): TrackSpec {
-  const spec = specFromSeed(settings.stageSeed);
-  return ratedRoads() ? withLevels(spec, { twist: settings.stageTwist, hills: settings.stageHills, hairpins: settings.stageHairpins }) : spec;
+  const spec = buildSpec(settings.stageSeed, trimBuild(settings.stageSeed, builderChoices()));
+  return withLevels(spec, { twist: settings.stageTwist, hills: settings.stageHills, hairpins: settings.stageHairpins });
 }
-/** The levels in a rated id that differ from the seed's own ("34t"), if any. */
+/** The builder code in a seeded stage's id ("L65J4" of "seed:1234+L65J4~34t"). */
+const buildOf = (spec: TrackSpec) => spec.id.split('~')[0].slice(5).split('+')[1] ?? '';
+/** The levels in a rated id that differ from the stage's own ("34t"), if any. */
 function chosenLevels(spec: TrackSpec): string | undefined {
-  return spec.levels && spec.id !== withLevels(specFromSeed(spec.seed)).id ? spec.id.split('~')[1] : undefined;
+  return spec.levels && spec.id !== withLevels(specById(spec.id.split('~')[0])).id ? spec.id.split('~')[1] : undefined;
 }
-/** A saved seed: with its chosen levels, else on the roads switched on now. */
-function savedSpecOf(s: { seed: number; name: string; levels?: string }): TrackSpec {
-  const spec = specFromSeed(s.seed);
+/** A saved seed: with its chosen levels, else its own. */
+function savedSpecOf(s: { seed: number; name: string; levels?: string; build?: string }): TrackSpec {
+  const spec = s.build ? buildSpec(s.seed, decodeBuild(s.build)) : specFromSeed(s.seed);
   return { ...(s.levels ? withLevels(spec, decodeLevels(s.levels)) : onRoads(spec)), name: s.name };
 }
 
-const ROADS_LABEL = () => (ratedRoads() ? 'RATED · built to twistiness and elevation levels' : 'PREVIOUS · the roads as before, with their records');
-function roadsItem(reopen: () => void): MenuItem {
-  return {
-    label: 'ROADS',
-    sub: ROADS_LABEL(),
-    action: () => {
-      settings.roads = ratedRoads() ? 'previous' : 'rated';
-      saveSettings();
-      reopen();
-    },
-  };
-}
-
-/** Rows that cycle a level through AUTO and 1..5, and the hairpin width. */
-function levelItems(prefix: 'stage' | 'endless', reopen: (label: string) => void, auto: string): MenuItem[] {
+/** Rows that step a level through AUTO and 1..5, and the hairpin width. */
+function levelItems(prefix: 'stage', reopen: (label: string) => void, auto: string | ((what: 'twist' | 'hills') => string), group?: string): MenuItem[] {
   const twist = `${prefix}Twist` as const;
   const hills = `${prefix}Hills` as const;
   const pins = `${prefix}Hairpins` as const;
-  const row = (label: string, sub: string, change: () => void): MenuItem => ({
-    label,
-    sub,
-    action: () => {
-      change();
+  const autoOf = (what: 'twist' | 'hills') => (typeof auto === 'string' ? auto : auto(what));
+  const row = (label: string, sub: string, chosen: boolean, hint: string, change: (dir: -1 | 1) => void): MenuItem => {
+    const step = (dir: -1 | 1) => {
+      change(dir);
       saveSettings();
       reopen(label);
-    },
-  });
+    };
+    const reset = (key: typeof twist | typeof hills | typeof pins) => () => {
+      (settings as unknown as Record<string, unknown>)[key] = key === pins ? 'mixed' : 0;
+      saveSettings();
+      reopen(label);
+    };
+    return { label, sub, group, chosen, hint, step, action: () => step(1), reset: reset(label === 'TWISTINESS' ? twist : label === 'ELEVATION' ? hills : pins) };
+  };
   const t = settings[twist] as Level;
   const h = settings[hills] as Level;
   return [
-    row('TWISTINESS', t ? `${twistLabel(t)} · ${TWIST_LEVELS[t].blurb}` : auto, () => (settings[twist] = (settings[twist] + 1) % 6)),
-    row('ELEVATION', h ? `${hillLabel(h)} · ${HILL_LEVELS[h].blurb}` : auto, () => (settings[hills] = (settings[hills] + 1) % 6)),
-    row('HAIRPINS', HAIRPIN_LABEL[settings[pins]], () => (settings[pins] = cycle(HAIRPIN_STYLES, settings[pins]))),
+    row('TWISTINESS', t ? `${twistLabel(t)} · ${TWIST_LEVELS[t].blurb}` : autoOf('twist'), !!t, 'T1 long straights and sweepers … T5 hairpins and tight twisty stuff', (d) => (settings[twist] = (settings[twist] + d + 6) % 6)),
+    row('ELEVATION', h ? `${hillLabel(h)} · ${HILL_LEVELS[h].blurb}` : autoOf('hills'), !!h, 'E1 flat … E5 big ridges, long steep pitches and blind crests', (d) => (settings[hills] = (settings[hills] + d + 6) % 6)),
+    row('HAIRPINS', HAIRPIN_LABEL[settings[pins]], settings[pins] !== 'mixed', 'how wide the hairpins are', (d) => (settings[pins] = stepIn(HAIRPIN_STYLES, settings[pins], d))),
   ];
 }
 
@@ -1004,7 +1084,7 @@ function openRatingGuide(back: () => void): void {
     ...LEVELS.map((l) => row(`${twistLabel(l)} <small>${TWIST_LEVELS[l].blurb}</small>`, rangeLabel(TWIST_LEVELS, l, '°'))),
     head('ELEVATION', 'CLIMB + DROP PER KM'),
     ...LEVELS.map((l) => row(`${hillLabel(l)} <small>${HILL_LEVELS[l].blurb}</small>`, rangeLabel(HILL_LEVELS, l, 'M'))),
-    head('STAGE', ratedRoads() ? 'RATING' : 'RATED ROADS'),
+    head('STAGE', 'RATING'),
     ...TRACKS.map((t) => withLevels(t))
       .map((s) => ({ s, l: s.levels ?? decodeLevels((STAGE_LEVELS[s.id] ?? [3, 2]).join('') + 'm') }))
       .sort((a, b) => a.l.twist - b.l.twist || a.l.hills - b.l.hills)
@@ -1026,7 +1106,7 @@ function openStageList(sel: number | string = 0): void {
       action: () => openStagePage(t),
     };
   });
-  items.unshift(roadsItem(() => openStageList('ROADS')), ...conditionItems((label) => openStageList(label)));
+  items.unshift(...conditionItems((label) => openStageList(label)));
   items.push({ label: 'RATING GUIDE', sub: 'what T1–T5 and E1–E5 mean', action: () => openRatingGuide(() => openStageList('RATING GUIDE')) });
   items.push({ label: 'BACK', action: () => openMainMenu('STAGES') });
   openList('STAGES', 'TIME OF DAY and WEATHER apply to every stage', '', items, () => openMainMenu('STAGES'), sel);
@@ -1037,20 +1117,28 @@ const previewCanvas = '<canvas class="preview"></canvas>';
 const ratingSlot = '<div class="rating"></div>';
 /** Stages built for the preview, kept so that going back and forth is quick. */
 const previews = new Map<string, Stage>();
-function showPreview(spec: TrackSpec): void {
-  const canvas = $('listBody').querySelector<HTMLCanvasElement>('canvas.preview');
+function showPreview(spec: TrackSpec, root: HTMLElement = $('listBody'), done?: () => void): void {
+  const canvas = root.querySelector<HTMLCanvasElement>('canvas.preview');
   if (!canvas) return;
   // After the menu has appeared: building the stage takes a moment.
   setTimeout(() => {
     if (!canvas.isConnected) return;
     let st = previews.get(spec.id);
     if (!st) {
-      if (previews.size > 24) previews.clear();
+      // Kept to a few, and fewer when they are long (builder stages reach 12 km).
+      let km = 0;
+      for (const p of previews.values()) km += p.length / 1000;
+      for (const k of previews.keys()) {
+        if (previews.size < 24 && km < 40) break;
+        km -= previews.get(k)!.length / 1000;
+        previews.delete(k);
+      }
       previews.set(spec.id, (st = new Stage(seasoned(spec), spec)));
     }
     drawPreview(canvas, st);
-    const slot = $('listBody').querySelector<HTMLElement>('.rating');
+    const slot = root.querySelector<HTMLElement>('.rating');
     if (slot) slot.innerHTML = ratingRows(st);
+    done?.();
   }, 30);
 }
 
@@ -1065,56 +1153,306 @@ function openStagePage(t: TrackSpec): void {
   showPreview(t);
 }
 
-function openSeedMenu(sel: number | string = 0): void {
+// ------------------------------------------------------------------ stage builder
+/** RALLY BUILDER: a seed, the choices made about its stage, and its map. */
+function openBuilder(sel: number | string = 0): void {
   champRun = null;
+  state = 'menu';
+  menuBack = () => openMainMenu('RALLY BUILDER');
+  showOverlay('builder');
+  renderBuilder(sel);
+}
+
+/** Saves the builder's choices and draws it again with `label` selected. */
+function setChoices(b: Build, label: string): void {
+  settings.stageBuild = encodeBuild(b);
+  saveSettings();
+  renderBuilder(label);
+}
+
+/** Takes a seed or a shared code into the builder; false if it is neither. */
+function enterCode(text: string): boolean {
+  const c = parseShareCode(text);
+  if (!c) return false;
+  settings.stageSeed = c.seed;
+  settings.stageBuild = encodeBuild(c.build);
+  const l = c.levels ? decodeLevels(c.levels) : null;
+  settings.stageTwist = l?.twist ?? 0;
+  settings.stageHills = l?.hills ?? 0;
+  settings.stageHairpins = l?.hairpins ?? 'mixed';
+  saveSettings();
+  return true;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let builderTimer = 0;
+// A turned or resized screen: draw the map again at its new size.
+addEventListener('resize', () => {
+  if ($('builder').classList.contains('hidden')) return;
+  clearTimeout(builderTimer);
+  builderTimer = window.setTimeout(() => showPreview(seededSpec(), $('builder').querySelector<HTMLElement>('.bside')!), 200);
+});
+function renderBuilder(sel: number | string = 0): void {
+  const seed = settings.stageSeed;
+  const choices = builderChoices();
+  const forced = trimBuild(seed, choices);
   const spec = seededSpec();
+  const levels = chosenLevels(spec);
+  const code = shareCode(seed, forced, levels);
   const bst = loadBest(spec.id);
-  const yes = (v: boolean) => (v ? 'yes' : '—');
+  const nChosen = Object.keys(choices).filter((c) => !(c === 'G' && choices.G === 1)).length + [settings.stageTwist, settings.stageHills].filter(Boolean).length + (settings.stageHairpins !== 'mixed' ? 1 : 0);
+  const own = Object.keys(choices).length - Object.keys(forced).length;
+
+  // The side: what was built.
   const row = (a: string, b: string) => `<div><span>${a}</span><span>${b}</span></div>`;
-  const body = [
-    row('SEED', String(settings.stageSeed)),
-    row('BIOME', biomeById(spec.biome).name.toUpperCase()),
-    row('SEASON', SEASON_LABEL[spec.season]),
+  $('builderCode').textContent = code;
+  $('builderCodeNote').textContent = Object.keys(forced).length
+    ? `seed ${seed} + ${Object.keys(forced).length} choice${Object.keys(forced).length > 1 ? 's' : ''} forced${own ? ` · ${own} rolled by the seed itself` : ''}`
+    : Object.keys(choices).length
+      ? `seed ${seed} · it rolls all your choices by itself`
+      : `seed ${seed} · everything the seed's own`;
+  $('builderSum').innerHTML = [
+    row('LANDSCAPE', `${biomeById(spec.biome).name.toUpperCase()} · ${SEASON_LABEL[spec.season]}`),
     row('LENGTH', `${(spec.length / 1000).toFixed(2)} KM`),
-    row('CHARACTER', describeSpec(spec).split(' · ').slice(2).join(' · ')),
-    row('ROAD WIDTH', `${(spec.width[0] * 2).toFixed(1)}–${(spec.width[1] * 2).toFixed(1)} M`),
-    row('CLIMB', `${spec.climb > 0 ? '+' : ''}${spec.climb} M`),
-    row('VILLAGE · BRIDGES · JUMPS', `${yes(spec.town >= 0)} · ${spec.bridges} · ${spec.jumps}`),
+    row('CHARACTER', `<small>${describeSpec(spec).split(' · ').slice(2).join(' · ')}</small>`),
     row('BEST', bst ? fmt(bst.time) : '—'),
-    ratingSlot,
-    previewCanvas,
   ].join('');
-  const reopen = (label: string) => openSeedMenu(label);
-  openList('STAGE FROM SEED', 'the same seed always builds the same stage · share it with friends', body, [
-    { label: 'START', sub: forecast(seasoned(spec)), action: () => startStage(spec, undefined, () => openSeedMenu()) },
+  $('builderTitle').textContent = spec.name.toUpperCase();
+
+  const reopen = (label: string) => renderBuilder(label);
+  const paramItem = (p: Param): MenuItem => {
+    const v = choices[p.code];
+    const values: (number | undefined)[] = [undefined, ...p.options.map((o) => o.v)];
+    const step = (dir: -1 | 1) => {
+      const next = values[(values.indexOf(v) + dir + values.length) % values.length];
+      const b = { ...choices };
+      if (next === undefined) delete b[p.code];
+      else b[p.code] = next;
+      setChoices(b, p.label);
+    };
+    const chosen = v !== undefined;
+    return {
+      label: p.label,
+      sub: chosen ? p.options.find((o) => o.v === v)!.label : `AUTO · ${p.show(spec)}`,
+      group: p.group,
+      chosen,
+      hint: `${p.hint} · ◀ ▶ to change${chosen ? '' : " · AUTO: the seed's own"}`,
+      step,
+      action: () => step(1),
+      reset: () => {
+        const b = { ...choices };
+        delete b[p.code];
+        setChoices(b, p.label);
+      },
+    };
+  };
+  const seedStep = (dir: -1 | 1) => {
+    settings.stageSeed = (seed + dir + 2 ** 31) % 2 ** 31;
+    saveSettings();
+    reopen('SEED');
+  };
+  const savedItem = saveSeedItem(spec, () => reopen('SEED'));
+  $('builderCopy').onclick = () => void copyText(code).then((ok) => (ok ? toast(`Copied ${code}`) : prompt('Stage code:', code)));
+  $('builderSave').textContent = savedItem.sub?.startsWith('saved') ? 'SAVED · RENAME' : 'SAVE';
+  $('builderSave').onclick = savedItem.action;
+  const own2 = withLevels(specById(spec.id.split('~')[0])).levels;
+  const endless = settings.buildMode === 'endless';
+  const modeItem: MenuItem = {
+    label: 'MODE',
+    sub: endless ? 'ENDLESS ROAD' : 'ONE STAGE',
+    hint: 'ONE STAGE: a fixed stage you can share by its code · ENDLESS ROAD: a new road each run, in sectors',
+    step: () => {
+      settings.buildMode = endless ? 'stage' : 'endless';
+      saveSettings();
+      reopen('MODE');
+    },
+    action: () => modeItem.step!(1),
+  };
+  $('builder').classList.toggle('endless', endless);
+  if (endless) {
+    renderEndlessBuilder(sel, modeItem, paramItem, reopen);
+    return;
+  }
+  const items: MenuItem[] = [
+    { label: 'START', sub: `${forecast(seasoned(spec))}${bst ? ` · best ${fmt(bst.time)}` : ''}`, hint: 'drive this stage', action: () => startStage(spec, undefined, () => openBuilder('START')) },
+    modeItem,
     {
-      label: 'NEW RANDOM SEED',
+      label: 'NEW STAGE',
+      sub: nChosen ? 'find a new seed that fits your choices' : 'roll a new random seed',
+      hint: 'looks through thousands of seeds for one that already has most of your choices, then builds the rest in',
       action: () => {
-        settings.stageSeed = Math.floor(Math.random() * 1e6);
+        settings.stageSeed = findSeed(choices);
         saveSettings();
-        reopen('NEW RANDOM SEED');
+        reopen('NEW STAGE');
+      },
+    },
+    { label: 'SEED', sub: String(seed), hint: '◀ ▶ step through seeds · press to type a seed or a code', step: seedStep, action: () => {
+      const v = prompt('Seed or stage code (e.g. 1234 or 1234+L65J4):', code);
+      if (v === null) return;
+      if (!enterCode(v)) return toast('Not a seed or a stage code');
+      reopen('START');
+    } },
+    {
+      label: 'SURPRISE ME',
+      sub: 'random choices and a random seed',
+      hint: 'rolls a few of the choices below for you',
+      action: () => {
+        const s0 = Math.floor(Math.random() * 1e6);
+        const b = { G: 1, ...randomBuild(s0) };
+        settings.stageSeed = findSeed(b);
+        setChoices(b, 'SURPRISE ME');
       },
     },
     {
-      label: 'ENTER SEED',
-      sub: 'type a number',
+      label: 'RESET ALL',
+      sub: nChosen ? `${nChosen} chosen · set them all back to AUTO` : 'everything is on AUTO',
+      hint: 'every choice back to AUTO (set pieces stay on MORE)',
       action: () => {
-        const v = prompt('Stage seed (any whole number):', String(settings.stageSeed));
-        if (v === null) return;
-        const n = Math.abs(Math.floor(Number(v.replace(/[^0-9-]/g, ''))));
-        if (!Number.isFinite(n)) return toast('Seeds are whole numbers');
-        settings.stageSeed = n % 2 ** 31;
-        saveSettings();
-        reopen('START');
+        settings.stageTwist = 0;
+        settings.stageHills = 0;
+        settings.stageHairpins = 'mixed';
+        setChoices({ G: 1 }, 'RESET ALL');
       },
     },
-    saveSeedItem(spec, () => reopen('SAVE STAGE')),
-    roadsItem(() => reopen('ROADS')),
-    ...(ratedRoads() ? levelItems('stage', reopen, "AUTO · the seed's own") : []),
-    ...conditionItems(reopen),
-    { label: 'BACK', action: () => openMainMenu('STAGE FROM SEED') },
-  ], () => openMainMenu('STAGE FROM SEED'), sel);
-  showPreview(spec);
+    ...conditionItems(reopen, 'CONDITIONS'),
+    ...PARAMS.filter((p) => p.group === 'WHERE').map(paramItem),
+    ...PARAMS.filter((p) => p.group === 'ROUTE').map(paramItem),
+    ...levelItems('stage', reopen, (what) => `AUTO · ${own2 ? (what === 'twist' ? twistLabel(own2.twist) : hillLabel(own2.hills)) : "the seed's own"}`, 'ROAD RATING'),
+    ...PARAMS.filter((p) => p.group !== 'WHERE' && p.group !== 'ROUTE').map(paramItem),
+    { label: 'BACK', action: () => openMainMenu('RALLY BUILDER') },
+  ];
+  const idx = typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel;
+  setMenu($('builderList'), items, idx);
+
+  // The map: after a moment, so stepping through values stays quick.
+  const side = $('builder').querySelector<HTMLElement>('.bside')!;
+  side.classList.add('building');
+  clearTimeout(builderTimer);
+  builderTimer = window.setTimeout(() => {
+    if ($('builder').classList.contains('hidden')) return;
+    showPreview(spec, side, () => side.classList.remove('building'));
+  }, previews.has(spec.id) ? 0 : 260);
+}
+
+/** The builder's ENDLESS ROAD mode: the shared choices, and the run's own. */
+function renderEndlessBuilder(sel: number | string, modeItem: MenuItem, paramItem: (p: Param) => MenuItem, reopen: (label: string) => void): void {
+  const choices = builderChoices();
+  const land = choices.B !== undefined ? BIOMES[choices.B] : undefined;
+  const cfg = endlessConfig(0);
+  const len = settings.endlessLength;
+  const bst = land ? loadBest(endlessKey(cfg)) : undefined;
+  const record = !land ? 'records are kept per landscape' : bst ? (len > 0 ? `best ${fmt(bst.time)}` : `best ${(bst.time / 1000).toFixed(1)} km`) : 'no record yet';
+  const row = (a: string, b: string) => `<div><span>${a}</span><span>${b}</span></div>`;
+  $('builderTitle').textContent = 'ENDLESS ROAD';
+  $('builderSum').innerHTML = [
+    row('LANDSCAPE', land ? `${land.name.toUpperCase()} · ${SEASON_LABEL[cfg.biome.season ?? nativeSeason(land)]}` : 'A DIFFERENT ONE EACH RUN'),
+    row('LENGTH', kmLabel(len)),
+    row('SECTORS', `EVERY ${kmLabel(settings.endlessSector)}`),
+    row('CONDITIONS', settings.endlessChanging ? 'CHANGE EACH SECTOR' : 'STAY THE SAME'),
+    row('BEST', land ? (bst ? (len > 0 ? fmt(bst.time) : `${(bst.time / 1000).toFixed(1)} KM`) : '—') : '<small>pick a landscape</small>'),
+  ].join('');
+  const set = (label: string, f: () => void) => () => {
+    f();
+    saveSettings();
+    reopen(label);
+  };
+  const nearest = (list: readonly number[], v: number) => (list.includes(v) ? v : list.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a)));
+  const rate = settings.endlessChanging ? settings.endlessWeatherRate : 'off';
+  const RATES = ['off', 'rare', 'normal', 'often'];
+  const p = (code: string) => PARAMS.find((x) => x.code === code)!;
+  const where = (code: string, auto: string): MenuItem => {
+    const it = paramItem(p(code));
+    return it.chosen ? it : { ...it, sub: auto };
+  };
+  const items: MenuItem[] = [
+    { label: 'START', sub: `a new road · ${record}`, hint: 'drive a new endless road with these settings', action: () => startEndless(endlessConfig((Math.random() * 2 ** 31) | 0)) },
+    modeItem,
+    {
+      label: 'RESET ALL',
+      sub: 'every setting back to its default',
+      hint: 'landscape, season, conditions, road rating and the run settings',
+      action: () => {
+        settings.stageTwist = 0;
+        settings.stageHills = 0;
+        settings.stageHairpins = 'mixed';
+        settings.stageTime = 'random';
+        settings.stageWeather = 'random';
+        settings.endlessLength = 10;
+        settings.endlessSector = 2;
+        settings.endlessChanging = true;
+        settings.endlessWeatherRate = 'normal';
+        settings.endlessBiomeKm = 0;
+        const b = { ...choices };
+        delete b.B;
+        delete b.S;
+        setChoices(b, 'RESET ALL');
+      },
+    },
+    ...conditionItems(reopen, 'CONDITIONS').map((it) => ({ ...it, label: it.label, hint: `${it.hint} · at the start` })),
+    {
+      label: 'WEATHER CHANGES',
+      sub: rate === 'off' ? 'OFF · STAYS THE SAME' : WEATHER_RATE_LABEL[rate],
+      group: 'CONDITIONS',
+      hint: 'how often the weather turns from one sector to the next',
+      chosen: rate !== 'normal',
+      reset: set('WEATHER CHANGES', () => {
+        settings.endlessChanging = true;
+        settings.endlessWeatherRate = 'normal';
+      }),
+      step: (d) =>
+        set('WEATHER CHANGES', () => {
+          const next = stepIn(RATES, rate, d);
+          settings.endlessChanging = next !== 'off';
+          if (next !== 'off') settings.endlessWeatherRate = next;
+        })(),
+      action: () => items.find((i) => i.label === 'WEATHER CHANGES')!.step!(1),
+    },
+    where('B', 'AUTO · NEW EACH RUN'),
+    where('S', land ? `AUTO · ${SEASON_LABEL[nativeSeason(land)]} (ITS USUAL)` : 'AUTO · THE USUAL ONE'),
+    {
+      label: 'LANDSCAPE CHANGES',
+      sub: land ? biomeChangeLabel(cfg.biome) : settings.endlessBiomeKm ? `EVERY ${settings.endlessBiomeKm} KM` : 'OFF',
+      group: 'WHERE',
+      hint: 'drive from one landscape into the next, mostly through a tunnel',
+      chosen: settings.endlessBiomeKm !== 0,
+      reset: set('LANDSCAPE CHANGES', () => (settings.endlessBiomeKm = 0)),
+      step: (d) => set('LANDSCAPE CHANGES', () => (settings.endlessBiomeKm = stepIn(BIOME_EVERY, settings.endlessBiomeKm, d)))(),
+      action: () => set('LANDSCAPE CHANGES', () => (settings.endlessBiomeKm = cycle(BIOME_EVERY, settings.endlessBiomeKm)))(),
+    },
+    {
+      label: 'LENGTH',
+      sub: kmLabel(len),
+      group: 'ROUTE',
+      hint: 'how far the run goes · FOREVER: drive as far as you can',
+      chosen: len !== 10,
+      reset: set('LENGTH', () => (settings.endlessLength = 10)),
+      step: (d) => set('LENGTH', () => (settings.endlessLength = stepIn(ENDLESS_LENGTHS, nearest(ENDLESS_LENGTHS, len), d)))(),
+      action: () => set('LENGTH', () => (settings.endlessLength = cycle(ENDLESS_LENGTHS, settings.endlessLength)))(),
+    },
+    {
+      label: 'SECTOR LENGTH',
+      sub: kmLabel(settings.endlessSector),
+      group: 'ROUTE',
+      hint: 'a split time and a change of conditions after each sector',
+      chosen: settings.endlessSector !== 2,
+      reset: set('SECTOR LENGTH', () => (settings.endlessSector = 2)),
+      step: (d) => set('SECTOR LENGTH', () => (settings.endlessSector = stepIn(SECTOR_LENGTHS, nearest(SECTOR_LENGTHS, settings.endlessSector), d)))(),
+      action: () => set('SECTOR LENGTH', () => (settings.endlessSector = cycle(SECTOR_LENGTHS, settings.endlessSector)))(),
+    },
+    ...levelItems('stage', reopen, 'AUTO · A NEW ONE EACH ROAD', 'ROAD RATING'),
+    { label: 'BACK', action: () => openMainMenu('RALLY BUILDER') },
+  ];
+  const idx = typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel;
+  setMenu($('builderList'), items, idx);
+  clearTimeout(builderTimer);
 }
 
 // ------------------------------------------------------------------ my stages
@@ -1130,15 +1468,16 @@ function askName(current: string): string | null {
 function saveSeedItem(spec: TrackSpec, after: () => void): MenuItem {
   const seed = spec.seed;
   const levels = chosenLevels(spec);
-  const key = `seed:${seed}${levels ? `~${levels}` : ''}`;
+  const build = buildOf(spec);
+  const key = `seed:${seed}${build ? `+${build}` : ''}${levels ? `~${levels}` : ''}`;
   const saved = isSaved(key);
   return {
     label: 'SAVE STAGE',
-    sub: saved ? 'saved in MY STAGES · rename' : 'keep it in MY STAGES',
+    sub: saved ? 'saved in SAVED STAGES · rename' : 'keep it in SAVED STAGES',
     action: () => {
       const name = askName(saved ? (loadSaved().find((s) => s.key === key)?.name ?? spec.name) : spec.name);
       if (name === null) return;
-      toast(saveEntry({ kind: 'seed', key, seed, name, saved: new Date().toISOString(), ...(levels ? { levels } : {}) }) ? `Saved as ${name}` : 'Could not save: storage is full');
+      toast(saveEntry({ kind: 'seed', key, seed, name, saved: new Date().toISOString(), ...(levels ? { levels } : {}), ...(build ? { build } : {}) }) ? `Saved as ${name}` : 'Could not save: storage is full');
       after();
     },
   };
@@ -1194,7 +1533,7 @@ function describeSaved(s: Saved): string {
   if (s.kind === 'seed') {
     const spec = savedSpecOf(s);
     const bst = loadBest(spec.id);
-    return `${biomeById(spec.biome).name} · ${describeSpec(spec)} · seed ${s.seed}${bst ? ` · best ${fmt(bst.time)}` : ''}`;
+    return `${biomeById(spec.biome).name} · ${describeSpec(spec)} · ${s.build ? `code ${s.seed}+${s.build}` : `seed ${s.seed}`}${bst ? ` · best ${fmt(bst.time)}` : ''}`;
   }
   const b = biomeById(s.biome);
   return `ENDLESS · ${b.name} · ${SEASON_LABEL[s.season as Season] ?? ''} · ${s.lengthKm > 0 ? `${s.lengthKm} KM` : 'FOREVER'}${s.levels ? ` · ${describeRouteLevels(s.levels)}` : ` · PREVIOUS ROADS${s.ultra ? ' · ULTRA HILLY' : ''}`}${s.biomeKm && biomeEvery(b, s.biomeKm, s.sectorKm) ? ` · NEW BIOME EVERY ${biomeEvery(b, s.biomeKm, s.sectorKm)} KM` : ''} · route ${s.seed}`;
@@ -1204,8 +1543,8 @@ function openSavedList(sel: number | string = 0): void {
   champRun = null;
   const list = loadSaved();
   const items: MenuItem[] = list.map((s) => ({ label: s.name.toUpperCase(), sub: describeSaved(s), action: () => openSavedPage(s) }));
-  items.push({ label: 'BACK', action: () => openMainMenu('MY STAGES') });
-  openList('MY STAGES', list.length ? 'stages and routes you saved · the same every time' : 'nothing saved yet: use SAVE STAGE on a seeded stage, or SAVE ROUTE after an endless run', '', items, () => openMainMenu('MY STAGES'), sel);
+  items.push({ label: 'BACK', action: () => openMainMenu('SAVED STAGES') });
+  openList('SAVED STAGES', list.length ? 'stages and routes you saved · the same every time' : 'nothing saved yet: use SAVE STAGE in the RALLY BUILDER, or SAVE ROUTE after an endless run', '', items, () => openMainMenu('SAVED STAGES'), sel);
 }
 
 function openSavedPage(s: Saved): void {
@@ -1232,9 +1571,9 @@ function openSavedPage(s: Saved): void {
     },
     {
       label: 'DELETE',
-      sub: 'remove it from MY STAGES (records are kept)',
+      sub: 'remove it from SAVED STAGES (records are kept)',
       action: () => {
-        if (!confirm(`Remove "${s.name}" from MY STAGES?`)) return;
+        if (!confirm(`Remove "${s.name}" from SAVED STAGES?`)) return;
         removeEntry(s.key);
         openSavedList();
       },
@@ -1417,8 +1756,8 @@ interface ChampSave {
   times: number[]; // player's time per finished round
   refs: number[]; // reference pace per finished round (for the rivals)
 }
-/** Championships on rated roads are kept apart from those on the previous ones. */
-const champId = (c: Championship) => (ratedRoads() ? `${c.id}~rated` : c.id);
+/** Championships on rated roads (records kept apart from the old roads' ones). */
+const champId = (c: Championship) => `${c.id}~rated`;
 const champKey = (c: Championship) => `retro-rally:champ:${champId(c)}`;
 const champSpec = (id: string) => onRoads(specById(id));
 function loadChamp(c: Championship): ChampSave {
@@ -1510,8 +1849,9 @@ function startChampRound(c: Championship, round: number): void {
   startStage(champSpec(r.spec), { time: r.time, weather: r.weather });
 }
 
-const ENDLESS_LENGTHS = [2, 5, 10, 20, 50, 0];
-const SECTOR_LENGTHS = [0.5, 1, 2, 3, 5];
+/** Endless lengths to step through (km; 0 = forever). */
+const ENDLESS_LENGTHS = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100, 0];
+const SECTOR_LENGTHS = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5];
 /** Km between biome changes (0 = off); never more often than every other sector. */
 const BIOME_EVERY = [0, 3, 5, 10, 20];
 /** Weather change rates: odds of a change at each sector boundary, relative to normal. */
@@ -1529,123 +1869,6 @@ function biomeChangeLabel(b: Biome): string {
 }
 const kmLabel = (km: number) => (km === 0 ? 'FOREVER' : `${km} KM`);
 
-function openEndlessMenu(sel: number | string = 0): void {
-  state = 'menu';
-  menuBack = () => openMainMenu('ENDLESS RALLY');
-  showOverlay('endless');
-  const reopen = (label: string) => openEndlessMenu(label);
-  const biome = biomeById(settings.endlessBiome);
-  const len = settings.endlessLength;
-  const bst = loadBest(endlessKey(endlessConfig(0)));
-  const record = bst ? (len > 0 ? `best ${fmt(bst.time)}` : `best ${(bst.time / 1000).toFixed(1)} km`) : 'no record yet';
-  const items: MenuItem[] = [
-    {
-      label: 'START',
-      sub: `new route · ${record}`,
-      action: () => startEndless(endlessConfig((Math.random() * 2 ** 31) | 0)),
-    },
-    {
-      label: 'BIOME',
-      sub: biome.name.toUpperCase(),
-      action: () => {
-        settings.endlessBiome = BIOMES[(BIOMES.indexOf(biome) + 1) % BIOMES.length].id;
-        saveSettings();
-        reopen('BIOME');
-      },
-    },
-    {
-      label: 'SEASON',
-      sub: settings.endlessSeason === 'native' ? `${SEASON_LABEL[nativeSeason(biome)]} (usual)` : SEASON_LABEL[settings.endlessSeason as Season],
-      action: () => {
-        settings.endlessSeason = cycle<string>(['native', ...SEASONS], settings.endlessSeason);
-        saveSettings();
-        reopen('SEASON');
-      },
-    },
-    roadsItem(() => reopen('ROADS')),
-    ...(ratedRoads()
-      ? levelItems('endless', reopen, 'AUTO · a new one each route')
-      : [
-          {
-            label: 'HILLS',
-            sub: settings.endlessUltra ? 'ULTRA' : 'NORMAL',
-            action: () => {
-              settings.endlessUltra = !settings.endlessUltra;
-              saveSettings();
-              reopen('HILLS');
-            },
-          },
-        ]),
-    {
-      label: 'BIOME CHANGES',
-      sub: biomeChangeLabel(biome),
-      action: () => {
-        settings.endlessBiomeKm = cycle(BIOME_EVERY, settings.endlessBiomeKm);
-        saveSettings();
-        reopen('BIOME CHANGES');
-      },
-    },
-    {
-      label: 'START TIME',
-      sub: settings.endlessTime === 'random' ? 'RANDOM' : TIME_LABEL[settings.endlessTime as TimeOfDay],
-      action: () => {
-        settings.endlessTime = cycle<string>([...TIMES, 'random'], settings.endlessTime);
-        saveSettings();
-        reopen('START TIME');
-      },
-    },
-    {
-      label: 'START WEATHER',
-      sub: settings.endlessWeather === 'random' ? 'RANDOM' : WEATHER_LABEL[settings.endlessWeather as Weather],
-      action: () => {
-        settings.endlessWeather = cycle<string>([...WEATHERS, 'random'], settings.endlessWeather);
-        saveSettings();
-        reopen('START WEATHER');
-      },
-    },
-    {
-      label: 'CONDITIONS',
-      sub: settings.endlessChanging ? 'CHANGE EACH SECTOR' : 'STAY THE SAME',
-      action: () => {
-        settings.endlessChanging = !settings.endlessChanging;
-        saveSettings();
-        reopen('CONDITIONS');
-      },
-    },
-    {
-      label: 'WEATHER CHANGES',
-      sub: settings.endlessChanging ? (WEATHER_RATE_LABEL[settings.endlessWeatherRate] ?? 'NORMAL') : 'OFF · CONDITIONS STAY THE SAME',
-      action: () => {
-        settings.endlessWeatherRate = cycle(Object.keys(WEATHER_RATE), settings.endlessWeatherRate);
-        if (!settings.endlessChanging) settings.endlessChanging = true;
-        saveSettings();
-        reopen('WEATHER CHANGES');
-      },
-    },
-    {
-      label: 'LENGTH',
-      sub: kmLabel(len),
-      action: () => {
-        settings.endlessLength = cycle(ENDLESS_LENGTHS, settings.endlessLength);
-        saveSettings();
-        reopen('LENGTH');
-      },
-    },
-    {
-      label: 'SECTOR LENGTH',
-      sub: kmLabel(settings.endlessSector),
-      action: () => {
-        settings.endlessSector = cycle(SECTOR_LENGTHS, settings.endlessSector);
-        saveSettings();
-        reopen('SECTOR LENGTH');
-      },
-    },
-    { label: 'BACK', action: () => openMainMenu('ENDLESS RALLY') },
-  ];
-  const idx = typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel;
-  setMenu($('endlessList'), items, idx);
-}
-
 function openPause(): void {
   state = 'paused';
   menuBack = resume;
@@ -1656,7 +1879,7 @@ function openPause(): void {
     { label: endless ? 'RESTART RUN' : 'RESTART STAGE', action: startRun },
   ];
   if (endless && !Number.isFinite(endless.track.finishIndex) && pausedFrom === 'running') items.push({ label: 'END RUN', sub: 'see your distance', action: () => finishRun() });
-  items.push({ label: 'SETTINGS', action: () => openSettings(openPause) }, { label: 'QUIT TO MENU', action: () => (endless ? openEndlessMenu() : champRun ? openChampMenu(champRun.champ) : openMainMenu()) });
+  items.push({ label: 'SETTINGS', action: () => openSettings(openPause) }, { label: 'QUIT TO MENU', action: () => (endless ? openBuilder() : champRun ? openChampMenu(champRun.champ) : openMainMenu()) });
   setMenu($('pauseList'), items);
 }
 
@@ -1700,6 +1923,10 @@ function openSound(back: () => void): void {
   setMenu($('settingsList'), items);
 }
 const cycle = <T,>(list: T[], cur: T): T => list[(list.indexOf(cur) + 1) % list.length];
+/** The next (or previous) one in a list, going round. */
+function stepIn<T>(list: readonly T[], cur: T, dir: -1 | 1): T {
+  return list[(list.indexOf(cur) + dir + list.length) % list.length];
+}
 
 const MINIMAP_SIZES: [number, string][] = [
   [0.7, 'SMALL'],
@@ -1834,7 +2061,6 @@ function openSettings(back: () => void, sel: number | string = 0): void {
   const reopen = (label: string) => () => openSettings(back, label);
   // Not from the pause menu: the stage being driven keeps its road.
   const items: MenuItem[] = [
-    ...(state === 'paused' ? [] : [roadsItem(reopen('ROADS'))]),
     { label: 'SOUND', sub: settings.volume ? `${Math.round(settings.volume * 100)}%` : 'OFF', action: () => openSound(back) },
     {
       label: 'MINIMAP',
@@ -2123,7 +2349,7 @@ function finishRun(): void {
         { label: 'RETRY', sub: 'same route', action: startRun },
         {
           label: 'SAVE ROUTE',
-          sub: isSaved(routeOf(cfg).key) ? 'saved in MY STAGES' : 'keep this route in MY STAGES',
+          sub: isSaved(routeOf(cfg).key) ? 'saved in SAVED STAGES' : 'keep this route in SAVED STAGES',
           action: () => {
             const r = routeOf(cfg);
             const name = askName(loadSaved().find((x) => x.key === r.key)?.name ?? r.name);
@@ -2132,15 +2358,15 @@ function finishRun(): void {
           },
         },
         { label: 'NEW ROUTE', action: () => startEndless({ ...cfg, seed: (Math.random() * 2 ** 31) | 0 }) },
-        { label: 'MENU', action: () => openEndlessMenu() },
+        { label: 'MENU', action: () => openBuilder() },
       ]);
     } else
       setMenu($('resList'), [
         { label: 'RETRY', action: startRun },
         ...(currentSpec.id.startsWith('seed:')
-          ? [saveSeedItem(currentSpec, () => {}), { label: 'NEXT SEED', action: () => { settings.stageSeed = (settings.stageSeed + 1) % 2 ** 31; saveSettings(); startStage(seededSpec(), undefined, () => openSeedMenu()); } }]
+          ? [saveSeedItem(currentSpec, () => {}), { label: 'NEXT SEED', action: () => { settings.stageSeed = (settings.stageSeed + 1) % 2 ** 31; saveSettings(); startStage(seededSpec(), undefined, () => openBuilder()); } }]
           : [nextStageItem()]),
-        { label: 'MENU', action: () => (currentSpec.id.startsWith('seed:') ? openSeedMenu() : openStageList(currentSpec.name.toUpperCase())) },
+        { label: 'MENU', action: () => (currentSpec.id.startsWith('seed:') ? openBuilder() : openStageList(currentSpec.name.toUpperCase())) },
       ]);
   }, 1500);
 }
@@ -2195,6 +2421,8 @@ function menuInput(): void {
     slider.set(slider.get() + side * 0.1);
     renderMenu();
   }
+  const step = menuItems[menuSel]?.step;
+  if (step && side) step(side as -1 | 1);
   if (input.consume('Enter', 'Space', 'pad:0', 'pad:9')) menuItems[menuSel]?.action();
   else if (input.consume('Escape', 'KeyP', 'pad:1', 'touch:pause', ...(state === 'paused' ? ['act:pause'] : [])) && menuBack) menuBack();
 }

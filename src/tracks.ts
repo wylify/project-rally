@@ -10,6 +10,7 @@
 // each stage's corners, grip and hills.
 
 import { BIOMES } from './biomes';
+import { buildSpec, decodeBuild } from './builder';
 import type { Biome, Season } from './biomes';
 import type { RoadKind } from './features';
 import { HAIRPIN_LABEL, HILL_LEVELS, TWIST_LEVELS, decodeLevels, encodeLevels, hillLabel, twistLabel } from './levels';
@@ -175,22 +176,29 @@ function setPieces(seed: number, b: Biome, elevation: number, coastal: boolean):
   return out;
 }
 
-/** A complete stage from any seed. */
-export function specFromSeed(seed: number): TrackSpec {
+/** A complete stage from any seed. `force` picks the landscape and season
+ *  instead of the seed (the stage builder); every roll is still made, so the
+ *  rest of the stage stays as close to the seed's own as the land allows. */
+export function specFromSeed(seed: number, force: { biome?: string; season?: Season } = {}): TrackSpec {
   seed = seed >>> 0;
   const r = mulberry32(seed ^ 0x5bd1e995);
   // Beaches and ultra hills are rolled separately, so that most seeds keep
   // building the stage they did before these existed.
   const extra = mulberry32(seed ^ 0x9e3779b9);
-  const beach = extra() < 0.1;
+  const beachRoll = extra() < 0.1;
+  const forced = force.biome ? BIOMES.find((x) => x.id === force.biome) : undefined;
+  const beach = forced ? forced.id === 'beach' : beachRoll;
   const ultraRoll = extra();
   const ultra = ultraRoll < 0.13 ? 1.15 + extra() * 0.45 : 0;
   const side: 1 | -1 = extra() < 0.5 ? 1 : -1;
   const cliffShare = extra();
   // Every landscape but the beach (rolled above) equally likely.
   const LAND = BIOMES.filter((x) => x.id !== 'beach');
-  const b = beach ? biomeById('beach') : LAND[Math.floor(r() * LAND.length)];
-  const season: Season = SEASONS[Math.floor(r() * SEASONS.length)];
+  // (A beach seed never rolls a landscape: the same rolls follow either way.)
+  const rolled = beachRoll ? biomeById('beach') : LAND[Math.floor(r() * LAND.length)];
+  const b = forced ?? rolled;
+  const rolledSeason: Season = SEASONS[Math.floor(r() * SEASONS.length)];
+  const season: Season = force.season ?? rolledSeason;
   const twist = r();
   const hills = Math.pow(r(), 0.8);
   let climb = r() < 0.4 ? Math.round((r() < 0.6 ? 1 : -1) * (50 + r() * 160) * hills) : 0;
@@ -342,7 +350,8 @@ export const CHAMPIONSHIPS: Championship[] = [
 /** A stage by id; a "~34t" ending asks for its rated road with those levels. */
 export function specById(id: string): TrackSpec {
   const [base, code] = id.split('~');
-  const spec = base.startsWith('seed:') ? specFromSeed(Number(base.slice(5))) : (TRACKS.find((t) => t.id === base) ?? TRACKS[0]);
+  const [seed, build] = base.slice(5).split('+');
+  const spec = base.startsWith('seed:') ? (build ? buildSpec(Number(seed), decodeBuild(build)) : specFromSeed(Number(seed))) : (TRACKS.find((t) => t.id === base) ?? TRACKS[0]);
   return code ? withLevels(spec, decodeLevels(code)) : spec;
 }
 
