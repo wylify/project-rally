@@ -15,6 +15,15 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.20.1',
+    date: '2026-12-05',
+    title: 'Back button',
+    notes: [
+      'BACK is now a button at the top left of each menu, beside the title, instead of the last row of the list.',
+      'Esc and the controller B button still go back.',
+    ],
+  },
+  {
     version: '0.20.0',
     date: '2026-12-05',
     title: 'Loading screens',

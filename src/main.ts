@@ -686,9 +686,31 @@ function showOverlay(id: OverlayId | null): void {
 let menuBack: (() => void) | null = null;
 
 function setMenu(container: HTMLElement, items: MenuItem[], sel = 0): void {
+  // BACK is not a row: it is a button at the panel's top left (and Esc / B).
+  const backAt = items.findIndex((it) => it.label === 'BACK');
+  const back = backAt >= 0 ? items[backAt] : null;
+  if (back) {
+    items = items.filter((_, i) => i !== backAt);
+    if (sel > backAt) sel--;
+    menuBack = back.action;
+  }
   menuItems = items;
-  menuSel = Math.min(sel, items.length - 1);
+  menuSel = Math.max(0, Math.min(sel, items.length - 1));
   menuEl = container;
+  const panel = container.closest('.panel');
+  panel?.querySelector('.backbtn')?.remove();
+  if (back && panel) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'backbtn';
+    btn.textContent = '◀ BACK';
+    btn.setAttribute('aria-label', 'Back');
+    btn.onclick = () => back.action();
+    // In the title row when there is one, else on a line of its own.
+    const title = panel.querySelector(':scope > h2');
+    if (title) title.prepend(btn);
+    else panel.prepend(btn);
+  }
   renderMenu();
 }
 
