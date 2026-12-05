@@ -15,6 +15,18 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.22.0',
+    date: '2026-12-06',
+    title: 'Fits your screen',
+    notes: [
+      'Timer, buttons, menus and messages keep clear of system bars, notches and camera holes where the browser reports them, while the picture still fills the screen.',
+      'The touch layout no longer overlaps on small and upright phones, and tablets get bigger pedals and steering buttons.',
+      'The minimap and co-driver calls move out of the way when the spot you chose is taken.',
+      'No more accidental zooming or long-press menus while driving, and the on-screen display is lighter on the device.',
+      'New: RESET TIME beside a stage\'s map, and RESET STAGE TIMES and RESET CHAMPIONSHIPS in Settings.',
+    ],
+  },
+  {
     version: '0.21.1',
     date: '2026-12-05',
     title: 'Quicker into reverse',

@@ -39,9 +39,10 @@ import { Dust } from './particles';
 import { CHANGELOG, VERSION, markSeen, unseenReleases } from './version';
 import type { Release } from './version';
 import { Precip } from './precip';
+import { HudLayout } from './hudLayout';
 import { TIMES, TIME_LABEL, WEATHERS, WEATHER_LABEL, applyConditions, conditionsFor, randomConditions } from './weather';
 import type { Conditions, TimeOfDay, Weather } from './weather';
-import { GhostRecorder, loadBest, sampleGhost, saveBest, BestRun } from './ghost';
+import { GhostRecorder, deleteBest, deleteChampionships, deleteStageTimes, loadBest, sampleGhost, saveBest, BestRun } from './ghost';
 import { bindingsFor, firstPad, padName } from './gamepad';
 import { bindingName } from './padArt';
 import { ControllerMenu } from './controllerMenu';
@@ -93,7 +94,13 @@ applyVolumes();
 const flames = new Flames();
 audio.onBang = (strength) => flames.bang(strength);
 
+/** The size last drawn at: browsers (iOS most of all) repeat resize events, and
+ *  each new size costs fresh drawing buffers. */
+let sizedAs = '';
 function resize(): void {
+  const as = `${innerWidth}x${innerHeight}@${pipeline.verticalRes}`;
+  if (as === sizedAs) return;
+  sizedAs = as;
   renderer.setSize(innerWidth, innerHeight, false);
   pipeline.resize(innerWidth, innerHeight);
   chase.camera.aspect = innerWidth / innerHeight;
@@ -1210,14 +1217,32 @@ function showPreview(spec: TrackSpec, root: HTMLElement = $('listBody'), done?: 
   });
 }
 
+/** RESET TIME beside a stage's map: forgets its best time and ghost, once confirmed. */
+function resetTimeItem(spec: TrackSpec, after: () => void): MenuItem {
+  const bst = loadBest(spec.id);
+  return {
+    label: 'RESET TIME',
+    sub: bst ? `clears best ${fmt(bst.time)} and its ghost` : 'no record yet',
+    hint: 'forgets your time and ghost car on this stage',
+    action: () => {
+      if (!loadBest(spec.id)) return toast('No time to reset on this stage');
+      if (!confirmAction(`reset:${spec.id}`, `Reset your time and ghost car on ${spec.name}? This cannot be undone.`)) return;
+      deleteBest(spec.id);
+      toast('Time and ghost reset');
+      after();
+    },
+  };
+}
+
 /** One stage before starting it: what it is like, and its map. */
-function openStagePage(t: TrackSpec): void {
+function openStagePage(t: TrackSpec, sel: number | string = 0): void {
   const bst = loadBest(t.id);
   const back = () => openStageList(t.name.toUpperCase());
   openList(t.name.toUpperCase(), `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : 'no record yet'}`, ratingSlot + previewCanvas, [
     { label: 'START', sub: forecast(seasoned(t)), action: () => startStage(t, undefined, () => openStagePage(t)) },
+    resetTimeItem(t, () => openStagePage(t, 'RESET TIME')),
     { label: 'BACK', action: back },
-  ], back);
+  ], back, sel);
   showPreview(t);
 }
 
@@ -1391,6 +1416,7 @@ function renderBuilder(sel: number | string = 0): void {
         setChoices({ G: 1 }, 'RESET ALL');
       },
     },
+    resetTimeItem(spec, () => reopen('RESET TIME')),
     ...conditionItems(reopen, 'CONDITIONS'),
     ...PARAMS.filter((p) => p.group === 'WHERE').map(paramItem),
     ...PARAMS.filter((p) => p.group === 'ROUTE').map(paramItem),
@@ -1617,7 +1643,7 @@ function openSavedList(sel: number | string = 0): void {
   openList('SAVED STAGES', list.length ? 'stages and routes you saved · the same every time' : 'nothing saved yet: use SAVE STAGE in the RALLY BUILDER, or SAVE ROUTE after an endless run', '', items, () => openMainMenu('SAVED STAGES'), sel);
 }
 
-function openSavedPage(s: Saved): void {
+function openSavedPage(s: Saved, sel: number | string = 0): void {
   const back = () => openSavedList(s.name.toUpperCase());
   const spec = s.kind === 'seed' ? savedSpecOf(s) : null;
   const start: MenuItem =
@@ -1630,6 +1656,7 @@ function openSavedPage(s: Saved): void {
         };
   const items: MenuItem[] = [
     start,
+    ...(spec ? [resetTimeItem(spec, () => openSavedPage(s, 'RESET TIME'))] : []),
     {
       label: 'RENAME',
       action: () => {
@@ -1651,7 +1678,7 @@ function openSavedPage(s: Saved): void {
     ...(s.kind === 'seed' ? conditionItems(() => openSavedPage(s)) : []),
     { label: 'BACK', action: back },
   ];
-  openList(s.name.toUpperCase(), describeSaved(s), s.kind === 'seed' ? ratingSlot + previewCanvas : '', items, back);
+  openList(s.name.toUpperCase(), describeSaved(s), s.kind === 'seed' ? ratingSlot + previewCanvas : '', items, back, sel);
   if (spec) showPreview(spec);
 }
 
@@ -1897,6 +1924,8 @@ function openChampMenu(c: Championship, sel: number | string = 0): void {
     const r = c.stages[next];
     const spec = champSpec(r.spec);
     items.push({ label: cs.times.length ? `ROUND ${next + 1}: ${r.title}` : 'START CHAMPIONSHIP', sub: `${spec.name} · ${describeSpec(spec)}`, action: () => startChampRound(c, next) });
+    // The record of the stage on the map; the championship's own round times stay.
+    items.push(resetTimeItem(spec, () => openChampMenu(c, 'RESET TIME')));
   }
   if (cs.times.length)
     items.push({
@@ -2015,12 +2044,15 @@ const MINIMAP_POS: [MinimapPos, string][] = [
 const sizeLabel = () => MINIMAP_SIZES.find(([v]) => v === settings.minimapSize)?.[1] ?? `${Math.round(settings.minimapSize * 100)}%`;
 const posLabel = () => MINIMAP_POS.find(([v]) => v === settings.minimapPos)?.[1] ?? 'TOP';
 
+const hudLayout = new HudLayout();
+
 /** Size, spot and opacity of the minimap from the settings. */
 function applyMinimap(): void {
   const c = $('minimap');
   c.style.setProperty('--mm-scale', String(settings.minimapSize));
   c.style.opacity = String(settings.minimapOpacity);
   c.dataset.pos = settings.minimapPos;
+  hudLayout.schedule();
 }
 applyMinimap();
 
@@ -2043,6 +2075,7 @@ const notePosLabel = () => NOTE_POS.find(([v]) => v === settings.notePos)?.[1] ?
 function applyNoteStyle(): void {
   $('noteBox').dataset.pos = settings.notePos;
   $('note').style.setProperty('--ns', String(settings.noteSize));
+  hudLayout.schedule();
 }
 applyNoteStyle();
 
@@ -2283,6 +2316,28 @@ function openSettings(back: () => void, sel: number | string = 0): void {
         void importSave().then((msg) => {
           if (msg) toast(msg);
         }),
+    },
+    {
+      label: 'RESET STAGE TIMES',
+      sub: 'every stage and endless time and ghost car',
+      action: () => {
+        if (!confirmAction('reset:stages', 'Reset ALL stage and endless times and ghost cars? This cannot be undone.')) return;
+        deleteStageTimes();
+        best = null; // from the pause menu: the run being driven loses its ghost too
+        toast('Stage times and ghosts reset');
+        reopen('RESET STAGE TIMES')();
+      },
+    },
+    {
+      label: 'RESET CHAMPIONSHIPS',
+      sub: 'progress, round times and championship records',
+      action: () => {
+        if (!confirmAction('reset:champs', 'Reset ALL championship progress and records? This cannot be undone.')) return;
+        deleteChampionships();
+        champRun = null; // from the pause menu: the round being driven no longer counts
+        toast('Championships reset');
+        reopen('RESET CHAMPIONSHIPS')();
+      },
     },
     { label: 'BACK', action: back },
   );
@@ -3138,6 +3193,16 @@ function drawMinimap(): void {
   minimap.draw(stage, car, progress);
 }
 
+// The HUD is written only when what it shows changes: every write makes the
+// browser lay the page out again.
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+/** A bar's fill, in half-percent steps (finer is not visible). */
+function setWidth(el: HTMLElement, percent: number): void {
+  const w = `${Math.round(Math.max(0, Math.min(100, percent)) * 2) / 2}%`;
+  if (el.style.width !== w) el.style.width = w;
+}
 /** The pace note as last written, so the page only changes when it does. */
 let noteShown = '';
 function showNote(html: string): void {
@@ -3148,11 +3213,11 @@ function showNote(html: string): void {
 let lastKm = -1;
 function updateHud(dt: number): void {
   if (!stage) return;
-  $('time').textContent = fmt(raceTime);
+  setText($('time'), fmt(raceTime));
   drawMinimap();
-  $('speed').textContent = String(Math.round(car.kmh));
-  $('gear').textContent = car.gearLabel;
-  $('rpm').style.width = `${Math.min(100, (car.rpm / car.params.redline) * 100)}%`;
+  setText($('speed'), String(Math.round(car.kmh)));
+  setText($('gear'), car.gearLabel);
+  setWidth($('rpm'), (car.rpm / car.params.redline) * 100);
   let f: number;
   if (endless && !Number.isFinite(stage.finishIndex)) {
     // Endless: the bar shows the current sector.
@@ -3160,7 +3225,7 @@ function updateHud(dt: number): void {
     const into = Math.max(0, progress - tr.startIndex);
     f = (into % tr.sectorLen) / tr.sectorLen;
   } else f = Math.max(0, Math.min(1, (progress - stage.startIndex) / (stage.finishIndex - stage.startIndex)));
-  ($('progress').firstElementChild as HTMLElement).style.width = `${f * 100}%`;
+  setWidth($('progress').firstElementChild as HTMLElement, f * 100);
   if (endless) {
     const km = Math.floor(Math.max(0, progress - stage.startIndex) / 100);
     if (km !== lastKm) {
@@ -3227,7 +3292,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
+(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

@@ -77,3 +77,33 @@ export function saveBest(id: string, run: BestRun): void {
     /* storage full or disabled: ignore */
   }
 }
+
+/** Forgets one record: its best time, splits and ghost. */
+export function deleteBest(id: string): void {
+  try {
+    localStorage.removeItem(key(id));
+  } catch {
+    /* storage disabled: ignore */
+  }
+}
+
+function removeKeys(match: (k: string) => boolean): void {
+  try {
+    for (const k of Object.keys(localStorage).filter(match)) localStorage.removeItem(k);
+  } catch {
+    /* storage disabled: ignore */
+  }
+}
+
+/** Championship records are kept among the others, as "champ:<id>". */
+const isChampBest = (k: string) => k.startsWith(key('champ:'));
+
+/** Forgets every stage and endless record with its ghost. */
+export function deleteStageTimes(): void {
+  removeKeys((k) => k.startsWith(key('')) && !isChampBest(k));
+}
+
+/** Forgets every championship: progress, round times and records. */
+export function deleteChampionships(): void {
+  removeKeys((k) => k.startsWith('retro-rally:champ:') || isChampBest(k));
+}

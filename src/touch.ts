@@ -158,6 +158,11 @@ export class TouchControls {
     z.addEventListener('pointercancel', end);
     z.addEventListener('lostpointercapture', end);
 
+    // iOS Safari ignores "no zooming" in the viewport tag: stop a pinch while
+    // driving, when two thumbs are on the screen.
+    document.addEventListener('gesturestart', (e) => {
+      if (!this.root.classList.contains('hidden')) e.preventDefault();
+    }, { passive: false });
     addEventListener('deviceorientation', (e) => this.onOrientation(e));
     this.applyMode();
   }

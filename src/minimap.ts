@@ -31,15 +31,24 @@ export class Minimap {
   private readonly out = layer();
   private img?: ImageData;
 
+  /** On-screen size, kept up to date by the browser: asking for it every frame
+   *  would make it lay the page out in the middle of the HUD update. */
+  private cssW = 0;
+  private cssH = 0;
+
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
+    new ResizeObserver(() => {
+      this.cssW = canvas.clientWidth;
+      this.cssH = canvas.clientHeight;
+    }).observe(canvas);
   }
 
   draw(track: Track, car: Vehicle, progress: number): void {
     const c = this.canvas;
     // Match the backing store to the on-screen size (CSS differs on phones).
-    const w = c.clientWidth;
-    const h = c.clientHeight;
+    const w = this.cssW || c.clientWidth;
+    const h = this.cssH || c.clientHeight;
     if (!w || !h) return;
     const dpr = Math.min(2, devicePixelRatio || 1);
     const W = Math.round(w * dpr);
