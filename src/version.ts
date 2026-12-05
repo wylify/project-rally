@@ -15,6 +15,12 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.21.1',
+    date: '2026-12-05',
+    title: 'Quicker into reverse',
+    notes: ['Keep braking at the end of a stop and reverse engages almost at once, without the old pause.'],
+  },
+  {
     version: '0.21.0',
     date: '2026-12-05',
     title: 'Fords and crashes',

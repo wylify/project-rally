@@ -365,9 +365,11 @@ export class Vehicle {
       if (input.throttle > 0.1 && this.forwardSpeed > -0.8) this.gear = 2;
     } else {
       // Brake to a stop first; holding the brake while stopped engages reverse.
-      const stopped = Math.abs(this.forwardSpeed) < 0.4;
+      // Both limits are tight so the switch feels instant: the last crawl counts
+      // as stopped, and the timer only rides out a passing blip.
+      const stopped = Math.abs(this.forwardSpeed) < 1;
       this.stopTimer = input.brake > 0.1 && input.throttle < 0.1 && stopped ? this.stopTimer + dt : 0;
-      if (this.stopTimer > 0.45) {
+      if (this.stopTimer > 0.05) {
         this.gear = 0;
         this.stopTimer = 0;
       }
