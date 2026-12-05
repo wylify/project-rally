@@ -12,6 +12,7 @@ import type { DriveEffects, Hit } from './damage';
 import { clamp, lerp, smoothstep } from './noise';
 import { tireSurface } from './tires';
 import { ROAD_LIFT } from './ground';
+import { wadeDrag } from './features';
 import type { TireId } from './tires';
 
 export interface DriveInput {
@@ -83,6 +84,8 @@ export interface WheelState {
   steer: number;
   surface: Surface | null;
   onRoad: boolean;
+  /** Depth of water the tyre stands in (fords). */
+  depth: number;
   contactPoint: THREE.Vector3;
   wheelPos: THREE.Vector3; // world centre of the wheel (visual)
 }
@@ -95,6 +98,8 @@ const tmp = {
   e: new THREE.Vector3(),
   f: new THREE.Vector3(),
   g: new THREE.Vector3(),
+  h: new THREE.Vector3(),
+  w: new THREE.Vector3(),
   n: { x: 0, y: 1, z: 0 },
   m3: new THREE.Matrix3(),
   rot: new THREE.Matrix3(),
@@ -108,6 +113,33 @@ const BODY_HALF_W = 0.88;
 const BODY_HALF_L = 2.05;
 /** Rock meshes bulge past their placement radius. */
 const ROCK_REACH = 1.2;
+
+/** Most the car is pushed out sideways by obstacles in one step (m). */
+const MAX_PUSH = 0.3;
+/** How deep the underbody may come down onto an obstacle's top and still land on it (m). */
+const LAND_DEPTH = 0.3;
+/** An obstacle's top this little above the underbody is ridden up onto (m). */
+const STEP_UP = 0.12;
+/** Restitution of a crash: the body crumples, so hardly any bounce. */
+const CRASH_BOUNCE = 0.15;
+/** Share of a rigid body's yaw (and roll / pitch) that a crash impulse gives
+ *  the car: the body crumples and the tyres hold it, so it isn't flung round. */
+const CRASH_YAW = 0.45;
+const CRASH_ROLL = 0.65;
+
+/** Friction of the body sliding along an obstacle (impulse ratio). */
+function crashFriction(kind: Hit['kind']): number {
+  switch (kind) {
+    case 'wall':
+    case 'house':
+      return 0.2; // armco, stone, render: the panels skate along
+    case 'hedge':
+    case 'bale':
+      return 0.5; // it gives and drags
+    default:
+      return 0.35;
+  }
+}
 
 /** Deepest the body-vs-ground spring counts a contact point as buried (m). */
 const BODY_MAX_DEPTH = 0.3;
@@ -236,6 +268,7 @@ export class Vehicle {
       steer: 0,
       surface: null,
       onRoad: true,
+      depth: 0,
       contactPoint: new THREE.Vector3(),
       wheelPos: new THREE.Vector3(),
     });
@@ -405,6 +438,8 @@ export class Vehicle {
       const surf = stage.surfaceAt(mountW.x, mountW.z);
       wh.surface = tireSurface(surf.surface, this.tire);
       wh.onRoad = surf.onRoad;
+      // On the road the tyre rolls on its surface, laid a little above the ground.
+      wh.depth = Math.max(0, (surf.depth ?? 0) - (surf.onRoad ? ROAD_LIFT : 0));
       let t = rayLen;
       for (let it = 0; it < 4; it++) {
         const px = mountW.x + down.x * t;
@@ -484,6 +519,11 @@ export class Vehicle {
       const vc = this.pointVelocity(wh.contactPoint, tmp.f);
       const vLong = vc.dot(fw);
       const vLat = vc.dot(rt);
+      // Wading: the water held back against the tyre, whichever way it moves.
+      if (wh.depth > 0) {
+        const sp = Math.hypot(vc.x, vc.z);
+        if (sp > 0.3) this.addForceAt(tmp.w.set(-vc.x / sp, 0, -vc.z / sp).multiplyScalar(wadeDrag(wh.depth, sp) * (m / 4)), wh.contactPoint);
+      }
 
       const s = wh.surface!;
       const loadRatio = N / staticLoad;
@@ -867,11 +907,16 @@ export class Vehicle {
     }
     const hz = BODY_HALF_W + (BODY_HALF_L - BODY_HALF_W) * Math.min(1, flat);
     const hx = BODY_HALF_W;
-    // Lowest point of the body (it clears low things when it flies over them).
-    const bottom = this.p.y - 0.3 - 0.6 * (1 - Math.abs(this.up.y));
+    // Lowest point of the body below its centre (it clears low things when it
+    // flies over them). Read afresh for each obstacle: a landing lifts the car.
+    const under = 0.3 + 0.6 * (1 - Math.abs(this.up.y));
     const boxes = tmp.boxes;
     boxes.length = 0;
+    // Sideways push-out shared by every obstacle this step: a chain of rail
+    // posts under the body must not hand the car from one post to the next.
+    this.pushLeft = MAX_PUSH;
     for (const o of list) {
+      const bottom = this.p.y - under;
       // Lamp and umbrella poles fall over instead (knock.ts).
       if (o.kind === 'post') continue;
       // Up on a deck the car passes under.
@@ -880,8 +925,9 @@ export class Vehicle {
         // A building: test its walls once, whichever of its circles came up.
         if (boxes.includes(o.box)) continue;
         boxes.push(o.box);
-        if (bottom > (o.y1 ?? stage.heightAt(o.box.cx, o.box.cz) + obstacleTop(o))) continue;
-        this.collideBox(o.box, fx, fz, hz, hx, o.kind);
+        const top = o.y1 ?? stage.heightAt(o.box.cx, o.box.cz) + obstacleTop(o);
+        if (bottom > top) continue;
+        this.collideBox(o.box, fx, fz, hz, hx, o.kind, top - bottom);
         continue;
       }
       const orad = o.kind === 'rock' ? o.r * ROCK_REACH : o.r;
@@ -889,7 +935,8 @@ export class Vehicle {
       const dz = o.z - this.p.z;
       const reach = orad + hz + hx;
       if (dx * dx + dz * dz >= reach * reach) continue;
-      if (bottom > (o.y1 ?? stage.heightAt(o.x, o.z) + obstacleTop(o))) continue;
+      const top = o.y1 ?? stage.heightAt(o.x, o.z) + obstacleTop(o);
+      if (bottom > top) continue;
       // Obstacle centre in the footprint's axes (a along the nose, b across).
       const a = dx * fx + dz * fz;
       const b = dx * fz - dz * fx;
@@ -920,8 +967,44 @@ export class Vehicle {
         nB = eb / d;
         pen = orad - d;
       }
+      // Come down on top of it (a rail, a rock) from a jump: the underbody
+      // lands on it and slides off, instead of being shoved out sideways.
+      const cx = this.p.x + ca * fx + cb * fz;
+      const cz = this.p.z + ca * fz - cb * fx;
+      // The underbody's own height over the spot (the car may be rolled or pitched).
+      const floor = this.up.y > 0.4 ? this.p.y - 0.3 / this.up.y - (this.up.x * (cx - this.p.x) + this.up.z * (cz - this.p.z)) / this.up.y : bottom;
+      const lift = top - floor;
+      // Under a part of the body that is up in the air: it passes beneath.
+      if (lift <= 0) continue;
+      // Barely higher than the underbody (the next post of a rail it rides
+      // along, uphill), it is a step to ride up, never a wall.
+      if (lift < STEP_UP || (lift < LAND_DEPTH && lift < pen)) {
+        const n = tmp.b.set(0, 1, 0);
+        if (o.tx !== undefined && o.tz !== undefined) {
+          // A barrier's top is narrow and rounded: the car slides off it, to
+          // the side its centre is, it leans and it is sliding across (pushed
+          // back against that last, it would trip over).
+          const px = -o.tz;
+          const pz = o.tx;
+          const side = (this.p.x - o.x) * px + (this.p.z - o.z) * pz + this.up.x * px + this.up.z * pz + 0.4 * (this.v.x * px + this.v.z * pz);
+          const s = side > 0 ? 0.3 : -0.3;
+          n.set(px * s, 1, pz * s).normalize();
+        }
+        this.contact(tmp.c.set(cx, top, cz), n, lift, o.kind);
+        continue;
+      }
       // Back to world: normal from the obstacle towards the car.
       const n = tmp.b.set(nA * fx + nB * fz, 0, nA * fz - nB * fx);
+      if (o.tx !== undefined && o.tz !== undefined) {
+        // A post of a barrier (its end posts have no direction and stay
+        // round): push square off the barrier's line, to the side the car is
+        // on, so the body skates along it instead of catching on each post.
+        const px = -o.tz;
+        const pz = o.tx;
+        const side = (this.p.x - o.x) * px + (this.p.z - o.z) * pz || n.x * px + n.z * pz;
+        const s = side >= 0 ? 1 : -1;
+        n.set(px * s, 0, pz * s);
+      }
       // Contact on the obstacle's surface, at the body's centre height.
       const cp = tmp.c.set(o.x, this.p.y, o.z).addScaledVector(n, orad);
       this.contact(cp, n, pen, o.kind);
@@ -929,7 +1012,7 @@ export class Vehicle {
   }
 
   /** Car footprint (heading fx, fz; half extents hz along it, hx across) against a box. */
-  private collideBox(bx: ObstacleBox, fx: number, fz: number, hz: number, hx: number, kind: Hit['kind']): void {
+  private collideBox(bx: ObstacleBox, fx: number, fz: number, hz: number, hx: number, kind: Hit['kind'], lift: number): void {
     // Separating axes: the car's two and the box's two.
     const dx = this.p.x - bx.cx;
     const dz = this.p.z - bx.cz;
@@ -949,6 +1032,11 @@ export class Vehicle {
         best = over;
         bi = k;
       }
+    }
+    // Landed on its top (a pier, a low roof): stand on it.
+    if (lift < LAND_DEPTH && lift < best) {
+      this.contact(tmp.c.set(this.p.x, this.p.y - 0.3, this.p.z), tmp.b.set(0, 1, 0), lift, kind);
+      return;
     }
     let nx = axes[bi * 2];
     let nz = axes[bi * 2 + 1];
@@ -985,8 +1073,31 @@ export class Vehicle {
     this.contact(cp, n, best, kind);
   }
 
-  /** Pushes the car out along `n` by `pen` and applies the impact at `cp`. */
+  /** Sideways push-out still allowed this step (see collideObstacles). */
+  private pushLeft = MAX_PUSH;
+  /** Yaw share of the contact being resolved (see CRASH_YAW). */
+  private crashYaw = CRASH_YAW;
+
+  /**
+   * Pushes the car out along `n` by `pen` and applies the impact at `cp`.
+   *
+   * A rigid-body impulse with Coulomb friction: the normal part stops (and
+   * slightly bounces) the motion into the surface, the friction part can take
+   * away at most `mu` times as much of the sliding speed. So a glancing hit
+   * keeps most of the car's speed and it scrapes along the wall, while a
+   * head-on one stops it. The body crumples and the tyres hold its heading,
+   * so the hit turns the car less than a rigid box would (CRASH_YAW).
+   */
   private contact(cp: THREE.Vector3, n: THREE.Vector3, pen: number, kind: Hit['kind']): void {
+    const sideways = n.y < 0.7;
+    if (sideways) {
+      // Out sideways: no further than this step's budget allows.
+      pen = Math.min(pen, this.pushLeft);
+      this.pushLeft -= pen;
+    }
+    // Held up from below (landed on a rail or a rock), the car tips but isn't
+    // twisted round: only a knock from the side turns it.
+    this.crashYaw = sideways ? CRASH_YAW : 0;
     this.p.addScaledVector(n, pen);
     const r = tmp.d.subVectors(cp, this.p);
     const vp = this.pointVelocity(cp, tmp.e);
@@ -998,16 +1109,34 @@ export class Vehicle {
       const push = this.hitDir.copy(n).applyQuaternion(inv);
       this.hit(local, push.x, push.y, push.z, -vn, kind);
     }
-    const rxn = tmp.f.crossVectors(r, n);
-    const ang = this.applyInvInertia(rxn, tmp.g).cross(r).dot(n);
-    const j = (-(1 + 0.25) * vn) / (1 / this.params.mass + ang);
-    const J = tmp.f.copy(n).multiplyScalar(j);
-    // Tangential friction impulse.
+    const m = this.params.mass;
+    // Normal impulse. Hardly any bounce: the body crumples.
+    const jn = (-(1 + CRASH_BOUNCE) * vn) / (1 / m + this.crashAngular(r, n));
+    const J = tmp.h.copy(n).multiplyScalar(jn);
+    // Friction impulse against the sliding at the contact, capped by Coulomb.
     const vt = tmp.e.addScaledVector(n, -vn);
-    J.addScaledVector(vt, -this.params.mass * 0.25);
-    this.v.addScaledVector(J, 1 / this.params.mass);
-    this.w.add(this.applyInvInertia(r.cross(J), tmp.g));
+    const vtl = vt.length();
+    if (vtl > 1e-3) {
+      const t = vt.multiplyScalar(1 / vtl);
+      const jt = Math.min(vtl / (1 / m + this.crashAngular(r, t)), crashFriction(kind) * jn);
+      J.addScaledVector(t, -jt);
+    }
+    this.v.addScaledVector(J, 1 / m);
+    this.w.add(this.crashInvInertia(tmp.f.crossVectors(r, J), tmp.g));
     this.impact = Math.max(this.impact, -vn);
+  }
+
+  /** World inverse inertia for crash impulses: turning is resisted harder. */
+  private crashInvInertia(vIn: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+    this.applyInvInertia(vIn, out);
+    const yaw = out.dot(this.up);
+    return out.multiplyScalar(CRASH_ROLL).addScaledVector(this.up, (this.crashYaw - CRASH_ROLL) * yaw);
+  }
+
+  /** Angular part of the effective inverse mass at `r` along `d`. */
+  private crashAngular(r: THREE.Vector3, d: THREE.Vector3): number {
+    const rxd = tmp.f.crossVectors(r, d);
+    return this.crashInvInertia(rxd, tmp.g).cross(r).dot(d);
   }
 
   get kmh(): number {

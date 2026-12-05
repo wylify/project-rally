@@ -14,7 +14,7 @@ import type { Barrier, Biome, Season, Surface } from './biomes';
 import { END_CLEAR, Massif, STAGE_SWELL, TUNNEL_EVEN, evenStretch, evenTunnel, boxBlur, capGrade, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, swellAt, type RoadFeature } from './relief';
 import { Coast, SEA_LEVEL, SHORE_KEEP } from './coast';
 import type { CoastSpec } from './coast';
-import { FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
+import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { Ford, HillGround, Landmark, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
@@ -113,6 +113,15 @@ export interface TrackSpec {
   weather?: Weather;
 }
 
+/** Top of each kind of barrier above the ground it stands on, as drawn (m). */
+export const RAIL_TOP: Record<'fence' | 'wall' | 'armco' | 'hedge' | 'parapet', number> = {
+  armco: 0.8,
+  fence: 1.05,
+  wall: 1.05,
+  hedge: 1.8,
+  parapet: 1.0,
+};
+
 export interface Obstacle {
   x: number;
   z: number;
@@ -127,6 +136,10 @@ export interface Obstacle {
   y1?: number;
   /** Its underside, where it stands up on a deck: the car can drive under it. */
   y0?: number;
+  /** One post of a barrier running this way (unit x, z): the car slides along
+   *  the barrier as one smooth face, not from post to post. */
+  tx?: number;
+  tz?: number;
   /** Rectangular footprint (buildings). The car collides with this instead of
    *  the circle; every circle of one building shares the same box. */
   box?: ObstacleBox;
@@ -417,6 +430,8 @@ export interface SurfaceSample {
   surface: Surface;
   onRoad: boolean;
   dist: number;
+  /** Depth of water standing over it (fords), if any. */
+  depth?: number;
 }
 
 /** What the car, camera and game loop need from a road: the fixed Stage and
@@ -1673,13 +1688,29 @@ export class Stage implements Track {
       for (let k = i - 30; k <= i + 30; k++) this.ditchD[k] *= smoothstep(14, 30, Math.abs(k - i));
       this.levelProfile(i - 10, i + 10, 30);
       for (let k = Math.max(0, i - 30); k <= Math.min(this.length - 1, i + 30); k++) this.ys[k] -= 0.95 * smoothstep(28, 6, Math.abs(k - i));
-      this.fords.push(makeCreek({ i, cx: this.xs[i], cz: this.zs[i], dx: this.dxs[i], dz: this.dzs[i] }, this.ys[i], this.hw[i], raw, this.otherRoad(i)).ford);
+      this.fords.push(makeCreek({ i, cx: this.xs[i], cz: this.zs[i], dx: this.dxs[i], dz: this.dzs[i] }, this.ys[i], this.hw[i], raw, this.otherRoad(i), this.roadFrom(i)).ford);
     }
   }
 
   /** The creeks again, over the land as it finally is (the fitted land reshapes it). */
   private shapeCreeks(): void {
-    this.fords = this.fords.map((f) => makeCreek(f, this.ys[f.i], this.hw[f.i], (x, z) => this.terrainRaw(x, z), this.otherRoad(f.i)).ford);
+    this.fords = this.fords.map((f) => {
+      // The road's profile has been reshaped since: cross at the bottom of
+      // its dip now (else the water fills a deeper hollow beside the crossing).
+      let i = f.i;
+      for (let k = f.i - 16; k <= f.i + 16; k++) if (this.ys[k] < this.ys[i]) i = k;
+      for (const n of this.notes) if (n.kind === 'ford' && n.index === f.i - 14) n.index = i - 14;
+      // A level stretch through the water, as a ford is laid, not a V.
+      const y0 = this.ys[i];
+      for (let k = Math.max(0, i - 9); k <= Math.min(this.length - 1, i + 9); k++) this.ys[k] = lerp(this.ys[k], y0, smoothstep(9, 4, Math.abs(k - i)));
+      const at = { i, cx: this.xs[i], cz: this.zs[i], dx: this.dxs[i], dz: this.dzs[i] };
+      return makeCreek(at, this.ys[i], this.hw[i], (x, z) => this.terrainRaw(x, z), this.otherRoad(i), this.roadFrom(i)).ford;
+    });
+  }
+
+  /** The road's height k samples on from sample i. */
+  private roadFrom(i: number): (k: number) => number {
+    return (k) => this.ys[clamp(i + k, 0, this.length - 1)];
   }
 
   /** Is any road within `r` of (x, z) (anywhere, not just near the heightfield's stamp)? */
@@ -1719,7 +1750,7 @@ export class Stage implements Track {
       const cz = Math.floor(z / 20);
       for (let a = -1; a <= 1; a++)
         for (let c = -1; c <= 1; c++)
-          for (const k of cells.get((cx + a + 5000) * 10000 + cz + c + 5000) ?? []) if (Math.abs(k - i) > 70 && (this.xs[k] - x) ** 2 + (this.zs[k] - z) ** 2 < (this.hw[k] + 12) ** 2) return true;
+          for (const k of cells.get((cx + a + 5000) * 10000 + cz + c + 5000) ?? []) if (Math.abs(k - i) > 70 && (this.xs[k] - x) ** 2 + (this.zs[k] - z) ** 2 < CREEK_CLEAR ** 2) return true;
       return false;
     };
   }
@@ -1789,7 +1820,7 @@ export class Stage implements Track {
       for (let i = t.a - 2; i <= t.b + 2; i++)
         for (const side of [-1, 1]) {
           const p = this.sideOf(i, side, this.hw[i] + TUNNEL_WALL + 0.45);
-          this.addObstacle({ ...p, r: 0.5, kind: 'wall', scale: 1, h: 9 });
+          this.addObstacle({ ...p, r: 0.5, kind: 'wall', scale: 1, h: 9, tx: this.dxs[i], tz: this.dzs[i] });
         }
     // Arch feet: a cluster of big boulders, so a few wide circles (one used to leave the inner rocks soft).
     for (const i of this.arches)
@@ -3077,7 +3108,10 @@ export class Stage implements Track {
     const onRoad = d < hw + 0.3;
     const b = this.biome;
     // Wheels in a stream or in the sea.
-    if (this.fords.length && this.inFord(x, z)) return { surface: FORD_WATER, onRoad, dist: d };
+    if (this.fords.length) {
+      const depth = this.fordDepth(x, z);
+      if (depth > 0) return { surface: FORD_WATER, onRoad, dist: d, depth };
+    }
     if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06) return { surface: SURF_WATER, onRoad, dist: d };
     // The public roads at the ends, and the gravel of the aprons.
     if (!onRoad && (ni < 0 || ni < this.startIndex || ni > this.finishIndex)) {
@@ -3244,6 +3278,18 @@ export class Stage implements Track {
       const q = { x: j.x - j.ux * 0 + this.dxs[i] * -toward * (j.hw + 2.5), z: j.z + this.dzs[i] * -toward * (j.hw + 2.5) };
       put('sign', q.x, q.z, Math.atan2(this.dxs[i] * toward, this.dzs[i] * toward));
     }
+  }
+
+  /** How deep a ford's water stands over (x, z) (0: none). */
+  fordDepth(x: number, z: number): number {
+    let h = NaN;
+    for (const f of this.fords) {
+      if (Math.abs(x - f.cx) > 150 || Math.abs(z - f.cz) > 150) continue;
+      if (Number.isNaN(h)) h = this.heightAt(x, z);
+      const d = creekDepth(f, x, z, h);
+      if (d > 0) return d;
+    }
+    return 0;
   }
 
   /** Under the water of a ford? */
@@ -3574,20 +3620,26 @@ export class Stage implements Track {
   private addRail(r: Rail, radius: number): void {
     this.rails.push(r);
     const step = Math.max(0.6, radius * 1.6);
+    const first = this.obstacles.length;
     for (let k = 0; k < r.pts.length - 1; k++) {
       const a = r.pts[k];
       const b = r.pts[k + 1];
       const len = Math.hypot(b.x - a.x, b.z - a.z);
       const n = Math.max(1, Math.round(len / step));
+      const tx = (b.x - a.x) / (len || 1);
+      const tz = (b.z - a.z) / (len || 1);
       for (let m = 0; m < n; m++) {
         const t = m / n;
         const x = a.x + (b.x - a.x) * t;
         const z = a.z + (b.z - a.z) * t;
         // A parapet stands on its deck, above whatever passes beneath.
         const deck = r.kind === 'parapet' && this.crossings.length ? this.deckAt(x, z, 0.6) : NaN;
-        this.addObstacle({ x, z, r: radius, kind: r.kind === 'hedge' ? 'hedge' : 'wall', scale: 1, ...(Number.isNaN(deck) ? {} : { y0: deck - 1.3, y1: deck + 1.2 }) });
+        this.addObstacle({ x, z, r: radius, kind: r.kind === 'hedge' ? 'hedge' : 'wall', scale: 1, h: RAIL_TOP[r.kind], tx, tz, ...(Number.isNaN(deck) ? {} : { y0: deck - 1.3, y1: deck + RAIL_TOP.parapet }) });
       }
     }
+    // Its ends are met nose on: round posts, not part of a face.
+    const ends = [this.obstacles[first], this.obstacles[this.obstacles.length - 1]];
+    for (const o of ends) if (o) delete o.tx, delete o.tz;
   }
 
   /** Runs a barrier along the road from i0 to i1 at `off` m beyond the edge. */

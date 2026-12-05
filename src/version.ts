@@ -15,6 +15,18 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.21.0',
+    date: '2026-12-05',
+    title: 'Fords and crashes',
+    notes: [
+      'Fords hold their water: it fills the road\'s dip and the creek bed up to the banks, with no steps or sheets standing in the air, pale at the shore and darker where it is deep.',
+      'Driving through water drags on the wheels by depth and speed: crawling through barely notices, hitting it flat out is a hard shove.',
+      'Scraping a wall or guard rail at a shallow angle slides you along it and keeps most of your speed; only square hits stop you dead.',
+      'Hits spin the car less, and landing on a rail or bridge parapet no longer throws the car forward: it lands and slides off.',
+      'Rails and walls are as high to hit as they look.',
+    ],
+  },
+  {
     version: '0.20.2',
     date: '2026-12-05',
     title: 'Menus on phones and controllers',

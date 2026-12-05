@@ -22,7 +22,7 @@ import type { DV } from './ground';
 import { SEA_LEVEL } from './coast';
 import { fleet, lighthouse, parasol, surfGeometry, surfMaterial } from './coastMesh';
 import { ROAD_LOOK, landmarkClear } from './features';
-import { addArches, addFords, addTunnels } from './featureMesh';
+import { addArches, addFords, addTunnels, fordBlocks } from './featureMesh';
 import { addLandmarks } from './landmarkMesh';
 import { addDecor } from './asianMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footing, paletteFor } from './structures';
@@ -802,6 +802,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   // Blocks on the corridor's edge stay at full detail, so the skirt meets them exactly.
   const onEdge = (bi: number, bj: number) => !drawn(bi - 1, bj) || !drawn(bi + 1, bj) || !drawn(bi, bj - 1) || !drawn(bi, bj + 1);
   const steps = new Int8Array(bnx * bnz).fill(-1);
+  // Ground under and beside the fords' water keeps every vertex.
+  if (stage.fords.length) fordBlocks(stage.fords, stage.ox, stage.oz, BLOCK * CELL, bnx, bnz, (bi, bj) => (steps[bj * bnx + bi] = 1));
   const loose = reach < 1 ? 2 : 1;
   const skirtMat = retroMaterial({ side: THREE.DoubleSide });
   const skirtCol = new THREE.Color(b.groundColor2).multiplyScalar(0.8).getHex();
@@ -1639,7 +1641,11 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   }
 
   // ---------------------------------------------------------------- set pieces and landmarks
-  addFords(root, stage, stage.fords);
+  addFords(root, stage, stage.fords, (x, z) => {
+    const bi = Math.floor((x - stage.ox) / (BLOCK * CELL));
+    const bj = Math.floor((z - stage.oz) / (BLOCK * CELL));
+    return drawn(bi, bj) && !onEdge(bi, bj);
+  });
   addEnds(root, stage);
   addVistas(root, stage);
   addTunnels(root, stage, stage.tunnels);

@@ -13,7 +13,7 @@ import type { Biome } from './biomes';
 import { CELL, CORRIDOR, EndlessTrack, PIECE, TILE, TILE_M, Tile } from './endless';
 import type { EObstacle, Piece, Species } from './endless';
 import { SEA_LEVEL } from './coast';
-import { addArches, addFords, addTunnels } from './featureMesh';
+import { addArches, addFords, addTunnels, fordBlocks } from './featureMesh';
 import type { RoadLike } from './features';
 import { addLandmarks } from './landmarkMesh';
 import { addEnds } from './endsMesh';
@@ -677,7 +677,10 @@ export class EndlessView {
     const grid = { nx: TV, nz: TV, height: t.height, col, nor, mix, dist: t.pdist };
     const blocks = TILE / BLOCK;
     const steps = new Uint8Array(blocks * blocks);
-    for (let bj = 0; bj < blocks; bj++) for (let bi = 0; bi < blocks; bi++) steps[bj * blocks + bi] = blockStep(grid, bi * BLOCK, bj * BLOCK, this.reach < 1 ? 2 : 1);
+    // Ground under and beside the fords' water keeps every vertex.
+    const wet = new Uint8Array(blocks * blocks);
+    if (tr.fords.length) fordBlocks(tr.fords, t.x0, t.z0, BLOCK * CELL, blocks, blocks, (bi, bj) => (wet[bj * blocks + bi] = 1));
+    for (let bj = 0; bj < blocks; bj++) for (let bi = 0; bi < blocks; bi++) steps[bj * blocks + bi] = wet[bj * blocks + bi] ? 1 : blockStep(grid, bi * BLOCK, bj * BLOCK, this.reach < 1 ? 2 : 1);
     const stepAt = (bi: number, bj: number) => (bi < 0 || bj < 0 || bi >= blocks || bj >= blocks ? 1 : steps[bj * blocks + bi]);
     const idxs: number[] = [];
     for (let bj = 0; bj < blocks; bj++)

@@ -17,10 +17,10 @@ import type { Biome, Surface } from './biomes';
 import { applySeason, nativeSeason } from './seasons';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { Coast, SEA_LEVEL, SHORE_KEEP } from './coast';
-import { FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
+import { CREEK_CLEAR, FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { HillGround, TunnelHill } from './features';
 import type { Ford, Landmark, Span, Switchbacks } from './features';
-import { TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen } from './stage';
+import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen } from './stage';
 import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, type RoadFeature } from './relief';
 import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm } from './levels';
 import type { HairpinStyle, Level, Levels } from './levels';
@@ -866,7 +866,7 @@ export class EndlessTrack implements Track {
       const cz = Math.floor(z / 50);
       for (let a = -1; a <= 1; a++)
         for (let c = -1; c <= 1; c++)
-          for (const k of this.hash.get((cx + a + 100000) * 200000 + (cz + c + 100000)) ?? []) if (Math.abs(k - i) > 70 && (this.xs[k] - x) ** 2 + (this.zs[k] - z) ** 2 < 16 * 16) return true;
+          for (const k of this.hash.get((cx + a + 100000) * 200000 + (cz + c + 100000)) ?? []) if (Math.abs(k - i) > 70 && (this.xs[k] - x) ** 2 + (this.zs[k] - z) ** 2 < CREEK_CLEAR ** 2) return true;
       return false;
     };
   }
@@ -1619,7 +1619,7 @@ export class EndlessTrack implements Track {
         const slope = (this.ys[i + 10] - ya) / 20;
         for (let j = i - 40; j <= i + 40; j++) this.ys[j] = lerp(this.ys[j], ya + slope * (j - a), smoothstep(30, 0, Math.max(a - j, j - i - 10, 0)));
         for (let j = i - 30; j <= i + 30; j++) this.ys[j] -= 0.95 * smoothstep(28, 6, Math.abs(j - i));
-        const f: Ford = makeCreek({ i, cx: this.xs[i], cz: this.zs[i], dx: this.dxs[i], dz: this.dzs[i] }, this.ys[i], this.halfAt(i), (x, z) => this.land(x, z), this.otherRoad(i)).ford;
+        const f: Ford = makeCreek({ i, cx: this.xs[i], cz: this.zs[i], dx: this.dxs[i], dz: this.dzs[i] }, this.ys[i], this.halfAt(i), (x, z) => this.land(x, z), this.otherRoad(i), (k) => this.ys[i + k]).ford;
         this.fords.push(f);
         this.addCall({ index: i - 14, dir: 1, severity: 0, length: 24, kind: 'ford' });
         // Its bed reaches further than the road's own carving.
@@ -1692,6 +1692,18 @@ export class EndlessTrack implements Track {
     const i = this.nearestIndex(x, z);
     if (i < 0 || !this.tunnelIdx(i, 2) || this.distanceToRoad(x, z) > this.halfAt(i) + TUNNEL_WALL + 0.5) return Infinity;
     return this.ys[i] + TUNNEL_VAULT - 0.7;
+  }
+
+  /** How deep a ford's water stands over (x, z) (0: none). */
+  fordDepth(x: number, z: number): number {
+    let h = NaN;
+    for (const f of this.fords) {
+      if (Math.abs(x - f.cx) > 150 || Math.abs(z - f.cz) > 150) continue;
+      if (Number.isNaN(h)) h = this.heightAt(x, z);
+      const d = creekDepth(f, x, z, h);
+      if (d > 0) return d;
+    }
+    return 0;
   }
 
   /** Under the water of a ford? */
@@ -1975,7 +1987,10 @@ export class EndlessTrack implements Track {
     const s = this.surfacesAt(idx < 0 ? this.lastIdx : idx);
     if (idx >= 0) this.lastIdx = idx;
     // Wheels in a stream or in the sea.
-    if (this.fords.length && this.inFord(x, z)) return { surface: FORD_WATER, onRoad, dist: d };
+    if (this.fords.length) {
+      const depth = this.fordDepth(x, z);
+      if (depth > 0) return { surface: FORD_WATER, onRoad, dist: d, depth };
+    }
     if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06) return { surface: SURF_WATER, onRoad, dist: d };
     // The public road at the start, and the service park's gravel.
     if (!onRoad && (idx < 0 || idx < START) && (this.junctions.length || this.pads.length)) {
@@ -2228,7 +2243,7 @@ export class EndlessTrack implements Track {
     }
     const at = (i: number, side: number, off: number) => ({ x: this.xs[i] - this.dzs[i] * side * off, z: this.zs[i] + this.dxs[i] * side * off });
     for (const t of this.tunnels)
-      for (let i = Math.max(a, t.a - 2); i <= Math.min(b - 1, t.b + 2); i++) for (const side of [-1, 1]) add({ ...at(i, side, this.halfAt(i) + TUNNEL_WALL + 0.45), r: 0.5, kind: 'wall', scale: 1, h: 9 });
+      for (let i = Math.max(a, t.a - 2); i <= Math.min(b - 1, t.b + 2); i++) for (const side of [-1, 1]) add({ ...at(i, side, this.halfAt(i) + TUNNEL_WALL + 0.45), r: 0.5, kind: 'wall', scale: 1, h: 9, tx: this.dxs[i], tz: this.dzs[i] });
     for (const i of this.arches)
       if (i >= a && i < b)
         for (const side of [-1, 1])
@@ -2243,11 +2258,15 @@ export class EndlessTrack implements Track {
         // The downhill side of this leg.
         const side = this.dzs[mid] * sw.ux - this.dxs[mid] * sw.uz > 0 ? 1 : -1;
         const pts: { x: number; z: number }[] = [];
-        for (let i = Math.max(a, leg.a + 22); i <= Math.min(b, leg.b - 22); i += 2) {
+        const i0 = Math.max(a, leg.a + 22);
+        const i1 = Math.min(b, leg.b - 22);
+        for (let i = i0; i <= i1; i += 2) {
           const p = at(i, side, this.halfAt(i) + 1.5);
           pts.push(p);
-          add({ ...p, r: 0.3, kind: 'wall', scale: 1 });
-          add({ ...at(Math.min(b, i + 1), side, this.halfAt(i) + 1.5), r: 0.3, kind: 'wall', scale: 1 });
+          // Posts along the rail's line; its ends are met nose on, so stay round.
+          const dir = (k: number) => (k === leg.a + 22 || k >= leg.b - 22 ? {} : { tx: this.dxs[i], tz: this.dzs[i] });
+          add({ ...p, r: 0.3, kind: 'wall', scale: 1, h: RAIL_TOP.armco, ...dir(i) });
+          add({ ...at(Math.min(b, i + 1), side, this.halfAt(i) + 1.5), r: 0.3, kind: 'wall', scale: 1, h: RAIL_TOP.armco, ...dir(i + 1) });
         }
         if (pts.length > 1) piece.rails.push({ kind: 'armco', pts });
       }

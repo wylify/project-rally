@@ -31,8 +31,10 @@ export function roadSurface(kind: RoadKind, dressed: Biome): Surface {
   return { ...NOMINAL[kind], grip: NOMINAL[kind].grip * k };
 }
 
-/** Water to drive through: named like a puddle, so it sounds and splashes like one. */
-export const FORD_WATER: Surface = { name: 'puddle', grip: 0.68, rolling: 0.11, slipPeak: 0.19, falloff: 0.85, bumpiness: 0.02 };
+/** Water to drive through: named like a puddle, so it sounds and splashes like
+ *  one. Its pull on the wheels comes mostly from wading (see `wadeDrag`), which
+ *  grows with depth and speed; rolling here is just the wet bed underneath. */
+export const FORD_WATER: Surface = { name: 'puddle', grip: 0.68, rolling: 0.035, slipPeak: 0.19, falloff: 0.85, bumpiness: 0.02 };
 export const SURF_WATER: Surface = { name: 'puddle', grip: 0.55, rolling: 0.17, slipPeak: 0.21, falloff: 0.85, bumpiness: 0.025 };
 
 export interface Ford {
@@ -53,20 +55,62 @@ export interface Ford {
   bed: Float32Array;
   lvl: Float32Array;
   half: Float32Array;
+  /** How fully the bed is dug at each point: 1 along the creek, fading to 0
+   *  at its ends, where the channel runs out into the land. */
+  wet: Float32Array;
   /** Within this many metres of the road it is the pool over the road. */
   pool: number;
+  /** Half width of the road through it. */
+  hw: number;
+  /** How far the pool runs along the road behind and ahead of the middle
+   *  (to where the road climbs out of it, or where it would spill over). */
+  back: number;
+  ahead: number;
   /** Bounds of everything it digs. */
   box: [number, number, number, number];
 }
 
-/** Half the length of road a ford's pool can cover. */
-export const FORD_HALF = 14;
+/** Half the length of road a ford's pool can cover (the road's dip decides how
+ *  much it does: the water is drawn only where the ground lies under it). */
+export const FORD_HALF = 20;
 /** How far a ford's creek can run either side of the road. */
 export const FORD_REACH = 120;
 export const CREEK_STEP = 2;
 export const CREEK_N = FORD_REACH / CREEK_STEP;
+/** A creek ends this far from any other part of the road: the ground within
+ *  20 m of a road is that road's, and the creek's bed and banks need room
+ *  beyond it. */
+export const CREEK_CLEAR = 28;
+/** How deep the water stands over the road at the bottom of a ford's dip:
+ *  over the tyres' sidewalls, well short of the hubs. */
+export const FORD_DEPTH = 0.13;
+
+/**
+ * Deceleration (m/s²) of a wheel's share of the car wading `depth` m of water
+ * at `speed` m/s: the water piles up against the tyre, so it grows with depth
+ * and with the square of speed. Crawling through barely notices; hitting it at
+ * 100 km/h is a hard shove (and a lurch toward whichever side is deeper).
+ */
+export function wadeDrag(depth: number, speed: number): number {
+  return Math.min(8, 0.065 * Math.min(depth, 0.5) * speed * speed);
+}
+
 /** Half width of the stream bed dug beside the road. */
 const POOL_HALF = 3.5;
+/** Water over the road's dip reaches this far past the road's edge; the ground
+ *  beyond it is banked up to hold it in. */
+export const POOL_EDGE = 3.5;
+/** Raised banks stand this far above the water they hold. */
+const LIP = 0.14;
+/** Raised banks are flat this far out before sloping down: wider than a
+ *  diagonal of the terrain grid, so the grid cannot sag under the water's edge. */
+const BANK_TOP = 3.8;
+
+/** Half width of the channel dug for water `half` wide: never narrower than
+ *  the terrain grid (2.5 m) can draw, or the water would sit on the ground. */
+export function channelHalf(half: number): number {
+  return Math.max(half + 0.5, 2.6);
+}
 
 /**
  * The creek through a ford. Water runs downhill: from a spring on the higher
@@ -74,7 +118,8 @@ const POOL_HALF = 3.5;
  * along the low ground, its bed a little below the land (never a ruled trench
  * across a hillside). Where it would have to run uphill it stops.
  * `ground` is the land, `roadY` the road's height in the dip, `hw` its half
- * width; `nearRoad` says whether a point is close to some other part of the road.
+ * width; `nearRoad` says whether a point is close to some other part of the road;
+ * `road(k)` is the road's height k samples (metres) on from the middle, if known.
  * Also returns how far it runs either side, and how deep it had to cut.
  */
 export function makeCreek(
@@ -83,19 +128,45 @@ export function makeCreek(
   hw: number,
   ground: (x: number, z: number) => number,
   nearRoad?: (x: number, z: number) => boolean,
+  road?: (k: number) => number,
 ): { ford: Ford; up: number; down: number; cut: number } {
   const N = CREEK_N;
   const M = 2 * N + 1;
+  // The pool fills the road's dip up to where it would spill: on a road that
+  // runs on downhill past the dip, no higher than the dip's lip on that side.
+  const floor = roadY - 0.04;
+  let level = roadY + FORD_DEPTH;
+  const reach = [FORD_HALF, FORD_HALF];
+  if (road)
+    for (const dir of [-1, 1]) {
+      let peak = -Infinity;
+      let at = FORD_HALF;
+      for (let k = 0; k <= FORD_HALF; k++) {
+        const y = road(dir * k);
+        if (y > peak) {
+          peak = y;
+          at = k;
+        }
+        if (y >= roadY + FORD_DEPTH) break;
+      }
+      level = Math.min(level, peak - 0.02);
+      reach[dir < 0 ? 0 : 1] = Math.min(FORD_HALF, at + 1.5);
+    }
+  level = Math.max(level, floor + 0.1);
   const f: Ford = {
     ...at,
-    level: roadY + 0.3,
-    floor: roadY - 0.04,
+    level,
+    floor,
+    back: reach[0],
+    ahead: reach[1],
     px: new Float32Array(M),
     pz: new Float32Array(M),
     bed: new Float32Array(M),
     lvl: new Float32Array(M),
     half: new Float32Array(M),
+    wet: new Float32Array(M),
     pool: hw + 6,
+    hw,
     box: [Infinity, Infinity, -Infinity, -Infinity],
   };
   const rng = mulberry32(at.i * 7919 + 13);
@@ -200,7 +271,9 @@ export function makeCreek(
       f.bed[idx] = bed;
       // Spreads out into the pool by the road, a brook further off.
       f.half[idx] = lerp(POOL_HALF, width * (1 + (downstream ? a * 0.003 : 0)), smoothstep(f.pool, f.pool + 12, a));
-      f.lvl[idx] = bed + lerp(0.34, 0.2, smoothstep(f.pool, f.pool + 30, a));
+      // Out of the pool without a step: from its level down (or up) to the brook's.
+      const own = bed + lerp(0.24, 0.15, smoothstep(f.pool, f.pool + 30, a));
+      f.lvl[idx] = Math.max(bed + 0.1, lerp(f.level, own, smoothstep(f.pool, f.pool + 14, a)));
     }
   }
   // The water peters out toward both ends.
@@ -211,7 +284,16 @@ export function makeCreek(
       const idx = N + side * k;
       if (a > L) f.half[idx] = 0;
       else if (a > f.pool) f.half[idx] *= 0.35 + 0.65 * smoothstep(L, L - 22, a);
+      // The channel runs out into the land over the last stretch.
+      f.wet[idx] = a > L ? 0 : smoothstep(L, L - 14, a);
     }
+  }
+  f.wet[N] = 1;
+  // The water level never climbs downstream (a lip of land would hold it back).
+  for (let k = 1; k <= N; k++) {
+    const idx = N + down * k;
+    if (f.half[idx] <= 0) break;
+    f.lvl[idx] = Math.min(f.lvl[idx], f.lvl[idx - down]);
   }
   for (let k = 0; k < M; k++) {
     if (f.half[k] <= 0 && k !== N) continue;
@@ -229,10 +311,11 @@ interface CreekHit {
   bed: number;
   lvl: number;
   half: number;
+  wet: number;
   off: number;
   a: number;
 }
-const HIT: CreekHit = { bed: 0, lvl: 0, half: 0, off: 0, a: 0 };
+const HIT: CreekHit = { bed: 0, lvl: 0, half: 0, wet: 0, off: 0, a: 0 };
 
 function creekHit(f: Ford, x: number, z: number): CreekHit | null {
   if (x < f.box[0] || z < f.box[1] || x > f.box[2] || z > f.box[3]) return null;
@@ -260,41 +343,81 @@ function creekHit(f: Ford, x: number, z: number): CreekHit | null {
   HIT.bed = lerp(f.bed[bk], f.bed[bk + 1], bt);
   HIT.lvl = lerp(f.lvl[bk], f.lvl[bk + 1], bt);
   HIT.half = h0 > 0 && h1 > 0 ? lerp(h0, h1, bt) : 0;
+  HIT.wet = lerp(f.wet[bk], f.wet[bk + 1], bt);
   HIT.off = Math.sqrt(best);
   HIT.a = Math.abs(bk + bt - CREEK_N) * CREEK_STEP;
   return HIT;
 }
 
-/** The ground `h` at (x, z) with the ford's stream bed dug into it. */
+/** Across the road from the middle of the ford, and how far along the road
+ *  past the end of its pool (negative: beside the pool). */
+function fordLocal(f: Ford, x: number, z: number): [number, number] {
+  const ex = x - f.cx;
+  const ez = z - f.cz;
+  const u = ex * f.dx + ez * f.dz;
+  return [Math.abs(ex * f.dz - ez * f.dx), u < 0 ? -u - f.back : u - f.ahead];
+}
+
+/**
+ * The ground `h` at (x, z) with the ford's stream bed dug into it, and banked
+ * up wherever the land beside the water lies lower than it, so the water is
+ * always held in by ground (never a sheet standing in the air). The road
+ * itself keeps its own dip.
+ */
 export function creekGround(f: Ford, x: number, z: number, h: number): number {
+  const [across, along] = fordLocal(f, x, z);
+  const offRoad = smoothstep(f.hw, f.hw + 2.5, across);
+  if (offRoad <= 0) return h;
+  let out = h;
+  let inBed = false;
   const w = creekHit(f, x, z);
-  if (!w || w.half <= 0.05) return h;
-  // The road has its own dip.
-  const across = Math.abs((x - f.cx) * f.dz - (z - f.cz) * f.dx);
-  const clear = smoothstep(3.5, 7, Math.max(across, w.a > f.pool + 2 ? 99 : 0));
-  if (clear <= 0) return h;
-  const bank = 2.2 + w.half * 0.5;
-  if (w.off > w.half + bank) return h;
-  const edge = w.lvl + 0.1;
-  let y: number;
-  if (w.off < w.half) y = w.bed + (edge - w.bed) * (w.off / w.half) ** 2 + fbm(x / 4, z / 4, f.i, 2) * 0.1;
-  else y = lerp(edge, h, smoothstep(w.half, w.half + bank, w.off));
-  // Only ever dug in, except a lip to keep the water in its bed.
-  return lerp(h, Math.min(y, Math.max(h, edge)), clear);
+  if (w && w.half > 0.05) {
+    const C = channelHalf(w.half);
+    const bank = 2.5 + w.half * 0.5;
+    if (w.off < C + bank + 6) {
+      const rim = w.lvl + LIP;
+      let y: number;
+      if (w.off <= C) {
+        // A flat-bottomed bed (wide enough for the grid to hold) rising to the rim.
+        y = w.bed + (rim - w.bed) * (w.off / C) ** 3 + fbm(x / 4, z / 4, f.i, 2) * 0.06 * (1 - w.off / C);
+        inBed = w.off < C * 0.95;
+      } else if (h >= rim) y = lerp(rim, h, smoothstep(C, C + bank, w.off));
+      // Lower land: a levee, flat a little way then sloping down to it.
+      else y = Math.max(h, rim - 0.3 * Math.max(0, w.off - C - BANK_TOP));
+      out = lerp(h, y, offRoad * w.wet);
+    }
+  }
+  // Banks around the pool over the road, where the land beside it is lower.
+  if (!inBed && along < 8) {
+    const past = Math.max(across - f.hw - POOL_EDGE + 1, along);
+    if (past > 0) out = Math.max(out, lerp(out, f.level + LIP - 0.3 * Math.max(0, past - BANK_TOP), offRoad));
+  }
+  return out;
 }
 
 /** The water level over (x, z) if it is in the ford's pool or creek
  *  (whatever the ground there), else NaN. */
 export function creekLevel(f: Ford, x: number, z: number): number {
-  const ex = x - f.cx;
-  const ez = z - f.cz;
-  const across = Math.abs(ex * f.dz - ez * f.dx);
-  const along = Math.abs(ex * f.dx + ez * f.dz);
+  const [across, along] = fordLocal(f, x, z);
   // The road's own dip, edge to edge.
-  if (across <= f.pool - 4.5 && along < FORD_HALF) return f.level;
+  if (across <= f.hw + POOL_EDGE && along < 0) return f.level;
   const w = creekHit(f, x, z);
-  if (!w || w.half <= 0.05 || w.off > w.half + 0.4) return NaN;
-  return w.a <= f.pool + 1 ? f.level : w.lvl;
+  if (!w || w.half <= 0.05 || w.off > channelHalf(w.half)) return NaN;
+  return w.lvl;
+}
+
+/** Is (x, z) within `r` of the ford's water (its pool or its creek)? */
+export function nearFord(f: Ford, x: number, z: number, r: number): boolean {
+  const [across, along] = fordLocal(f, x, z);
+  if (across <= f.hw + POOL_EDGE + r && along < r) return true;
+  const w = creekHit(f, x, z);
+  return !!w && w.half > 0.05 && w.off < channelHalf(w.half) + r;
+}
+
+/** How deep the ford's water stands over (x, z) with the ground at `h` (0: dry). */
+export function creekDepth(f: Ford, x: number, z: number, h: number): number {
+  const l = creekLevel(f, x, z);
+  return l - 0.02 > h ? l - h : 0;
 }
 
 /** Is (x, z), with the ground at `h`, under the ford's water? */

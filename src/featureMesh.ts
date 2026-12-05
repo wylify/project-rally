@@ -2,9 +2,10 @@
 
 import * as THREE from 'three';
 import type { Biome } from './biomes';
-import { ARCH_TOP, CREEK_N, CREEK_STEP, FORD_HALF, TUNNEL_WALL, creekDir, creekLevel } from './features';
+import { ARCH_TOP, CREEK_N, CREEK_STEP, POOL_EDGE, TUNNEL_WALL, channelHalf, creekDir, nearFord } from './features';
 import type { Ford, RoadLike, Span } from './features';
-import { fbm, lerp, mulberry32 } from './noise';
+import { onGround } from './ground';
+import { fbm, lerp, mulberry32, smoothstep } from './noise';
 import { retroMaterial } from './retro';
 
 /** Collects flat-shaded coloured triangles. */
@@ -43,64 +44,165 @@ export class Tris {
   }
 }
 
-/** A ford's water: flat over every bit of the pool by the road that lies
- *  below its level, then a ribbon down each creek at its own level. */
-function fordWater(stage: RoadLike, f: Ford): THREE.BufferGeometry | null {
-  const CELL = 1.25;
-  const t = new Tris();
-  const reach = f.pool + 3;
-  const under = (x: number, z: number) => stage.groundAt(x, z) < f.level;
-  const box = Math.max(reach, FORD_HALF) + 2;
-  for (let z = Math.floor((f.cz - box) / CELL) * CELL; z < f.cz + box; z += CELL)
-    for (let x = Math.floor((f.cx - box) / CELL) * CELL; x < f.cx + box; x += CELL) {
-      const ex = x + CELL / 2 - f.cx;
-      const ez = z + CELL / 2 - f.cz;
-      if (Math.abs(ex * f.dx + ez * f.dz) > FORD_HALF || Math.abs(ex * f.dz - ez * f.dx) > reach) continue;
-      // Only over the road's dip and the creek's own bed, never low ground beside it.
-      if (Number.isNaN(creekLevel(f, x + CELL / 2, z + CELL / 2))) continue;
-      if (!under(x, z) && !under(x + CELL, z) && !under(x, z + CELL) && !under(x + CELL, z + CELL)) continue;
-      t.quad([x, f.level, z], [x, f.level, z + CELL], [x + CELL, f.level, z + CELL], [x + CELL, f.level, z], 0xffffff);
+/**
+ * A ford's water, cut to the ground: a fine mesh over the pool on the road and
+ * down each creek, kept only where the ground lies under the water, its edge
+ * at the very line where the two meet (so no steps, and nothing standing in
+ * the air). Colour per vertex: pale and see-through at the shore, darker
+ * where it is deep. `keep` says where the ground is drawn in detail.
+ */
+function fordWater(stage: RoadLike, f: Ford, deep: THREE.Color, shallow: THREE.Color, keep?: (x: number, z: number) => boolean): THREE.BufferGeometry | null {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const tmp = new THREE.Color();
+  type V = { x: number; z: number; y: number; d: number };
+  const vert = (x: number, z: number, y: number): V => ({ x, z, y, d: keep && !keep(x, z) ? -1 : y - stage.groundAt(x, z) });
+  const put = (v: V) => {
+    pos.push(v.x, v.y, v.z);
+    tmp.copy(shallow).lerp(deep, smoothstep(0, 0.2, v.d));
+    col.push(tmp.r, tmp.g, tmp.b);
+  };
+  const cut = (a: V, b: V): V => {
+    const t = a.d / (a.d - b.d);
+    return { x: lerp(a.x, b.x, t), z: lerp(a.z, b.z, t), y: lerp(a.y, b.y, t), d: 0 };
+  };
+  /** The wet part of a triangle. */
+  const tri = (a: V, b: V, c: V) => {
+    const vs = [a, b, c];
+    const wet = vs.filter((v) => v.d > 0).length;
+    if (wet === 0) return;
+    if (wet === 3) return vs.forEach(put);
+    // Rotate so the odd one out comes first, keeping the winding.
+    let k = 0;
+    while ((vs[k].d > 0) !== (wet === 1)) k++;
+    const p = vs[k];
+    const q = vs[(k + 1) % 3];
+    const r = vs[(k + 2) % 3];
+    const pq = cut(p, q);
+    const pr = cut(p, r);
+    if (wet === 1) [p, pq, pr].forEach(put);
+    else [pq, q, r, pq, r, pr].forEach(put);
+  };
+  const grid = (rows: V[][]) => {
+    for (let j = 0; j + 1 < rows.length; j++)
+      for (let i = 0; i + 1 < rows[j].length; i++) {
+        const a = rows[j][i];
+        const b = rows[j][i + 1];
+        const c = rows[j + 1][i + 1];
+        const d = rows[j + 1][i];
+        tri(a, d, c);
+        tri(a, c, b);
+      }
+  };
+  // The pool over the road's dip, out to where its banks hold it.
+  const edge = f.hw + POOL_EDGE;
+  const STEP = 0.8;
+  const nu = Math.ceil((f.back + f.ahead) / STEP);
+  const nv = Math.ceil((2 * edge) / STEP);
+  const rows: V[][] = [];
+  for (let j = 0; j <= nu; j++) {
+    const u = -f.back + (j / nu) * (f.back + f.ahead);
+    const at = (v: number) => [f.cx + f.dx * u - f.dz * v, f.cz + f.dz * u + f.dx * v];
+    // The end rows on the road itself, so the water meets the road there
+    // even where the road runs on downhill out of it.
+    let y = f.level;
+    if (j === 0 || j === nu) for (let i = 0; i <= nv; i++) y = Math.min(y, stage.groundAt(...(at(-edge + (i / nv) * 2 * edge) as [number, number])) - 0.01);
+    const row: V[] = [];
+    for (let i = 0; i <= nv; i++) {
+      const [x, z] = at(-edge + (i / nv) * 2 * edge);
+      row.push(vert(x, z, y));
     }
-  // The creek either side, from just inside the pool to where it runs out.
-  for (const side of [-1, 1]) {
-    let prev: number[][] | null = null;
-    for (let k = 0; k <= CREEK_N; k++) {
-      const idx = CREEK_N + side * k;
-      if (k * CREEK_STEP < f.pool - 2) continue;
-      const hw = f.half[idx];
-      if (hw <= 0.05) break;
-      const u = creekDir(f, idx);
-      // Tucked into the banks a little.
-      const w = hw + 0.3;
-      const y = f.lvl[idx];
-      const row = [
-        [f.px[idx] - u.z * w, y, f.pz[idx] + u.x * w],
-        [f.px[idx] + u.z * w, y, f.pz[idx] - u.x * w],
-      ];
-      if (prev) t.quad(prev[0], row[0], row[1], prev[1], 0xffffff);
-      prev = row;
-    }
+    rows.push(row);
   }
-  return t.geometry();
+  grid(rows);
+  // Each creek, from the pool's edge out to where it ends.
+  const ACROSS = 10;
+  for (const side of [-1, 1]) {
+    // Points along the creek every metre: where, how wide, at what level.
+    const line: { x: number; z: number; ux: number; uz: number; c: number; y: number }[] = [];
+    for (let k = 0; k < CREEK_N; k++) {
+      const i0 = CREEK_N + side * k;
+      const i1 = i0 + side;
+      if (f.half[i1] <= 0.05) break;
+      const a0 = k * CREEK_STEP;
+      for (let s = 0; s < 2; s++) {
+        const t = s / 2;
+        const a = a0 + t * CREEK_STEP;
+        // Straight off the road this far, so the first row meets the pool's edge.
+        if (a + CREEK_STEP / 2 <= edge) continue;
+        const at = line.length === 0 ? (edge - a0) / CREEK_STEP : t;
+        const u0 = creekDir(f, i0);
+        const u1 = creekDir(f, i1);
+        const ux = lerp(u0.x, u1.x, at);
+        const uz = lerp(u0.z, u1.z, at);
+        const l = Math.hypot(ux, uz) || 1;
+        line.push({
+          x: lerp(f.px[i0], f.px[i1], at),
+          z: lerp(f.pz[i0], f.pz[i1], at),
+          ux: ux / l,
+          uz: uz / l,
+          c: channelHalf(lerp(f.half[i0], f.half[i1], at)) + 0.5,
+          y: lerp(f.lvl[i0], f.lvl[i1], at),
+        });
+      }
+    }
+    if (line.length < 2) continue;
+    const rows: V[][] = line.map((p, j) => {
+      const at = (o: number) => [p.x - p.uz * o * side, p.z + p.ux * o * side];
+      const g = (o: number) => stage.groundAt(at(o)[0], at(o)[1]);
+      // Never higher than the ground at its outer edges (water held in, not
+      // standing in the air), and the last row dry, so it tapers to an end.
+      let y = Math.min(p.y, g(-p.c) - 0.01, g(p.c) - 0.01);
+      if (j === line.length - 1) y = Math.min(y, g(0) - 0.01);
+      const row: V[] = [];
+      for (let i = 0; i <= ACROSS; i++) {
+        const [x, z] = at((i / ACROSS - 0.5) * 2 * p.c);
+        row.push(vert(x, z, y));
+      }
+      return row;
+    });
+    grid(rows);
+  }
+  if (!pos.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.computeBoundingSphere();
+  return g;
 }
 
-export function addFords(root: THREE.Object3D, stage: RoadLike, fords: Ford[]): void {
+/** The fords' water. `keep` says where the ground is drawn in detail (none
+ *  is drawn where the ground is too coarse to hold it). */
+export function addFords(root: THREE.Object3D, stage: RoadLike, fords: Ford[], keep?: (x: number, z: number) => boolean): void {
   const b = stage.biome;
   if (!fords.length) return;
-  const color = new THREE.Color(b.water?.color ?? 0x2a4a58).lerp(new THREE.Color(b.roadColor), 0.3);
-  // See-through, so the road shows under the water.
-  const mat = retroMaterial({ opacity: 0.62, side: THREE.DoubleSide, reflect: 0.55, spec: 0.9, gloss: 90 });
+  const deep = new THREE.Color(b.water?.color ?? 0x2a4a58).lerp(new THREE.Color(b.roadColor), 0.25);
+  const shallow = deep.clone().lerp(new THREE.Color(b.roadColor), 0.45).lerp(new THREE.Color(0xd8e4e6), 0.2);
+  // See-through, so the road shows under the water. The road and verges are
+  // drawn pulled toward the eye (more the flatter they are seen), so the water,
+  // only a hand's depth over them, must be pulled a step further, as puddles
+  // are, or far off the road shows through it.
+  const mat = onGround(retroMaterial({ water: true, gloss: b.water?.ice ? 0.15 : 0.45, opacity: 0.7, side: THREE.DoubleSide }), 3);
   for (const f of fords) {
-    const geo = fordWater(stage, f);
-    if (!geo) continue;
-    const n = geo.getAttribute('position').count;
-    const col = geo.getAttribute('color') as THREE.BufferAttribute;
-    const nor = geo.getAttribute('normal') as THREE.BufferAttribute;
-    for (let i = 0; i < n; i++) {
-      col.setXYZ(i, color.r, color.g, color.b);
-      nor.setXYZ(i, 0, 1, 0);
-    }
-    root.add(new THREE.Mesh(geo, mat));
+    const geo = fordWater(stage, f, deep, shallow, keep);
+    if (geo) root.add(new THREE.Mesh(geo, mat));
+  }
+}
+
+/** Blocks of terrain grid (`block` m square, corner at ox, oz) that lie under
+ *  or beside a ford's water: they must keep every vertex, or the creek's bed
+ *  would be smoothed away from under it. */
+export function fordBlocks(fords: Ford[], ox: number, oz: number, block: number, nbx: number, nbz: number, mark: (bi: number, bj: number) => void): void {
+  const r = block * 0.71 + 7;
+  for (const f of fords) {
+    const bi0 = Math.max(0, Math.floor((f.box[0] - ox) / block));
+    const bj0 = Math.max(0, Math.floor((f.box[1] - oz) / block));
+    const bi1 = Math.min(nbx - 1, Math.floor((f.box[2] - ox) / block));
+    const bj1 = Math.min(nbz - 1, Math.floor((f.box[3] - oz) / block));
+    for (let bj = bj0; bj <= bj1; bj++)
+      for (let bi = bi0; bi <= bi1; bi++) if (nearFord(f, ox + (bi + 0.5) * block, oz + (bj + 0.5) * block, r)) mark(bi, bj);
   }
 }
 
