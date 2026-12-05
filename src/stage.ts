@@ -14,8 +14,8 @@ import type { Barrier, Biome, Season, Surface } from './biomes';
 import { END_CLEAR, Massif, STAGE_SWELL, TUNNEL_EVEN, evenStretch, evenTunnel, boxBlur, capGrade, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, swellAt, type RoadFeature } from './relief';
 import { Coast, SEA_LEVEL, SHORE_KEEP } from './coast';
 import type { CoastSpec } from './coast';
-import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
-import type { Ford, HillGround, Landmark, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
+import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, deckSurface, roadSurface } from './features';
+import type { Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
@@ -220,6 +220,9 @@ export interface Bridge {
   over?: number;
   /** Where its piers stand (metres from the middle), if not evenly spaced. */
   piers?: number[];
+  /** What the deck is paved with, and how it drives today. */
+  paved: DeckKind;
+  surface: Surface;
   /** Road samples (1 m apart) the deck follows, BRIDGE_PATH beyond each end. */
   path: { x: number; z: number; dx: number; dz: number }[];
 }
@@ -2652,6 +2655,7 @@ export class Stage implements Track {
         dz: this.dzs[i],
         half,
         deck: 2.9,
+        ...this.deckPaving(i),
         y0,
         y1,
         floor: river.pts[river.mid].level - (dry ? 0.3 : River.depthOf(w)),
@@ -2671,6 +2675,12 @@ export class Stage implements Track {
         if (half > 26) note.extra = half > 110 ? 'VERY LONG BRIDGE' : 'LONG BRIDGE';
       }
     }
+  }
+
+  /** Tarmac where the road over the bridge is tarmac, concrete otherwise. */
+  private deckPaving(i: number): { paved: DeckKind; surface: Surface } {
+    const paved: DeckKind = (this.roadKindAt(i) ?? this.biome.roadKind) === 'tarmac' ? 'tarmac' : 'concrete';
+    return { paved, surface: deckSurface(paved, this.biome) };
   }
 
   /** Sometimes a river turns to run beside the road for a while, where the
@@ -2724,6 +2734,18 @@ export class Stage implements Track {
     for (const rv of this.rivers) {
       const h = rv.hit(x, z);
       if (h && Math.abs(h.perp) < h.w * 1.5 + 12) return rv.look(h);
+    }
+    return null;
+  }
+
+  /** The bridge being driven over at (x, z): not one passing overhead. */
+  bridgeOn(x: number, z: number): Bridge | null {
+    for (const br of this.bridges) {
+      const reach = br.half + BRIDGE_PATH + br.deck + 0.45;
+      if ((x - br.cx) ** 2 + (z - br.cz) ** 2 > reach * reach) continue;
+      const at = bridgeLocal(br, x, z);
+      if (Math.abs(at.along) > br.half + 1 || Math.abs(at.perp) > br.deck + 0.45) continue;
+      if (!(this.level < bridgeHeight(br, at.along) - 3.5)) return br;
     }
     return null;
   }
@@ -2933,6 +2955,7 @@ export class Stage implements Track {
         dz: this.dzs[up],
         half,
         deck: 3.4,
+        ...this.deckPaving(up),
         y0: this.ys[up - half],
         y1: this.ys[up + half],
         floor: this.ys[low],
@@ -3113,6 +3136,11 @@ export class Stage implements Track {
       if (depth > 0) return { surface: FORD_WATER, onRoad, dist: d, depth };
     }
     if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06) return { surface: SURF_WATER, onRoad, dist: d };
+    const br = this.bridges.length ? this.bridgeOn(x, z) : null;
+    if (br) {
+      const ice = b.ice && this.iceAt(x, z) ? b.ice.surface : null;
+      return { surface: ice ?? br.surface, onRoad: true, dist: d };
+    }
     // The public roads at the ends, and the gravel of the aprons.
     if (!onRoad && (ni < 0 || ni < this.startIndex || ni > this.finishIndex)) {
       if (this.onJunction(x, z)) return { surface: this.townSurf, onRoad: true, dist: d };

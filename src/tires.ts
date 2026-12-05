@@ -85,6 +85,7 @@ export const TIRE_SPECS: Record<TireId, TireSpec> = {
 /** Dry grip of each named surface: how far below it a surface is tells how wet it is. */
 const DRY: Record<string, number> = {
   tarmac: 1.04,
+  concrete: 0.98,
   gravel: 0.86,
   'white gravel': 0.83,
   'clay gravel': 0.8,
@@ -121,9 +122,10 @@ export function classify(s: Surface): { cls: SurfaceClass; wet: number } {
   const words = name.split(' ');
   const base = DRY[name] ? name : words[words.length - 1];
   let wet = wetness(base, s.grip);
-  if (words[0] === 'slushy') wet = 1;
-  else if (words[0] === 'muddy' || words[0] === 'leafy' || words[0] === 'damp') wet = Math.max(wet, 0.5);
-  return { cls: base === 'tarmac' ? 'tarmac' : 'loose', wet };
+  if (words[0] === 'dusty' || words[0] === 'sandy') wet = 0;
+  else if (words[0] === 'slushy') wet = 1;
+  else if (words[0] === 'muddy' || words[0] === 'leafy' || words[0] === 'damp' || words[0] === 'wet') wet = Math.max(wet, 0.5);
+  return { cls: base === 'tarmac' || base === 'concrete' ? 'tarmac' : 'loose', wet };
 }
 
 function modFor(tire: TireSpec, s: Surface): Mod {

@@ -15,6 +15,15 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.24.0',
+    date: '2026-12-06',
+    title: 'Bridges and underbellies',
+    notes: [
+      'Bridge decks are now tarmac or concrete, never the loose road leading on to them, and carry the season and weather: wet, damp, muddy, leafy, dusty, sandy, slushy, snow-covered or icy. Grip on stages with bridges has changed.',
+      'Cars have an underside to show on jumps and rollovers: sump and skid plates, driveline, exhaust, fuel tank guard and suspension that moves with the wheels.',
+    ],
+  },
+  {
     version: '0.23.0',
     date: '2026-12-06',
     title: 'Project Rally',

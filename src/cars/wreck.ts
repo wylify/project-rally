@@ -24,7 +24,7 @@ interface Base {
 }
 
 /** Meshes that bend. The crew and cage stay put. */
-const SOFT: PartName[] = ['shell', 'bonnet', 'bumperF', 'bumperR', 'fitF', 'fitR', 'wing', 'trim', 'lensF', 'lensR', 'flaps', 'windscreen', 'rearGlass', 'glassL', 'glassR', 'mirrorL', 'mirrorR', 'headL', 'headR', 'tailL', 'tailR'];
+const SOFT: PartName[] = ['shell', 'bonnet', 'bumperF', 'bumperR', 'fitF', 'fitR', 'wing', 'trim', 'under', 'lensF', 'lensR', 'flaps', 'windscreen', 'rearGlass', 'glassL', 'glassR', 'mirrorL', 'mirrorR', 'headL', 'headR', 'tailL', 'tailR'];
 const BREAKABLE: Breakable[] = ['bumperF', 'bumperR', 'bonnet', 'wing', 'mirrorL', 'mirrorR', 'flaps', 'windscreen', 'rearGlass', 'glassL', 'glassR'];
 const GLASS = new Set<Breakable>(['windscreen', 'rearGlass', 'glassL', 'glassR']);
 

@@ -21,7 +21,7 @@ import { BLOCK, Drape, ROAD_LIFT, RUT, blockStep, blockTriangles, onGround, samp
 import type { DV } from './ground';
 import { SEA_LEVEL } from './coast';
 import { fleet, lighthouse, parasol, surfGeometry, surfMaterial } from './coastMesh';
-import { ROAD_LOOK, landmarkClear } from './features';
+import { DECK_LOOK, ROAD_LOOK, landmarkClear } from './features';
 import { addArches, addFords, addTunnels, fordBlocks } from './featureMesh';
 import { addLandmarks } from './landmarkMesh';
 import { addDecor } from './asianMesh';
@@ -1092,8 +1092,10 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const surfA = new THREE.Color();
     const surfB = new THREE.Color();
     const blend = new THREE.Color();
-    const concreteCol = new THREE.Color(0x8a8884);
-    const deckCol = new THREE.Color(b.houseStyle === 'nordic' || b.houseStyle === 'farm' || b.houseStyle === 'chalet' ? 0x7a6450 : 0x8a8884);
+    const deckCol = new THREE.Color();
+    const dirtCol = new THREE.Color(b.roadColor).multiplyScalar(0.85);
+    const slushCol = new THREE.Color(0xd0d4da);
+    const bridgeAtRow = (i: number) => stage.bridges.find((br) => Math.abs(br.i - i) <= br.half + 1);
     const rural = b.roadKind === 'gravel' || b.roadKind === 'hardpack';
     // Loose roads wear two darker wheel tracks.
     const rut = b.roadKind === 'tarmac' ? 1 : RUT;
@@ -1141,17 +1143,32 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const n = fbm(x / 12, z / 12, b.seed + 11, 2) * 0.5 + 0.5;
         tmp.copy(kind ? surfA : rc).lerp(kind ? surfB : rc2, n);
         if (town) tmp.lerp(tarmacCol, 0.85);
-        if (bridge) tmp.lerp(stage.bridges.some((br) => br.over !== undefined && Math.abs(br.i - i) <= br.half + 1) ? concreteCol : deckCol, 0.75);
-        if (edge) tmp.lerp(verge, 0.7);
+        if (bridge) {
+          // Paved, with whatever the weather and the land have left on it:
+          // least in the wheel tracks, most against the parapets.
+          deckCol.setHex(DECK_LOOK[bridgeAtRow(i)!.paved]).multiplyScalar(0.94 + 0.12 * n);
+          const cover = edge ? 1 : c === 1 || c === C - 2 ? 0.9 : c === 3 ? 0.65 : 0.3;
+          const patch = smoothstep(-0.35, 0.45, fbm(x / 4, z / 4, b.seed + 19, 2));
+          if (b.roadKind === 'snow') deckCol.lerp(tmp, 0.55 + 0.4 * cover);
+          else {
+            if (b.wet) deckCol.multiplyScalar(1 - 0.28 * b.wet);
+            if (b.precip === 'snow') deckCol.lerp(slushCol, (0.2 + 0.6 * cover) * (0.5 + 0.5 * patch));
+            else if (b.roadKind !== 'tarmac') deckCol.lerp(dirtCol, (b.precip === 'rain' || (b.damp ?? 0) > 0.3 ? 1 : 0.8) * cover * (0.6 + 0.4 * patch));
+          }
+          tmp.copy(deckCol);
+        }
+        if (edge && !bridge) tmp.lerp(verge, 0.7);
         else if (stage.iceAt(x, z)) tmp.lerp(iceCol, 0.5);
-        else if (!town && !bridge) {
+        else if (bridge) {
+          if ((b.leaves ?? 0) > 0) tmp.lerp(leafCol, (b.leaves ?? 0) * 0.35 * smoothstep(0.05, 0.5, fbm(x / 5, z / 5, b.seed + 17, 2)) * (c === 3 ? 0.4 : 1));
+        } else if (!town) {
           // Broken, patched stretches and fallen leaves / dust.
           if (rough > 0.4) tmp.lerp(brokenCol, (rough - 0.4) * 0.9 * (fbm(x / 3, z / 3, b.seed + 13, 2) * 0.5 + 0.5));
           if ((b.leaves ?? 0) > 0) tmp.lerp(leafCol, (b.leaves ?? 0) * 0.45 * smoothstep(0.05, 0.5, fbm(x / 5, z / 5, b.seed + 17, 2)) * (c === 3 ? 0.4 : 1));
           if (lane && c === 3) tmp.lerp(grassCol, 0.6 * lane);
         }
         // The loose edge darkens toward the verge.
-        if (!edge && (c === 1 || c === C - 2)) tmp.lerp(verge, 0.22);
+        if (!bridge && (c === 1 || c === C - 2)) tmp.lerp(verge, 0.22);
         if ((c === 2 || c === 4) && !town && !bridge) tmp.multiplyScalar(kind === 'tarmac' ? 1 : rut);
         // Brake streaks in the wheel tracks before slow corners, and the line worn through them.
         if (!town && !bridge && stage.brake) {
@@ -1178,12 +1195,14 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const townMat = stage.town && !tarmac && b.roadKind !== 'snow' ? onGround(retroMaterial({ map: T.roadTexture(b.seed + 2, 'tarmac'), texGain: 1.65, roadEdge: true, reflect: Math.max(0.05, (b.wet ?? 0) * 0.5), spec: 0.12 + (b.wet ?? 0) * 0.6, gloss: 40 }), 2) : roadMat;
     const piece = 60; // rows per mesh: each is a draw call
     const kindMats = new Map<string, THREE.Material>();
-    const kindMat = (k: keyof typeof ROAD_LOOK) => {
-      let m = kindMats.get(k);
+    // A deck is paved right to its sides: no loose, broken edge.
+    const kindMat = (k: keyof typeof ROAD_LOOK, deck = false) => {
+      const key = deck ? 'deck' : k;
+      let m = kindMats.get(key);
       if (!m) {
         const paved = k === 'tarmac';
         const wet = (b.wet ?? 0) * (paved ? 0.5 : 0.3);
-        kindMats.set(k, (m = onGround(retroMaterial({ map: T.roadTexture(b.seed + 3, ROAD_LOOK[k].texture), texGain: 1.65, roadEdge: true, reflect: Math.max(wet, paved ? 0.05 : 0.0001), spec: wet * 1.4 + (paved ? 0.12 : 0.0001), gloss: 40 }), 2)));
+        kindMats.set(key, (m = onGround(retroMaterial({ map: T.roadTexture(b.seed + 3, ROAD_LOOK[k].texture), texGain: 1.65, roadEdge: !deck, reflect: Math.max(wet, paved ? 0.05 : 0.0001), spec: wet * 1.4 + (paved ? 0.12 : 0.0001), gloss: 40 }), 2)));
       }
       return m;
     };
@@ -1191,6 +1210,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const cuts = new Set<number>([0, rows - 1]);
     for (let r = piece; r < rows - 1; r += piece) cuts.add(r);
     for (const pv of stage.paving) cuts.add(Math.max(0, Math.min(rows - 1, Math.round(pv.from / step))));
+    // ...and where it runs on to a bridge deck and off it again.
+    for (let r = 1; r < rows; r++) if (onBridge(r * step) !== onBridge((r - 1) * step)) cuts.add(onBridge(r * step) ? r : r - 1);
     const ends = [...cuts].sort((p, q) => p - q);
     for (let e = 0; e < ends.length - 1; e++) {
       const r0 = ends[e];
@@ -1219,7 +1240,9 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       }
       const midI = ((r0 + r1) >> 1) * step;
       const mk = stage.roadKindAt(midI);
-      root.add(new THREE.Mesh(drape.geometry(['color', 'uv']), inTown(midI) ? townMat : mk ? kindMat(mk) : roadMat));
+      // Decks wear the paved texture (their colour says tarmac or concrete); snow covers them.
+      const decked = onBridge(r0 * step) && onBridge(r1 * step) && b.roadKind !== 'snow';
+      root.add(new THREE.Mesh(drape.geometry(['color', 'uv']), decked ? kindMat('tarmac', true) : inTown(midI) ? townMat : mk ? kindMat(mk) : roadMat));
     }
 
     // ---- verge: a band that follows the road edge, through the ditch and into

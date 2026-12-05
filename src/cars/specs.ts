@@ -62,6 +62,8 @@ export interface CarSpec {
   id: string;
   name: string;
   blurb: string;
+  /** No front driveline under the floor. */
+  rearDrive?: boolean;
   number: number;
   driver: string;
   codriver: string;
@@ -254,6 +256,7 @@ const DESIGNS: CarSpec[] = [
     id: 'montara',
     name: 'MONTARA 1800',
     blurb: '70s classic coupe · RWD',
+    rearDrive: true,
     number: 12,
     driver: 'R. HOLM',
     codriver: 'B. LUND',

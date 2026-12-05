@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { retroMaterial } from '../retro';
 import { CarShadow } from './shadow';
+import { ARM_REACH, ARM_X, ARM_Y, buildArm, buildUnderside } from './underside';
 import type { ShadowGround } from './shadow';
 import type { Vehicle } from '../vehicle';
 import type { CarSpec, P2 } from './specs';
@@ -23,6 +24,8 @@ import { ATLAS_H, ATLAS_W, RECT, carTexture, glassTexture, mapping } from './pai
 import type { Region, ToPx } from './paint';
 
 const DARK = 0x18181b;
+/** The floor pan, light enough for the gear under it to stand out. */
+const PAN = 0x4a4e57;
 const CABIN = 0x2a2b30;
 
 export type PartName =
@@ -38,6 +41,8 @@ export type PartName =
   | 'mirrorR'
   | 'flaps'
   | 'trim'
+  /** Skid plates, driveline and exhaust under the floor. */
+  | 'under'
   | 'interior'
   | 'windscreen'
   | 'rearGlass'
@@ -155,7 +160,7 @@ function buildBody(c: Ctx): void {
       for (const s of [1, -1]) {
         const p: [V, V, V, V] = [v(A[k][0] * s, A[k][1], za), v(A[k + 1][0] * s, A[k + 1][1], za), v(B[k][0] * s, B[k][1], zb), v(B[k + 1][0] * s, B[k + 1][1], zb)];
         if (k < 3) {
-          c.get('shell').quad(p, null, k === 2 ? v(0, 2, zm) : inside, k === 1 ? 0x0c0c0e : DARK);
+          c.get('shell').quad(p, null, k === 2 ? v(0, 2, zm) : inside, k === 0 ? PAN : k === 1 ? 0x0c0c0e : DARK);
           continue;
         }
         // Under the greenhouse the deck is open: that is the cabin.
@@ -873,6 +878,7 @@ export class CarModel {
     buildMirror(ctx, -1);
     buildTrim(ctx, surface);
     buildFlaps(ctx);
+    buildUnderside(ctx.get('under'), spec, ext);
     const both = (outline: P2[]) => [outline, outline.map(([x, y]): P2 => [-x, y]).reverse()];
     decals(ctx.get('lensF'), ctx, spec.face.head.flatMap(both), 1, surface);
     for (const opening of spec.face.grille) {
@@ -909,6 +915,19 @@ export class CarModel {
       this.root.add(g);
     }
 
+    // Suspension arms, one per corner, swinging with the wheels.
+    for (let i = 0; i < 4; i++) {
+      const side = i % 2 ? -1 : 1;
+      const m = new Mesher(BLANK);
+      buildArm(m, spec, side, i >= 2 || !spec.rearDrive);
+      const { geo, pivot } = m.build(0.75);
+      geo.translate(pivot.x, pivot.y, pivot.z);
+      const arm = new THREE.Mesh(geo, mat);
+      arm.position.set(ARM_X * side, ARM_Y, WHEEL_Z[i < 2 ? 0 : 1]);
+      this.arms.push(arm);
+      this.body.add(arm);
+    }
+
     // Drop shadow (not for the transparent ghost).
     if (opacity >= 1) {
       this.contact = new CarShadow(ext.zMin, ext.zMax);
@@ -921,6 +940,19 @@ export class CarModel {
     });
   }
   private contact: CarShadow | null = null;
+  private arms: THREE.Mesh[] = [];
+  private hub = new THREE.Vector3();
+  private invQ = new THREE.Quaternion();
+
+  /** Swings each arm to meet its wheel, wherever the springs have put it. */
+  private swingArms(): void {
+    this.invQ.copy(this.body.quaternion).invert();
+    this.arms.forEach((arm, i) => {
+      const y = this.hub.copy(this.wheels[i].position).sub(this.body.position).applyQuaternion(this.invQ).y;
+      const travel = Math.min(0.16, Math.max(-0.22, y - WHEEL_Y));
+      arm.rotation.z = Math.atan2(travel, ARM_REACH) * (i % 2 ? -1 : 1);
+    });
+  }
 
   /** Triangles in the whole car, for the garage readout. */
   get triangles(): number {
@@ -944,6 +976,7 @@ export class CarModel {
       this.spinQ.setFromAxisAngle(this.axisX, w.spin);
       g.quaternion.copy(car.q).multiply(this.steerQ).multiply(this.spinQ);
     }
+    this.swingArms();
   }
 
   /**
@@ -976,6 +1009,7 @@ export class CarModel {
       this.spinQ.setFromAxisAngle(this.axisX, spin);
       g.quaternion.copy(q).multiply(this.spinQ);
     }
+    this.swingArms();
   }
 
   set lightsOn(on: boolean) {

@@ -11,7 +11,7 @@ export type Ground = 'tarmac' | 'gravel' | 'sand' | 'soft' | 'snow' | 'ice' | 'w
 
 export function groundOf(surface: string): Ground {
   if (surface === 'puddle') return 'water';
-  if (surface.includes('tarmac')) return 'tarmac';
+  if (/tarmac|concrete/.test(surface)) return 'tarmac';
   if (surface.includes('ice')) return 'ice';
   if (surface.includes('snow')) return 'snow';
   if (surface.includes('sand')) return 'sand';

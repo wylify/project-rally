@@ -31,6 +31,37 @@ export function roadSurface(kind: RoadKind, dressed: Biome): Surface {
   return { ...NOMINAL[kind], grip: NOMINAL[kind].grip * k };
 }
 
+/** What a bridge deck is paved with: never the loose road it carries on from. */
+export type DeckKind = 'tarmac' | 'concrete';
+
+const DECK: Record<DeckKind, Surface> = {
+  tarmac: NOMINAL.tarmac,
+  concrete: { name: 'concrete', grip: 0.98, rolling: 0.012, slipPeak: 0.14, falloff: 0.78, bumpiness: 0.006 },
+};
+
+export const DECK_LOOK: Record<DeckKind, number> = { tarmac: 0x5a5a5e, concrete: 0x918e86 };
+
+/** Loose roads that turn to mud when wet. */
+const muddy = (b: Biome) => b.roadKind !== 'tarmac' && b.groundKind !== 'sand';
+
+/** The deck's driving surface in the dressed biome's season and weather. The
+ *  last word of the name says what it is (tires.ts, sound/world.ts). */
+export function deckSurface(kind: DeckKind, b: Biome): Surface {
+  // Winter snow lies over the deck as it does over the road.
+  if (b.roadKind === 'snow') return { ...b.road, bumpiness: 0.012 };
+  const as = (word: string, k: number): Surface => ({ ...DECK[kind], name: word ? `${word} ${kind}` : kind, grip: DECK[kind].grip * k });
+  const cold = b.season === 'winter' && b.groundKind === 'snow' ? 0.84 : 1;
+  const damp = (b.damp ?? 0) > 0.3 || (b.wet ?? 0) >= 0.2;
+  if (b.precip === 'snow') return as('slushy', 0.72 * cold);
+  if (b.precip === 'rain') return muddy(b) ? as('muddy', 0.76 * cold) : as('wet', 0.8 * cold);
+  if (cold < 1) return as('cold', cold);
+  if (b.season === 'autumn' && (b.leaves ?? 0) > 0.5) return muddy(b) ? as('muddy', 0.88) : as('leafy', 0.91);
+  if (damp) return muddy(b) ? as('muddy', 0.9) : as('damp', 0.93);
+  // Dry: sand or dust carried on from the land around.
+  if (b.groundKind === 'sand') return as('sandy', 0.93);
+  return as(muddy(b) ? 'dusty' : '', muddy(b) ? 0.96 : 1);
+}
+
 /** Water to drive through: named like a puddle, so it sounds and splashes like
  *  one. Its pull on the wheels comes mostly from wading (see `wadeDrag`), which
  *  grows with depth and speed; rolling here is just the wet bed underneath. */
