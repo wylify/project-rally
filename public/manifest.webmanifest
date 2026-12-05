@@ -1,6 +1,6 @@
 {
-  "name": "Retro Rally",
-  "short_name": "Retro Rally",
+  "name": "Project Rally",
+  "short_name": "Project Rally",
   "description": "Old-school rally racing with PS1-era graphics.",
   "start_url": "./",
   "scope": "./",

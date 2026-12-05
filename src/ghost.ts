@@ -59,7 +59,7 @@ export function sampleGhost(frames: number[], t: number, p: THREE.Vector3, q: TH
   return true;
 }
 
-const key = (id: string) => `retro-rally:best:${id}`;
+const key = (id: string) => `project-rally:best:${id}`;
 
 export function loadBest(id: string): BestRun | null {
   try {
@@ -105,5 +105,5 @@ export function deleteStageTimes(): void {
 
 /** Forgets every championship: progress, round times and records. */
 export function deleteChampionships(): void {
-  removeKeys((k) => k.startsWith('retro-rally:champ:') || isChampBest(k));
+  removeKeys((k) => k.startsWith('project-rally:champ:') || isChampBest(k));
 }

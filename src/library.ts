@@ -2,7 +2,7 @@
 // keep, under names they gave them. Kept in localStorage with the rest of
 // the progress (so BACK UP / RESTORE covers them too).
 
-const KEY = 'retro-rally:saved-stages';
+const KEY = 'project-rally:saved-stages';
 
 interface SavedBase {
   /** Unique key: `seed:<n>[+build][~levels]` or `endless:<biome>:<n>:...`. */

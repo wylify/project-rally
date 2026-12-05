@@ -1486,7 +1486,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const boards = props.filter((p) => p.kind === 'board').map((p) => at(p, 1.6));
     if (boards.length) {
       const bgeo = colorGeo(new THREE.PlaneGeometry(2.4, 0.6).translate(0, 1.55 / 1.6 + 0.4, 0.07), 0xffffff);
-      const banners = instanced(root, bgeo, retroMaterial({ map: T.bannerTexture('RETRO RALLY', '#1f3c8a', '#f2c21a'), texGain: 1, side: THREE.DoubleSide }), boards, 300);
+      const banners = instanced(root, bgeo, retroMaterial({ map: T.bannerTexture('PROJECT RALLY', '#1f3c8a', '#f2c21a'), texGain: 1, side: THREE.DoubleSide }), boards, 300);
       const posts = instanced(root, postGeo, plainMat, boards, 300);
       boards.forEach((it, i) => knock.add(root, 'board', it, [banners[i], posts[i]]));
     }

@@ -307,7 +307,7 @@ function paintSide(ctx: Ctx, to: ToPx, s: CarSpec, ext: Extents, r: Box): void {
   rect(ctx, to, nz - 0.33, 0.23, nz + 0.33, -0.13, DARK);
   rect(ctx, to, nz - 0.315, 0.218, nz + 0.315, -0.118, PAPER);
   rect(ctx, to, nz - 0.315, 0.218, nz + 0.315, 0.152, css(isLight(third) ? 0xc8242a : third));
-  text(ctx, to, nz, 0.186, 'RETRO RALLY', 4.6, '#ffffff', 34, true);
+  text(ctx, to, nz, 0.186, 'PROJECT RALLY', 4.6, '#ffffff', 34, true);
   text(ctx, to, nz, 0.015, String(s.number), 18, DARK, 32);
 
   // Crew names above the rear side window.

@@ -1,6 +1,6 @@
 // Keeping the player's progress (settings, best times, ghosts) safe.
 //
-// Everything lives in localStorage under "retro-rally:", which survives
+// Everything lives in localStorage under "project-rally:", which survives
 // restarts, app updates and the browser's "cached files" clean-up. Two things
 // can still lose it, and this module covers both:
 //  - the browser evicting site data when the device runs low on space:
@@ -10,10 +10,10 @@
 //    only a copy outside the browser survives that, so the player can back up
 //    to a file and restore from it.
 
+import { APP, OLD_APP, renameKey } from './migrate';
 import { VERSION } from './version';
 
-const PREFIX = 'retro-rally:';
-const APP = 'retro-rally';
+const PREFIX = `${APP}:`;
 
 interface Backup {
   app: string;
@@ -52,12 +52,12 @@ function collect(): Record<string, string> {
 /** Save all progress to a file (share sheet on phones, download elsewhere). */
 export async function exportSave(): Promise<string> {
   const backup: Backup = { app: APP, version: VERSION, exported: new Date().toISOString(), data: collect() };
-  const name = `retro-rally-save-${backup.exported.slice(0, 10)}.json`;
+  const name = `project-rally-save-${backup.exported.slice(0, 10)}.json`;
   const file = new File([JSON.stringify(backup)], name, { type: 'application/json' });
   const coarse = matchMedia('(pointer: coarse)').matches;
   if (coarse && navigator.canShare?.({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: 'Retro Rally save' });
+      await navigator.share({ files: [file], title: 'Project Rally save' });
       return 'Save backed up';
     } catch (e) {
       if ((e as DOMException).name === 'AbortError') return 'Backup cancelled';
@@ -96,11 +96,12 @@ export async function importSave(): Promise<string | null> {
   let backup: Backup;
   try {
     backup = JSON.parse(await f.text()) as Backup;
-    if (backup.app !== APP || typeof backup.data !== 'object' || !backup.data) throw new Error('not a save');
+    if ((backup.app !== APP && backup.app !== OLD_APP) || typeof backup.data !== 'object' || !backup.data) throw new Error('not a save');
   } catch {
-    return 'That file is not a Retro Rally save';
+    return 'That file is not a Project Rally save';
   }
-  const entries = Object.entries(backup.data).filter(([k, v]) => k.startsWith(PREFIX) && typeof v === 'string');
+  // Backups from before the rename carry the old key names.
+  const entries = Object.entries(backup.data).map(([k, v]) => [renameKey(k), v] as const).filter(([k, v]) => k.startsWith(PREFIX) && typeof v === 'string');
   const when = backup.exported ? new Date(backup.exported).toLocaleDateString() : 'an unknown date';
   if (!confirm(`Replace your current progress with the backup from ${when}?`)) return null;
   try {

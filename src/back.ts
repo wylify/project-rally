@@ -7,7 +7,7 @@
 // handled, so repeated backs (e.g. swiping back again on the home screen) stay
 // in the game instead of closing it.
 
-const MARK = 'retroRallyBack';
+const MARK = 'projectRallyBack';
 
 // The iOS home-screen app has no history, so its edge swipe does nothing. An
 // extra entry would only give the swipe something to go back to.

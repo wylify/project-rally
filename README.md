@@ -1,4 +1,4 @@
-# Retro Rally — prototype
+# Project Rally — prototype
 
 Browser rally game with PS1-era rendering and an arcade/sim-hybrid driving model.
 Three.js + TypeScript + Vite, no art assets (everything is generated in code).
@@ -8,6 +8,9 @@ Three.js + TypeScript + Vite, no art assets (everything is generated in code).
 It's also a PWA: on a phone, use **Add to Home Screen** (iPhone: Share menu in Safari;
 Android: browser menu → Install app). The installed game opens full-screen in landscape and
 works offline after the first visit.
+
+**Full screen** without installing: FULL SCREEN in the main menu or in Settings (also from the pause menu). Not on iPhone,
+whose Safari has no full screen for web pages; the Home Screen app there drops the browser bars but keeps the status bar.
 
 ## Modes
 
@@ -194,9 +197,10 @@ of a stage. If tilt gets no data, the game says so after the start.
 - `src/input.ts` merges keyboard, `src/gamepad.ts` (analog, remapping, rumble) and `src/touch.ts`; `src/settings.ts` stores preferences.
 - `public/`: PWA manifest, service worker (`sw.js`) and icons. Each build is served from its own cache (`vite.config.ts` stamps `sw.js` with a build id), so the game works offline and never changes under the player. On open the game checks for a new build; when one has downloaded, the main menu shows UPDATE READY and it is applied only when the player picks it (`src/update.ts`). Test it with the `rally-preview` launch config (`vite preview` of `dist/`).
 - `src/back.ts`: "back" (Android gesture, browser back) pauses or goes up a menu instead of leaving, and closing or reloading during a run asks first.
+- `src/fullscreen.ts`: the FULL SCREEN toggle and full screen as a run starts. The installed app asks for it in `public/manifest.webmanifest` (Android honours that; iOS and desktop browsers fall back to an app window, where the toggle is offered wherever the Fullscreen API is).
 - `src/install.ts`: the INSTALL APP menu item (browser install prompt, or Add to Home Screen steps on iOS).
 - `src/hudLayout.ts`: moves (and if need be shrinks) the minimap and co-driver call to a free spot when Settings or a small screen would put them over something else. UI stays inside the `--safe-*` insets set in `index.html`; the canvas fills the screen.
-- `src/save.ts`: progress (settings, best times, ghosts) is in localStorage under `retro-rally:`. The game asks the browser to keep it under storage pressure, and Settings → BACK UP / RESTORE PROGRESS saves it to and loads it from a file, for when site data is cleared or on a new device. Settings → RESET STAGE TIMES clears every stage and endless record and ghost, RESET CHAMPIONSHIPS every championship's progress and records; RESET TIME beside a stage's map clears that stage's record and ghost. Both ask first.
+- `src/save.ts`: progress (settings, best times, ghosts) is in localStorage under `project-rally:`. The game asks the browser to keep it under storage pressure, and Progress and backup files from when the game was called Retro Rally are carried over (`src/migrate.ts`). Settings → BACK UP / RESTORE PROGRESS saves it to and loads it from a file, for when site data is cleared or on a new device. Settings → RESET STAGE TIMES clears every stage and endless record and ghost, RESET CHAMPIONSHIPS every championship's progress and records; RESET TIME beside a stage's map clears that stage's record and ghost. Both ask first.
 - `src/audio.ts`: all sound is synthesised. It mixes for the camera in use (exhaust from behind; intake, turbo and gearbox from the bonnet) and adds a short outdoor echo. Settings → SOUND has master, engine, effects and co-driver sliders; M mutes.
 - `src/flames.ts`: exhaust flames and their light, one flash per audible bang.
 - `src/sound/`: `engineDsp.ts` builds the engine sample by sample in an AudioWorklet (one pulse per cylinder through exhaust pipe resonances, turbo, blow-off, anti-lag, overrun crackles, limiter, launch control, gear shifts, damage misfires); `profiles.ts` gives each car its engine (fours, a flat four, a V6, a five); `world.ts` does tyres per surface, slides, water, wind, rain, landings and crashes, kept sparse and steady; `trackside.ts` does spectators, a village church bell and the whoosh of things nearly clipped, each heard only within its range (`RANGE`), and picks the echo for the surroundings; `noiseBank.ts` makes the long, non-repeating noise both use; `crash.ts` builds each crash and glass break fresh.

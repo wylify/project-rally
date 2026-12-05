@@ -13,7 +13,7 @@
 
 const BUILD = '__BUILD_ID__';
 const VERSION = '__APP_VERSION__';
-const CACHE = `retro-rally-${BUILD}`;
+const CACHE = `project-rally-${BUILD}`;
 const PRECACHE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 // Build files the page loads from script rather than from index.html (the
@@ -41,7 +41,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('retro-rally-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => /^(project|retro)-rally-/.test(k) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

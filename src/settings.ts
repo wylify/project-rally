@@ -100,6 +100,8 @@ export interface Settings {
   /** Co-driver call text: size multiplier and screen spot. */
   noteSize: number;
   notePos: NotePos;
+  /** Full screen as a run starts. 'auto' (not chosen yet): touch screens in a browser tab only. */
+  fullscreen: 'auto' | 'on' | 'off';
   /** FPS counter in the corner, in menus and on the road. */
   showFps: boolean;
   /** Frame rate cap: 'auto' is 30 on ULTRA LOW graphics and off otherwise. */
@@ -116,7 +118,7 @@ export type NotePos = 'bottom-left' | 'bottom' | 'middle' | 'top-left';
 
 export type MinimapPos = 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
 
-const KEY = 'retro-rally:settings';
+const KEY = 'project-rally:settings';
 
 const defaults: Settings = {
   touchSteer: 'buttons',
@@ -166,6 +168,7 @@ const defaults: Settings = {
   minimapOpacity: 1,
   noteSize: 1,
   notePos: 'bottom-left',
+  fullscreen: 'auto',
   showFps: false,
   fpsLimit: 'auto',
   resolution: 'auto',

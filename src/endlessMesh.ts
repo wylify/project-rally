@@ -211,7 +211,7 @@ class Kit {
       ])!,
     );
     this.boardGeo = s(colorGeo(new THREE.PlaneGeometry(2.4, 0.6).translate(0, 1.55 / 1.6 + 0.4, 0.07), 0xffffff));
-    this.boardMat = s(retroMaterial({ map: s(T.bannerTexture('RETRO RALLY', '#1f3c8a', '#f2c21a')), texGain: 1, side: THREE.DoubleSide }));
+    this.boardMat = s(retroMaterial({ map: s(T.bannerTexture('PROJECT RALLY', '#1f3c8a', '#f2c21a')), texGain: 1, side: THREE.DoubleSide }));
     this.baleGeo = s(colorGeo(new THREE.CylinderGeometry(0.62, 0.62, 1.25, 10).rotateX(Math.PI / 2).translate(0, 0.6, 0), 0xd8c07a));
     this.baleMat = s(retroMaterial({ map: s(T.strawTexture(b.seed + 60)), texGain: 1.6 }));
     const legs = colorGeo(new THREE.BoxGeometry(0.36, 0.82, 0.22).translate(0, 0.41, 0), 0x2a3040);

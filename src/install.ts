@@ -2,6 +2,8 @@
 // replay from a menu item. iOS/iPadOS Safari has no install API, so there we can only
 // explain the Share → Add to Home Screen steps.
 
+import { installedApp } from './fullscreen';
+
 interface InstallPromptEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -10,12 +12,7 @@ interface InstallPromptEvent extends Event {
 let deferred: InstallPromptEvent | null = null;
 let onChange: () => void = () => {};
 
-const standalone = (): boolean =>
-  matchMedia('(display-mode: standalone)').matches ||
-  matchMedia('(display-mode: fullscreen)').matches ||
-  (navigator as unknown as { standalone?: boolean }).standalone === true;
-
-const isIOS = (): boolean =>
+export const isIOS = (): boolean =>
   /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 addEventListener('beforeinstallprompt', (e) => {
@@ -35,7 +32,7 @@ export function onInstallChange(fn: () => void): void {
 
 /** Whether to show the install button at all. */
 export function canInstall(): boolean {
-  if (standalone()) return false;
+  if (installedApp()) return false;
   return deferred !== null || isIOS();
 }
 
@@ -50,7 +47,7 @@ export async function install(): Promise<string | null> {
     await ev.prompt();
     const { outcome } = await ev.userChoice;
     onChange();
-    return outcome === 'accepted' ? 'Installing Retro Rally…' : null;
+    return outcome === 'accepted' ? 'Installing Project Rally…' : null;
   }
   if (isIOS()) return 'Tap the Share button, then "Add to Home Screen"';
   return null;

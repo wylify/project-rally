@@ -1,6 +1,7 @@
 // Game shell: menus, stage lifecycle, fixed-timestep loop with interpolation,
 // HUD, ghosts, co-driver calls and the tuning panel.
 
+import './migrate'; // first: moves progress saved under the old name
 import * as THREE from 'three';
 import GUI from 'lil-gui';
 import { BIOMES, Biome } from './biomes';
@@ -48,7 +49,8 @@ import { bindingName } from './padArt';
 import { ControllerMenu } from './controllerMenu';
 import { capabilitiesHtml, detectCapabilities } from './capabilities';
 import { MinimapPos, NotePos, saveSettings, Settings, settings, TouchSteer } from './settings';
-import { canInstall, install, onInstallChange } from './install';
+import { canInstall, install, isIOS, onInstallChange } from './install';
+import { canFullscreen, enterFullscreen, exitFullscreen, inFullscreen, installedApp, lockLandscape, onFullscreenChange, shownFullscreen } from './fullscreen';
 import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from './update';
 import { exportSave, importSave, isPersisted, requestPersistence } from './save';
 import { initBackGuard, warnBeforeLeaving } from './back';
@@ -590,19 +592,63 @@ function updateEndlessLabel(): void {
 
 /** iOS only grants motion access from a tap, and again after each reload. */
 function askTilt(): void {
-  if (input.source !== 'touch') return;
-  if (settings.touchSteer === 'tilt') void input.touch.requestTilt();
-  goFullscreen();
+  if (input.source === 'touch' && settings.touchSteer === 'tilt') void input.touch.requestTilt();
+  raceFullscreen();
 }
 
-/** On phones in a browser tab (not installed), use the whole screen in landscape. */
-function goFullscreen(): void {
-  const standalone = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
-  const el = document.documentElement;
-  if (standalone || document.fullscreenElement || !el.requestFullscreen) return;
-  el.requestFullscreen({ navigationUI: 'hide' })
-    .then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape'))
-    .catch(() => {});
+/** Full screen as a run starts: always or never once the player has chosen with
+ *  FULL SCREEN; until then, only on touch screens in a browser tab. Phones are
+ *  held in landscape. */
+function raceFullscreen(): void {
+  const touch = input.source === 'touch';
+  if (settings.fullscreen === 'off') return;
+  if (settings.fullscreen === 'auto' && (!touch || installedApp())) return;
+  if (shownFullscreen()) return;
+  void enterFullscreen().then((ok) => {
+    if (ok && touch) lockLandscape();
+  });
+}
+
+/** What the FULL SCREEN row says. */
+function fullscreenLabel(): string {
+  if (inFullscreen()) return 'ON';
+  if (shownFullscreen()) return 'ON (set by the app or browser)';
+  if (!canFullscreen()) return installedApp() ? 'not available in this app' : 'not available in this browser';
+  if (settings.fullscreen === 'on') return 'OFF · back on when a race starts';
+  if (settings.fullscreen === 'auto' && input.source === 'touch' && !installedApp()) return 'OFF · on when a race starts';
+  return 'OFF';
+}
+
+function toggleFullscreen(): void {
+  if (inFullscreen()) {
+    settings.fullscreen = 'off';
+    saveSettings();
+    exitFullscreen();
+  } else if (shownFullscreen()) {
+    toast('Already full screen. In a desktop browser, F11 leaves it');
+  } else if (!canFullscreen()) {
+    toast(fullscreenHelp());
+  } else {
+    void enterFullscreen().then((ok) => {
+      // Controller buttons don't count as the tap or key press browsers want.
+      if (!ok) return toast('The browser only goes full screen from a click, tap or key press');
+      settings.fullscreen = 'on';
+      saveSettings();
+      redrawFullscreenRow();
+    });
+  }
+}
+
+/** Why there is no full screen here, and what comes closest. */
+function fullscreenHelp(): string {
+  if (!isIOS()) return 'This browser has no full screen mode';
+  return installedApp() ? 'iOS keeps its status bar: this is as full as it gets' : 'For no browser bars: Share, then "Add to Home Screen"';
+}
+
+/** Menus that show the full screen state are drawn again when it changes. */
+function redrawFullscreenRow(): void {
+  if (!$('settings').classList.contains('hidden') && menuBack) openSettings(menuBack, menuSel);
+  else if (state === 'menu' && !$('menu').classList.contains('hidden')) openMainMenu(menuItems[menuSel]?.label ?? 0);
 }
 let tiltWarned = false;
 
@@ -890,6 +936,8 @@ function openMainMenu(sel: number | string = 0): void {
   stages.push({ label: 'SAVED STAGES', sub: mine ? `${mine} saved · stages and endless routes you kept` : 'stages and routes you save in the RALLY BUILDER show up here', action: () => openSavedList() });
   stages.push(
     { label: 'SETTINGS', sub: 'controls, sound, graphics and more', action: () => openSettings(openMainMenu) },
+    // Left out where there is nothing to switch; Settings says why.
+    ...(canFullscreen() && !shownFullscreen() ? [{ label: 'FULL SCREEN', sub: fullscreenLabel(), action: toggleFullscreen }] : []),
     { label: 'DEVICE CHECK', sub: 'what your device and browser support', action: () => openBrowserInfo(() => openMainMenu('DEVICE CHECK')) },
     { label: "WHAT'S NEW", sub: `v${VERSION}`, action: () => openWhatsNew(CHANGELOG.slice(0, 3), () => openMainMenu("WHAT'S NEW")) },
   );
@@ -906,7 +954,7 @@ function openMainMenu(sel: number | string = 0): void {
   if (canInstall()) {
     stages.push({
       label: 'INSTALL APP',
-      sub: 'play offline, full screen',
+      sub: isIOS() ? 'play offline, without the browser bars' : 'play offline, in its own window or full screen',
       action: () => {
         void install().then((msg) => {
           if (msg) toast(msg);
@@ -1855,7 +1903,7 @@ interface ChampSave {
 }
 /** Championships on rated roads (records kept apart from the old roads' ones). */
 const champId = (c: Championship) => `${c.id}~rated`;
-const champKey = (c: Championship) => `retro-rally:champ:${champId(c)}`;
+const champKey = (c: Championship) => `project-rally:champ:${champId(c)}`;
 const champSpec = (id: string) => onRoads(specById(id));
 function loadChamp(c: Championship): ChampSave {
   try {
@@ -2183,6 +2231,7 @@ function openSettings(back: () => void, sel: number | string = 0): void {
         reopen('CAMERA')();
       },
     },
+    { label: 'FULL SCREEN', sub: fullscreenLabel(), action: toggleFullscreen },
     {
       label: 'GRAPHICS',
       sub: GFX[settings.graphics].label,
@@ -3297,6 +3346,16 @@ let debugView: number[] | null = null;
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {
   if (state === 'menu' && menuEl === $('stageList')) openMainMenu(menuItems[menuSel]?.label ?? 0);
+});
+
+onFullscreenChange((active) => {
+  // Dropped out mid-run (Esc, back gesture, swipe): pause, don't drive on.
+  if (!active && !shownFullscreen() && (state === 'running' || state === 'countdown')) {
+    input.consume('Escape'); // the same press must not resume
+    pausedFrom = state;
+    openPause();
+  }
+  redrawFullscreenRow();
 });
 
 // A new build downloaded in the background: tell the player, never switch by ourselves.

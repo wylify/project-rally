@@ -15,6 +15,16 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.23.0',
+    date: '2026-12-06',
+    title: 'Project Rally',
+    notes: [
+      'The game is now called Project Rally. Your settings, times, ghosts and saved stages come with you, and older backup files still restore.',
+      'New: FULL SCREEN in the main menu and Settings, in a browser tab too (iPhone Safari has no full screen for web pages).',
+      'If full screen ends during a race, the game pauses.',
+    ],
+  },
+  {
     version: '0.22.0',
     date: '2026-12-06',
     title: 'Fits your screen',
@@ -368,7 +378,7 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-const SEEN_KEY = 'retro-rally:seenVersion';
+const SEEN_KEY = 'project-rally:seenVersion';
 // Players from before versioning existed last saw what is now 0.4.0.
 const PRE_VERSIONING = '0.4.0';
 
@@ -378,7 +388,7 @@ export function unseenReleases(): Release[] {
   try {
     seen = localStorage.getItem(SEEN_KEY);
     if (!seen) {
-      const returning = Object.keys(localStorage).some((k) => k.startsWith('retro-rally:') && k !== SEEN_KEY);
+      const returning = Object.keys(localStorage).some((k) => k.startsWith('project-rally:') && k !== SEEN_KEY);
       if (!returning) return [];
       seen = PRE_VERSIONING;
     }

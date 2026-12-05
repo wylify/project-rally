@@ -1,6 +1,8 @@
 // What the browser and device offer, for the BROWSER INFO screen and the
 // warning on the home page. Checked once, without touching the game's renderer.
 
+import { canFullscreen, shownFullscreen } from './fullscreen';
+
 export type CapLevel = 'required' | 'recommended' | 'optional';
 
 export interface Capability {
@@ -127,7 +129,7 @@ export function detectCapabilities(): Capabilities {
   add({ name: 'Touch screen', level: 'optional', ok: touch, detail: touch ? 'yes' : 'no' });
   const sw = 'serviceWorker' in navigator && isSecureContext;
   add({ name: 'Offline play / install', level: 'optional', ok: sw, detail: sw ? 'available' : 'not available here' });
-  const fs = typeof document.documentElement.requestFullscreen === 'function';
+  const fs = canFullscreen() || shownFullscreen();
   add({ name: 'Full screen', level: 'optional', ok: fs, detail: fs ? 'available' : 'not available' });
 
   cached = {
