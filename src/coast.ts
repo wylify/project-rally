@@ -151,12 +151,3 @@ export class Coast {
   }
 }
 
-/** Extra large-scale relief of ultra-hilly roads: big ridges and deep valleys. */
-export function reliefFor(seed: number, hilliness: number, x: number, z: number): number {
-  return (fbm(x / 390, z / 390, seed + 501, 3) + fbm(x / 160, z / 160, seed + 502, 2) * 0.3) * (26 + hilliness * 0.5);
-}
-
-/** 0 for ordinary hills, up to 1 as `elevation` goes beyond 1 (to 1.6). */
-export function ultraOf(elevation: number): number {
-  return Math.max(0, Math.min(1, (elevation - 1) / 0.6));
-}

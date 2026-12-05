@@ -511,7 +511,6 @@ function endlessConfig(seed: number): EndlessConfig {
     lengthKm: settings.endlessLength,
     sectorKm: settings.endlessSector,
     changing: settings.endlessChanging,
-    ultra: false,
     biomeKm: settings.endlessBiomeKm,
     weatherRate: WEATHER_RATE[settings.endlessWeatherRate] ?? 1,
     levels: { twist: settings.stageTwist, hills: settings.stageHills, hairpins: settings.stageHairpins },
@@ -524,7 +523,7 @@ function endlessKey(cfg: EndlessConfig): string {
   const ss = b.season && b.season !== nativeSeason(biomeById(b.id)) ? `:${b.season}` : '';
   const every = biomeEvery(b, cfg.biomeKm, cfg.sectorKm);
   const wr = cfg.changing && (cfg.weatherRate ?? 1) !== 1 ? `:wx${cfg.weatherRate}` : '';
-  const hs = (cfg.ultra ? ':ultra' : '') + (every ? `:biome${every}` : '') + wr + (cfg.levels ? `:r${encodeLevels(cfg.levels)}` : '');
+  const hs = (every ? `:biome${every}` : '') + wr + (cfg.levels ? `:r${encodeLevels(cfg.levels)}` : '');
   return cfg.lengthKm > 0 ? `endless:${b.id}:${cfg.lengthKm}${ss}${hs}` : `endless-dist:${b.id}${ss}${hs}`;
 }
 
@@ -1488,7 +1487,7 @@ function routeOf(cfg: EndlessConfig): SavedRoute {
   const b = cfg.biome;
   return {
     kind: 'endless',
-    key: `endless:${b.id}:${b.season}:${cfg.seed}:${cfg.lengthKm}:${cfg.ultra ? 1 : 0}${cfg.biomeKm ? `:b${cfg.biomeKm}` : ''}${(cfg.weatherRate ?? 1) !== 1 ? `:w${cfg.weatherRate}` : ''}${cfg.levels ? `:r${encodeLevels(cfg.levels)}` : ''}`,
+    key: `endless:${b.id}:${b.season}:${cfg.seed}:${cfg.lengthKm}:0${cfg.biomeKm ? `:b${cfg.biomeKm}` : ''}${(cfg.weatherRate ?? 1) !== 1 ? `:w${cfg.weatherRate}` : ''}${cfg.levels ? `:r${encodeLevels(cfg.levels)}` : ''}`,
     name: `${b.name} ${cfg.lengthKm > 0 ? `${cfg.lengthKm} km` : 'forever'}`,
     saved: new Date().toISOString(),
     seed: cfg.seed,
@@ -1496,7 +1495,6 @@ function routeOf(cfg: EndlessConfig): SavedRoute {
     season: b.season ?? nativeSeason(biomeById(b.id)),
     lengthKm: cfg.lengthKm,
     sectorKm: cfg.sectorKm,
-    ultra: !!cfg.ultra,
     changing: cfg.changing,
     time: cfg.time,
     weather: cfg.weather,
@@ -1516,10 +1514,9 @@ function routeConfig(r: SavedRoute): EndlessConfig {
     lengthKm: r.lengthKm,
     sectorKm: r.sectorKm,
     changing: r.changing,
-    ultra: r.ultra,
     biomeKm: r.biomeKm ?? 0,
     weatherRate: r.weatherRate ?? 1,
-    levels: r.levels ? decodeLevels(r.levels) : undefined,
+    levels: r.levels ? decodeLevels(r.levels) : { twist: 0, hills: 0, hairpins: 'mixed' },
   };
 }
 
@@ -1536,7 +1533,7 @@ function describeSaved(s: Saved): string {
     return `${biomeById(spec.biome).name} · ${describeSpec(spec)} · ${s.build ? `code ${s.seed}+${s.build}` : `seed ${s.seed}`}${bst ? ` · best ${fmt(bst.time)}` : ''}`;
   }
   const b = biomeById(s.biome);
-  return `ENDLESS · ${b.name} · ${SEASON_LABEL[s.season as Season] ?? ''} · ${s.lengthKm > 0 ? `${s.lengthKm} KM` : 'FOREVER'}${s.levels ? ` · ${describeRouteLevels(s.levels)}` : ` · PREVIOUS ROADS${s.ultra ? ' · ULTRA HILLY' : ''}`}${s.biomeKm && biomeEvery(b, s.biomeKm, s.sectorKm) ? ` · NEW BIOME EVERY ${biomeEvery(b, s.biomeKm, s.sectorKm)} KM` : ''} · route ${s.seed}`;
+  return `ENDLESS · ${b.name} · ${SEASON_LABEL[s.season as Season] ?? ''} · ${s.lengthKm > 0 ? `${s.lengthKm} KM` : 'FOREVER'}${s.levels ? ` · ${describeRouteLevels(s.levels)}` : ''}${s.biomeKm && biomeEvery(b, s.biomeKm, s.sectorKm) ? ` · NEW BIOME EVERY ${biomeEvery(b, s.biomeKm, s.sectorKm)} KM` : ''} · route ${s.seed}`;
 }
 
 function openSavedList(sel: number | string = 0): void {
@@ -3080,7 +3077,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(specById(id), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, ultra: false, biomeKm }); startRun(); } };
+(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

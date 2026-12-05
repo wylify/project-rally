@@ -1,8 +1,7 @@
 // Twistiness and elevation levels: what each level asks of the road generator,
 // and how a built road is rated against the same scales.
 //
-// A road with `Levels` uses the rated generator; one without is built exactly
-// as before levels existed, which is how PREVIOUS ROADS stays reversible.
+// Every road is built to `Levels` (a stage's own come from withLevels in tracks.ts).
 
 export type Level = 1 | 2 | 3 | 4 | 5;
 

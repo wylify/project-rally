@@ -1,7 +1,6 @@
 // Road generation stats: builds many seeded stages (and every fixed one) and
 // reports corner variety, straight lengths and how long generation takes.
-//   deno run -A --unstable-sloppy-imports scripts/road-stats.ts [count] [previous]
-// Roads are rated ones unless `previous` is given.
+//   deno run -A --unstable-sloppy-imports scripts/road-stats.ts [count]
 
 import { Stage } from '../src/stage.ts';
 import { TRACKS, specFromSeed, withLevels } from '../src/tracks.ts';
@@ -10,8 +9,7 @@ import { applySeason } from '../src/seasons.ts';
 import { rateRoad } from '../src/levels.ts';
 
 const count = Number(Deno.args[0] ?? 40);
-const previous = Deno.args[1] === 'previous';
-const specs = [...TRACKS, ...Array.from({ length: count }, (_, k) => specFromSeed(1000 + k * 7919))].map((s) => (previous ? s : withLevels(s)));
+const specs = [...TRACKS, ...Array.from({ length: count }, (_, k) => specFromSeed(1000 + k * 7919))].map((s) => withLevels(s));
 let onLevel = 0;
 let levelled = 0;
 const kinds: Record<string, number> = {};

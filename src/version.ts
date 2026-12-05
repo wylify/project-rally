@@ -15,6 +15,16 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.19.1',
+    date: '2026-12-05',
+    title: 'One road generator',
+    notes: [
+      'The old road generator is gone: every road is now built to its twistiness and elevation levels.',
+      'The three original stages (Pine Forest, Alpine and Desert) now have rated roads too, so their roads are new and start with fresh records.',
+      'Endless routes and seeds saved before rated roads existed are rebuilt on rated roads; their old best times no longer show.',
+    ],
+  },
+  {
     version: '0.19.0',
     date: '2026-12-05',
     title: 'Rally Builder',

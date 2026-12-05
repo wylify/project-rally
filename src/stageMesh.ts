@@ -1093,7 +1093,6 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const concreteCol = new THREE.Color(0x8a8884);
     const deckCol = new THREE.Color(b.houseStyle === 'nordic' || b.houseStyle === 'farm' || b.houseStyle === 'chalet' ? 0x7a6450 : 0x8a8884);
     const rural = b.roadKind === 'gravel' || b.roadKind === 'hardpack';
-    const legacy = !!stage.spec.legacy;
     // Loose roads wear two darker wheel tracks.
     const rut = b.roadKind === 'tarmac' ? 1 : RUT;
     const inTown = (i: number) => !!stage.town && i >= stage.town[0] && i <= stage.town[1];
@@ -1108,8 +1107,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       const sz = stage.dxs[i];
       const hw = stage.hw[i];
       // Ragged edges: the loose verge wanders in and out a little.
-      const jl = legacy ? 0 : fbm(i / 9, 1.1, b.seed + 71, 2) * 0.5;
-      const jr = legacy ? 0 : fbm(i / 9, 4.7, b.seed + 71, 2) * 0.5;
+      const jl = fbm(i / 9, 1.1, b.seed + 71, 2) * 0.5;
+      const jr = fbm(i / 9, 4.7, b.seed + 71, 2) * 0.5;
       const half = hw + 0.9;
       const cols = [-(half + jl), -(hw + jl * 0.35), -hw * 0.45, 0, hw * 0.45, hw + jr * 0.35, half + jr];
       const town = inTown(i);
@@ -1128,7 +1127,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       }
       const tunnel = stage.tunnelIdx(i);
       // Grass up the middle of narrow lanes, fading in as the road tightens.
-      const lane = !legacy && rural && !town && !bridge ? smoothstep(3.3, 2.9, hw) : 0;
+      const lane = rural && !town && !bridge ? smoothstep(3.3, 2.9, hw) : 0;
       const rough = stage.rough[i];
       // Bridge decks are narrower than the road and its loose edges: keep on them.
       const deckHalf = bridge ? Math.min(...stage.bridges.filter((br) => Math.abs(br.i - i) <= br.half + 1).map((br) => br.deck)) + 0.35 : Infinity;
@@ -1259,7 +1258,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const vergeRow = (r: number, side: number): DV[] => {
       const i = r * step;
       const hw = stage.hw[i];
-      const half = hw + 0.9 + (legacy ? 0 : fbm(i / 9, side < 0 ? 1.1 : 4.7, b.seed + 71, 2) * 0.5);
+      const half = hw + 0.9 + fbm(i / 9, side < 0 ? 1.1 : 4.7, b.seed + 71, 2) * 0.5;
       const at = (off: number): [number, number] => [stage.xs[i] - stage.dzs[i] * off * side, stage.zs[i] + stage.dxs[i] * off * side];
       tmp.copy(verge).multiplyScalar(shadeAt(...at(half)));
       return vergeSection(side, hw, half, fbm(i / 5, side * 3.3, b.seed + 73, 2) * 0.35, at, fromGrid, tmp);

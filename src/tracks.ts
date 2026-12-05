@@ -17,7 +17,7 @@ import { HAIRPIN_LABEL, HILL_LEVELS, TWIST_LEVELS, decodeLevels, encodeLevels, h
 import type { HairpinStyle, Level, Levels } from './levels';
 import { clamp, mulberry32 } from './noise';
 import { SEASONS, SEASON_LABEL } from './seasons';
-import { ROAD_HALF, legacySpec } from './stage';
+import { ROAD_HALF } from './stage';
 import type { Stage, TrackSpec } from './stage';
 import type { TimeOfDay, Weather } from './weather';
 
@@ -40,11 +40,17 @@ const base = (o: Partial<TrackSpec> & Pick<TrackSpec, 'id' | 'name' | 'biome' | 
   ...o,
 });
 
+/** One of the original three stages (now on rated roads like the rest). */
+function classic(id: string): TrackSpec {
+  const b = biomeById(id);
+  return base({ id, name: b.name, biome: id, season: b.groundKind === 'snow' ? 'winter' : 'summer', seed: b.seed, length: 2505, width: [3.3, 4.1], farms: id === 'forest' ? 0.25 : 0, puddles: 0.5, ditch: 0.4 });
+}
+
 /** The fixed stages in the STAGES menu. */
 export const TRACKS: TrackSpec[] = [
-  legacySpec(biomeById('forest')),
-  legacySpec(biomeById('alpine')),
-  legacySpec(biomeById('desert')),
+  classic('forest'),
+  classic('alpine'),
+  classic('desert'),
   base({ id: 'farm-spring', name: 'Meadow Lanes', biome: 'farmland', season: 'spring', seed: 31013, twist: 0.45, elevation: 0.3, width: [2.85, 3.6], town: 0.55, farms: 0.85, bridges: 1, jumps: 1, puddles: 1, ditch: 0.85, length: 3200 }),
   // 'coast-sea' replaces 'coast-summer', which had no sea: a new id starts new records.
   base({ id: 'coast-sea', name: 'Cliffside Tarmac', biome: 'coast', season: 'summer', seed: 52021, twist: 0.72, elevation: 0.75, climb: 45, width: [3.0, 3.8], town: 0.3, farms: 0.12, bridges: 1, puddles: 0.3, ditch: 0.3, barrier: 'armco', coast: { side: 1, cliffs: 0.75 }, tunnels: 1, arches: 2, hilltop: true, length: 3400 }),
@@ -76,12 +82,9 @@ const FARMS: Record<string, number> = { farmland: 0.85, forest: 0.3, lakes: 0.3,
 /** How likely a seeded stage gets a hilltop town in the distance, and an aqueduct. */
 const HILLTOP: Record<string, number> = { tuscany: 0.9, coast: 0.5, alpine: 0.5, moor: 0.4, farmland: 0.4, forest: 0.25, lakes: 0.2, desert: 0.35, islands: 0.4, karst: 0.2, jungle: 0.1, beach: 0.2, asia: 0.5 };
 const AQUEDUCT: Record<string, number> = { tuscany: 0.75, coast: 0.2, desert: 0.18, farmland: 0.15, moor: 0.1 };
-const ADJ_TWIST = ['FLOWING', 'FAST', 'MIXED', 'TWISTY', 'VERY TWISTY'];
-const ADJ_HILLS = ['FLAT', 'ROLLING', 'HILLY', 'MOUNTAIN'];
 
-/** What each fixed stage is built to on rated roads: twistiness, elevation and
- *  hairpin width (unset: mixed). The three classic stages keep their old roads;
- *  their levels here are what those roads rate. */
+/** What each fixed stage is built to: twistiness, elevation and hairpin width
+ *  (unset: mixed). */
 export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
   forest: [4, 2],
   alpine: [4, 2],
@@ -125,12 +128,10 @@ export function defaultLevels(spec: TrackSpec): Levels {
 /**
  * The rated version of a stage: its road is built to twistiness and elevation
  * levels (any of them may be chosen; 0 or 'mixed' leaves the stage's own).
- * It has an id of its own, so records for the previous road are kept apart and
- * come back when the previous roads are switched back on. The classic stages
- * are left as they are.
+ * The levels are part of its id ("forest~42m"), so each road keeps its own records.
  */
 export function withLevels(spec: TrackSpec, choice: { twist?: number; hills?: number; hairpins?: HairpinStyle } = {}): TrackSpec {
-  if (spec.legacy || spec.levels) return spec;
+  if (spec.levels) return spec;
   const own = defaultLevels(spec);
   const levels: Levels = {
     twist: (choice.twist || own.twist) as Level,
@@ -256,18 +257,13 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
 
 /** One line describing a spec, e.g. "SPRING · 3.2 KM · T4 TWISTY · E3 HILLY · NARROW". */
 export function describeSpec(s: TrackSpec): string {
-  if (s.legacy) {
-    const [t, h] = STAGE_LEVELS[s.id] ?? [3, 2];
-    return `${SEASON_LABEL[s.season]} · CLASSIC · ${twistLabel(t)} · ${hillLabel(h)}`;
-  }
   const parts = [SEASON_LABEL[s.season], `${(s.length / 1000).toFixed(1)} KM`];
-  if (s.levels) {
-    parts.push(twistLabel(s.levels.twist), hillLabel(s.levels.hills));
-    if (s.levels.hairpins !== 'mixed') parts.push(`${HAIRPIN_LABEL[s.levels.hairpins].split(' ')[0]} HAIRPINS`);
-  } else parts.push(ADJ_TWIST[Math.min(4, Math.floor(s.twist * 5))], s.elevation > 1 ? 'ULTRA HILLY' : ADJ_HILLS[Math.min(3, Math.floor(s.elevation * 4))]);
+  const l = s.levels ?? defaultLevels(s);
+  parts.push(twistLabel(l.twist), hillLabel(l.hills));
+  if (l.hairpins !== 'mixed') parts.push(`${HAIRPIN_LABEL[l.hairpins].split(' ')[0]} HAIRPINS`);
   if (s.coast?.until !== undefined) parts.push(s.reverse ? 'SUMMIT TO SHORE' : 'SHORE TO SUMMIT');
   else if (s.coast) parts.push(s.coast.cliffs < 0.4 ? 'BEACH' : 'COASTAL');
-  if (s.switchbacks !== undefined) parts.push(s.levels ? 'SWITCHBACKS' : 'HAIRPINS');
+  if (s.switchbacks !== undefined) parts.push('SWITCHBACKS');
   if (s.crossings) parts.push('CROSSOVER');
   if (s.surfaces) parts.push('MIXED SURFACE');
   if (s.fords) parts.push('FORDS');

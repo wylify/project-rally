@@ -31,7 +31,8 @@ export interface SavedRoute extends SavedBase {
   season: string;
   lengthKm: number;
   sectorKm: number;
-  ultra: boolean;
+  /** Old ultra hilly routes (no longer built: kept for their keys). */
+  ultra?: boolean;
   changing: boolean;
   time: string;
   weather: string;
@@ -39,7 +40,7 @@ export interface SavedRoute extends SavedBase {
   biomeKm?: number;
   /** Weather change rate (missing: 1). */
   weatherRate?: number;
-  /** A rated route's levels ("34t"); missing: built on the previous roads. */
+  /** The route's levels ("34t"); missing: the run picks them from its seed. */
   levels?: string;
 }
 
