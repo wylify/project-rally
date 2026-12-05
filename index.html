@@ -151,6 +151,14 @@
       .standings .me { color: var(--accent); }
       .standings .head { opacity: 0.6; font-size: 12px; }
       .hidden { display: none !important; }
+      /* Loading: a full cover (src/busy.ts, and startup), and small spinners on map previews and the menu backdrop. */
+      .busy { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: rgba(10, 14, 24, 0.78); font-weight: 800; font-size: 14px; letter-spacing: 2px; text-align: center; padding: 16px; text-shadow: var(--shadow); }
+      .spinner, .pbox.loading::after, .veil.loading::after { content: ''; width: 40px; height: 40px; border-radius: 50%; border: 5px solid rgba(255, 255, 255, 0.2); border-top-color: var(--accent); animation: spin 0.8s linear infinite; will-change: transform; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      .results .pbox, .pbox { position: relative; display: block; padding: 0; }
+      .pbox.loading::after { position: absolute; left: calc(50% - 20px); top: calc(50% - 20px); }
+      .veil.loading::after { position: absolute; right: 24px; bottom: 24px; }
+      #builder.endless .bside .pbox { display: none; }
       /* Car picker: the turntable shows behind a small panel. */
       #cars { background: none; align-items: flex-end; justify-content: flex-start; }
       #cars .panel { min-width: min(320px, 100%); }
@@ -328,7 +336,7 @@
         <p class="sub">set what you want, leave the rest on AUTO · one stage you can share, or an endless road</p>
         <div class="bgrid">
           <aside class="bside">
-            <canvas class="preview"></canvas>
+            <div class="pbox"><canvas class="preview"></canvas></div>
             <div class="bcode"><span id="builderCode"></span><small id="builderCodeNote"></small><div class="bcodebtns"><button type="button" id="builderCopy">COPY CODE</button><button type="button" id="builderSave">SAVE</button></div></div>
             <div class="results bsum" id="builderSum"></div>
             <div class="results rating"></div>
@@ -379,6 +387,8 @@
     </div>
 
     <div class="toast hidden" id="toast"></div>
+    <div class="busy hidden" id="busy" role="status"><div class="spinner"></div><div id="busyLabel"></div></div>
+    <div class="busy" id="boot" role="status"><div class="spinner"></div><div>LOADING…</div></div>
 
     <div class="overlay hidden" id="results">
       <div class="panel">

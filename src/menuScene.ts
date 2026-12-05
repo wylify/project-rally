@@ -704,11 +704,14 @@ export class MenuBackdrop {
     this.next++;
     this.building = { gen: buildScene(MENU_SCENES[spec], Math.max(0.6, quality)), spec };
     this.setVeil(true, !this.current);
+    // Nothing to look at yet: show that the scenery is on its way.
+    this.veil.classList.toggle('loading', !this.current);
     this.tag.classList.add('hidden');
   }
 
   private finishBuild(b: Built): void {
     this.building = null;
+    this.veil.classList.remove('loading');
     this.current = b;
     this.scene.add(b.root);
     this.setLook(b.biome);

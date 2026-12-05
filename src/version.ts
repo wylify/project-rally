@@ -15,6 +15,17 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.20.0',
+    date: '2026-12-05',
+    title: 'Loading screens',
+    notes: [
+      'A loading cover with a spinner shows while a stage or endless road is being built, while graphics settings are applied, and while the RALLY BUILDER looks for a stage.',
+      'Map previews and the menu backdrop show a spinner until they are ready.',
+      'Presses made while something is loading no longer go through.',
+      'Retrying an endless run that has to rebuild its road shows the loading cover too.',
+    ],
+  },
+  {
     version: '0.19.1',
     date: '2026-12-05',
     title: 'One road generator',

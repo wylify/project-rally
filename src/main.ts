@@ -12,6 +12,7 @@ import type { Level } from './levels';
 import type { Championship } from './tracks';
 import { SEASONS, SEASON_LABEL, applySeason, nativeSeason } from './seasons';
 import type { Season } from './biomes';
+import { afterPaint, isBusy, whileBusy } from './busy';
 import { buildSky, buildStageScene, TerrainStream } from './stageMesh';
 import { BIOME_MIN_SECTORS, EndlessTrack, biomeCanChange, biomeEvery } from './endless';
 import type { EndlessConfig } from './endless';
@@ -641,6 +642,13 @@ function startRun(): void {
   audio.start();
 }
 
+/** startRun, behind the loading cover when the endless route has to be rebuilt first. */
+function retry(): void {
+  if (!endless || maxProgress <= endless.track.startIndex + 400) return startRun();
+  askTilt(); // first, while still inside the tap (iOS requirement)
+  whileBusy('REBUILDING THE ROAD…', startRun);
+}
+
 // ------------------------------------------------------------------ menus
 interface MenuItem {
   label: string;
@@ -931,8 +939,10 @@ function openBrowserInfo(back: () => void, sel: string = 'BACK'): void {
       action: () => {
         settings.graphics = cycle<Settings['graphics']>([...GFX_ORDER], settings.graphics);
         saveSettings();
-        applyGraphics(true);
-        openBrowserInfo(back, 'GRAPHICS');
+        whileBusy('APPLYING GRAPHICS…', () => {
+          applyGraphics(true);
+          openBrowserInfo(back, 'GRAPHICS');
+        });
       },
     },
     { label: 'BACK', action: back },
@@ -961,29 +971,33 @@ function startStage(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather
   openTireMenu(spec.name.toUpperCase(), `${SEASON_LABEL[spec.season]} · ${c.label} · ${c.grip}`, [dressed], () => {
     askTilt(); // first, while still inside the tap (iOS requirement)
     void requestPersistence(); // inside a tap too, for browsers that ask the player
-    loadTrack(spec, fixed, c);
-    startRun();
+    whileBusy('BUILDING THE STAGE…', () => {
+      loadTrack(spec, fixed, c);
+      startRun();
+    });
   }, back);
 }
 
 /** Endless: the route is built first so every sector's weather is known. */
 function startEndless(cfg: EndlessConfig, back: () => void = () => openBuilder('START')): void {
-  loadEndless(cfg);
-  const tr = endless!.track;
-  const n = Math.min(Number.isFinite(tr.sectorCount) ? tr.sectorCount : 6, 12);
-  // Each sector in the biome it mostly runs through.
-  const legOf = (k: number) => tr.legAt(tr.startIndex + Math.round((k + 0.5) * tr.sectorLen));
-  const sectors = Array.from({ length: n }, (_, k) => tr.dressedAt(k, legOf(k)));
-  const conds = [...new Set(Array.from({ length: n }, (_, k) => { const c = tr.condAt(k, legOf(k)); return `${c.label} · ${c.grip}`; }))];
-  const what = conds.length === 1 ? conds[0] : `${conds[0]} · then ${conds.length - 1} more condition${conds.length > 2 ? 's' : ''}${Number.isFinite(tr.sectorCount) ? '' : ' (first sectors)'}`;
-  // The biomes ahead (those the run reaches, the first few on a forever run).
-  const ahead = !tr.switching ? 0 : Number.isFinite(tr.finishIndex) ? Math.min(3, Math.floor((tr.finishIndex - tr.startIndex - 300) / tr.legLen)) : 3;
-  const lands = ahead > 0 ? ` · THEN ${Array.from({ length: ahead }, (_, i) => tr.legBiome(i + 1).name.toUpperCase()).join(', ')}${ahead === 3 ? '…' : ''}` : '';
-  openTireMenu(`${tr.base.name.toUpperCase()}${lands}`, what, sectors, () => {
-    askTilt();
-    void requestPersistence();
-    startRun();
-  }, back);
+  whileBusy('BUILDING THE ROAD…', () => {
+    loadEndless(cfg);
+    const tr = endless!.track;
+    const n = Math.min(Number.isFinite(tr.sectorCount) ? tr.sectorCount : 6, 12);
+    // Each sector in the biome it mostly runs through.
+    const legOf = (k: number) => tr.legAt(tr.startIndex + Math.round((k + 0.5) * tr.sectorLen));
+    const sectors = Array.from({ length: n }, (_, k) => tr.dressedAt(k, legOf(k)));
+    const conds = [...new Set(Array.from({ length: n }, (_, k) => { const c = tr.condAt(k, legOf(k)); return `${c.label} · ${c.grip}`; }))];
+    const what = conds.length === 1 ? conds[0] : `${conds[0]} · then ${conds.length - 1} more condition${conds.length > 2 ? 's' : ''}${Number.isFinite(tr.sectorCount) ? '' : ' (first sectors)'}`;
+    // The biomes ahead (those the run reaches, the first few on a forever run).
+    const ahead = !tr.switching ? 0 : Number.isFinite(tr.finishIndex) ? Math.min(3, Math.floor((tr.finishIndex - tr.startIndex - 300) / tr.legLen)) : 3;
+    const lands = ahead > 0 ? ` · THEN ${Array.from({ length: ahead }, (_, i) => tr.legBiome(i + 1).name.toUpperCase()).join(', ')}${ahead === 3 ? '…' : ''}` : '';
+    openTireMenu(`${tr.base.name.toUpperCase()}${lands}`, what, sectors, () => {
+      askTilt();
+      void requestPersistence();
+      retry();
+    }, back);
+  });
 }
 
 /** Fitted tyres; kept between runs (retry keeps them). */
@@ -1111,7 +1125,7 @@ function openStageList(sel: number | string = 0): void {
   openList('STAGES', 'TIME OF DAY and WEATHER apply to every stage', '', items, () => openMainMenu('STAGES'), sel);
 }
 
-const previewCanvas = '<canvas class="preview"></canvas>';
+const previewCanvas = '<div class="pbox"><canvas class="preview"></canvas></div>';
 /** Filled in with the road's rating once the preview has built the stage. */
 const ratingSlot = '<div class="rating"></div>';
 /** Stages built for the preview, kept so that going back and forth is quick. */
@@ -1119,26 +1133,32 @@ const previews = new Map<string, Stage>();
 function showPreview(spec: TrackSpec, root: HTMLElement = $('listBody'), done?: () => void): void {
   const canvas = root.querySelector<HTMLCanvasElement>('canvas.preview');
   if (!canvas) return;
+  const box = canvas.parentElement!;
+  box.classList.toggle('loading', !previews.has(spec.id));
   // After the menu has appeared: building the stage takes a moment.
-  setTimeout(() => {
+  afterPaint(() => {
     if (!canvas.isConnected) return;
-    let st = previews.get(spec.id);
-    if (!st) {
-      // Kept to a few, and fewer when they are long (builder stages reach 12 km).
-      let km = 0;
-      for (const p of previews.values()) km += p.length / 1000;
-      for (const k of previews.keys()) {
-        if (previews.size < 24 && km < 40) break;
-        km -= previews.get(k)!.length / 1000;
-        previews.delete(k);
+    try {
+      let st = previews.get(spec.id);
+      if (!st) {
+        // Kept to a few, and fewer when they are long (builder stages reach 12 km).
+        let km = 0;
+        for (const p of previews.values()) km += p.length / 1000;
+        for (const k of previews.keys()) {
+          if (previews.size < 24 && km < 40) break;
+          km -= previews.get(k)!.length / 1000;
+          previews.delete(k);
+        }
+        previews.set(spec.id, (st = new Stage(seasoned(spec), spec)));
       }
-      previews.set(spec.id, (st = new Stage(seasoned(spec), spec)));
+      drawPreview(canvas, st);
+      const slot = root.querySelector<HTMLElement>('.rating');
+      if (slot) slot.innerHTML = ratingRows(st);
+      done?.();
+    } finally {
+      box.classList.remove('loading');
     }
-    drawPreview(canvas, st);
-    const slot = root.querySelector<HTMLElement>('.rating');
-    if (slot) slot.innerHTML = ratingRows(st);
-    done?.();
-  }, 30);
+  });
 }
 
 /** One stage before starting it: what it is like, and its map. */
@@ -1287,11 +1307,11 @@ function renderBuilder(sel: number | string = 0): void {
       label: 'NEW STAGE',
       sub: nChosen ? 'find a new seed that fits your choices' : 'roll a new random seed',
       hint: 'looks through thousands of seeds for one that already has most of your choices, then builds the rest in',
-      action: () => {
+      action: () => whileBusy('FINDING A STAGE…', () => {
         settings.stageSeed = findSeed(choices);
         saveSettings();
         reopen('NEW STAGE');
-      },
+      }),
     },
     { label: 'SEED', sub: String(seed), hint: '◀ ▶ step through seeds · press to type a seed or a code', step: seedStep, action: () => {
       const v = prompt('Seed or stage code (e.g. 1234 or 1234+L65J4):', code);
@@ -1303,12 +1323,12 @@ function renderBuilder(sel: number | string = 0): void {
       label: 'SURPRISE ME',
       sub: 'random choices and a random seed',
       hint: 'rolls a few of the choices below for you',
-      action: () => {
+      action: () => whileBusy('FINDING A STAGE…', () => {
         const s0 = Math.floor(Math.random() * 1e6);
         const b = { G: 1, ...randomBuild(s0) };
         settings.stageSeed = findSeed(b);
         setChoices(b, 'SURPRISE ME');
-      },
+      }),
     },
     {
       label: 'RESET ALL',
@@ -1334,6 +1354,7 @@ function renderBuilder(sel: number | string = 0): void {
   // The map: after a moment, so stepping through values stays quick.
   const side = $('builder').querySelector<HTMLElement>('.bside')!;
   side.classList.add('building');
+  side.querySelector('.pbox')!.classList.toggle('loading', !previews.has(spec.id));
   clearTimeout(builderTimer);
   builderTimer = window.setTimeout(() => {
     if ($('builder').classList.contains('hidden')) return;
@@ -1873,7 +1894,7 @@ function openPause(): void {
   showOverlay('pause');
   const items: MenuItem[] = [
     { label: 'RESUME', action: resume },
-    { label: endless ? 'RESTART RUN' : 'RESTART STAGE', action: startRun },
+    { label: endless ? 'RESTART RUN' : 'RESTART STAGE', action: retry },
   ];
   if (endless && !Number.isFinite(endless.track.finishIndex) && pausedFrom === 'running') items.push({ label: 'END RUN', sub: 'see your distance', action: () => finishRun() });
   items.push({ label: 'SETTINGS', action: () => openSettings(openPause) }, { label: 'QUIT TO MENU', action: () => (endless ? openBuilder() : champRun ? openChampMenu(champRun.champ) : openMainMenu()) });
@@ -2083,8 +2104,10 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       action: () => {
         settings.graphics = cycle<Settings['graphics']>([...GFX_ORDER], settings.graphics);
         saveSettings();
-        applyGraphics(true);
-        reopen('GRAPHICS')();
+        whileBusy('APPLYING GRAPHICS…', () => {
+          applyGraphics(true);
+          reopen('GRAPHICS')();
+        });
       },
     },
     {
@@ -2343,7 +2366,7 @@ function finishRun(): void {
     if (endless) {
       const cfg = endless.cfg;
       setMenu($('resList'), [
-        { label: 'RETRY', sub: 'same route', action: startRun },
+        { label: 'RETRY', sub: 'same route', action: retry },
         {
           label: 'SAVE ROUTE',
           sub: isSaved(routeOf(cfg).key) ? 'saved in SAVED STAGES' : 'keep this route in SAVED STAGES',
@@ -2359,7 +2382,7 @@ function finishRun(): void {
       ]);
     } else
       setMenu($('resList'), [
-        { label: 'RETRY', action: startRun },
+        { label: 'RETRY', action: retry },
         ...(currentSpec.id.startsWith('seed:')
           ? [saveSeedItem(currentSpec, () => {}), { label: 'NEXT SEED', action: () => { settings.stageSeed = (settings.stageSeed + 1) % 2 ** 31; saveSettings(); startStage(seededSpec(), undefined, () => openBuilder()); } }]
           : [nextStageItem()]),
@@ -2426,6 +2449,7 @@ function menuInput(): void {
 
 /** The system or browser "back": up one level in menus, pause while driving. */
 function goBack(): void {
+  if (isBusy()) return;
   if (controllerMenu.busy) controllerMenu.cancel();
   else if (state === 'menu' || state === 'paused') menuBack?.();
   else if (state === 'finished') {
@@ -2676,6 +2700,9 @@ function frame(now: number): void {
     fpsAcc = 0;
     fpsFrames = 0;
   }
+
+  // Behind the loading cover: nothing moves, and presses are dropped.
+  if (isBusy()) return input.endFrame();
 
   const inp = input.update(dt);
   if (state !== 'menu') (stageGroup?.userData.terrain as TerrainStream | undefined)?.update(car.p.x, car.p.z);
@@ -3068,6 +3095,7 @@ applyDriftSetting();
 chase.setMode(settings.camera as CamMode);
 $('version').textContent = `v${VERSION}`;
 openMainMenu();
+$('boot').remove();
 {
   const fresh = unseenReleases();
   if (fresh.length) openWhatsNew(fresh, openMainMenu);
