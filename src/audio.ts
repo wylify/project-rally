@@ -78,12 +78,22 @@ export class CarAudio {
   private crashedAt = -1;
   private crashSeverity = 0;
 
+  /** Weak devices (ULTRA LOW): mix at 24 kHz, half the work for the engine
+   *  synth and half the memory for the noise loops. Read when sound starts. */
+  lowRate = false;
+
   start(): void {
     if (this.ctx) {
       void this.ctx.resume();
       return;
     }
-    const ctx = new AudioContext({ latencyHint: 'interactive' });
+    let ctx: AudioContext;
+    try {
+      ctx = new AudioContext(this.lowRate ? { latencyHint: 'interactive', sampleRate: 24000 } : { latencyHint: 'interactive' });
+    } catch {
+      // Not every browser takes a chosen rate.
+      ctx = new AudioContext({ latencyHint: 'interactive' });
+    }
     this.ctx = ctx;
 
     const limiter = ctx.createDynamicsCompressor();

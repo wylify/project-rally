@@ -8,6 +8,7 @@
 // Work is done in small jobs within a per-frame time budget.
 
 import * as THREE from 'three';
+import { nextGeometryId, releaseSceneryAfterUpload } from './memory';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Biome } from './biomes';
 import { CELL, CORRIDOR, EndlessTrack, PIECE, TILE, TILE_M, Tile } from './endless';
@@ -354,6 +355,8 @@ interface View {
 
 export class EndlessView {
   readonly root = new THREE.Group();
+  /** Geometry made from here on belongs to this run (see `releaseSceneryAfterUpload`). */
+  private since = nextGeometryId();
   private kit: Kit;
   private tileViews = new Map<number, View>();
   private pieceViews = new Map<number, THREE.Object3D>();
@@ -1212,6 +1215,7 @@ export class EndlessView {
         this.pieceJob = null;
         if (job.p < this.firstPiece) this.disposeObj(job.group);
         else {
+          releaseSceneryAfterUpload(job.group, this.since, this.kit.shared);
           this.root.add(job.group);
           this.pieceViews.set(job.p, job.group);
         }
@@ -1254,6 +1258,7 @@ export class EndlessView {
         }
         const old = this.tileViews.get(t.key);
         if (old) this.disposeObj(old.obj);
+        releaseSceneryAfterUpload(job.group, this.since, this.kit.shared);
         this.tileViews.set(t.key, { obj: job.group, version: job.version });
         this.root.add(job.group);
         if (!old) this.markFarDirty(t.x0, t.z0, t.x0 + TILE_M, t.z0 + TILE_M);
@@ -1284,6 +1289,7 @@ export class EndlessView {
         const old = this.farViews.get(k);
         if (old) this.disposeObj(old.obj);
         const obj = this.buildFar(fi, fj, pal) ?? new THREE.Group();
+        releaseSceneryAfterUpload(obj, this.since, this.kit.shared);
         this.root.add(obj);
         this.farViews.set(k, { obj, version: this.farVersion });
         this.farDirty.delete(k);

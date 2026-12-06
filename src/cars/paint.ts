@@ -3,14 +3,17 @@
 // car metres, so the painter and the mesh builder share the same mapping.
 
 import * as THREE from 'three';
+import { halfTextures } from '../textures';
 import type { CarSpec, P2 } from './specs';
 import { ARCH_R, WHEEL_Y, WHEEL_Z, cabinRange, roofLine, section } from './shape';
 import type { Extents } from './shape';
 
 export const ATLAS_W = 256;
 export const ATLAS_H = 384;
-/** Texels painted per atlas unit (768 × 1152: crisp, but still grainy up close). */
+/** Texels painted per atlas unit (768 × 1152: crisp, but still grainy up close).
+ *  Half on ULTRA LOW (384 × 576, a quarter of the memory). */
 const SCALE = 3;
+const scale = () => (halfTextures() ? SCALE / 2 : SCALE);
 
 /** Vertical extents (car y, metres) of the views. */
 const SIDE_Y = { min: -0.45, max: 1.0 };
@@ -724,10 +727,11 @@ function weather(ctx: Ctx, s: CarSpec, ext: Extents, to: Record<Region, ToPx>): 
 
 export function carTexture(spec: CarSpec, ext: Extents): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = ATLAS_W * SCALE;
-  canvas.height = ATLAS_H * SCALE;
+  const k = scale();
+  canvas.width = ATLAS_W * k;
+  canvas.height = ATLAS_H * k;
   const ctx = canvas.getContext('2d')!;
-  ctx.scale(SCALE, SCALE);
+  ctx.scale(k, k);
   const to = mapping(ext);
   clipped(ctx, RECT.sideL, () => paintSide(ctx, to.sideL, spec, ext, RECT.sideL));
   clipped(ctx, RECT.sideR, () => paintSide(ctx, to.sideR, spec, ext, RECT.sideR));

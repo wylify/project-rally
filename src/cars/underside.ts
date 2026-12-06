@@ -148,3 +148,117 @@ export function buildArm(m: Mesher, spec: CarSpec, side: number, driven: boolean
   // Ball joint at the hub.
   m.ball(0.042, 0.042, 0.042, tip.x, tip.y, tip.z, STEEL, 8);
 }
+
+// ------------------------------------------------------------------ flat (ULTRA LOW)
+
+/** Half-width of the flat underside panel, and how far it sits below the floor. */
+const FLAT_HALF = 0.58;
+const FLAT_DROP = 0.025;
+/** Pixels per metre of the painted underside. */
+const FLAT_PX = 40;
+
+/**
+ * ULTRA LOW: the whole underside as one flat panel just under the floor, a
+ * grid (so crash dents still bend it) mapped 0..1 onto `flatUndersideTexture`.
+ */
+export function buildFlatUnderside(m: Mesher, ext: Extents): void {
+  const nose = ext.zMax - 0.1;
+  const tail = ext.zMin + 0.1;
+  const y = FLOOR - FLAT_DROP;
+  const NX = 2;
+  const NZ = 8;
+  for (let j = 0; j < NZ; j++)
+    for (let i = 0; i < NX; i++) {
+      const u0 = i / NX;
+      const u1 = (i + 1) / NX;
+      const t0 = j / NZ;
+      const t1 = (j + 1) / NZ;
+      const x = (u: number) => -FLAT_HALF + u * FLAT_HALF * 2;
+      const z = (t: number) => tail + t * (nose - tail);
+      m.quad(
+        [v(x(u0), y, z(t0)), v(x(u1), y, z(t0)), v(x(u0), y, z(t1)), v(x(u1), y, z(t1))],
+        [[u0, t0], [u1, t0], [u0, t1], [u1, t1]],
+        v((x(u0) + x(u1)) / 2, y + 1, (z(t0) + z(t1)) / 2),
+      );
+    }
+}
+
+/** The underside's parts painted top-down (seen from below), for `buildFlatUnderside`. */
+export function flatUndersideTexture(spec: CarSpec, ext: Extents): THREE.CanvasTexture {
+  const nose = ext.zMax - 0.1;
+  const tail = ext.zMin + 0.1;
+  const W = Math.round(FLAT_HALF * 2 * FLAT_PX);
+  const H = Math.round((nose - tail) * FLAT_PX);
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  // Car metres → canvas pixels (the canvas top is the nose: texture v = 1).
+  const px = (x: number) => (x + FLAT_HALF) * FLAT_PX;
+  const pz = (z: number) => (nose - z) * FLAT_PX;
+  const hex = (h: number) => `#${h.toString(16).padStart(6, '0')}`;
+  const rect = (x: number, z: number, w: number, d: number, col: number) => {
+    g.fillStyle = hex(col);
+    g.fillRect(px(x - w / 2), pz(z + d / 2), w * FLAT_PX, d * FLAT_PX);
+  };
+  const line = (x0: number, z0: number, x1: number, z1: number, w: number, col: number) => {
+    g.strokeStyle = hex(col);
+    g.lineWidth = w * FLAT_PX;
+    g.beginPath();
+    g.moveTo(px(x0), pz(z0));
+    g.lineTo(px(x1), pz(z1));
+    g.stroke();
+  };
+  const oval = (x: number, z: number, rx: number, rz: number, col: number) => {
+    g.fillStyle = hex(col);
+    g.beginPath();
+    g.ellipse(px(x), pz(z), rx * FLAT_PX, rz * FLAT_PX, 0, 0, Math.PI * 2);
+    g.fill();
+  };
+  const [front, rear] = WHEEL_Z;
+  const sumpBack = front - 0.52;
+  const boxZ = sumpBack - 0.2;
+
+  // Floor pan, rails and the ribs pressed into it.
+  g.fillStyle = '#2a2c32';
+  g.fillRect(0, 0, W, H);
+  for (const s of [1, -1]) {
+    rect(0.5 * s, (front + rear) / 2, 0.065, front - rear - 0.5, BLACK);
+    for (let k = 0; k < 3; k++) rect((0.17 + k * 0.075) * s, -0.02, 0.022, 1.05, 0x34363d);
+    for (const z of [0.6, -0.55]) rect(0.5 * s, z, 0.09, 0.11, 0xe0a41c);
+  }
+  // Subframes and crossmembers.
+  for (const wz of WHEEL_Z) for (const d of [-0.22, 0.22]) rect(0, wz + d, 0.62, 0.055, BLACK);
+  for (const z of [boxZ - 0.3, -0.3]) rect(0, z, 0.9, 0.06, STEEL);
+  // Brake and fuel lines.
+  for (const [x, col] of [[0.4, 0xc8ccd4], [0.44, 0xb0722c]]) line(x, front - 0.25, x, rear + 0.25, 0.014, col);
+  // Sump guard with its slots, bolts and a stripe of team colour.
+  rect(0, (nose + sumpBack) / 2, 0.9, nose - sumpBack, ALLOY);
+  for (const x of [-0.27, -0.09, 0.09, 0.27]) rect(x, (nose - 0.34 + front) / 2, 0.055, 0.22, BLACK);
+  for (const x of [-0.41, -0.18, 0.18, 0.41]) for (const z of [nose - 0.37 + 0.1, sumpBack + 0.18]) oval(x, z, 0.018, 0.018, ALLOY_DARK);
+  rect(0, nose - 0.3, 0.72, 0.07, spec.colors.second);
+  // Gearbox and propshaft, differentials.
+  rect(0, (sumpBack + boxZ - 0.24) / 2, 0.28, sumpBack - boxZ + 0.24, ALLOY_DARK);
+  line(0, boxZ - 0.22, 0, rear + 0.15, 0.064, STEEL);
+  for (const wz of spec.rearDrive ? [rear] : WHEEL_Z) oval(0, wz, 0.15, 0.14, wz === rear ? STEEL : ALLOY_DARK);
+  // Steering rack.
+  line(-0.5, front + 0.13, 0.5, front + 0.13, 0.044, ALLOY);
+  // Exhaust and silencer.
+  g.lineCap = 'round';
+  line(-0.12, sumpBack + 0.1, -0.27, sumpBack - 0.18, 0.076, PIPE);
+  line(-0.27, sumpBack - 0.18, -0.31, -0.1, 0.076, PIPE);
+  line(-0.31, -0.1, -0.4, -0.42, 0.076, PIPE);
+  line(-0.4, -0.42, -0.4, tail, 0.076, PIPE);
+  rect(-0.39, -0.62, 0.19, 0.34, ALLOY_DARK);
+  // Fuel tank guard and the rear skid plate.
+  rect(0.14, rear + 0.52, 0.52, 0.42, ALLOY);
+  for (const x of [0.0, 0.14, 0.28]) rect(x, rear + 0.52, 0.025, 0.36, ALLOY_DARK);
+  rect(0, (rear - 0.27 + tail) / 2, 0.54, rear - 0.27 - tail, ALLOY);
+  // Wheel corners: the arms and struts in shadow.
+  for (const wz of WHEEL_Z) for (const s of [1, -1]) line(0.2 * s, wz, 0.56 * s, wz, 0.05, 0x6a707c);
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  t.anisotropy = 4;
+  return t;
+}

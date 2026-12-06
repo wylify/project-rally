@@ -12,7 +12,8 @@
 import * as THREE from 'three';
 import { retroMaterial } from '../retro';
 import { CarShadow } from './shadow';
-import { ARM_REACH, ARM_X, ARM_Y, buildArm, buildUnderside } from './underside';
+import { ARM_REACH, ARM_X, ARM_Y, buildArm, buildFlatUnderside, buildUnderside, flatUndersideTexture } from './underside';
+import { halfTextures } from '../textures';
 import type { ShadowGround } from './shadow';
 import type { Vehicle } from '../vehicle';
 import type { CarSpec, P2 } from './specs';
@@ -878,7 +879,13 @@ export class CarModel {
     buildMirror(ctx, -1);
     buildTrim(ctx, surface);
     buildFlaps(ctx);
-    buildUnderside(ctx.get('under'), spec, ext);
+    // ULTRA LOW: one flat painted panel instead of the modelled gear (and no swinging arms).
+    const flat = halfTextures();
+    if (flat) {
+      const m = new Mesher(BLANK);
+      buildFlatUnderside(m, ext);
+      attach('under', m, retroMaterial({ map: flatUndersideTexture(spec, ext), texGain: 1, opacity, spec: 0.06, gloss: 16 }), 0.6);
+    } else buildUnderside(ctx.get('under'), spec, ext);
     const both = (outline: P2[]) => [outline, outline.map(([x, y]): P2 => [-x, y]).reverse()];
     decals(ctx.get('lensF'), ctx, spec.face.head.flatMap(both), 1, surface);
     for (const opening of spec.face.grille) {
@@ -916,7 +923,7 @@ export class CarModel {
     }
 
     // Suspension arms, one per corner, swinging with the wheels.
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < (flat ? 0 : 4); i++) {
       const side = i % 2 ? -1 : 1;
       const m = new Mesher(BLANK);
       buildArm(m, spec, side, i >= 2 || !spec.rearDrive);

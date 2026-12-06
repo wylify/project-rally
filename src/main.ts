@@ -22,6 +22,7 @@ import { RetroPipeline, retroUniforms } from './retro';
 import { Vehicle, defaultParams, DriveInput } from './vehicle';
 import { Minimap } from './minimap';
 import { setHalfTextures } from './textures';
+import { nextGeometryId, releaseSceneryAfterUpload } from './memory';
 import { Life } from './life';
 import { drawPreview } from './preview';
 import { CarModel } from './cars/model';
@@ -83,7 +84,9 @@ function fmtDelta(d: number): string {
 
 // ------------------------------------------------------------------ renderer
 const canvas = $<HTMLCanvasElement>('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+// Everything 3D is drawn into the pipeline's low-resolution target; the canvas
+// only takes the finished picture, so it needs no depth or stencil buffer.
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 renderer.setPixelRatio(1);
 const pipeline = new RetroPipeline();
@@ -103,8 +106,10 @@ function resize(): void {
   const as = `${innerWidth}x${innerHeight}@${pipeline.verticalRes}`;
   if (as === sizedAs) return;
   sizedAs = as;
-  renderer.setSize(innerWidth, innerHeight, false);
   pipeline.resize(innerWidth, innerHeight);
+  // The canvas is as big as the picture (CSS stretches it, pixelated): a full
+  // screen drawing buffer would hold the same pixels at many times the memory.
+  renderer.setSize(pipeline.target.width, pipeline.target.height, false);
   chase.camera.aspect = innerWidth / innerHeight;
   chase.camera.updateProjectionMatrix();
   dust.setScale(pipeline.verticalRes * 0.85);
@@ -132,6 +137,24 @@ const precip = new Precip();
 const debris = new Debris();
 scene.add(dust.points, spray.points, smoke.points, precip.points, debris.root);
 
+/** Set when the device check picked ULTRA LOW for this device (told on the home page). */
+let autoUltra = false;
+{
+  // Once per device: weak hardware or a missing technology starts on ULTRA LOW.
+  // After that the player's choice stands.
+  const caps = detectCapabilities();
+  if (!settings.gfxChecked) {
+    settings.gfxChecked = true;
+    if ((caps.missing.length || caps.weak.some((c) => c.name === 'Processor' || c.name === 'Memory')) && settings.graphics !== 'ultra') {
+      settings.graphics = 'ultra';
+      autoUltra = true;
+    }
+    saveSettings();
+  }
+}
+// Before anything is painted: ULTRA LOW paints textures (the cars' too) at half size.
+setHalfTextures(settings.graphics === 'ultra');
+
 // ------------------------------------------------------------------ cars
 // Models are built when first needed and then kept.
 const garageCars = new Map<string, { model: CarModel; wreck: Wreck }>();
@@ -143,6 +166,18 @@ function garageCar(spec: CarSpec): { model: CarModel; wreck: Wreck } {
     garageCars.set(spec.id, c);
   }
   return c;
+}
+
+/** ULTRA LOW keeps only the cars in use: each one built holds its geometry and
+ *  a painted texture, and browsing the garage would otherwise keep all six. */
+function evictCars(keep: CarModel[]): void {
+  if (settings.graphics !== 'ultra') return;
+  for (const [id, c] of garageCars) {
+    if (keep.includes(c.model)) continue;
+    c.model.root.removeFromParent();
+    disposeGroup(c.model.root);
+    garageCars.delete(id);
+  }
 }
 
 /** The ghost: the same body shape, washed out to a pale blue. */
@@ -289,6 +324,7 @@ function resolutionLabel(): string {
 function applyGraphics(rebuild: boolean): void {
   const g = GFX[settings.graphics];
   setHalfTextures(settings.graphics === 'ultra');
+  audio.lowRate = settings.graphics === 'ultra';
   pipeline.verticalRes = renderHeight();
   pipeline.glow = g.glow;
   retroCfg.resolution = renderHeight();
@@ -305,9 +341,18 @@ function applyGraphics(rebuild: boolean): void {
     scene.remove(stageGroup);
     disposeGroup(stageGroup);
     knock.clear();
-    stageGroup = buildStageScene(stage, g.density, viewShare(stage.biome.fogFar));
+    stageGroup = stageScene(stage);
     scene.add(stageGroup);
   }
+}
+
+/** A stage's scenery at the current graphics setting. The big merged meshes
+ *  let go of their CPU copy once drawn (see `releaseSceneryAfterUpload`). */
+function stageScene(st: Stage): THREE.Group {
+  const since = nextGeometryId();
+  const g = buildStageScene(st, GFX[settings.graphics].density, viewShare(st.biome.fogFar));
+  releaseSceneryAfterUpload(g, since);
+  return g;
 }
 
 /** Conditions for a run from the menu choices (rolling any RANDOM ones). */
@@ -478,7 +523,7 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   const b = applyConditions(base, cond);
   const st = new Stage(b, spec);
   stage = st;
-  stageGroup = buildStageScene(st, GFX[settings.graphics].density, viewShare(b.fogFar));
+  stageGroup = stageScene(st);
   scene.add(stageGroup);
   life = new Life(st, b, spec.seed);
   scene.add(life.root);
@@ -1775,6 +1820,7 @@ function syncParkedCar(): void {
     model.braking = false;
     model.root.visible = true;
     backdrop.setCar(model);
+    evictCars([model, carMesh]);
   }
   // The player's car belongs in the world when it isn't the one parked.
   if (carMesh !== model && carMesh.root.parent !== scene) {
@@ -1786,6 +1832,7 @@ function syncParkedCar(): void {
 /** The menus closed: the world (if any) is drawn again and the backdrop's scenery is freed. */
 function leaveBackdrop(): void {
   backdrop.deactivate(true);
+  evictCars([carMesh]);
   if (carMesh.root.parent !== scene) scene.add(carMesh.root);
   carMesh.root.visible = !!stage;
   if (stage) applyLook(world);
@@ -2243,6 +2290,7 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       },
     },
     { label: 'FULL SCREEN', sub: fullscreenLabel(), action: toggleFullscreen },
+    },
     {
       label: 'GRAPHICS',
       sub: GFX[settings.graphics].label,
@@ -3321,22 +3369,15 @@ function updateHud(dt: number): void {
 }
 
 addEventListener('resize', resize);
-/** Set when the device check picked ULTRA LOW for this device (told on the home page). */
-let autoUltra = false;
-{
-  // Once per device: weak hardware or a missing technology starts on ULTRA LOW.
-  // After that the player's choice stands.
-  const caps = detectCapabilities();
-  if (!settings.gfxChecked) {
-    settings.gfxChecked = true;
-    if ((caps.missing.length || caps.weak.some((c) => c.name === 'Processor' || c.name === 'Memory')) && settings.graphics !== 'ultra') {
-      settings.graphics = 'ultra';
-      autoUltra = true;
-    }
-    saveSettings();
-  }
-}
 applyGraphics(false);
+// Short of memory, the browser may take the graphics context away and later
+// give it back. three.js uploads everything again from the CPU copies, but the
+// scenery let go of those (releaseSceneryAfterUpload), so it is built anew.
+canvas.addEventListener('webglcontextrestored', () => {
+  sizedAs = '';
+  applyGraphics(true);
+  (stageGroup?.userData.terrain as TerrainStream | undefined)?.prime(car.p.x, car.p.z);
+});
 applyFps();
 applyDriftSetting();
 chase.setMode(settings.camera as CamMode);
