@@ -926,6 +926,19 @@ function openMainMenu(sel: number | string = 0): void {
   showOverlay('menu');
   updateHelp();
   showCapWarning();
+  // FULL SCREEN is a button at the panel's top right, opposite BACK; left out
+  // where there is nothing to switch (Settings says why).
+  const mainPanel = $('stageList').closest('.panel');
+  mainPanel?.querySelector('.fsbtn')?.remove();
+  if (mainPanel && canFullscreen() && !shownFullscreen()) {
+    const fs = document.createElement('button');
+    fs.type = 'button';
+    fs.className = 'fsbtn';
+    fs.textContent = inFullscreen() ? 'EXIT FULL SCREEN' : '⛶ FULL SCREEN';
+    fs.setAttribute('aria-label', inFullscreen() ? 'Exit full screen' : 'Full screen');
+    fs.onclick = () => toggleFullscreen();
+    mainPanel.prepend(fs);
+  }
   const stages: MenuItem[] = [
     { label: 'CAR', sub: carSpec.name, action: () => openCarMenu() },
     { label: 'STAGES', sub: `${TRACKS.length} ready-made stages · pick one and set a time`, action: () => openStageList() },
@@ -936,8 +949,6 @@ function openMainMenu(sel: number | string = 0): void {
   stages.push({ label: 'SAVED STAGES', sub: mine ? `${mine} saved · stages and endless routes you kept` : 'stages and routes you save in the RALLY BUILDER show up here', action: () => openSavedList() });
   stages.push(
     { label: 'SETTINGS', sub: 'controls, sound, graphics and more', action: () => openSettings(openMainMenu) },
-    // Left out where there is nothing to switch; Settings says why.
-    ...(canFullscreen() && !shownFullscreen() ? [{ label: 'FULL SCREEN', sub: fullscreenLabel(), action: toggleFullscreen }] : []),
     { label: 'DEVICE CHECK', sub: 'what your device and browser support', action: () => openBrowserInfo(() => openMainMenu('DEVICE CHECK')) },
     { label: "WHAT'S NEW", sub: `v${VERSION}`, action: () => openWhatsNew(CHANGELOG.slice(0, 3), () => openMainMenu("WHAT'S NEW")) },
   );

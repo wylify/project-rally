@@ -83,8 +83,9 @@
       .panel { background: rgba(10, 14, 24, 0.88); border: 3px solid #fff; padding: clamp(10px, 3vmin, 26px) clamp(12px, 3.5vmin, 34px); width: max-content; min-width: min(380px, 100%); max-width: min(100%, 760px); max-height: 100%; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; box-shadow: 6px 6px 0 #000; }
       .panel h1 { margin: 0 0 4px; font-size: clamp(24px, 6vmin, 40px); letter-spacing: 4px; color: var(--accent); font-style: italic; overflow-wrap: anywhere; }
       .panel h2 { margin: 0 0 clamp(8px, 2vmin, 16px); font-size: clamp(15px, 3vmin, 18px); }
-      .backbtn { display: inline-block; align-self: flex-start; vertical-align: middle; margin: 0 12px 4px 0; padding: 5px 10px; font: inherit; font-size: 12px; font-weight: 800; letter-spacing: 1px; color: #fff; background: rgba(255, 255, 255, 0.08); border: 2px solid rgba(255, 255, 255, 0.55); cursor: pointer; }
-      .backbtn:hover, .backbtn:focus-visible { background: var(--accent); color: #000; border-color: var(--accent); }
+      .backbtn, .fsbtn { display: inline-block; align-self: flex-start; vertical-align: middle; margin: 0 12px 4px 0; padding: 5px 10px; font: inherit; font-size: 12px; font-weight: 800; letter-spacing: 1px; color: #fff; background: rgba(255, 255, 255, 0.08); border: 2px solid rgba(255, 255, 255, 0.55); cursor: pointer; }
+      .fsbtn { float: right; margin: 0 0 4px 12px; }
+      .backbtn:hover, .backbtn:focus-visible, .fsbtn:hover, .fsbtn:focus-visible { background: var(--accent); color: #000; border-color: var(--accent); }
       .panel .sub { margin: 0 0 clamp(8px, 2vmin, 18px); opacity: 0.75; font-size: 13px; }
       .item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: clamp(12px, 4vw, 30px); row-gap: 2px; padding: clamp(5px, 1.4vmin, 10px) clamp(8px, 1.5vmin, 12px); margin: clamp(2px, 0.5vmin, 4px) 0; border: 2px solid transparent; cursor: pointer; font-weight: 800; font-size: clamp(14px, 2.8vmin, 18px); }
       .item > small { margin-left: auto; text-align: right; }
@@ -331,7 +332,7 @@
       @media (max-width: 560px), (max-height: 500px) {
         .panel:has(> h2) { padding-top: 0; }
         .panel > h2 { position: sticky; top: 0; z-index: 3; margin-left: calc(-1 * clamp(12px, 3.5vmin, 34px)); margin-right: calc(-1 * clamp(12px, 3.5vmin, 34px)); padding: 10px clamp(12px, 3.5vmin, 34px) 8px; background: rgb(10, 14, 24); border-bottom: 1px solid rgba(255, 255, 255, 0.15); }
-        .backbtn { padding: 8px 12px; margin-bottom: 0; }
+        .backbtn, .fsbtn { padding: 8px 12px; margin-bottom: 0; }
         .item { scroll-margin-top: 64px; scroll-margin-bottom: 8px; }
         .item small.stepper button { padding: 9px 12px; font-size: 12px; }
       }
