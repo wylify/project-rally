@@ -15,6 +15,18 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.25.0',
+    date: '2026-12-06',
+    title: 'Any way up',
+    notes: [
+      'Play in landscape or portrait, in the browser and in the installed app. Settings → ORIENTATION can hold one of them where your device allows (Android, in full screen or installed).',
+      'The game now fills the whole screen, under the status and navigation bars, and no longer jumps in size when they appear; the HUD and menus move clear of them.',
+      'Tilt steering works with the phone upside down.',
+      'ULTRA LOW graphics use much less memory: lighter sound, smaller car textures and a simpler underside, for 1 GB phones and Chromebooks.',
+      'FULL SCREEN is now a button at the top right of the main menu.',
+    ],
+  },
+  {
     version: '0.24.0',
     date: '2026-12-06',
     title: 'Bridges and underbellies',
