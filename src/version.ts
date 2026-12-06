@@ -15,6 +15,15 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.25.1',
+    date: '2026-12-06',
+    title: 'Tidier stages menu',
+    notes: [
+      'In STAGES, TIME OF DAY and WEATHER now sit under their own CONDITIONS heading, apart from the stage list.',
+      'RATING GUIDE is now a button at the top right of the menu, opposite BACK (R on a keyboard, Y on a controller).',
+    ],
+  },
+  {
     version: '0.25.0',
     date: '2026-12-06',
     title: 'Any way up',

@@ -780,12 +780,15 @@ interface MenuItem {
   hint?: string;
   /** Puts the row back to AUTO: a small ✕ by its value (shown while chosen). */
   reset?: () => void;
+  /** Drawn as a button at the panel's top right (not a row); Y or R on a keyboard or pad. */
+  corner?: boolean;
   /** Small buttons after the value (stepper rows). */
   buttons?: { label: string; title: string; action: () => void }[];
 }
 let menuItems: MenuItem[] = [];
 let menuSel = 0;
 let menuEl: HTMLElement | null = null;
+let menuCorner: (() => void) | null = null;
 
 type OverlayId = 'menu' | 'pause' | 'results' | 'settings' | 'controller' | 'whatsnew' | 'list' | 'cars' | 'builder';
 const OVERLAYS: OverlayId[] = ['menu', 'pause', 'results', 'settings', 'controller', 'whatsnew', 'list', 'cars', 'builder'];
@@ -808,11 +811,32 @@ function setMenu(container: HTMLElement, items: MenuItem[], sel = 0): void {
     if (sel > backAt) sel--;
     menuBack = back.action;
   }
+  // A corner item is a button at the top right, opposite BACK.
+  const cornerAt = items.findIndex((it) => it.corner);
+  const corner = cornerAt >= 0 ? items[cornerAt] : null;
+  if (corner) {
+    items = items.filter((_, i) => i !== cornerAt);
+    if (sel > cornerAt) sel--;
+  }
+  menuCorner = corner ? corner.action : null;
   menuItems = items;
   menuSel = Math.max(0, Math.min(sel, items.length - 1));
   menuEl = container;
   const panel = container.closest('.panel');
   panel?.querySelector('.backbtn')?.remove();
+  panel?.querySelector('.cornerbtn')?.remove();
+  if (corner && panel) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'backbtn cornerbtn';
+    btn.textContent = corner.label;
+    btn.title = corner.sub ?? '';
+    btn.onclick = () => corner.action();
+    // First in the title row so the float sits on its line.
+    const title = panel.querySelector(':scope > h2');
+    if (title) title.prepend(btn);
+    else panel.prepend(btn);
+  }
   if (back && panel) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -1295,8 +1319,10 @@ function openStageList(sel: number | string = 0): void {
       action: () => openStagePage(t),
     };
   });
-  items.unshift(...conditionItems((label) => openStageList(label)));
-  items.push({ label: 'RATING GUIDE', sub: 'what T1–T5 and E1–E5 mean', action: () => openRatingGuide(() => openStageList('RATING GUIDE')) });
+  // Conditions first, then a heading before the stages themselves.
+    items.forEach((it) => (it.group = 'STAGES'));
+  items.unshift(...conditionItems((label) => openStageList(label), 'CONDITIONS'));
+  items.push({ label: 'RATING GUIDE ▶', sub: 'what T1–T5 and E1–E5 mean', corner: true, action: () => openRatingGuide(() => openStageList(0)) });
   items.push({ label: 'BACK', action: () => openMainMenu('STAGES') });
   openList('STAGES', 'TIME OF DAY and WEATHER apply to every stage', '', items, () => openMainMenu('STAGES'), sel);
 }
@@ -2760,6 +2786,7 @@ function menuInput(): void {
     if (input.consume('pad:3')) $('builderCopy').click();
     if (input.consume('pad:4')) $('builderSave').click();
   }
+  if (menuCorner && input.consume('KeyR', 'pad:3')) menuCorner();
   if (input.consume('Enter', 'Space', 'pad:0', 'pad:9')) menuItems[menuSel]?.action();
   else if (input.consume('Escape', 'KeyP', 'pad:1', 'touch:pause', ...(state === 'paused' ? ['act:pause'] : [])) && menuBack) menuBack();
 }
