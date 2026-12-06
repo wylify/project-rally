@@ -733,7 +733,7 @@ export class MenuBackdrop {
   }
 
   private precipScale(): void {
-    this.current?.precip?.setScale(this.pipeline.verticalRes);
+    this.current?.precip?.setScale(this.pipeline.target.height);
   }
 
   private clear(): void {

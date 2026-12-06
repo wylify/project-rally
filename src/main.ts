@@ -115,10 +115,12 @@ function resize(): void {
   renderer.setSize(pipeline.target.width, pipeline.target.height, false);
   chase.camera.aspect = w / h;
   chase.camera.updateProjectionMatrix();
-  dust.setScale(pipeline.verticalRes * 0.85);
-  smoke.setScale(pipeline.verticalRes * 0.85);
-  spray.setScale(pipeline.verticalRes * 0.85);
-  precip.setScale(pipeline.verticalRes);
+  // Particles are sized by the picture's height (in portrait, more rows than the setting).
+  const rows = pipeline.target.height;
+  dust.setScale(rows * 0.85);
+  smoke.setScale(rows * 0.85);
+  spray.setScale(rows * 0.85);
+  precip.setScale(rows);
 }
 
 // ------------------------------------------------------------------ world state

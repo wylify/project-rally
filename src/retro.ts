@@ -657,9 +657,16 @@ export class RetroPipeline {
     tint(this.material.uniforms.uHighTint.value, sun, [1.09, 1.01, 0.86], 0.15 * warmth, warmth);
   }
 
+  /**
+   * `verticalRes` counts along the screen's shorter side, so turning a phone
+   * keeps the same pixels: 320p is 690x320 in landscape and 320x690 in
+   * portrait (rows alone would leave portrait at 150x320).
+   */
   resize(width: number, height: number): void {
-    const h = Math.min(this.verticalRes, height);
-    const w = Math.round((h * width) / height);
+    const short = Math.min(width, height);
+    const k = Math.min(this.verticalRes, short) / short;
+    const w = Math.max(1, Math.round(width * k));
+    const h = Math.max(1, Math.round(height * k));
     this.target.setSize(w, h);
     this.material.uniforms.uRes.value.set(w, h);
     retroUniforms.uSnapRes.value.set(w, h);
