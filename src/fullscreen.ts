@@ -61,10 +61,65 @@ export function exitFullscreen(): void {
   else doc().webkitExitFullscreen?.();
 }
 
-/** Hold phones in landscape; browsers only allow it in full screen, and some never. */
-export function lockLandscape(): void {
-  const o = screen.orientation as (ScreenOrientation & { lock?: (o: string) => Promise<void> }) | undefined;
-  o?.lock?.('landscape').catch(() => {});
+export type OrientationPref = 'auto' | 'landscape' | 'portrait';
+
+type Lockable = ScreenOrientation & { lock?: (o: string) => Promise<void>; unlock?: () => void };
+
+/** Whether the last try held the screen in the chosen orientation (null: not tried, or 'auto'). */
+let held: boolean | null = null;
+
+/**
+ * Hold the screen in landscape or portrait, or let it turn ('auto'). Browsers
+ * allow a hold only in full screen or in an installed app (Android), and iOS
+ * never does; call this again when either starts. Resolves to whether it held.
+ */
+export async function applyOrientation(pref: OrientationPref): Promise<boolean> {
+  const o = screen.orientation as Lockable | undefined;
+  if (pref === 'auto') {
+    held = null;
+    try {
+      o?.unlock?.();
+    } catch {
+      /* not locked, or no API */
+    }
+    return true;
+  }
+  if (!o?.lock) return (held = false);
+  try {
+    await o.lock(pref);
+    return (held = true);
+  } catch {
+    return (held = false);
+  }
+}
+
+/** False once a hold was asked for and the browser refused it. */
+export function orientationHeld(): boolean | null {
+  return held;
+}
+
+// The size the game draws at. The canvas covers the largest viewport (100lvh,
+// under system bars, browser toolbars and display cutouts), so bars that come
+// and go, or a browser toolbar sliding away, never change it: only turning the
+// device or resizing the window does. The menus and HUD stay inside the part
+// that is visible (the --safe-* insets and fixed positioning do that).
+let viewDirty = true;
+let viewW = 0;
+let viewH = 0;
+const markView = () => (viewDirty = true);
+addEventListener('resize', markView);
+addEventListener('orientationchange', markView);
+
+/** Width and height (CSS pixels) of the game's picture. */
+export function viewSize(): { w: number; h: number } {
+  if (viewDirty) {
+    const c = document.getElementById('game');
+    viewW = c?.clientWidth || innerWidth;
+    viewH = c?.clientHeight || innerHeight;
+    // Before the stylesheet has laid the canvas out, settle for the window.
+    if (c && c.clientWidth) viewDirty = false;
+  }
+  return { w: viewW, h: viewH };
 }
 
 /** Called when full screen starts or ends, however it happened. */

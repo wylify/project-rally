@@ -102,6 +102,8 @@ export interface Settings {
   notePos: NotePos;
   /** Full screen as a run starts. 'auto' (not chosen yet): touch screens in a browser tab only. */
   fullscreen: 'auto' | 'on' | 'off';
+  /** Screen orientation: 'auto' turns with the device; the others hold it where the browser allows. */
+  orientation: 'auto' | 'landscape' | 'portrait';
   /** FPS counter in the corner, in menus and on the road. */
   showFps: boolean;
   /** Frame rate cap: 'auto' is 30 on ULTRA LOW graphics and off otherwise. */
@@ -169,6 +171,7 @@ const defaults: Settings = {
   noteSize: 1,
   notePos: 'bottom-left',
   fullscreen: 'auto',
+  orientation: 'auto',
   showFps: false,
   fpsLimit: 'auto',
   resolution: 'auto',

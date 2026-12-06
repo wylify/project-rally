@@ -23,6 +23,7 @@ import { ROCKINESS } from './stage';
 import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
 import { Precip } from './precip';
+import { viewSize } from './fullscreen';
 import type { CarModel } from './cars/model';
 
 /** Height of the car's origin above the ground it stands on. */
@@ -584,9 +585,10 @@ export class MenuBackdrop {
       this.lastMode = f.mode;
       this.dirty = true;
     }
-    if (innerWidth !== this.lastW || innerHeight !== this.lastH) {
-      this.lastW = innerWidth;
-      this.lastH = innerHeight;
+    const view = viewSize();
+    if (view.w !== this.lastW || view.h !== this.lastH) {
+      this.lastW = view.w;
+      this.lastH = view.h;
       this.dirty = true;
       this.precipScale();
     }
@@ -618,8 +620,8 @@ export class MenuBackdrop {
     if (!this.current) return;
 
     // Camera: orbit, or one fixed angle for the still picture.
-    const W = innerWidth;
-    const H = innerHeight;
+    const W = view.w;
+    const H = view.h;
     const aspect = W / H;
     const garage = f.mode === 'garage';
     const target = garage

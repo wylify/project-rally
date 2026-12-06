@@ -35,7 +35,9 @@
       /* No double-tap zoom, text inflation on rotation (iOS), press highlight or long-press menu. */
       html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
       body { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--ink); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-      canvas#game { display: block; width: 100vw; height: 100vh; height: 100dvh; image-rendering: pixelated; touch-action: none; }
+      /* The picture covers the largest viewport, under status, navigation and browser
+         bars, so bars that come and go never resize it; the UI moves instead. */
+      canvas#game { display: block; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100lvh; image-rendering: pixelated; touch-action: none; }
       .hud { position: fixed; inset: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); pointer-events: none; text-shadow: var(--shadow); font-weight: 800; letter-spacing: 1px; }
       .hud .tl { position: absolute; top: 18px; left: 22px; }
       .hud .tr { position: absolute; top: 18px; right: 22px; max-width: max(180px, calc(50% - 100px)); text-align: right; }

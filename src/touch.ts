@@ -184,10 +184,11 @@ export class TouchControls {
     if (e.beta === null || e.gamma === null) return;
     this.tiltOk = true;
     const angle = (screen.orientation?.angle ?? (window.orientation as number | undefined) ?? 0) as number;
-    // Tilting the device like a steering wheel.
+    // Tilting the device like a steering wheel, whichever way up it is held.
     let t: number;
     if (angle === 90) t = e.beta;
     else if (angle === 270 || angle === -90) t = -e.beta;
+    else if (angle === 180 || angle === -180) t = -e.gamma;
     else t = e.gamma;
     this.tilt = t;
   }

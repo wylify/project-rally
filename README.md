@@ -6,8 +6,10 @@ Three.js + TypeScript + Vite, no art assets (everything is generated in code).
 **Play:** https://wylify.github.io/project-rally/
 
 It's also a PWA: on a phone, use **Add to Home Screen** (iPhone: Share menu in Safari;
-Android: browser menu → Install app). The installed game opens full-screen in landscape and
-works offline after the first visit.
+Android: browser menu → Install app). The installed game opens full-screen, draws under the
+status and navigation bars (the HUD and menus keep clear of them), turns with the device in
+landscape or portrait, and works offline after the first visit. Settings → ORIENTATION holds
+it in one of the two where the system allows (Android, in full screen or installed; iOS never does).
 
 **Full screen** without installing: FULL SCREEN in the main menu or in Settings (also from the pause menu). Not on iPhone,
 whose Safari has no full screen for web pages; the Home Screen app there drops the browser bars but keeps the status bar.

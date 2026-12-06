@@ -51,7 +51,7 @@ import { ControllerMenu } from './controllerMenu';
 import { capabilitiesHtml, detectCapabilities } from './capabilities';
 import { MinimapPos, NotePos, saveSettings, Settings, settings, TouchSteer } from './settings';
 import { canInstall, install, isIOS, onInstallChange } from './install';
-import { canFullscreen, enterFullscreen, exitFullscreen, inFullscreen, installedApp, lockLandscape, onFullscreenChange, shownFullscreen } from './fullscreen';
+import { canFullscreen, enterFullscreen, exitFullscreen, inFullscreen, installedApp, applyOrientation, onFullscreenChange, orientationHeld, shownFullscreen, viewSize } from './fullscreen';
 import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from './update';
 import { exportSave, importSave, isPersisted, requestPersistence } from './save';
 import { initBackGuard, warnBeforeLeaving } from './back';
@@ -91,7 +91,7 @@ renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 renderer.setPixelRatio(1);
 const pipeline = new RetroPipeline();
 const scene = new THREE.Scene();
-const chase = new ChaseCamera(innerWidth / innerHeight);
+const chase = new ChaseCamera(viewSize().w / viewSize().h);
 const input = new Input();
 const audio = new CarAudio();
 const applyVolumes = () => audio.setVolumes({ master: settings.volume, engine: settings.engineVolume, effects: settings.effectsVolume });
@@ -103,14 +103,17 @@ audio.onBang = (strength) => flames.bang(strength);
  *  each new size costs fresh drawing buffers. */
 let sizedAs = '';
 function resize(): void {
-  const as = `${innerWidth}x${innerHeight}@${pipeline.verticalRes}`;
+  // The picture's size, not the window's: system and browser bars that come
+  // and go leave it alone (see viewSize).
+  const { w, h } = viewSize();
+  const as = `${w}x${h}@${pipeline.verticalRes}`;
   if (as === sizedAs) return;
   sizedAs = as;
-  pipeline.resize(innerWidth, innerHeight);
+  pipeline.resize(w, h);
   // The canvas is as big as the picture (CSS stretches it, pixelated): a full
   // screen drawing buffer would hold the same pixels at many times the memory.
   renderer.setSize(pipeline.target.width, pipeline.target.height, false);
-  chase.camera.aspect = innerWidth / innerHeight;
+  chase.camera.aspect = w / h;
   chase.camera.updateProjectionMatrix();
   dust.setScale(pipeline.verticalRes * 0.85);
   smoke.setScale(pipeline.verticalRes * 0.85);
@@ -649,9 +652,7 @@ function raceFullscreen(): void {
   if (settings.fullscreen === 'off') return;
   if (settings.fullscreen === 'auto' && (!touch || installedApp())) return;
   if (shownFullscreen()) return;
-  void enterFullscreen().then((ok) => {
-    if (ok && touch) lockLandscape();
-  });
+  void enterFullscreen();
 }
 
 /** What the FULL SCREEN row says. */
@@ -688,6 +689,18 @@ function toggleFullscreen(): void {
 function fullscreenHelp(): string {
   if (!isIOS()) return 'This browser has no full screen mode';
   return installedApp() ? 'iOS keeps its status bar: this is as full as it gets' : 'For no browser bars: Share, then "Add to Home Screen"';
+}
+
+/** What the ORIENTATION row says: the choice, and why the screen still turns if it does. */
+function orientationLabel(): string {
+  const pref = settings.orientation;
+  if (pref === 'auto') return 'BOTH · turns with the device';
+  const name = pref.toUpperCase();
+  if (orientationHeld()) return name;
+  const o = screen.orientation as (ScreenOrientation & { lock?: unknown }) | undefined;
+  if (isIOS() || !o?.lock) return `${name} · this device turns freely, hold it ${pref === 'landscape' ? 'sideways' : 'upright'}`;
+  if (!inFullscreen() && !installedApp()) return `${name} · held in full screen`;
+  return `${name} · this browser won't hold it`;
 }
 
 /** Menus that show the full screen state are drawn again when it changes. */
@@ -2290,6 +2303,14 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       },
     },
     { label: 'FULL SCREEN', sub: fullscreenLabel(), action: toggleFullscreen },
+    {
+      label: 'ORIENTATION',
+      sub: orientationLabel(),
+      action: () => {
+        settings.orientation = cycle<Settings['orientation']>(['auto', 'landscape', 'portrait'], settings.orientation);
+        saveSettings();
+        void applyOrientation(settings.orientation).then(reopen('ORIENTATION'));
+      },
     },
     {
       label: 'GRAPHICS',
@@ -2831,7 +2852,7 @@ fE.close();
 const retroCfg = { resolution: 320, vertexSnap: false, affineTextures: true, dither: true, colorDepth: 64, glow: 0.3, grade: 1, camera: 'chase' };
 const fR = gui.addFolder('Retro look');
 fR.add(retroCfg, 'resolution', { '200p': 200, '240p (PS1)': 240, '320p': 320, '448p (PS2)': 448, native: 0 }).onChange((v: number) => {
-  pipeline.verticalRes = v === 0 ? innerHeight : v;
+  pipeline.verticalRes = v === 0 ? viewSize().h : v;
   resize();
 });
 fR.add(retroCfg, 'vertexSnap').onChange((v: boolean) => (retroUniforms.uSnap.value = v ? 1 : 0));
@@ -3400,7 +3421,11 @@ onInstallChange(() => {
   if (state === 'menu' && menuEl === $('stageList')) openMainMenu(menuItems[menuSel]?.label ?? 0);
 });
 
+// Hold the chosen orientation: an installed app can from the start, a browser
+// tab only once full screen.
+void applyOrientation(settings.orientation);
 onFullscreenChange((active) => {
+  if (active) void applyOrientation(settings.orientation).then(redrawFullscreenRow);
   // Dropped out mid-run (Esc, back gesture, swipe): pause, don't drive on.
   if (!active && !shownFullscreen() && (state === 'running' || state === 'countdown')) {
     input.consume('Escape'); // the same press must not resume
