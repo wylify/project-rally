@@ -171,10 +171,12 @@ function garageCar(spec: CarSpec): { model: CarModel; wreck: Wreck } {
   return c;
 }
 
-/** ULTRA LOW keeps only the cars in use: each one built holds its geometry and
- *  a painted texture, and browsing the garage would otherwise keep all six. */
-function evictCars(keep: CarModel[]): void {
-  if (settings.graphics !== 'ultra') return;
+/** Lets go of built cars other than `keep`: each holds its geometry and a
+ *  painted texture. ULTRA LOW does it while browsing the garage too; on every
+ *  level it is done once the menus close (`always`), as no other car is seen
+ *  while driving. Building one again takes ~0.1 s, when the garage reopens. */
+function evictCars(keep: CarModel[], always = false): void {
+  if (!always && settings.graphics !== 'ultra') return;
   for (const [id, c] of garageCars) {
     if (keep.includes(c.model)) continue;
     c.model.root.removeFromParent();
@@ -259,7 +261,6 @@ let splitMsgTimer = 0;
 let best: BestRun | null = null;
 let stuckTimer = 0;
 let waterTimer = 0;
-let voiceOn = true;
 let lastCalled = -1;
 const recorder = new GhostRecorder();
 const prevP = new THREE.Vector3();
@@ -1845,7 +1846,7 @@ function syncParkedCar(): void {
 /** The menus closed: the world (if any) is drawn again and the backdrop's scenery is freed. */
 function leaveBackdrop(): void {
   backdrop.deactivate(true);
-  evictCars([carMesh]);
+  evictCars([carMesh], true);
   if (carMesh.root.parent !== scene) scene.add(carMesh.root);
   carMesh.root.visible = !!stage;
   if (stage) applyLook(world);
@@ -2117,7 +2118,7 @@ const VOLUME_ROWS = [
   ['CO-DRIVER', 'voiceVolume'],
 ] as const;
 
-function openSound(back: () => void): void {
+function openSound(back: () => void, sel = 0): void {
   const toSettings = () => openSettings(back, 'SOUND');
   menuBack = toSettings;
   showOverlay('settings');
@@ -2137,8 +2138,18 @@ function openSound(back: () => void): void {
       },
     };
   });
-  items.push({ label: 'BACK', action: toSettings });
-  setMenu($('settingsList'), items);
+  items.push(
+    {
+      label: 'CO-DRIVER VOICE',
+      sub: settings.voice ? 'ON' : 'OFF · CALLS ON SCREEN ONLY',
+      action: () => {
+        setVoice(!settings.voice);
+        openSound(back, items.length - 2);
+      },
+    },
+    { label: 'BACK', action: toSettings },
+  );
+  setMenu($('settingsList'), items, sel);
 }
 const cycle = <T,>(list: T[], cur: T): T => list[(list.indexOf(cur) + 1) % list.length];
 /** The next (or previous) one in a list, going round. */
@@ -2794,8 +2805,15 @@ function intoNeeded(n: PaceNote): boolean {
   const ahead = endless ? endless.track.notesIn(n.index + 1, n.index + gap + 1) : stage?.notes.filter((x) => x.index > n.index && x.index <= n.index + gap);
   return !!ahead?.some((x) => !x.kind);
 }
+/** Co-driver voice on or off (saved). Off, calls are only shown on screen. */
+function setVoice(on: boolean): void {
+  settings.voice = on;
+  saveSettings();
+  if (!on && 'speechSynthesis' in window) speechSynthesis.cancel();
+}
 function speak(text: string): void {
-  if (!voiceOn || !('speechSynthesis' in window)) return;
+  // Off (or silent): the device's speech engine is never woken.
+  if (!settings.voice || !settings.voiceVolume || !settings.volume || !('speechSynthesis' in window)) return;
   const u = new SpeechSynthesisUtterance(text.toLowerCase().replace('6', 'six').replace('hairpin', 'hairpin'));
   u.rate = 1.35;
   u.pitch = 0.9;
@@ -3012,11 +3030,11 @@ function frame(now: number): void {
   if (state !== 'menu') (stageGroup?.userData.terrain as TerrainStream | undefined)?.update(car.p.x, car.p.z);
   if (input.consume('KeyT')) gui._hidden ? (gui.show(), debugEl.classList.remove('hidden')) : (gui.hide(), debugEl.classList.add('hidden'));
   if (input.consume('KeyM')) audio.setMuted(!audio.muted);
-  if (input.consume('KeyV')) voiceOn = !voiceOn;
+  if (input.consume('KeyV')) setVoice(!settings.voice);
   const driving = state === 'running' || state === 'countdown';
   if (driving && input.consume('act:voice')) {
-    voiceOn = !voiceOn;
-    toast(`CO-DRIVER VOICE ${voiceOn ? 'ON' : 'OFF'}`);
+    setVoice(!settings.voice);
+    toast(`CO-DRIVER VOICE ${settings.voice ? 'ON' : 'OFF'}`);
   }
   if (input.consume('act:recentre')) chase.recentre();
   if (input.consume('KeyC', 'touch:cam', ...(driving ? ['act:camera'] : []))) setCamera(CAM_MODES[(CAM_MODES.indexOf(chase.mode) + 1) % CAM_MODES.length]);

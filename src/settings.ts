@@ -93,6 +93,9 @@ export interface Settings {
   engineVolume: number;
   effectsVolume: number;
   voiceVolume: number;
+  /** Co-driver calls spoken aloud; off, they are only shown on screen (and the
+   *  device's speech engine is never started, which saves memory on small phones). */
+  voice: boolean;
   /** Minimap size multiplier, screen spot and opacity (0..1). */
   minimapSize: number;
   minimapPos: MinimapPos;
@@ -165,6 +168,7 @@ const defaults: Settings = {
   engineVolume: 1,
   effectsVolume: 1,
   voiceVolume: 1,
+  voice: true,
   minimapSize: 1,
   minimapPos: 'top',
   minimapOpacity: 1,
