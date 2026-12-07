@@ -2491,6 +2491,16 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       },
     },
     {
+      label: 'TOUCH MENU BUTTONS',
+      sub: settings.touchButtons === 'bottom' ? 'BOTTOM (top if no room)' : 'TOP',
+      action: () => {
+        settings.touchButtons = cycle<Settings['touchButtons']>(['bottom', 'top'], settings.touchButtons);
+        saveSettings();
+        hudLayout.schedule();
+        reopen('TOUCH MENU BUTTONS')();
+      },
+    },
+    {
       label: 'CONTROLLER',
       sub: pad ? `${padName(pad)} · bindings, sticks, camera` : 'bindings, sticks, camera, vibration',
       action: () => controllerMenu.open(() => openSettings(back, 'CONTROLLER')),

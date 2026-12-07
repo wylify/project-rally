@@ -15,6 +15,15 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.26.2',
+    date: '2026-12-07',
+    title: 'Clearer view on touch screens',
+    notes: [
+      'The camera, reset and pause buttons now sit at the bottom of the screen, between the driving controls, wherever there is room, and are more see-through.',
+      'Settings has a new TOUCH MENU BUTTONS option to keep them at the top.',
+    ],
+  },
+  {
     version: '0.26.1',
     date: '2026-12-07',
     title: 'Mountain streams',

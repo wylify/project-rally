@@ -1,10 +1,13 @@
-// Keeps the two movable pieces of the HUD, the co-driver call and the minimap,
+// Puts the touch CAM, reset and pause buttons along the bottom when they fit,
+// and keeps the two movable pieces of the HUD, the co-driver call and the minimap,
 // off everything else. The stylesheet puts them where Settings says; on screens
 // where that spot is taken (a small phone, a large map, big pace notes, the
 // touch pedals, system bars) they move to the nearest free one.
 //
 // This runs only when the layout changes (screen, insets, settings, controls
 // shown or hidden), never per frame.
+
+import { settings } from './settings';
 
 export interface Box {
   left: number;
@@ -96,6 +99,7 @@ export class HudLayout {
     this.note.style.scale = '';
     this.map.style.translate = '';
     this.map.style.removeProperty('--mm-fit');
+    this.placeButtons();
 
     const area: Box = { left: hud.left + 2, top: hud.top + 2, right: hud.right - 2, bottom: hud.bottom - 2 };
     const keepClear: Box = {
@@ -117,6 +121,20 @@ export class HudLayout {
     taken.push(this.place(this.noteBox, this.note, (fit) => (this.note.style.scale = fit < 1 ? String(fit) : ''), area, taken, keepClear));
     this.note.innerHTML = shown;
     this.place(this.map, this.map, (fit) => (fit < 1 ? this.map.style.setProperty('--mm-fit', String(fit)) : this.map.style.removeProperty('--mm-fit')), area, taken, keepClear);
+  }
+
+  /** CAM, reset and pause go to the bottom, out of the view, unless the driving controls leave no room. */
+  private placeButtons(): void {
+    const row = document.querySelector<HTMLElement>('#touch .t-top');
+    if (!row) return;
+    row.classList.toggle('low', settings.touchButtons === 'bottom');
+    const r = row.getBoundingClientRect();
+    const crowded = [...document.querySelectorAll('#touch .t-btn')].some((el) => {
+      const b = el.getBoundingClientRect();
+      // Room to spare on both sides, so a thumb on the pedals does not catch them.
+      return b.width > 0 && hits({ left: r.left - 16, right: r.right + 16, top: r.top, bottom: r.bottom }, b);
+    });
+    if (crowded) row.classList.remove('low');
   }
 
   /** Moves `mover` so that `piece` is clear of everything; returns where the piece ends up. */

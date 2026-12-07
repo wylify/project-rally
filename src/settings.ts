@@ -99,6 +99,9 @@ export interface Settings {
   /** Minimap size multiplier, screen spot and opacity (0..1). */
   minimapSize: number;
   minimapPos: MinimapPos;
+  /** Touch CAM, reset and pause: along the bottom where they fit between the
+   *  driving controls (else at the top), or always at the top. */
+  touchButtons: 'bottom' | 'top';
   minimapOpacity: number;
   /** Co-driver call text: size multiplier and screen spot. */
   noteSize: number;
@@ -171,6 +174,7 @@ const defaults: Settings = {
   voice: true,
   minimapSize: 1,
   minimapPos: 'top',
+  touchButtons: 'bottom',
   minimapOpacity: 1,
   noteSize: 1,
   notePos: 'bottom-left',

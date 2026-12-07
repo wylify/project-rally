@@ -240,7 +240,7 @@
       #touch .t-hand { position: absolute; right: 126px; bottom: 110px; width: 100px; height: 72px; font-size: 13px; }
       #touch.tilt .t-pedals { width: 240px; }
       #touch .t-top { position: absolute; top: calc(64px + var(--safe-t)); left: var(--safe-mid); transform: translateX(-50%); display: flex; gap: 10px; }
-      #touch .t-small { width: 52px; height: 40px; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 14px; background: rgba(10, 14, 24, 0.45); border: 2px solid rgba(255,255,255,0.6); text-shadow: var(--shadow); touch-action: none; }
+      #touch .t-small { width: 52px; height: 40px; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 14px; color: rgba(255,255,255,0.8); background: rgba(10, 14, 24, 0.25); border: 2px solid rgba(255,255,255,0.35); text-shadow: var(--shadow); touch-action: none; }
       /* HUD moves out of the way of the pedals in touch mode */
       body.touch .hud .br { bottom: auto; top: 70px; right: 22px; }
       body.touch .hud .br .speed { font-size: 36px; }
@@ -249,6 +249,8 @@
       body.touch .hud .minimap { --mm: 80px; }
       /* The touch buttons move down to make room for the map. */
       #touch .t-top { top: calc(122px + var(--safe-t)); }
+      /* Along the bottom, between the driving controls (set by src/hudLayout.ts when they fit). */
+      #touch .t-top.low { top: auto; bottom: var(--edge-b); }
       body.touch .hud .note .arrow { font-size: calc(26px * var(--ns)); }
       body.touch .lil-gui.root { display: none; }
       @media (max-height: 500px) {

@@ -151,7 +151,8 @@ With Node instead of Deno: `npm install`, then `npm run dev` (HTTPS) or `npm run
 | Tuning panel | T | | |
 | Co-driver voice / mute | V / M | | |
 
-**Settings** (main menu or pause): touch steering mode, auto-accelerate, touch sensitivity and
+**Settings** (main menu or pause): touch steering mode, auto-accelerate, touch sensitivity, where the
+touch CAM, reset and pause buttons go (bottom when there is room, or top) and
 **Controller**, which shows a live pixel-art pad with the raw axis values and has:
 
 - **Bindings**: change any control one at a time, or **Set up all** in turn (for wheels, pedals
