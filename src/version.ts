@@ -15,6 +15,19 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.26.0',
+    date: '2026-12-07',
+    title: 'Above the clouds',
+    notes: [
+      'Three new landscapes: Cloud Forest, Sky Ridges and Cloud Line, where the road climbs out of a sea of cloud and dives back into it. Drive them in Misty Ascent, Above the Clouds and Through the Veil.',
+      'New shelf roads, steep rock on one side and a drop on the other, and grey high rock. Old stages keep their road lines, but the land around them can look different.',
+      'Stage gates now stand properly on bridges and slopes, and come down if you fly into the top beam.',
+      'A simpler ghost car, and fewer stutters and sound clicks while driving.',
+      'CO-DRIVER VOICE has moved from SOUND to the main Settings list, under CO-DRIVER CALLS.',
+      'Stone walls are no longer open at their ends.',
+    ],
+  },
+  {
     version: '0.25.1',
     date: '2026-12-06',
     title: 'Tidier stages menu',
