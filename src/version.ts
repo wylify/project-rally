@@ -15,6 +15,16 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.26.1',
+    date: '2026-12-07',
+    title: 'Mountain streams',
+    notes: [
+      'Waterfalls in the cloud lands now come down the real slope from a spring, white where they fall and clear where they run, with a pool only where the ground is flat.',
+      'The cloud is softer: it never fully hides the road ahead and thins out gently at its top and bottom.',
+      'Falling rocks are smaller, and the stone channels beside hairpins are gone.',
+    ],
+  },
+  {
     version: '0.26.0',
     date: '2026-12-07',
     title: 'Above the clouds',

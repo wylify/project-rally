@@ -83,21 +83,24 @@ export const retroCommon = /* glsl */ `
   uniform float uCloudTop;
   uniform vec3 uCloudLit;
   uniform vec3 uCloudShade;
-  // How much of the way from the camera to p (d metres off) runs inside the cloud.
+  // How deep in the cloud height y is: thin at its top and underside, thickest in the middle.
+  float cloudAt(float y) {
+    float soft = max(4.0, min(40.0, (uCloudTop - uCloudBase) * 0.45));
+    return smoothstep(uCloudBase - soft * 0.5, uCloudBase + soft, y) * (1.0 - smoothstep(uCloudTop - soft, uCloudTop + soft * 0.5, y));
+  }
+  // How many metres of cloud lie on the way from the camera to p (d metres off), sampled along it.
   float cloudPath(vec3 p, float d) {
     float y0 = cameraPosition.y;
-    float lo = min(y0, p.y);
-    float hi = max(y0, p.y);
-    float inside = max(0.0, min(hi, uCloudTop) - max(lo, uCloudBase));
-    float span = hi - lo;
-    return span > 0.5 ? d * inside / span : (y0 > uCloudBase && y0 < uCloudTop ? d : 0.0);
+    float sum = 0.0;
+    for (int k = 0; k < 6; k++) sum += cloudAt(mix(y0, p.y, (float(k) + 0.5) / 6.0));
+    return d * sum / 6.0;
   }
   // Seen through the cloud: its sunlit top from above, grey from in and under it;
   // and the land under it lies in its shade.
   vec3 cloudOver(vec3 c, vec3 p, float d) {
     if (uCloudOn <= 0.0) return c;
     c *= 1.0 - 0.28 * uCloudOn * (1.0 - smoothstep(uCloudBase - 6.0, uCloudBase + 6.0, p.y));
-    float a = 1.0 - exp(-cloudPath(p, d) / 26.0);
+    float a = 0.86 * (1.0 - exp(-cloudPath(p, d) / 42.0));
     float above = smoothstep(uCloudTop - 10.0, uCloudTop + 10.0, cameraPosition.y);
     return mix(c, mix(uCloudShade, uCloudLit, above), a * uCloudOn);
   }

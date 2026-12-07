@@ -1,7 +1,6 @@
 // Life and landmarks of the cloud lands, along any road (stages and endless
 // runs alike), built stretch by stretch a little ahead of the car from the
-// road's own seed and dropped behind it: marker poles, stone switchbacks
-// with drainage gullies, shrines, prayer flags, viewpoints, lodges, a cable
+// road's own seed and dropped behind it: marker poles, stone switchbacks, shrines, prayer flags, viewpoints, lodges, a cable
 // car, waterfalls, footbridges, terraced tea, masts and observatories on the
 // heights, landslides that leave the road
 // loose, rock falls that come down onto it as the car approaches, herds of
@@ -19,7 +18,6 @@ import { retroMaterial } from './retro';
 import type { Track } from './stage';
 import { GB } from './structures';
 import {
-  beam,
   cabinGeometry,
   cableStation,
   cableTower,
@@ -236,7 +234,7 @@ export class Highland {
     if (rng() < 0.35) this.lookout(gb, a, e, layer, free, take);
     if (rng() < 0.1) this.mountainLodge(gb, pick(), rng, free, take);
     if (rng() < 0.12) this.cableCar(gb, pick(a + 40, e - 40), rng, s, free, take);
-    if (rng() < 0.45) for (let t = 0; t < 4 && !this.waterfall(s, pick(), rng, free, take); t++);
+    if (rng() < 0.45) for (let t = 0; t < 8 && !this.waterfall(s, pick(), rng, free, take); t++);
     if (rng() < 0.3) this.ropeBridge(gb, pick(), rng, free, take);
     // Tea grows on the slopes in and under the cloud, where there is forest land.
     if (bm.forest > 0.5 && rng() < 0.3) this.terraces(gb, pick(), rng, layer, free, take);
@@ -303,8 +301,7 @@ export class Highland {
   }
 
   /**
-   * Stone switchbacks: at each hairpin, a stone-lined gully drains the inside
-   * edge, a dry-stone retaining face holds up the outside where the land
+   * Stone switchbacks: at each hairpin, a dry-stone retaining face holds up the outside where the land
    * falls away (its top just under the road's edge, nothing to drive into),
    * and stone cross-drains are set into the road on the way in and out.
    * No random numbers: the hairpins are the road's own.
@@ -325,40 +322,10 @@ export class Highland {
         return Math.hypot(p.x - r.xs[before], p.z - r.zs[before]) + Math.hypot(p.x - r.xs[after], p.z - r.zs[after]);
       };
       const inside = near(1) < near(-1) ? 1 : -1;
-      this.gully(gb, i - 26, i + 26, inside);
       this.retaining(gb, i - 22, i + 22, -inside);
       for (const j of [i - 34, i + 34]) this.crossDrain(gb, j);
       take(r.xs[i], r.zs[i], 4);
       this.mark('switchback', r.xs[i], r.zs[i]);
-    }
-  }
-
-  /** A stone-lined drainage channel along one edge of the road from i0 to i1, following the ground. */
-  private gully(gb: GB, i0: number, i1: number, sd: number): void {
-    const r = this.road;
-    const STEP = 2;
-    // Across the channel: its inner kerb, the channel, its outer kerb (m beyond the road's edge).
-    const at = (j: number, d: number): P3 => {
-      const p = this.side(j, sd, this.half(j) + d);
-      return { x: p.x, y: Math.max(r.heightAt(p.x, p.z), r.ys[j] - 0.1), z: p.z };
-    };
-    for (let j = Math.max(0, i0); j < Math.min(i1, r.length - STEP); j += STEP) {
-      const off = this.half(j) + 0.55;
-      const c = this.side(j, sd, off);
-      if (!this.verge(j, c.x, c.z, off)) continue;
-      const k = j + STEP;
-      const lift = (p: P3, y: number): [number, number, number] => [p.x, p.y + y, p.z];
-      const a0 = at(j, 0.38);
-      const a1 = at(j, 0.72);
-      const b0 = at(k, 0.38);
-      const b1 = at(k, 0.72);
-      gb.quadW(lift(a0, 0.05), lift(a1, 0.05), lift(b1, 0.05), lift(b0, 0.05), 0x2e2f2a);
-      const shade = (j >> 1) & 1 ? 0x8a8476 : 0x7c7669;
-      for (const d of [0.27, 0.83]) {
-        const p = at(j, d);
-        const q = at(k, d);
-        beam(gb, { x: p.x, y: p.y + 0.1, z: p.z }, { x: q.x, y: q.y + 0.1, z: q.z }, 0.22, shade);
-      }
     }
   }
 
@@ -626,63 +593,161 @@ export class Highland {
     take(mid.x, mid.z, 6);
   }
 
+  /**
+   * A mountain stream coming down to the road: traced from a spring high on
+   * the slope along the steepest way down (so it gathers in the hollows and
+   * leaps where the slope steepens), draped over the ground, white where it
+   * falls and clear where it runs, ending in a pool where the land is flat.
+   */
   private waterfall(s: Stretch, i: number, rng: () => number, free: (x: number, z: number, r: number) => boolean, take: (x: number, z: number, r: number) => void): boolean {
     const r = this.road;
-    const sd = this.uphill(i, 35, 4);
+    const sd = this.uphill(i, 30, 8);
     if (!sd) return false;
     const h = this.half(i);
-    const foot = this.side(i, sd, h + 4.5);
-    if (!this.verge(i, foot.x, foot.z, h + 4.5) || !free(foot.x, foot.z, 5)) return false;
-    // The ribbon of falling water, from up the slope down to a pool at the verge.
-    const N = 14;
-    const reach = 45 + rng() * 30;
-    const pts: P3[] = [];
-    for (let k = 0; k <= N; k++) {
-      const off = h + 4.5 + (k / N) * reach;
-      const p = this.side(i, sd, off);
-      pts.push({ x: p.x, y: r.heightAt(p.x, p.z) + 0.35, z: p.z });
+    const H = (x: number, z: number) => r.heightAt(x, z);
+    // Toward the road from the uphill side, at sample i.
+    const tx = r.dzs[i] * sd;
+    const tz = -r.dxs[i] * sd;
+    const spring = this.side(i, sd, h + 45 + rng() * 40);
+    const path: P3[] = [];
+    let x = spring.x;
+    let z = spring.z;
+    let dx = tx;
+    let dz = tz;
+    const STEP = 1.2;
+    for (let n = 0; n < 220; n++) {
+      const y = H(x, z);
+      path.push({ x, y, z });
+      if (r.distanceToRoad(x, z) < h + 3.5) break;
+      // Downhill, keeping some of its way (water carries on) and a little pull toward the road.
+      const gx = H(x + 1.5, z) - H(x - 1.5, z);
+      const gz = H(x, z + 1.5) - H(x, z - 1.5);
+      const gl = Math.hypot(gx, gz);
+      let nx = dx * 0.35 + tx * 0.15 + (gl > 0.02 ? (-gx / gl) * 0.6 : 0);
+      let nz = dz * 0.35 + tz * 0.15 + (gl > 0.02 ? (-gz / gl) * 0.6 : 0);
+      const nl = Math.hypot(nx, nz) || 1;
+      dx = nx / nl;
+      dz = nz / nl;
+      x += dx * STEP;
+      z += dz * STEP;
+      // Water does not climb.
+      if (H(x, z) > y + 0.15) return false;
     }
-    if (pts[N].y - pts[0].y < 8) return false;
-    const ax = r.dxs[i];
-    const az = r.dzs[i];
+    const n0 = path.length;
+    if (n0 < 20 || r.distanceToRoad(path[n0 - 1].x, path[n0 - 1].z) > h + 4.5) return false;
+    // The sample of road the stream comes down to.
+    const end = path[n0 - 1];
+    let j = i;
+    let bd = Infinity;
+    for (let k = Math.max(0, i - 60); k < Math.min(r.length, i + 60); k++) {
+      const d = (r.xs[k] - end.x) ** 2 + (r.zs[k] - end.z) ** 2;
+      if (d < bd) {
+        bd = d;
+        j = k;
+      }
+    }
+    if (j < r.startIndex + 20 || j > r.finishIndex - 20) return false;
+    const foot = this.side(j, sd, this.half(j) + 4);
+    if (!this.verge(j, foot.x, foot.z, this.half(j) + 4) || !free(foot.x, foot.z, 5)) return false;
+    if (path.some((p) => !this.dry(p.x, p.z) || (r.ceilingAt && r.ceilingAt(p.x, p.z) < 1e5))) return false;
+    // Smooth its line, then measure it.
+    for (let pass = 0; pass < 3; pass++)
+      for (let k = 1; k < n0 - 1; k++) {
+        path[k].x = (path[k - 1].x + path[k].x * 2 + path[k + 1].x) / 4;
+        path[k].z = (path[k - 1].z + path[k].z * 2 + path[k + 1].z) / 4;
+      }
+    for (const p of path) p.y = H(p.x, p.z);
+    if (path[0].y - end.y < 12) return false;
+    // Steepness of each step (rise over run), and the steepest stretch: a real fall somewhere.
+    const steep: number[] = path.map((p, k) => {
+      const a = path[Math.max(0, k - 2)];
+      const b = path[Math.min(n0 - 1, k + 2)];
+      return (a.y - b.y) / Math.max(0.5, Math.hypot(a.x - b.x, a.z - b.z));
+    });
+    if (Math.max(...steep) < 0.9) return false;
+
+    // The ribbon: three vertices across (draped on the ground), as wide as the water's spread.
+    const LIFT = 0.3;
     const pos: number[] = [];
     const uv: number[] = [];
+    const flow: number[] = [];
     const idx: number[] = [];
-    for (let k = 0; k <= N; k++) {
-      const t = k / N;
-      const w = 2.2 + (1 - t) * 1.6;
-      for (const side of [-1, 1]) {
-        pos.push(pts[k].x + ax * w * side, pts[k].y, pts[k].z + az * w * side);
-        uv.push(side < 0 ? 0 : 1, t);
+    let travel = 0;
+    const phase = rng() * 10;
+    for (let k = 0; k < n0; k++) {
+      const p = path[k];
+      const a = path[Math.max(0, k - 1)];
+      const b = path[Math.min(n0 - 1, k + 1)];
+      let fx = b.x - a.x;
+      let fz = b.z - a.z;
+      const fl = Math.hypot(fx, fz) || 1;
+      fx /= fl;
+      fz /= fl;
+      const st = clamp(steep[k], 0, 2);
+      const t = k / (n0 - 1);
+      // From a trickle at the spring, spreading where it falls, gathering where it runs.
+      const grow = smoothstep(0, 0.25, t);
+      const wob = 0.85 + 0.3 * Math.sin(k * 0.45 + phase) * Math.sin(k * 0.17 + phase * 2);
+      const w = (0.35 + grow * (0.55 + 1.0 * smoothstep(0.3, 1.4, st))) * wob;
+      // Travel time down to here: the shader runs its streaks by it, so they race down the falls.
+      if (k > 0) travel += Math.hypot(p.x - path[k - 1].x, p.y - path[k - 1].y, p.z - path[k - 1].z) / (1.5 + 4 * st);
+      const foam = Math.max(smoothstep(0.6, 1.4, st), smoothstep(n0 - 6, n0 - 1, k), clamp((steep[Math.min(n0 - 1, k + 3)] - st) * 1.5, 0, 1));
+      for (const c of [-1, 0, 1]) {
+        const ex = p.x - fz * w * c;
+        const ez = p.z + fx * w * c;
+        pos.push(ex, H(ex, ez) + LIFT, ez);
+        uv.push((c + 1) / 2, travel);
+        flow.push(clamp(st / 1.4, 0, 1), foam * (1 - Math.abs(c) * 0.3), 1 - smoothstep(0, 0.08, t));
       }
-      if (k < N) idx.push(k * 2, k * 2 + 1, k * 2 + 3, k * 2, k * 2 + 3, k * 2 + 2);
+      if (k < n0 - 1) {
+        const o = k * 3;
+        for (const q of [0, 1]) idx.push(o + q, o + q + 1, o + q + 4, o + q, o + q + 4, o + q + 3);
+      }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 3));
     geo.setIndex(idx);
     const fall = new THREE.Mesh(geo, this.water);
     fall.renderOrder = 2;
     s.group.add(fall);
-    // The pool, wet rocks round it, and mossy boulders along the fall.
+
     const gb = new GB();
-    const pool = this.side(i, sd, h + 3.8);
-    const py = r.heightAt(pool.x, pool.z) + 0.06;
-    for (let k = 0; k < 10; k++) {
-      const a0 = (k / 10) * Math.PI * 2;
-      const a1 = ((k + 1) / 10) * Math.PI * 2;
-      gb.triW([pool.x, py, pool.z], [pool.x + Math.cos(a1) * 3, py, pool.z + Math.sin(a1) * 3], [pool.x + Math.cos(a0) * 3, py, pool.z + Math.sin(a0) * 3], 0x3a5a62);
+    // A pool at the foot, only where the land is flat enough to hold one.
+    const rim: number[] = [];
+    for (let k = 0; k < 10; k++) rim.push(H(end.x + Math.cos((k / 10) * Math.PI * 2) * 2.4, end.z + Math.sin((k / 10) * Math.PI * 2) * 2.4));
+    const lo = Math.min(...rim);
+    if (Math.max(...rim) - lo < 0.9 && Math.abs(H(end.x, end.z) - lo) < 0.6) {
+      const py = Math.max(lo, H(end.x, end.z)) + 0.08;
+      for (let k = 0; k < 12; k++) {
+        const a0 = (k / 12) * Math.PI * 2;
+        const a1 = ((k + 1) / 12) * Math.PI * 2;
+        const r0 = 2.3 + Math.sin(k * 2.1 + phase) * 0.3;
+        const r1 = 2.3 + Math.sin((k + 1) * 2.1 + phase) * 0.3;
+        gb.triW([end.x, py, end.z], [end.x + Math.cos(a1) * r1, py, end.z + Math.sin(a1) * r1], [end.x + Math.cos(a0) * r0, py, end.z + Math.sin(a0) * r0], 0x2f4e56);
+      }
     }
+    // Wet, mossy boulders along its banks, biggest where it falls.
     const rocks: { x: number; y: number; z: number; s: number; rot: number }[] = [];
-    for (let k = 0; k < 16; k++) {
-      const p = pts[Math.floor(rng() * N)];
-      const w = (rng() < 0.5 ? -1 : 1) * (3 + rng() * 2.5);
-      rocks.push({ x: p.x + ax * w, y: p.y - 0.4, z: p.z + az * w, s: 0.8 + rng() * 1.4, rot: rng() * 6.28 });
+    for (let k = 0; k < 22; k++) {
+      const m = Math.floor(rng() * n0);
+      const p = path[m];
+      const a = path[Math.max(0, m - 1)];
+      const b = path[Math.min(n0 - 1, m + 1)];
+      const fl = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      const off = (rng() < 0.5 ? -1 : 1) * (1.4 + clamp(steep[m], 0, 2) * 1.1 + rng() * 1.5);
+      const rx = p.x - ((b.z - a.z) / fl) * off;
+      const rz = p.z + ((b.x - a.x) / fl) * off;
+      const sz = 0.5 + rng() * (0.6 + clamp(steep[m], 0, 1.5));
+      rocks.push({ x: rx, y: H(rx, rz) - sz * 0.3, z: rz, s: sz, rot: rng() * 6.28 });
     }
     scree(gb, rocks, 0x4e5a48);
-    s.group.add(new THREE.Mesh(gb.geometry()!, this.mat));
+    const g = gb.geometry();
+    if (g) s.group.add(new THREE.Mesh(g, this.mat));
     take(foot.x, foot.z, 6);
-    this.mark('waterfall', foot.x, foot.z);
+    take(end.x, end.z, 4);
+    this.mark('waterfall', end.x, end.z);
     return true;
   }
 
@@ -971,7 +1036,7 @@ export class Highland {
       for (let k = 4 + Math.floor(rng() * 5); k > 0; k--) {
         const j = clamp(f.i + Math.floor((rng() - 0.5) * 24), 0, r.length - 1);
         const p = this.side(j, f.side, this.half(j) + 22 + rng() * 18);
-        const rad = 0.25 + rng() * 0.3;
+        const rad = 0.12 + rng() * 0.14;
         const mesh = new THREE.Mesh(this.rockGeo, this.mat);
         mesh.userData.shared = true;
         mesh.scale.setScalar(rad / 0.45);

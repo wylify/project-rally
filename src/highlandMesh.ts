@@ -413,15 +413,22 @@ export function soarBody(): THREE.BufferGeometry {
 
 // ------------------------------------------------------------------ water and cloud
 
-/** Falling water: bright streaks running down a ribbon (uv.y up it), foaming at its foot. */
+/**
+ * A stream draped over the ground: uv.x across it, uv.y its travel time down
+ * (so streaks race down the falls and dawdle where it runs); aFlow is its
+ * steepness, its foam and how near the spring it is.
+ */
 export function waterfallMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { ...retroUniforms },
     vertexShader: /* glsl */ `
+      attribute vec3 aFlow;
       varying vec2 vUv;
+      varying vec3 vFlow;
       varying vec3 vWorld;
       void main() {
         vUv = uv;
+        vFlow = aFlow;
         vec4 w = modelMatrix * vec4(position, 1.0);
         vWorld = w.xyz;
         gl_Position = projectionMatrix * viewMatrix * w;
@@ -432,25 +439,37 @@ export function waterfallMaterial(): THREE.ShaderMaterial {
       uniform float uTime;
       uniform vec3 uAmbient;
       varying vec2 vUv;
+      varying vec3 vFlow;
       varying vec3 vWorld;
       float h(float x) { return fract(sin(x * 91.7) * 43758.5); }
       void main() {
-        float col = floor(vUv.x * 14.0);
-        float run = fract(vUv.y * 3.0 + uTime * (1.1 + h(col) * 0.6) + h(col + 3.0));
-        float streak = smoothstep(0.55, 0.95, run) * (0.6 + 0.4 * h(col + 7.0));
-        vec3 water = mix(vec3(0.62, 0.74, 0.8), vec3(0.95, 0.97, 0.98), streak);
-        water = mix(water, vec3(1.0), smoothstep(0.08, 0.0, vUv.y));
-        vec3 c = water * (uSunColor * 0.55 + uAmbient * 0.7);
+        float steep = vFlow.x;
+        float foam = vFlow.y;
+        // Strands across the water, each running at its own pace.
+        float col = floor(vUv.x * 9.0);
+        float run = fract(vUv.y * (0.9 + h(col) * 0.5) - uTime * (0.9 + h(col + 5.0) * 0.4) + h(col + 3.0));
+        float streak = smoothstep(0.45, 0.9, run) * (0.55 + 0.45 * h(col + 7.0));
+        float churn = smoothstep(0.3, 0.9, fract(vUv.y * 2.3 - uTime * 1.7 + h(col + 11.0) * 3.0));
+        float white = clamp(max(foam * (0.6 + 0.4 * churn), steep * (0.5 + 0.25 * churn) + streak * (0.35 + 0.65 * steep)), 0.0, 1.0);
+        vec3 clear = vec3(0.34, 0.5, 0.54);
+        vec3 water = mix(clear, vec3(0.97, 0.99, 1.0), white);
+        vec3 c = water * (uSunColor * 0.7 + uAmbient * 0.7);
         vec3 V = vWorld - cameraPosition;
         float dist = length(V);
         c = mix(c, fogColorFor(V / max(dist, 0.01)), fogAmount(dist, vWorld.y));
         c = cloudOver(c, vWorld, dist);
-        float edge = smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.88, vUv.x);
-        gl_FragColor = vec4(c, (0.55 + 0.4 * streak) * edge);
+        // Ragged banks, a trickle at the spring.
+        float bank = 0.12 + 0.1 * h(floor(vUv.y * 6.0) + col * 0.1);
+        float edge = smoothstep(0.0, bank, vUv.x) * smoothstep(1.0, 1.0 - bank, vUv.x);
+        float a = mix(0.5, 0.92, white) * edge * (1.0 - vFlow.z * 0.8);
+        gl_FragColor = vec4(c, a);
       }`,
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -8,
   });
 }
 
