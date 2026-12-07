@@ -22,7 +22,7 @@ import { EndlessView } from './endlessMesh';
 import { RetroPipeline, cloudSeaMaterial, retroUniforms } from './retro';
 import { Vehicle, defaultParams, DriveInput } from './vehicle';
 import { Minimap } from './minimap';
-import { setHalfTextures } from './textures';
+import { halfTextures, setHalfTextures } from './textures';
 import { nextGeometryId, releaseSceneryAfterUpload, warmShaders } from './memory';
 import { Life } from './life';
 import { drawPreview } from './preview';
@@ -229,6 +229,21 @@ function showCar(spec: CarSpec): void {
   carMesh.root.visible = false;
   scene.add(carMesh.root);
 }
+/** Cars are built for one detail level: into or out of ULTRA LOW, build them again. */
+function rebuildCars(): void {
+  const { visible } = carMesh.root;
+  for (const c of garageCars.values()) {
+    c.model.root.removeFromParent();
+    disposeGroup(c.model.root);
+  }
+  garageCars.clear();
+  ({ model: carMesh, wreck } = garageCar(carSpec));
+  carMesh.root.visible = visible;
+  scene.add(carMesh.root);
+  // The damage so far, without throwing the lost pieces off a second time.
+  wreck.apply(damage);
+  shownDamage = damage.version;
+}
 let cond: Conditions | null = null;
 let world: Biome = BIOMES[0]; // the current biome as dressed for the conditions
 
@@ -308,7 +323,9 @@ function resolutionLabel(): string {
 
 function applyGraphics(rebuild: boolean): void {
   const g = GFX[settings.graphics];
+  const wasHalf = halfTextures();
   setHalfTextures(settings.graphics === 'ultra');
+  if (halfTextures() !== wasHalf) rebuildCars();
   audio.lowRate = settings.graphics === 'ultra';
   pipeline.verticalRes = renderHeight();
   pipeline.glow = g.glow;
