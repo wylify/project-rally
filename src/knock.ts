@@ -1,6 +1,7 @@
 // Small roadside things that fall over when the car hits them: marker poles,
 // chevron and start boards, village signs, street lamps, tape posts, beach
-// umbrellas, and the start, sector and finish gates (hit by either leg). They are drawn like the rest of the dressing (mostly instanced);
+// umbrellas, and the start, sector and finish gates (hit by either leg, or the
+// beam overhead). They are drawn like the rest of the dressing (mostly instanced);
 // a hit hides the standing copy and throws a loose one that tumbles as a small
 // rigid box until it lies still on the ground. Spectator tape hangs between
 // tape posts: when a post goes, its end of the tape drops to the ground, and
@@ -27,7 +28,12 @@ interface KindSpec {
   /** How fast it is thrown, as a share of the car's speed: light things fly,
    *  anchored heavy ones snap and topple. */
   fling: number;
+  /** A beam between the first two legs: its underside and top above the base. */
+  beam?: [number, number];
 }
+
+/** How far the car's roof stands above its centre (m). */
+const ROOF = 0.85;
 
 const KINDS: Record<KnockKind, KindSpec> = {
   marker: { r: 0.1, h: 1.3, mass: 3, fling: 1.1 },
@@ -38,7 +44,7 @@ const KINDS: Record<KnockKind, KindSpec> = {
   board: { r: 1.2, h: 2.5, mass: 30, fling: 0.7 },
   lamp: { r: 0.14, h: 5, mass: 140, fling: 0.35 },
   // A light truss: r and h are each leg's.
-  gate: { r: 0.3, h: 5.6, mass: 120, fling: 0.3 },
+  gate: { r: 0.3, h: 5.6, mass: 120, fling: 0.3, beam: [4.45, 5.55] },
 };
 
 /** One drawn piece of a prop: an instance of an InstancedMesh, or (index -1) a mesh of its own. */
@@ -61,6 +67,8 @@ interface Body {
   /** Seconds it has been moving (a jittery one is put to sleep). */
   age: number;
   asleep: boolean;
+  /** Wide and open (a gate): it also touches the ground between its corners. */
+  wide: boolean;
   /** Seconds left while sinking out of sight, or -1. */
   sink: number;
 }
@@ -352,43 +360,33 @@ export class Knockables {
             const a = dx * fx + dz * fz;
             const b = dx * fz - dz * fx;
             if (Math.abs(a) > hz + r || Math.abs(b) > BODY_HALF_W + r) continue;
-            this.knock(it, car, sp, b, fx, fz, it.legs[k], it.legs[k + 1]);
+            this.knock(it, car, sp, b, fx, fz, it.legs[k], it.legs[k + 1], it.y + 0.45);
             break;
           }
+          if (!it.knocked && it.kind.beam) this.beamTest(it, car, sp, fx, fz, hz, bottom);
         }
         const tapes = this.tapeGrid.get(cellKey(ix, iz));
         if (tapes) for (const t of tapes) if (t.cutK < 0) this.tapeTest(t, car, fx, fz, hz, bottom);
       }
   }
 
+  /** Brings a gate down if the car flies into the beam across its top. */
+  private beamTest(it: Item, car: Vehicle, sp: number, fx: number, fz: number, hz: number, bottom: number): void {
+    const [low, high] = it.kind.beam!;
+    if (bottom > it.y + high * it.s || car.p.y + ROOF < it.y + low * it.s) return;
+    const [ax, az, bx, bz] = it.legs;
+    const s = crossing(ax, az, bx, bz, car, fx, fz, hz);
+    if (s === null) return;
+    const hitX = ax + (bx - ax) * s;
+    const hitZ = az + (bz - az) * s;
+    const across = (hitX - car.p.x) * fz - (hitZ - car.p.z) * fx;
+    this.knock(it, car, sp, across, fx, fz, hitX, hitZ, it.y + ((low + high) / 2) * it.s);
+  }
+
   /** Snaps a tape run where it crosses the car's footprint, if the car is below it. */
   private tapeTest(t: Tape, car: Vehicle, fx: number, fz: number, hz: number, bottom: number): void {
-    // Ends in the footprint's axes (a along the nose, b across).
-    const ax = t.ax - car.p.x;
-    const az = t.az - car.p.z;
-    const a0 = ax * fx + az * fz;
-    const b0 = ax * fz - az * fx;
-    const da = (t.bx - t.ax) * fx + (t.bz - t.az) * fz;
-    const db = (t.bx - t.ax) * fz - (t.bz - t.az) * fx;
-    // Clip the run's parameter to the rectangle (Liang-Barsky).
-    let s0 = 0;
-    let s1 = 1;
-    for (const [p, q] of [
-      [-da, a0 + hz],
-      [da, hz - a0],
-      [-db, b0 + BODY_HALF_W],
-      [db, BODY_HALF_W - b0],
-    ]) {
-      if (Math.abs(p) < 1e-9) {
-        if (q < 0) return;
-        continue;
-      }
-      const r = q / p;
-      if (p < 0) s0 = Math.max(s0, r);
-      else s1 = Math.min(s1, r);
-      if (s0 > s1) return;
-    }
-    const s = (s0 + s1) / 2;
+    const s = crossing(t.ax, t.az, t.bx, t.bz, car, fx, fz, hz);
+    if (s === null) return;
     const y = t.ground(t.ax + (t.bx - t.ax) * s, t.az + (t.bz - t.az) * s) + tapeHeight(t, s);
     // Flying over it, or it is already on the ground.
     if (bottom > y || y - t.ground(t.ax + (t.bx - t.ax) * s, t.az + (t.bz - t.az) * s) < 0.3) return;
@@ -400,7 +398,7 @@ export class Knockables {
   }
 
   /** Knocks `it` over, struck at (hx, hz). */
-  private knock(it: Item, car: Vehicle, sp: number, across: number, fx: number, fz: number, hx: number, hz: number): void {
+  private knock(it: Item, car: Vehicle, sp: number, across: number, fx: number, fz: number, hx: number, hz: number, hy: number): void {
     const m = it.kind.mass;
     const M = car.params.mass;
     const share = it.kind.fling;
@@ -412,9 +410,9 @@ export class Knockables {
     b.v.x += fz * side * sp * 0.12 * share;
     b.v.z += -fx * side * sp * 0.12 * share;
     b.v.y = (0.8 + sp * 0.12) * share;
-    // Struck low, at the bumper: the spin that follows from where the blow lands.
+    // The spin that follows from where the blow lands.
     const com = b.group.position;
-    const r = va.set(hx, it.y + 0.45, hz).sub(com);
+    const r = va.set(hx, hy, hz).sub(com);
     const j = vb.copy(b.v);
     this.invInertia(b, vc.crossVectors(r, j), b.w);
     b.w.multiplyScalar(0.8).add(vd.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(2));
@@ -428,7 +426,7 @@ export class Knockables {
     car.impact = Math.max(car.impact, sev);
     if (m >= 50 && sp > 4 && car.hits.length < 32) {
       const inv = qa.copy(car.q).invert();
-      const at = vb.set(hx, it.y + 0.5, hz).sub(car.p).applyQuaternion(inv);
+      const at = vb.set(hx, hy, hz).sub(car.p).applyQuaternion(inv);
       const push = vc.set(-car.v.x, 0, -car.v.z).normalize().applyQuaternion(inv);
       car.hits.push({ x: at.x, y: at.y, z: at.z, nx: push.x, ny: push.y, nz: push.z, speed: sp * 0.5, kind: 'post' });
     }
@@ -516,7 +514,7 @@ export class Knockables {
     const Y = Math.max(size.y, 0.3);
     const Z = Math.max(size.z, 0.3);
     const invI = new THREE.Vector3(12 / (Y * Y + Z * Z), 12 / (X * X + Z * Z), 12 / (X * X + Y * Y));
-    const b: Body = { group, v: new THREE.Vector3(), w: new THREE.Vector3(), half: size.multiplyScalar(0.5), invI, still: 0, age: 0, asleep: false, sink: -1 };
+    const b: Body = { group, v: new THREE.Vector3(), w: new THREE.Vector3(), half: size.multiplyScalar(0.5), invI, still: 0, age: 0, asleep: false, wide: it.name === 'gate', sink: -1 };
     it.body = b;
     return b;
   }
@@ -532,18 +530,36 @@ export class Knockables {
   private stepBody(b: Body, dt: number, stage: Stage): void {
     const g = b.group;
     b.v.y -= 9.81 * dt;
+    const px = g.position.x;
+    const pz = g.position.z;
     g.position.addScaledVector(b.v, dt);
+    // A gate is wider than a bridge deck: its parapets keep it from going over.
+    if (b.wide && stage.deckAt) {
+      const was = stage.deckAt(px, pz, 0);
+      if (g.position.y > was - 0.5 && Number.isNaN(stage.deckAt(g.position.x, g.position.z, 0))) {
+        g.position.x = px;
+        g.position.z = pz;
+        b.v.x = b.v.z = 0;
+      }
+    }
     qa.set(b.w.x * dt * 0.5, b.w.y * dt * 0.5, b.w.z * dt * 0.5, 0).multiply(g.quaternion);
     g.quaternion.set(g.quaternion.x + qa.x, g.quaternion.y + qa.y, g.quaternion.z + qa.z, g.quaternion.w + qa.w).normalize();
     // Ground contacts at the box's corners.
     let deepest = 0;
     let touching = false;
-    for (let k = 0; k < 8; k++) {
-      const r = va.set(k & 1 ? b.half.x : -b.half.x, k & 2 ? b.half.y : -b.half.y, k & 4 ? b.half.z : -b.half.z).applyQuaternion(g.quaternion);
+    // On a bridge deck, or fallen off it: ask for the surface at its own height.
+    const was = stage.level;
+    stage.level = g.position.y;
+    // A gate's ends can hang past a bridge deck, so it needs points between them.
+    const across = b.wide ? 5 : 2;
+    for (let k = 0; k < across * 4; k++) {
+      const x = ((k >> 2) / (across - 1)) * 2 - 1;
+      const r = va.set(x * b.half.x, k & 2 ? b.half.y : -b.half.y, k & 1 ? b.half.z : -b.half.z).applyQuaternion(g.quaternion);
       const px = g.position.x + r.x;
       const pz = g.position.z + r.z;
       const pen = stage.heightAt(px, pz) - (g.position.y + r.y);
-      if (pen <= 0) continue;
+      // (Far below the surface: it went down beside a ledge, not through it.)
+      if (pen <= 0 || (b.wide && pen > 1.5)) continue;
       touching = true;
       deepest = Math.max(deepest, pen);
       // Velocity of that corner.
@@ -570,6 +586,7 @@ export class Knockables {
         b.w.add(vd);
       }
     }
+    stage.level = was;
     if (touching) {
       g.position.y += deepest * 0.8;
       // Scraping along: bleed off what is left.
@@ -586,7 +603,37 @@ export class Knockables {
   }
 }
 
-/** Rewrites a tape run's vertices from the heights of its two ends. */
+/** Where along a line (0 at its first end, 1 at its second) it crosses the car's
+ *  footprint, or null if it misses. */
+function crossing(x0: number, z0: number, x1: number, z1: number, car: Vehicle, fx: number, fz: number, hz: number): number | null {
+  // Ends in the footprint's axes (a along the nose, b across).
+  const ax = x0 - car.p.x;
+  const az = z0 - car.p.z;
+  const a0 = ax * fx + az * fz;
+  const b0 = ax * fz - az * fx;
+  const da = (x1 - x0) * fx + (z1 - z0) * fz;
+  const db = (x1 - x0) * fz - (z1 - z0) * fx;
+  // Clip the run's parameter to the rectangle (Liang-Barsky).
+  let s0 = 0;
+  let s1 = 1;
+  for (const [p, q] of [
+    [-da, a0 + hz],
+    [da, hz - a0],
+    [-db, b0 + BODY_HALF_W],
+    [db, BODY_HALF_W - b0],
+  ]) {
+    if (Math.abs(p) < 1e-9) {
+      if (q < 0) return null;
+      continue;
+    }
+    const r = q / p;
+    if (p < 0) s0 = Math.max(s0, r);
+    else s1 = Math.min(s1, r);
+    if (s0 > s1) return null;
+  }
+  return (s0 + s1) / 2;
+}
+
 /** Height of a tape run above the ground at `s` (0 at end A, 1 at end B). */
 function tapeHeight(t: Tape, s: number): number {
   if (t.cutK < 0) {

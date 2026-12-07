@@ -8,7 +8,7 @@ import { addEnds } from './endsMesh';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, ROCKINESS, Stage } from './stage';
-import type { Obstacle, Prop } from './stage';
+import type { Bridge, Obstacle, Prop } from './stage';
 import type { River } from './river';
 import { knock } from './knock';
 import type { Part } from './knock';
@@ -437,10 +437,9 @@ export function rockGeometry(seed: number, color: number): THREE.BufferGeometry 
  *  once placed at a centreline point with yaw atan2(dx, dz) + PI. */
 const GANTRY_W = ROAD_HALF * 2 + 2.4;
 
-export function gantryGroup(color: number, label: string): THREE.Group {
+export function gantryGroup(color: number, label: string, w = GANTRY_W): THREE.Group {
   const g = new THREE.Group();
   const post = colorGeo(new THREE.BoxGeometry(0.4, 5, 0.4).translate(0, 2.5, 0), 0x333338);
-  const w = GANTRY_W;
   const beam = colorGeo(new THREE.BoxGeometry(w, 1.1, 0.3).translate(0, 5, 0), color);
   const mat = retroMaterial({ spec: 0.3, gloss: 30 });
   const l = new THREE.Mesh(post, mat);
@@ -458,9 +457,24 @@ export function gantryGroup(color: number, label: string): THREE.Group {
   return g;
 }
 
-/** Puts a gantry across the road at `index`, knockable by either leg. `root` sits at the origin. */
-export function placeGantry(root: THREE.Object3D, road: { xs: ArrayLike<number>; ys: ArrayLike<number>; zs: ArrayLike<number>; dxs: ArrayLike<number>; dzs: ArrayLike<number> }, index: number, color: number, label: string): THREE.Group {
-  const g = gantryGroup(color, label);
+interface GantryRoad {
+  xs: ArrayLike<number>;
+  ys: ArrayLike<number>;
+  zs: ArrayLike<number>;
+  dxs: ArrayLike<number>;
+  dzs: ArrayLike<number>;
+  groundAt(x: number, z: number): number;
+  bridges?: Bridge[];
+}
+
+/** Puts a gantry across the road at `index`, knockable by its legs or its beam.
+ *  On a bridge it is bolted to the deck's sides; elsewhere, where the land falls
+ *  away beside the road, its legs stand on piers. `root` sits at the origin. */
+export function placeGantry(root: THREE.Object3D, road: GantryRoad, index: number, color: number, label: string): THREE.Group {
+  const br = road.bridges?.find((b) => Math.abs(b.i - index) <= b.half + 1);
+  // Just outside the slab (which is 0.45 m wider than the driving width).
+  const width = br ? (br.deck + 0.65) * 2 : GANTRY_W;
+  const g = gantryGroup(color, label, width);
   g.position.set(road.xs[index], road.ys[index], road.zs[index]);
   g.rotation.y = Math.atan2(road.dxs[index], road.dzs[index]) + Math.PI;
   root.add(g);
@@ -468,8 +482,29 @@ export function placeGantry(root: THREE.Object3D, road: { xs: ArrayLike<number>;
     c.updateMatrix();
     return { mesh: c as THREE.Mesh, index: -1, local: c.matrix.clone() };
   });
-  const w = GANTRY_W / 2;
+  const w = width / 2;
   knock.add(root, 'gate', { x: g.position.x, y: g.position.y, z: g.position.z, rot: g.rotation.y, s: 1 }, parts, [{ x: -w, z: 0 }, { x: w, z: 0 }]);
+  // What carries the legs stays put when the gate is knocked off it.
+  const footMat = retroMaterial({ spec: 0.1, gloss: 20 });
+  for (const side of [-w, w]) {
+    let depth: number;
+    if (br) {
+      // A bracket down the side of the girder.
+      depth = br.half > 100 ? 1.9 : br.half > 26 ? 1.35 : 0.9;
+    } else {
+      const x = g.position.x + side * Math.cos(g.rotation.y);
+      const z = g.position.z - side * Math.sin(g.rotation.y);
+      let low = Infinity;
+      for (const [ox, oz] of [[0, 0], [0.3, 0.3], [-0.3, 0.3], [0.3, -0.3], [-0.3, -0.3]]) low = Math.min(low, road.groundAt(x + ox, z + oz));
+      const drop = g.position.y - low;
+      if (drop < 0.05) continue;
+      depth = drop + 0.3;
+    }
+    const size = br ? 0.5 : 0.6;
+    const foot = new THREE.Mesh(colorGeo(new THREE.BoxGeometry(size, depth, size).translate(0, -depth / 2, 0), br ? 0x333338 : 0x8a8884), footMat);
+    foot.position.x = side;
+    g.add(foot);
+  }
   return g;
 }
 

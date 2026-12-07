@@ -465,6 +465,8 @@ export interface Track {
    *  Where the road passes under itself it picks the deck or the road below. */
   level?: number;
   heightAt(x: number, z: number): number;
+  /** Deck height if (x, z) is on a bridge deck, else NaN (left out where there are no bridges). */
+  deckAt?(x: number, z: number, pad?: number): number;
   physicsHeightAt(x: number, z: number, bumpiness: number): number;
   normalAt(x: number, z: number, out: { x: number; y: number; z: number }): void;
   distanceToRoad(x: number, z: number): number;
