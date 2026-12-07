@@ -34,7 +34,8 @@ function flameTexture(): THREE.Texture {
 }
 
 export class Flames {
-  private root = new THREE.Group();
+  /** Exported so its shader can be compiled before a run (see `warmShaders`). */
+  readonly root = new THREE.Group();
   private life = 0;
   private duration = 0.1;
   private strength = 0;

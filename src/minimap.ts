@@ -14,6 +14,7 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => 
 
 const BG: [number, number, number, number] = [8, 8, 10, 184];
 const SEA: [number, number, number, number] = [30, 78, 118, 205];
+const WHITE: [number, number, number, number] = [255, 255, 255, 255];
 
 type Layer = { canvas: HTMLCanvasElement; g: CanvasRenderingContext2D };
 
@@ -81,7 +82,10 @@ export class Minimap {
     const b = Math.min(track.length - 1, progress + AHEAD);
 
     const coast = track.coast;
+    // Only read back when there is water on the map (a readback is a fresh array each frame).
+    let wet = false;
     if (coast) {
+      wet = true;
       // The sea, out from the shoreline to well past the edge of the map.
       const g = this.sea.g;
       g.beginPath();
@@ -105,6 +109,7 @@ export class Minimap {
           const p = rv.pts[k];
           const q = rv.pts[k + 3];
           if (Math.abs(p.x - car.p.x) > 420 || Math.abs(p.z - car.p.z) > 420) continue;
+          wet = true;
           g.lineWidth = Math.max(1.5, p.w * 2 * scale);
           g.beginPath();
           g.moveTo(px(p.x, p.z), py(p.x, p.z));
@@ -171,10 +176,17 @@ export class Minimap {
     g.fill();
 
     // Composite: hard-edged disc, thresholded shapes, dithered road fade.
-    const sea = this.sea.g.getImageData(0, 0, N, N).data;
+    // (Written straight into the output: no per-pixel arrays, as this runs every frame.)
+    const sea = wet ? this.sea.g.getImageData(0, 0, N, N).data : null;
     const road = this.road.g.getImageData(0, 0, N, N).data;
     const top = this.top.g.getImageData(0, 0, N, N).data;
     const o = this.img.data;
+    const put = (k: number, c: ArrayLike<number>) => {
+      o[k] = c[0];
+      o[k + 1] = c[1];
+      o[k + 2] = c[2];
+      o[k + 3] = c[3];
+    };
     for (let y = 0; y < N; y++) {
       for (let x = 0; x < N; x++) {
         const k = (y * N + x) * 4;
@@ -184,14 +196,14 @@ export class Minimap {
           o[k + 3] = 0;
           continue;
         }
-        let col: ArrayLike<number> = BG;
-        if (top[k + 3] > 110) col = [top[k], top[k + 1], top[k + 2], 255];
-        else if (road[k + 3] > 90 && road[k] / 255 > BAYER[(x & 3) + (y & 3) * 4]) col = [255, 255, 255, 255];
-        else if (sea[k + 3] > 127) col = SEA;
-        o[k] = col[0];
-        o[k + 1] = col[1];
-        o[k + 2] = col[2];
-        o[k + 3] = col[3];
+        if (top[k + 3] > 110) {
+          o[k] = top[k];
+          o[k + 1] = top[k + 1];
+          o[k + 2] = top[k + 2];
+          o[k + 3] = 255;
+        } else if (road[k + 3] > 90 && road[k] / 255 > BAYER[(x & 3) + (y & 3) * 4]) put(k, WHITE);
+        else if (sea && sea[k + 3] > 127) put(k, SEA);
+        else put(k, BG);
       }
     }
     this.out.g.putImageData(this.img, 0, 0);

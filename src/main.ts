@@ -22,7 +22,7 @@ import { RetroPipeline, retroUniforms } from './retro';
 import { Vehicle, defaultParams, DriveInput } from './vehicle';
 import { Minimap } from './minimap';
 import { setHalfTextures } from './textures';
-import { nextGeometryId, releaseSceneryAfterUpload } from './memory';
+import { nextGeometryId, releaseSceneryAfterUpload, warmShaders } from './memory';
 import { Life } from './life';
 import { drawPreview } from './preview';
 import { CarModel } from './cars/model';
@@ -544,7 +544,7 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   const round = champRun ? `ROUND ${champRun.round + 1}/${champRun.champ.stages.length} · ` : '';
   $('stageName').innerHTML = `${round}${spec.name.toUpperCase()} · ${((st.finishIndex - st.startIndex) / 1000).toFixed(2)} KM<br><span class="cond">${SEASON_LABEL[spec.season]} · ${cond.label} · ${cond.grip} · ${TIRE_SPECS[tire].name} TYRES</span>`;
   setProgressMarks(st.checkpoints.map((c) => (c - st.startIndex) / (st.finishIndex - st.startIndex)));
-  renderer.compile(scene, chase.camera);
+  warmShaders(renderer, scene, chase.camera, [carMesh.root, ghostMesh.root, flames.root]);
 }
 
 function setProgressMarks(fracs: number[]): void {
@@ -616,7 +616,7 @@ function loadEndless(cfg: EndlessConfig): void {
   if (Number.isFinite(tr.finishIndex)) setProgressMarks(tr.checkpoints.map((c) => (c - tr.startIndex) / (tr.finishIndex - tr.startIndex)));
   else setProgressMarks([]);
   // Compile every shader now rather than mid-run.
-  renderer.compile(scene, chase.camera);
+  warmShaders(renderer, scene, chase.camera, [carMesh.root, ghostMesh.root, flames.root]);
 }
 
 /** Top-right label: biome, sector, distance and the sector's conditions. */

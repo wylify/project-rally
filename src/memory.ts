@@ -59,3 +59,59 @@ export function releaseSceneryAfterUpload(root: THREE.Object3D, since: number, k
   }
   return freed;
 }
+
+/**
+ * Compiles the shader of everything under `scene` now (behind a loading
+ * cover), hidden objects included: three.js only compiles what is visible, and
+ * a shader compiled mid-run (the first time something comes into view) can
+ * freeze a frame for 50-200 ms on some systems (Direct3D on Windows most of all).
+ */
+export function warmShaders(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, extra: THREE.Object3D[] = []): void {
+  const hidden: THREE.Object3D[] = [];
+  // Borrowed for the moment (the car may be parked in the menu's scene).
+  const moved: [THREE.Object3D, THREE.Object3D | null][] = [];
+  for (const o of extra) if (o.parent !== scene) {
+    moved.push([o, o.parent]);
+    scene.add(o);
+  }
+  scene.traverse((o) => {
+    if (!o.visible) {
+      hidden.push(o);
+      o.visible = true;
+    }
+  });
+  // A material shared by plain and instanced meshes needs a shader for each:
+  // stand-ins of the kind not yet in the scene get both compiled (ground
+  // chunks streamed in later are plain, scenery using the same material is
+  // instanced).
+  const stand = new THREE.Group();
+  const kinds = new Map<THREE.Material, number>();
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || (o as THREE.SkinnedMesh).isSkinnedMesh) return;
+    const bit = (o as THREE.InstancedMesh).isInstancedMesh ? 2 : 1;
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) kinds.set(mat, (kinds.get(mat) ?? 0) | bit);
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(9, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(9, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(6, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(9, 3));
+  for (const [mat, k] of kinds) {
+    if (k === 3) continue;
+    stand.add(k === 1 ? new THREE.InstancedMesh(geo, mat, 1) : new THREE.Mesh(geo, mat));
+  }
+  scene.add(stand);
+  try {
+    renderer.compile(scene, camera);
+  } finally {
+    scene.remove(stand);
+    for (const o of stand.children) (o as THREE.InstancedMesh).dispose?.();
+    geo.dispose();
+    for (const o of hidden) o.visible = false;
+    for (const [o, parent] of moved) {
+      if (parent) parent.add(o);
+      else scene.remove(o);
+    }
+  }
+}

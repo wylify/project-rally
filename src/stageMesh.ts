@@ -880,36 +880,44 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       yield;
     }
     if (full.length) {
-      // Keep only the vertices the triangles use.
-      const local = new Map<number, number>();
-      const used: number[] = [];
-      const idx = full.map((l) => {
-        let k = local.get(l);
-        if (k === undefined) {
-          local.set(l, (k = used.length));
-          used.push(l);
+      // Keep only the vertices the triangles use. (Typed arrays rather than a
+      // Map: chunks are built while driving, and their garbage adds up.)
+      const local = new Int32Array(ln).fill(-1);
+      const used = new Int32Array(ln);
+      let nUsed = 0;
+      const idx = ln > 65535 ? new Uint32Array(full.length) : new Uint16Array(full.length);
+      for (let t = 0; t < full.length; t++) {
+        const l = full[t];
+        let k = local[l];
+        if (k < 0) {
+          k = local[l] = nUsed;
+          used[nUsed++] = l;
         }
-        return k;
-      });
-      const pos = new Float32Array(used.length * 3);
-      const nor = new Float32Array(used.length * 3);
-      const col = new Float32Array(used.length * 3);
-      const mix = new Float32Array(used.length * 2);
-      used.forEach((l, k) => {
+        idx[t] = k;
+      }
+      const pos = new Float32Array(nUsed * 3);
+      const nor = new Float32Array(nUsed * 3);
+      const col = new Float32Array(nUsed * 3);
+      const mix = new Float32Array(nUsed * 2);
+      for (let k = 0; k < nUsed; k++) {
+        const l = used[k];
         pos[k * 3] = stage.ox + (wi0 + (l % lnx)) * CELL;
         pos[k * 3 + 1] = height[l];
         pos[k * 3 + 2] = stage.oz + (wj0 + Math.floor(l / lnx)) * CELL;
-        nor.set(gNor.subarray(l * 3, l * 3 + 3), k * 3);
-        col.set(gCol.subarray(l * 3, l * 3 + 3), k * 3);
-        mix.set(gMix.subarray(l * 2, l * 2 + 2), k * 2);
-      });
+        for (let c = 0; c < 3; c++) {
+          nor[k * 3 + c] = gNor[l * 3 + c];
+          col[k * 3 + c] = gCol[l * 3 + c];
+        }
+        mix[k * 2] = gMix[l * 2];
+        mix[k * 2 + 1] = gMix[l * 2 + 1];
+      }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       geo.setAttribute('aMix', new THREE.BufferAttribute(mix, 2));
-      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(used.length * 2), 2));
-      geo.setIndex(idx);
+      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(nUsed * 2), 2));
+      geo.setIndex(new THREE.BufferAttribute(idx, 1));
       geo.computeBoundingSphere();
       releaseAfterUpload(geo);
       out.add(new THREE.Mesh(geo, terrainMat));

@@ -35,6 +35,11 @@ export interface Volumes {
 }
 
 /** Exhaust level, exhaust brightness (Hz), close-up level, echo send. */
+/** The audio buffer: 'interactive' is the smallest (~10 ms), and any hold-up on
+ *  the audio thread empties it into a click; 'balanced' leaves some room, at a
+ *  delay too small to hear behind the engine. */
+const LATENCY: AudioContextLatencyCategory = 'balanced';
+
 const MIX: Record<CamMode, [number, number, number, number]> = {
   chase: [0.85, 9000, 0.7, 0.16],
   far: [0.68, 6500, 0.45, 0.28],
@@ -89,10 +94,10 @@ export class CarAudio {
     }
     let ctx: AudioContext;
     try {
-      ctx = new AudioContext(this.lowRate ? { latencyHint: 'interactive', sampleRate: 24000 } : { latencyHint: 'interactive' });
+      ctx = new AudioContext(this.lowRate ? { latencyHint: LATENCY, sampleRate: 24000 } : { latencyHint: LATENCY });
     } catch {
       // Not every browser takes a chosen rate.
-      ctx = new AudioContext({ latencyHint: 'interactive' });
+      ctx = new AudioContext({ latencyHint: LATENCY });
     }
     this.ctx = ctx;
 
