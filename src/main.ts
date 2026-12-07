@@ -3227,7 +3227,9 @@ function frame(now: number): void {
         engineDamage: settings.damage === 'full' ? damage.engine : 0,
       });
       if (car.impact > 2) {
-        audio.impact(car.impact);
+        // Anything harder than the light knock drowns it out: full volume.
+        audio.impact(car.impact, car.impact > car.softImpact ? 1 : car.softVolume);
+        car.softImpact = 0;
         input.pad.rumble(Math.min(1, car.impact / 8), 0.6, 220);
         car.impact = 1.9;
       } else if (state === 'running' && car.speed > 3) {

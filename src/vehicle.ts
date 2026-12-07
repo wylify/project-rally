@@ -238,6 +238,9 @@ export class Vehicle {
   slipAngle = 0;
   airborne = false;
   impact = 0; // magnitude of last collision impulse (decays)
+  /** Strength and loudness (0..1) of a light prop knocked over, until it is heard. */
+  softImpact = 0;
+  softVolume = 1;
   bodyScrape = 0;
 
   private readonly bodyPoints: THREE.Vector3[] = [];

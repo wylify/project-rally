@@ -117,18 +117,20 @@ export class WorldSound {
     this.hit(this.soft, 'bandpass', 700, 2, 0.12, 0.06);
   }
 
-  private play(samples: Float32Array<ArrayBuffer>): void {
+  private play(samples: Float32Array<ArrayBuffer>, volume = 1): void {
     const buffer = this.ctx.createBuffer(1, samples.length, this.ctx.sampleRate);
     buffer.copyToChannel(samples, 0);
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(this.crashOut);
+    const gain = this.ctx.createGain();
+    gain.gain.value = volume;
+    source.connect(gain).connect(this.crashOut);
     source.start();
   }
 
   /** Bodywork hitting something solid; `severity` 0..1. */
-  impact(severity: number): void {
-    this.play(crashSamples(this.ctx.sampleRate, severity) as Float32Array<ArrayBuffer>);
+  impact(severity: number, volume = 1): void {
+    this.play(crashSamples(this.ctx.sampleRate, severity) as Float32Array<ArrayBuffer>, volume);
   }
 
   glass(): void {

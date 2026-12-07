@@ -424,6 +424,11 @@ export class Knockables {
     // A thud: light for a pole, a real knock for a lamp post (which also dents).
     const sev = m < 5 ? 2.6 : m < 50 ? 3.6 : Math.min(12, 3 + sp * 0.45);
     car.impact = Math.max(car.impact, sev);
+    // Light things sound much quieter than something solid.
+    if (m < 50 && sev > car.softImpact) {
+      car.softImpact = sev;
+      car.softVolume = m <= 5 ? 0.3 : 0.55;
+    }
     if (m >= 50 && sp > 4 && car.hits.length < 32) {
       const inv = qa.copy(car.q).invert();
       const at = vb.set(hx, hy, hz).sub(car.p).applyQuaternion(inv);

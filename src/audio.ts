@@ -81,7 +81,7 @@ export class CarAudio {
   private compression = [0, 0, 0, 0];
   private knockCooldown = 0;
   private crashedAt = -1;
-  private crashSeverity = 0;
+  private crashLoudness = 0;
 
   /** Weak devices (ULTRA LOW): mix at 24 kHz, half the work for the engine
    *  synth and half the memory for the noise loops. Read when sound starts. */
@@ -153,6 +153,7 @@ export class CarAudio {
     worldGain.connect(this.effectsVolume);
     // Crashes skip the steady layers' trim, and echo off the surroundings.
     const crash = ctx.createGain();
+    crash.gain.value = 0.7;
     crash.connect(this.effectsVolume);
     crash.connect(this.echoIn);
     this.world = new WorldSound(ctx, worldGain, crash);
@@ -339,19 +340,21 @@ export class CarAudio {
     });
   }
 
-  impact(strength: number): void {
+  /** `volume` below 1 is for light things knocked over. */
+  impact(strength: number, volume = 1): void {
     const ctx = this.ctx;
     if (!ctx || !this.world || strength < 2) return;
     // Even a modest knock should be felt; 12 m/s and up is the full crash.
     const severity = Math.min(1, 0.2 + (strength - 2) / 12);
     // Grinding along a wall is one crash, not dozens on top of each other.
-    if (ctx.currentTime - this.crashedAt < 0.18 && severity <= this.crashSeverity) return;
+    const loudness = severity * volume;
+    if (ctx.currentTime - this.crashedAt < 0.18 && loudness <= this.crashLoudness) return;
     this.crashedAt = ctx.currentTime;
-    this.crashSeverity = severity;
-    this.world.impact(severity);
+    this.crashLoudness = loudness;
+    this.world.impact(severity, volume);
     const t = ctx.currentTime;
     this.duck.gain.cancelScheduledValues(t);
-    this.duck.gain.setTargetAtTime(1 - 0.6 * severity, t, 0.008);
+    this.duck.gain.setTargetAtTime(1 - 0.6 * loudness, t, 0.008);
     this.duck.gain.setTargetAtTime(1, t + 0.12 + 0.2 * severity, 0.18);
   }
 
