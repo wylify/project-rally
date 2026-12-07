@@ -70,6 +70,8 @@ interface Pal {
   biome: Biome;
 }
 
+/** The grey that bare rock takes on high ground (cool: the grade warms sunlit ground, which turns it grey-beige on screen). */
+const HIGH_ROCK = new THREE.Color(0x94a0b4);
 /** Snow lines blend down from this height when one side has none. */
 const NO_SNOW = 1500;
 
@@ -461,6 +463,7 @@ export class EndlessView {
   }
 
   // ---------------------------------------------------------------- shading
+  private rockNow = new THREE.Color();
   private groundAt(p: Pal, x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw: number): [number, number] {
     const b = this.track.base;
     const water = this.track.waterLevel;
@@ -469,12 +472,24 @@ export class EndlessView {
     out.lerp(p.c3, smoothstep(-0.05, 0.45, fbm(x / 260, z / 260, b.seed + 21, 3)) * 0.7);
     const f = this.track.forestAt(x, z);
     if (f > 0) out.lerp(p.floor, f * 0.6);
-    const steep = smoothstep(0.86, 0.64, ny);
-    out.lerp(p.rock, steep);
+    // High up, steep ground is bare rock, pale grey-beige rather than earth.
+    const hr = p.biome.highRock ?? 1;
+    const alt = hr > 0 ? this.track.altitude(y) * hr : 0;
+    let steep = smoothstep(0.86 + 0.1 * alt, 0.64 + 0.1 * alt, ny);
+    if (alt > 0) steep = Math.min(1, steep * (1 + 0.6 * alt));
+    out.lerp(alt > 0 ? this.rockNow.copy(p.rock).lerp(HIGH_ROCK, 0.9 * alt) : p.rock, steep);
+    // High up, slopes not quite steep enough to be bare are stony: grey scree
+    // with rock showing through, not grass.
+    const scree = alt * smoothstep(0.97, 0.86, ny) * (1 - steep) * (1 - Math.min(1, f * 1.5));
+    if (scree > 0) {
+      out.lerp(this.rockNow, scree * 0.6);
+      steep = Math.max(steep, scree * 0.55);
+    }
     if (y > p.snowLine) out.lerp(p.white, smoothstep(p.snowLine, p.snowLine + 50, y) * (1 - steep * 0.45));
     const coast = this.track.coast;
     if (!coast && water !== null && y < water + 1.5) out.lerp(p.shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
-    let dirt = smoothstep(0.25, 0.6, fbm(x / 14, z / 14, b.seed + 41, 2)) * 0.35;
+    // (No loose earth on the high rock.)
+    let dirt = smoothstep(0.25, 0.6, fbm(x / 14, z / 14, b.seed + 41, 2)) * 0.35 * (1 - steep * alt);
     if (coast) {
       const k = coast.sandAt(x, z) * (1 - steep) * smoothstep(SEA_LEVEL + 5.5, SEA_LEVEL + 3, y);
       out.lerp(this.sand, k);
@@ -482,7 +497,8 @@ export class EndlessView {
       dirt += (0.9 - dirt) * k;
     }
     if (d < hw + 4) {
-      const v = smoothstep(hw + 4, hw + 1, d);
+      // (Not up a cut face high in the mountains: that is rock to the road's edge.)
+      const v = smoothstep(hw + 4, hw + 1, d) * (alt > 0 ? 1 + (smoothstep(0.5, 0.85, ny) - 1) * alt : 1);
       out.lerp(p.verge, v);
       dirt = Math.max(dirt, v * 0.95);
     }

@@ -38,9 +38,15 @@ export const retroUniforms = {
   // Exhaust flames: a brief orange point light behind the car.
   uFlamePos: { value: new THREE.Vector3() },
   uFlame: { value: 0 },
+  // A sea of cloud over the land (cloud.ts): 0 = none.
+  uCloudOn: { value: 0 },
+  uCloudBase: { value: -1e4 },
+  uCloudTop: { value: -1e4 },
+  uCloudLit: { value: new THREE.Color(1, 1, 1) }, // its top in the sun
+  uCloudShade: { value: new THREE.Color(0.7, 0.72, 0.74) }, // inside and underneath
 };
 
-const common = /* glsl */ `
+export const retroCommon = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform vec3 uSkyTop;
@@ -71,6 +77,29 @@ const common = /* glsl */ `
     float s = max(dot(dir, uSunDir), 0.0);
     float low = 1.0 - smoothstep(0.05, 0.42, uSunDir.y);
     return uFogColor + uSunColor * (pow(s, 8.0) * 0.22 + pow(s, 3.0) * 0.18 * low);
+  }
+  uniform float uCloudOn;
+  uniform float uCloudBase;
+  uniform float uCloudTop;
+  uniform vec3 uCloudLit;
+  uniform vec3 uCloudShade;
+  // How much of the way from the camera to p (d metres off) runs inside the cloud.
+  float cloudPath(vec3 p, float d) {
+    float y0 = cameraPosition.y;
+    float lo = min(y0, p.y);
+    float hi = max(y0, p.y);
+    float inside = max(0.0, min(hi, uCloudTop) - max(lo, uCloudBase));
+    float span = hi - lo;
+    return span > 0.5 ? d * inside / span : (y0 > uCloudBase && y0 < uCloudTop ? d : 0.0);
+  }
+  // Seen through the cloud: its sunlit top from above, grey from in and under it;
+  // and the land under it lies in its shade.
+  vec3 cloudOver(vec3 c, vec3 p, float d) {
+    if (uCloudOn <= 0.0) return c;
+    c *= 1.0 - 0.28 * uCloudOn * (1.0 - smoothstep(uCloudBase - 6.0, uCloudBase + 6.0, p.y));
+    float a = 1.0 - exp(-cloudPath(p, d) / 26.0);
+    float above = smoothstep(uCloudTop - 10.0, uCloudTop + 10.0, cameraPosition.y);
+    return mix(c, mix(uCloudShade, uCloudLit, above), a * uCloudOn);
   }
 `;
 
@@ -397,6 +426,7 @@ const fragment = /* glsl */ `
 
     #ifndef NOFOG
       c = mix(c, fogColorFor(V), fogAmount(dist, vWorld.y));
+      c = cloudOver(c, vWorld, dist);
     #endif
     gl_FragColor = vec4(c, uOpacity);
   }
@@ -474,8 +504,8 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
       uWind: { value: opts.wind ?? 0 },
     },
     defines,
-    vertexShader: common + vertex,
-    fragmentShader: common + fragment,
+    vertexShader: retroCommon + vertex,
+    fragmentShader: retroCommon + fragment,
     transparent: opacity < 1,
     depthWrite: opacity >= 1,
     side: opts.side ?? THREE.FrontSide,
@@ -498,7 +528,7 @@ export function skyMaterial(cloudiness: number, cloudColor: number): THREE.Shade
         gl_Position = p.xyww;
       }`,
     fragmentShader:
-      common +
+      retroCommon +
       /* glsl */ `
       uniform float uTime;
       uniform float uCloud;
@@ -537,9 +567,82 @@ export function skyMaterial(cloudiness: number, cloudColor: number): THREE.Shade
         }
         // Haze band at the horizon.
         c = mix(c, uFogColor, (1.0 - smoothstep(-0.02, 0.14, d.y)) * 0.85);
+        if (uCloudOn > 0.0) {
+          float cy = cameraPosition.y;
+          float up = smoothstep(uCloudBase - 8.0, uCloudBase + 8.0, cy);
+          float over = smoothstep(uCloudTop - 8.0, uCloudTop + 8.0, cy);
+          // Under it, a low grey ceiling; in it, nothing but cloud; over it, the
+          // cloud sea fills everything below the horizon.
+          c = mix(c, uCloudShade * (0.92 + 0.08 * d.y), (1.0 - up) * smoothstep(-0.04, 0.2, d.y) * uCloudOn);
+          c = mix(c, uCloudShade, up * (1.0 - over) * uCloudOn);
+          c = mix(c, uCloudLit * (0.94 - 0.1 * smoothstep(-0.3, 0.0, d.y)), over * (1.0 - smoothstep(-0.1, 0.01, d.y)) * uCloudOn);
+        }
         gl_FragColor = vec4(c, 1.0);
       }`,
     side: THREE.BackSide,
+    depthWrite: false,
+  });
+}
+
+/**
+ * The top of the sea of cloud, seen from above: a wide disc kept under the
+ * camera at the cloud's top, billowing, lit by the sun and fading into the
+ * haze far off. Hidden (by the caller) once the camera is down in the cloud.
+ */
+export function cloudSeaMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...retroUniforms },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      varying vec3 vWorld;
+      float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vn(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+      }
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vec2 q = w.xz / 140.0 + vec2(uTime * 0.004, uTime * 0.0015);
+        // Billows rise a few metres; the far edge sinks a little so it meets the horizon.
+        w.y += (vn(q) * 0.7 + vn(q * 2.7) * 0.3) * 9.0 - 3.0;
+        vWorld = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader:
+      retroCommon +
+      /* glsl */ `
+      uniform float uTime;
+      varying vec3 vWorld;
+      float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vn(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+      }
+      float fbm(vec2 p) {
+        float s = 0.0, a = 0.5;
+        for (int i = 0; i < 4; i++) { s += vn(p) * a; p = p * 2.07 + 5.3; a *= 0.5; }
+        return s;
+      }
+      void main() {
+        vec2 q = vWorld.xz / 90.0 + vec2(uTime * 0.006, uTime * 0.002);
+        float n = fbm(q);
+        // Lit on the sun's side of each billow, shaded in the hollows.
+        float lit = 0.78 + 0.32 * smoothstep(0.25, 0.85, n - fbm(q - uSunDir.xz * 0.25) + 0.5);
+        vec3 c = uCloudLit * lit * (0.9 + 0.12 * n);
+        vec3 V = vWorld - cameraPosition;
+        float dist = length(V);
+        float low = 1.0 - smoothstep(0.05, 0.42, uSunDir.y);
+        float sd = max(dot(normalize(V), uSunDir), 0.0);
+        c += uSunColor * (pow(sd, 10.0) * 0.25 * (0.5 + low));
+        c = mix(c, fogColorFor(V / max(dist, 0.01)), fogAmount(dist, vWorld.y) * 0.85);
+        // Near the camera, and while it is barely over the cloud, the cloud is
+        // left to the haze in every other surface (cloudOver): no hard plane.
+        float a = smoothstep(uCloudTop + 6.0, uCloudTop + 40.0, cameraPosition.y) * smoothstep(40.0, 160.0, length(V.xz));
+        gl_FragColor = vec4(c, a * uCloudOn);
+      }`,
+    transparent: true,
     depthWrite: false,
   });
 }

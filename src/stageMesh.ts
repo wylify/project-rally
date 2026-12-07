@@ -724,24 +724,39 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   const topY = Math.max(hiY + 10, highs[highs.length - 1]);
   const rockDark = rock.clone().multiplyScalar(0.72);
   const rockPale = rock.clone().lerp(new THREE.Color(0xd8d4cc), 0.25);
+  // High up, steep ground is bare rock, pale grey-beige rather than earth.
+  const loY = highs[Math.floor(highs.length * 0.15)];
+  const midY = Math.max(loY + 1, highs[Math.floor(highs.length * 0.55)]);
+  const highRock = b.highRock ?? 1;
+  const altitude = (y: number) => (highRock > 0 ? smoothstep(loY, midY, y) * highRock : 0);
+  // (Cool: the grade warms sunlit ground, which turns it grey-beige on screen.)
+  const rockHigh = rock.clone().lerp(new THREE.Color(0x94a0b4), 0.9);
+  const rockHighDark = rockHigh.clone().multiplyScalar(0.74);
+  const rockHighPale = rockHigh.clone().lerp(new THREE.Color(0xdcd8d0), 0.3);
+  const rockNow = new THREE.Color();
+  const toneNow = new THREE.Color();
   /** 0..1 bare rock: steep faces, crests and high ground, outcrops in rocky
    *  country; soil stays in the hollows. `curv` > 0 where the ground is convex. */
   const rockAt = (x: number, z: number, y: number, ny: number, curv: number, d: number, hw: number): number => {
     // The slope where rock takes over wanders, so faces break up into outcrops and grassy gullies.
     // (Rocky country bares its rock on gentler slopes: ~28° in the Alps, ~36° on farmland.)
-    const thr = 0.78 + 0.1 * rocky + 0.06 * fbm(x / 45, z / 45, b.seed + 77, 3);
+    const thr = 0.78 + 0.1 * rocky + 0.06 * fbm(x / 45, z / 45, b.seed + 77, 3) + 0.1 * altitude(y);
     let r = smoothstep(thr, thr - 0.06, ny);
     const sloped = smoothstep(0.985, 0.9, ny);
     // Crests and the lips of cuts are bare; hollows hold soil.
     // (Not the lips of the road's own ditches.)
     r += smoothstep(0.015, 0.09, curv) * sloped * (0.35 + 0.5 * rocky) * smoothstep(hw + 6, hw + 14, d);
-    r -= smoothstep(0.015, 0.08, -curv) * 0.45;
+    // (High up, the foot of a cut face is rock too.)
+    r -= smoothstep(0.015, 0.08, -curv) * 0.45 * (1 - 0.7 * altitude(y));
     // Outcrops and slabs on gentler slopes in rocky country.
     r += rocky * smoothstep(0.66, 0.74, fbm(x / 26, z / 26, b.seed + 79, 3) * 0.5 + 0.5) * sloped;
     // The high ground is barer.
     r += smoothstep(hiY, topY, y) * sloped * 0.5 * rocky;
     // Bare or not: a short transition, so rock reads as rock, not as olive grass.
-    return smoothstep(0.25, 0.75, clamp(r, 0, 1));
+    const bare = smoothstep(0.25, 0.75, clamp(r, 0, 1));
+    // High up a face is all rock, not rock showing through grass.
+    const a = altitude(y);
+    return a > 0 ? Math.min(1, bare * (1 + 0.6 * a)) : bare;
   };
   /** Writes the ground colour into `out` and returns [rockMix, dirtMix]. */
   const groundAt = (x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw = ROAD_HALF, curv = 0): [number, number] => {
@@ -752,12 +767,22 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     if (f > 0) out.lerp(floor, f * 0.6);
     let steep = rockAt(x, z, y, ny, curv, d, hw);
     // Rock in bands and blocks of its own tone, not one flat grey.
-    out.lerp(rock, steep);
+    const alt = altitude(y);
+    out.lerp(alt > 0 ? rockNow.copy(rock).lerp(rockHigh, alt) : rock, steep);
     const tone = fbm(x / 9, y / 3.5 + z / 23, b.seed + 81, 2);
-    out.lerp(tone > 0 ? rockPale : rockDark, steep * Math.min(1, Math.abs(tone) * 1.6) * 0.6);
+    const toned = tone > 0 ? (alt > 0 ? toneNow.copy(rockPale).lerp(rockHighPale, alt) : rockPale) : alt > 0 ? toneNow.copy(rockDark).lerp(rockHighDark, alt) : rockDark;
+    out.lerp(toned, steep * Math.min(1, Math.abs(tone) * 1.6) * 0.6);
+    // High up, slopes not quite steep enough to be bare are stony: grey scree
+    // with rock showing through, not grass.
+    const scree = alt * smoothstep(0.97, 0.86, ny) * (1 - steep) * (1 - Math.min(1, f * 1.5));
+    if (scree > 0) {
+      out.lerp(rockNow.copy(rock).lerp(rockHigh, alt), scree * 0.6);
+      steep = Math.max(steep, scree * 0.55);
+    }
     if (y > b.snowLine) out.lerp(white, smoothstep(b.snowLine, b.snowLine + 50, y) * (1 - steep * 0.45));
     if (!coast && water !== null && y < water + 1.5) out.lerp(shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
-    let dirt = smoothstep(0.25, 0.6, fbm(x / 14, z / 14, b.seed + 41, 2)) * 0.35;
+    // (No loose earth on the high rock.)
+    let dirt = smoothstep(0.25, 0.6, fbm(x / 14, z / 14, b.seed + 41, 2)) * 0.35 * (1 - steep * alt);
     const rv = stage.rivers.length ? stage.riverLook(x, z) : null;
     if (rv) {
       // Dark wet earth at the water's edge, pale gravel on the inside of bends.
@@ -811,7 +836,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       dirt = Math.max(dirt, 0.5);
     }
     if (d < hw + 4) {
-      const v = smoothstep(hw + 4, hw + 1, d);
+      // (Not up a cut face high in the mountains: that is rock to the road's edge.)
+      const v = smoothstep(hw + 4, hw + 1, d) * (alt > 0 ? lerpN(1, smoothstep(0.5, 0.85, ny), alt) : 1);
       out.lerp(verge, v);
       dirt = Math.max(dirt, v * 0.95);
       steep *= 1 - v;

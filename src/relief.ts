@@ -343,15 +343,131 @@ export function softenCrests(ys: number[], l: Level, ease = 1): number[] {
  * climbs on the other, changing over every few hundred metres. On the higher
  * levels there are also short rock cuttings, walled on both sides. `side` is +1
  * or -1, `i` the road sample, `reach` the distance at which the land is left as
- * it is.
+ * it is. `shelf` (0..1) makes the side that climbs a steep cut face.
  */
-export function openVerge(t: number, ry: number, d: number, hw: number, l: Level, seed: number, i: number, side: number, reach: number): number {
+export function openVerge(t: number, ry: number, d: number, hw: number, l: Level, seed: number, i: number, side: number, reach: number, shelf = 0): number {
   const wall = RELIEF[l].wall;
   const lean = smoothstep(-0.16, 0.16, fbm(i / 230, 3.1, seed + 811, 2));
   // (Squared, so that where they change over, both sides are still fairly low.)
   let slope = lerp(0.07, wall, (side > 0 ? lean : 1 - lean) ** 2);
   if (l >= 4) slope = lerp(slope, wall, smoothstep(l === 5 ? 0.24 : 0.32, l === 5 ? 0.34 : 0.42, fbm(i / 95, 7.7, seed + 813, 2)));
+  // A shelf's cut face: steep rock right from the verge.
+  if (shelf > 0) slope = lerp(slope, 2.2, shelf);
   const top = ry + 0.4 + Math.max(0, d - (hw + 2.5)) * slope;
   if (t <= top) return t;
   return top + (t - top) * lerp(0.1, 1, smoothstep(23, reach - 1, d));
+}
+
+// ---------------------------------------------------------------- shelf roads
+/** Grid (m) of a shelf's land, how far from the road it reaches (m) and how
+ *  far along the road each sample's say carries (m). */
+const SHELF_G = 8;
+const SHELF_R = 150;
+const SHELF_SIGMA = 60;
+/** Road samples between those that shape a shelf. */
+export const SHELF_STEP = 6;
+/** Metres out from the road's centre by which the land has fallen (or risen) in full. */
+const SHELF_FULL = 24;
+/** Metres either side of the road at which the land's lean across it is read. */
+const SHELF_LEAN = 60;
+
+/**
+ * How much of a landscape's road at sample i may run as a shelf (0..1), from
+ * its share (`share` of the road, about) and the seed; what the road passes
+ * there (towns, bridges, hairpins) is for the caller to rule out.
+ */
+export function shelfShare(share: number, seed: number, i: number): number {
+  const th = (0.5 - share) * 0.86;
+  return smoothstep(th - 0.04, th + 0.04, fbm(i / 260, 4.4, seed + 907, 2));
+}
+
+/** How the land leans across the road at (x, z), heading (dx, dz): its height
+ *  SHELF_LEAN m out on the shelf's + side less that on the - side. */
+export function leanAcross(ground: (x: number, z: number) => number, x: number, z: number, dx: number, dz: number): number {
+  return ground(x + dz * SHELF_LEAN, z - dx * SHELF_LEAN) - ground(x - dz * SHELF_LEAN, z + dx * SHELF_LEAN);
+}
+
+/** A shelf sample's tilt: how fully it is a shelf (`k`), signed by the side the land rises on. */
+export function shelfTilt(k: number, lean: number): number {
+  return k * clamp(lean / 7, -1, 1);
+}
+
+/** How far a shelf drops (and climbs, on its other side) at a hill level (m). */
+export function shelfDrop(l: Level): { up: number; down: number } {
+  const down = 12 + 8 * l;
+  return { up: down * 0.55, down };
+}
+
+/**
+ * Shelf roads: a road cut into a mountainside, the land climbing steeply on
+ * one side of it and falling away on the other. Each road sample has its say
+ * (`add`) on the land around it, by how fully it is a shelf and which way;
+ * the land takes the weighted mean of what the road near it says, so it is
+ * smooth everywhere, and goes back to its own shape away from the road and
+ * where two parts of the road disagree. Right by the road the ground is the
+ * road's (the stamp); its cut face and drop are steepened there by the caller.
+ */
+export class Shelf {
+  /** Weighted sum of what the samples say, and of their weights, per grid point. */
+  private said = new Map<number, number>();
+  private weight = new Map<number, number>();
+
+  constructor(
+    readonly up: number,
+    readonly down: number,
+  ) {}
+
+  /** Road sample at (x, z), heading (dx, dz), tilted `t` (-1..1: + raises the
+   *  + side, drops the other). `moved` hears of each grid point it changes. */
+  add(x: number, z: number, dx: number, dz: number, t: number, moved?: (x: number, z: number) => void): void {
+    const G = SHELF_G;
+    const R = Math.ceil(SHELF_R / G);
+    const ci = Math.round(x / G);
+    const cj = Math.round(z / G);
+    const s2 = SHELF_SIGMA * SHELF_SIGMA;
+    for (let j = cj - R; j <= cj + R; j++)
+      for (let i = ci - R; i <= ci + R; i++) {
+        const ex = i * G - x;
+        const ez = j * G - z;
+        const d2 = ex * ex + ez * ez;
+        if (d2 > SHELF_R * SHELF_R) continue;
+        const w = Math.exp(-d2 / s2);
+        const p = ex * dz - ez * dx;
+        const v = t === 0 ? 0 : (p * t > 0 ? this.up : -this.down) * Math.abs(t) * smoothstep(0, SHELF_FULL, Math.abs(p));
+        const k = (i + 50000) * 100000 + (j + 50000);
+        this.said.set(k, (this.said.get(k) ?? 0) + w * v);
+        this.weight.set(k, (this.weight.get(k) ?? 0) + w);
+        moved?.(i * G, j * G);
+      }
+  }
+
+  private at(i: number, j: number): number {
+    const k = (i + 50000) * 100000 + (j + 50000);
+    const w = this.weight.get(k);
+    // (Where little road has a say, the land keeps more of its own shape.)
+    return w ? this.said.get(k)! / (w + 1) : 0;
+  }
+
+  /** How much the land at (x, z) is raised (or lowered) for the shelves. */
+  height(x: number, z: number): number {
+    const G = SHELF_G;
+    const i = Math.floor(x / G);
+    const j = Math.floor(z / G);
+    const tx = x / G - i;
+    const tz = z / G - j;
+    return lerp(lerp(this.at(i, j), this.at(i + 1, j), tx), lerp(this.at(i, j + 1), this.at(i + 1, j + 1), tx), tz);
+  }
+}
+
+/** Land `h` with a shelf's `s` on it, never sunk under water (`water`: its level, or
+ *  null) where it stood above it: a lake must not creep up a shelf's drop. */
+export function onShelf(h: number, s: number, water: number | null): number {
+  if (s >= 0 || water === null) return h + s;
+  return Math.max(h + s, Math.min(h, water + 1.5));
+}
+
+/** The stamp's blend from road to land beside a shelf (`k` 0..1): the cut face
+ *  and the drop start right at the verge, not tens of metres out. */
+export function shelfBlend(w: number, d: number, hw: number, k: number): number {
+  return k > 0 ? lerp(w, smoothstep(hw + 1.4, hw + 6.5, d), k) : w;
 }

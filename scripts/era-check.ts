@@ -28,8 +28,9 @@ for (let k = 0; k < N; k++) {
   else if (JSON.stringify(s1) !== s0) bad++;
   if (s2.biome === 'test-b') takenB++;
   else if (JSON.stringify(s2) !== JSON.stringify(s1)) moved++;
-  // The era is only kept in a stage's code when it changes the stage.
-  if ((s1.biome === 'test-a') !== (trimBuild(seed, { E: e1 }).E === e1)) bad++;
+  // The era is only kept in a stage's code when it changes the stage (from the original landscapes').
+  const original = specFromSeed(seed, {}, 0).biome;
+  if ((s1.biome !== original) !== (trimBuild(seed, { E: e1 }).E === e1)) bad++;
 }
 console.log({ shareA: takenA / N, expectA: 1 / entrants(e1), shareB: takenB / N, expectB: 2 / entrants(e2), bad, moved });
 console.log('alpine borders, before and after A:', neighboursOf('alpine', top), neighboursOf('alpine', e1));

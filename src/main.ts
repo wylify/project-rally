@@ -16,9 +16,10 @@ import type { Season } from './biomes';
 import { afterPaint, isBusy, whileBusy } from './busy';
 import { buildSky, buildStageScene, TerrainStream } from './stageMesh';
 import { BIOME_MIN_SECTORS, EndlessTrack, biomeCanChange, biomeEvery } from './endless';
+import { Highland } from './highland';
 import type { EndlessConfig } from './endless';
 import { EndlessView } from './endlessMesh';
-import { RetroPipeline, retroUniforms } from './retro';
+import { RetroPipeline, cloudSeaMaterial, retroUniforms } from './retro';
 import { Vehicle, defaultParams, DriveInput } from './vehicle';
 import { Minimap } from './minimap';
 import { setHalfTextures } from './textures';
@@ -138,6 +139,7 @@ const smoke = new Dust(0x3c3c42);
 const spray = new Dust(0xe2f0f4);
 /** Gulls, sheep and the helicopter of the loaded world. */
 let life: Life | null = null;
+let highland: Highland | null = null;
 let wasRoofed = false;
 const precip = new Precip();
 const debris = new Debris();
@@ -351,6 +353,8 @@ function unloadWorld(): void {
   knock.clear();
   life?.dispose();
   life = null;
+  highland?.dispose();
+  highland = null;
   if (stageGroup) {
     scene.remove(stageGroup);
     disposeGroup(stageGroup);
@@ -386,6 +390,40 @@ function setLook(b: Biome): void {
   // Golden grade on clear days; cloud and fresh snow keep it cool and clean.
   pipeline.setLight(b.sun, b.ambient, b.night ? 0 : Math.max(0.15, 1 - b.cloudiness * 0.8) * (b.groundKind === 'snow' ? 0.5 : 1));
 }
+
+// ------------------------------------------------------------------ the sea of cloud
+const cloudSea = new THREE.Mesh(new THREE.CircleGeometry(1, 64, 0, Math.PI * 2).rotateX(-Math.PI / 2), cloudSeaMaterial());
+cloudSea.frustumCulled = false;
+cloudSea.visible = false;
+scene.add(cloudSea);
+/** The layer as shown: eased toward the one under the car, faded in and out across biome changes. */
+const cloudNow = { on: 0, base: 0, top: 0, set: false };
+
+/** The sea of cloud where the car is, into the shaders; `snap` skips the easing (a new road, a reset). */
+function updateCloud(dt: number, snap = false): void {
+  const l = stage?.cloudAt?.(progress) ?? null;
+  const k = snap ? 1 : 1 - Math.exp(-dt * 0.6);
+  cloudNow.on += ((l ? 1 : 0) - cloudNow.on) * k;
+  if (l) {
+    if (!cloudNow.set || snap) Object.assign(cloudNow, { base: l.base, top: l.top, set: true });
+    cloudNow.base += (l.base - cloudNow.base) * k;
+    cloudNow.top += (l.top - cloudNow.top) * k;
+  }
+  const u = retroUniforms;
+  const on = cloudNow.on > 0.01 ? cloudNow.on : 0;
+  u.uCloudOn.value = on;
+  u.uCloudBase.value = cloudNow.base;
+  u.uCloudTop.value = cloudNow.top;
+  // Its top takes the sunlight (and the night); inside and under it, the haze's own grey.
+  u.uCloudLit.value.set(world.cloudColor).multiply(tmpColor.set(world.sun)).lerp(tmpColor.set(world.fog), world.night ? 0.6 : 0.12);
+  u.uCloudShade.value.set(world.fog).multiplyScalar(0.96);
+  const cam = chase.camera.position;
+  const r = chase.camera.far * 0.95;
+  cloudSea.visible = on > 0 && cam.y > cloudNow.top + 6;
+  cloudSea.position.set(cam.x, cloudNow.top, cam.z);
+  cloudSea.scale.set(r, 1, r);
+}
+const tmpColor = new THREE.Color();
 
 /** Light, fog, sky and weather effects for a (dressed) biome. */
 function applyLook(b: Biome): void {
@@ -505,6 +543,10 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   scene.add(stageGroup);
   life = new Life(st, b, spec.seed);
   scene.add(life.root);
+  if (b.cloud) {
+    highland = new Highland(st, b, spec.seed);
+    scene.add(highland.root);
+  }
   sky = buildSky(b);
   scene.add(sky);
   applyLook(b);
@@ -573,6 +615,11 @@ function loadEndless(cfg: EndlessConfig): void {
   const b = track.dressedFor(0);
   life = new Life(track, b, cfg.seed % 100003);
   scene.add(life.root);
+  // Cloud lands at the start, or perhaps along the way.
+  if (b.cloud || (cfg.biomeKm && (cfg.era ?? 0) > 0)) {
+    highland = new Highland(track, b, cfg.seed % 100003);
+    scene.add(highland.root);
+  }
   sky = buildSky(b);
   scene.add(sky);
   precipKind = undefined;
@@ -706,6 +753,7 @@ function startRun(): void {
   raceTime = 0;
   countdown = 3.2;
   progress = lastGood = maxProgress = stage.startIndex;
+  updateCloud(0, true);
   wrongWayTime = 0;
   wrongWayShown = false;
   offTrackTimer = 0;
@@ -3155,6 +3203,8 @@ function frame(now: number): void {
       dust.update(dt);
       spray.update(dt);
       if (life) life.update(dt, progress, renderP, chase.camera.position);
+      // Fallen rocks the car runs into take a little of its speed.
+      if (highland) car.v.multiplyScalar(Math.pow(0.95, highland.update(dt, progress, renderP, car.v, chase.camera.position)));
       // Windmill sails.
       endless?.view.animate(dt);
       for (const wheel of (stageGroup?.userData.spinners as THREE.Object3D[] | undefined) ?? []) wheel.rotation.z += dt * 0.7;
@@ -3256,7 +3306,8 @@ function frame(now: number): void {
   }
 
   if (state === 'menu') {
-    // Menus: the parked car in its landscape.
+    // Menus: the parked car in its landscape (no sea of cloud).
+    retroUniforms.uCloudOn.value = 0;
     if (!backdrop.active) document.body.classList.add('scenic');
     syncParkedCar();
     menuFocus(dt);
@@ -3264,7 +3315,10 @@ function frame(now: number): void {
     backdrop.update(dt, { mode: garage.open ? 'garage' : 'home', live: menuSceneLive(), focusX: focus.x, focusY: focus.y, quality: g.density, reach: g.fog, stickX: menuStick().x, stickY: menuStick().y });
   } else {
     if (backdrop.active) leaveBackdrop();
-    if (stage) pipeline.render(renderer, scene, chase.camera);
+    if (stage) {
+      updateCloud(dt);
+      pipeline.render(renderer, scene, chase.camera);
+    }
     else {
       renderer.setClearColor(0x101420);
       renderer.clear();
@@ -3440,7 +3494,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
+(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

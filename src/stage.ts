@@ -9,9 +9,11 @@
 // any seed gives a repeatable stage: see tracks.ts.
 
 import { River } from './river';
+import { cloudDensity, cloudSurface, layerOver, looseOver } from './cloud';
+import type { CloudLayer } from './cloud';
 import type { Follow } from './river';
 import type { Barrier, Biome, Season, Surface } from './biomes';
-import { END_CLEAR, Massif, STAGE_SWELL, TUNNEL_EVEN, evenStretch, evenTunnel, boxBlur, capGrade, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, swellAt, type RoadFeature } from './relief';
+import { END_CLEAR, Massif, SHELF_STEP, STAGE_SWELL, Shelf, leanAcross, shelfBlend, shelfDrop, shelfShare, shelfTilt, TUNNEL_EVEN, evenStretch, evenTunnel, boxBlur, capGrade, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, swellAt, type RoadFeature } from './relief';
 import { Coast, SEA_LEVEL, SHORE_KEEP } from './coast';
 import type { CoastSpec } from './coast';
 import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, deckSurface, roadSurface } from './features';
@@ -461,6 +463,10 @@ export interface Track {
   tunnels?: Span[];
   /** Height of a tunnel roof over (x, z), if under one. */
   ceilingAt?(x: number, z: number): number;
+  /** The sea of cloud over sample i (cloud lands), else null. */
+  cloudAt?(i: number): CloudLayer | null;
+  /** Stretches of road [from, to) left loose by a landslide (highland.ts). */
+  loose?: [number, number][];
   /** Height of the body the next queries are for (NaN: the top surface).
    *  Where the road passes under itself it picks the deck or the road below. */
   level?: number;
@@ -691,10 +697,12 @@ export class Stage implements Track {
     this.makeBridges();
     this.makeOverpasses();
     this.shapeCreeks();
+    this.layShelf();
     this.planEnds();
     this.computeBank();
     this.buildHeightfield();
     this.computeWater();
+    this.layCloud();
     const rng = mulberry32(spec.seed * 31 + 11);
     if (this.town) this.buildTown(rng);
     if (spec.farms > 0) this.placeFarms(rng);
@@ -734,7 +742,7 @@ export class Stage implements Track {
 
   /** Background forest density 0..1 (dense patches with clearings; none in fields and villages). */
   forestAt(x: number, z: number): number {
-    const f = forestAtFor(this.biome, x, z);
+    const f = forestAtFor(this.biome, x, z) * this.belowTreeLine(x, z);
     if (this.coast && this.coast.inland(x, z) < 46) {
       // Wooded islands out at sea.
       return this.coast.isleAt(x, z) > 7 ? Math.max(f, 0.6) : 0;
@@ -2327,7 +2335,7 @@ export class Stage implements Track {
     const r = this.ramp;
     const climb = r ? (this.spec.reverse ? -this.spec.climb : this.spec.climb) * smoothstep(-0.12, 1.12, ((x - r.x) * r.ux + (z - r.z) * r.uz) / r.len) : 0;
     const fit = this.landFit ? this.landFit(x, z) : 0;
-    if (!this.coast) return h + climb + fit + (this.massif ? this.massif.height(x, z) : 0);
+    if (!this.coast) return h + climb + fit + (this.massif ? this.massif.height(x, z) : 0) + (this.shelf ? this.shelf.height(x, z) : 0);
     // By the sea, not down to the shore.
     const inland = fit ? fit * smoothstep(30, 110, this.coast.inland(x, z)) : 0;
     const away = this.massif ? this.massif.height(x, z) * smoothstep(60, 220, this.coast.inland(x, z)) : 0;
@@ -2340,6 +2348,61 @@ export class Stage implements Track {
   private landFit: ((x: number, z: number) => number) | null = null;
   /** Mountainsides and valleys standing back from the road. */
   private massif: Massif | null = null;
+  /** Shelf roads: the land tilted across the road, and how fully each sample is one (0..1). */
+  private shelf: Shelf | null = null;
+  shelfK: Float32Array | null = null;
+
+  /**
+   * Where the landscape cuts its road into the mountainside (biome `shelf`):
+   * the land is tilted across the road the way it already leans, climbing on
+   * one side and falling away on the other. Not by towns, bridges, fords,
+   * tunnels, jumps, crossings, hairpins or the ends, which want level ground.
+   */
+  private layShelf(): void {
+    const share = this.biome.shelf ?? 0;
+    if (!share || this.coast) return;
+    const n = this.length;
+    const k = new Float32Array(n);
+    for (let i = 0; i < n; i++) k[i] = shelfShare(share, this.spec.seed, i);
+    const off = (a: number, b: number) => k.fill(0, clamp(a, 0, n), clamp(b + 1, 0, n));
+    off(0, this.startIndex + 120);
+    off(this.finishIndex - 100, n - 1);
+    if (this.town) off(this.town[0] - 80, this.town[1] + 80);
+    if (this.switchbacks) off(this.switchbacks.a - 60, this.switchbacks.b + 60);
+    for (const t of this.tunnels) off(t.a - 80, t.b + 80);
+    for (const c of this.crossings) for (const i of [c.a, c.b]) off(i - 150, i + 150);
+    for (const br of this.bridges) off(br.i - br.half - 50, br.i + br.half + 50);
+    for (const f of this.fords) off(f.i - 70, f.i + 70);
+    for (const j of this.jumpAt) off(j - 50, j + 50);
+    for (const a of this.arches) off(a - 60, a + 60);
+    // Hairpins: the land would lean both ways at once.
+    for (let i = 25; i < n - 25; i += 5) {
+      const turn = Math.acos(clamp(this.dxs[i - 25] * this.dxs[i + 25] + this.dzs[i - 25] * this.dzs[i + 25], -1, 1));
+      if (turn > 2.2) off(i - 30, i + 30);
+    }
+    if (!k.some((v) => v > 0)) return;
+    const soft = boxBlur(k, 20);
+    // Which way the land leans, read every few samples and evened along the road.
+    const ground = (x: number, z: number) => this.terrainRaw(x, z);
+    const leans: number[] = [];
+    for (let i = 0; i < n; i += SHELF_STEP) leans.push(leanAcross(ground, this.xs[i], this.zs[i], this.dxs[i], this.dzs[i]));
+    const lean = boxBlur(leans, 5);
+    const drop = shelfDrop(this.levels.hills);
+    const shelf = new Shelf(drop.up, drop.down);
+    const tilt = new Float32Array(n);
+    for (let i = 0; i < n; i++) tilt[i] = shelfTilt(soft[i], lean[Math.min(lean.length - 1, Math.round(i / SHELF_STEP))]);
+    for (let i = 0; i < n; i += SHELF_STEP) shelf.add(this.xs[i], this.zs[i], this.dxs[i], this.dzs[i], tilt[i]);
+    this.shelf = shelf;
+    this.shelfK = tilt.map(Math.abs);
+  }
+
+  /** Is the road between samples a and b (partly) a shelf? */
+  private onShelf(a: number, b: number): boolean {
+    const k = this.shelfK;
+    if (!k) return false;
+    for (let i = Math.max(0, a); i <= Math.min(k.length - 1, b); i += 4) if (k[i] > 0.2) return true;
+    return false;
+  }
 
   private raiseMassif(l: Levels['hills']): void {
     const m = new Massif(l, this.spec.seed);
@@ -2845,6 +2908,8 @@ export class Stage implements Track {
           const tk = town ? smoothstep(town[0] - 40, town[0], n) * (1 - smoothstep(town[1], town[1] + 40, n)) : 0;
           const flat = lerp(hw + 2.2, hw + 16, tk);
           let w = smoothstep(flat, STAMP_RADIUS - 4, d);
+          const sk = this.shelfK ? this.shelfK[n] : 0;
+          w = shelfBlend(w, d, hw, sk);
           // The road's embankment stops short of the shore, so beaches stay
           // low and cliffs stay sheer.
           if (this.coast) w = Math.max(w, smoothstep(26, 10, this.coast.inland(x, z)) * smoothstep(hw + 3, hw + 12, d));
@@ -2856,7 +2921,7 @@ export class Stage implements Track {
           const banks = this.bridges.some((br) => Math.abs(br.i - n) < br.half + 6) ? 0 : snow;
           if (banks > 0) side = Math.max(side * (1 - banks), 0) + banks * (0.75 + 0.35 * (fbm(n / 40, 2.2, this.spec.seed, 2) * 0.5 + 0.5)) * Math.exp(-(((d - (hw + 2.1)) / 1.35) ** 2));
           let ground = lerp(ry, t, w);
-          ground = openVerge(ground, ry, d, hw, this.levels.hills, this.spec.seed, n, ex * this.dzs[n] - ez * this.dxs[n] >= 0 ? 1 : -1, STAMP_RADIUS);
+          ground = openVerge(ground, ry, d, hw, this.levels.hills, this.spec.seed, n, ex * this.dzs[n] - ez * this.dxs[n] >= 0 ? 1 : -1, STAMP_RADIUS, sk);
           t = ground + side * (1 - w) * (1 - tk);
           }
         }
@@ -3127,6 +3192,44 @@ export class Stage implements Track {
   }
 
   surfaceAt(x: number, z: number): SurfaceSample {
+    let s = this.drySurfaceAt(x, z);
+    if (!this.cloud) return s;
+    if (s.onRoad && this.loose.length) s = looseOver(s, this.loose, this.nearestIndex(x, z));
+    const dense = cloudDensity(this.cloud, this.heightAt(x, z));
+    return dense > 0.3 ? { ...s, surface: cloudSurface(s.surface, dense) } : s;
+  }
+
+  loose: [number, number][] = [];
+
+  /** The sea of cloud over the stage (cloud lands only). */
+  cloud: CloudLayer | null = null;
+
+  cloudAt(): CloudLayer | null {
+    return this.cloud;
+  }
+  /** Trees give out above this height (cloud lands with a tree line). */
+  private treeLine = Infinity;
+
+  /** Lays the sea of cloud at the height the road's own heights call for. */
+  private layCloud(): void {
+    const c = this.biome.cloud;
+    if (!c) return;
+    this.cloud = layerOver(c, this.ys, this.startIndex, this.finishIndex);
+    if (c.treeLine !== undefined) this.treeLine = this.cloud.top + c.treeLine;
+    // Snow on the highest peaks only, far above the cloud.
+    if (c.snowAbove !== undefined) this.biome.snowLine = this.cloud.top + c.snowAbove;
+  }
+
+  /** 1 where trees grow, falling to 0 over the tree line. */
+  belowTreeLine(x: number, z: number): number {
+    if (this.treeLine === Infinity) return 1;
+    const y = this.heightAt(x, z);
+    // Ragged: the trees reach higher up the gullies than over the spurs.
+    const t = this.treeLine + fbm(x / 120, z / 120, this.biome.seed + 5, 2) * 40;
+    return 1 - smoothstep(t - 25, t + 15, y);
+  }
+
+  private drySurfaceAt(x: number, z: number): SurfaceSample {
     const d = this.distanceToRoad(x, z);
     const ni = this.nearestIndex(x, z);
     const hw = ni >= 0 ? this.hw[ni] : ROAD_HALF;
@@ -3710,6 +3813,7 @@ export class Stage implements Track {
       }
     }
     if (this.coast && barrier !== 'none') this.railCliffs(barrier === 'wall' ? 'wall' : 'armco', lo, hi);
+    if (this.shelfK && barrier !== 'none') this.railShelves(barrier === 'wall' ? 'wall' : 'armco', lo, hi);
     // Guard rails on the outside of corners with a drop (and some others).
     if (barrier === 'armco' || barrier === 'mixed') {
       for (const nt of this.notes) {
@@ -3728,11 +3832,32 @@ export class Stage implements Track {
         for (const side of [-1, 1]) {
           if (rng() < (barrier === 'wall' ? 0.55 : 0.22)) {
             const kind: Rail['kind'] = barrier === 'wall' || (barrier === 'mixed' && rng() < 0.5) ? 'wall' : 'fence';
-            this.railAlong(kind, i, i + len, side, 2.6 + rng() * 2.5, kind === 'wall' ? 0.4 : 0.22);
+            const out = 2.6 + rng() * 2.5;
+            // (Not out over a shelf's drop: that has its own, at the edge.)
+            if (!this.onShelf(i, i + len)) this.railAlong(kind, i, i + len, side, out, kind === 'wall' ? 0.4 : 0.22);
           }
         }
         i += len + 20 + Math.floor(rng() * 120);
       }
+    }
+  }
+
+  /** A barrier at the edge wherever a shelf road's land falls away steeply. */
+  private railShelves(kind: Rail['kind'], lo: number, hi: number): void {
+    const k = this.shelfK!;
+    let from = lo;
+    let side = 0;
+    for (let i = lo; i <= hi + 6; i += 6) {
+      let s = 0;
+      if (i <= hi && k[i] > 0.3)
+        for (const sd of [-1, 1]) {
+          const p = this.sideOf(i, sd, this.hw[i] + 8);
+          if (this.ys[i] - this.groundAt(p.x, p.z) > 7) s = sd;
+        }
+      if (s === side) continue;
+      if (side !== 0 && i - from > 12) this.railAlong(kind, from, i - 6, side, 1.6, kind === 'wall' ? 0.4 : 0.3);
+      side = s;
+      from = i;
     }
   }
 
@@ -3817,8 +3942,10 @@ export class Stage implements Track {
       const z = this.zs[i] + this.dxs[i] * side * off + (rng() - 0.5) * 3;
       if (this.clearance(x, z) < 4) return;
       if (!this.freeSpot(x, z, 1.8) || !open(x, z)) return;
-      const isRock = rng() < (b.rocks?.roadside ?? 0.12);
+      let isRock = rng() < (b.rocks?.roadside ?? 0.12);
       const scale = 0.6 + rng() * 0.95;
+      // Over the tree line only rocks are left.
+      if (!isRock && this.treeLine < Infinity && rng() > this.belowTreeLine(x, z)) isRock = true;
       // Only palms grow on the sand.
       if (!isRock && !b.species.palm && this.coast && this.coast.sandAt(x, z) > 0.4) return;
       this.addObstacle({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale });
@@ -3841,7 +3968,8 @@ export class Stage implements Track {
       if (this.distanceToRoad(x, z) < 30) continue;
       if (!this.freeSpot(x, z, 2) || !open(x, z)) continue;
       const scale = 0.8 + rng() * 1.0;
-      const isRock = rng() < (b.rocks?.distant ?? 0.08);
+      let isRock = rng() < (b.rocks?.distant ?? 0.08);
+      if (!isRock && this.treeLine < Infinity && rng() > this.belowTreeLine(x, z)) isRock = true;
       if (!isRock && !b.species.palm && this.coast && this.coast.sandAt(x, z) > 0.4) continue;
       this.addObstacle({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale });
     }

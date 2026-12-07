@@ -96,9 +96,11 @@ const DRY: Record<string, number> = {
   'dry grass': 0.6,
   'dry scrub': 0.6,
   undergrowth: 0.55,
+  clay: 0.8,
+  scree: 0.56,
 };
 const SAND = new Set(['sand', 'soft sand', 'sandy grass', 'sand road']);
-const MUD = new Set(['puddle', 'red mud', 'peat', 'wet grass']);
+const MUD = new Set(['puddle', 'red mud', 'peat', 'wet grass', 'wet clay', 'moss']);
 const SNOW = new Set(['packed snow', 'deep snow']);
 
 /** 0 = dry, 1 = soaked, from how far grip has dropped below the dry value. */

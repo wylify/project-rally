@@ -17,11 +17,13 @@ import type { Biome, Surface } from './biomes';
 import { applySeason, nativeSeason } from './seasons';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { Coast, SEA_LEVEL, SHORE_KEEP } from './coast';
+import { CloudTrack, cloudDensity, cloudSurface, looseOver } from './cloud';
+import type { CloudLayer } from './cloud';
 import { CREEK_CLEAR, FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { HillGround, TunnelHill } from './features';
 import type { Ford, Landmark, Span, Switchbacks } from './features';
 import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen } from './stage';
-import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, type RoadFeature } from './relief';
+import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, type RoadFeature } from './relief';
 import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm } from './levels';
 import type { HairpinStyle, Level, Levels } from './levels';
 import { RoadPlanner, bankProfile, wearAt } from './roadgen';
@@ -374,6 +376,11 @@ export class EndlessTrack implements Track {
     this.fitRelief(levels);
     const m = new Massif(levels.hills, this.base.seed);
     if (m.amp) this.massif = m;
+    // Shelf roads, where this landscape (or one the run may pass into) has them.
+    if (!this.coast && ((this.base.shelf ?? 0) > 0 || this.switching)) {
+      const drop = shelfDrop(levels.hills);
+      this.shelf = new Shelf(drop.up, drop.down);
+    }
     if (Number.isFinite(total)) for (let k = 1; START + k * this.sectorLen < this.finishIndex - 50; k++) this.checkpoints.push(START + k * this.sectorLen);
     // First sector's conditions from the menu choices.
     const r = mulberry32(cfg.seed ^ 0x2545f491);
@@ -410,7 +417,87 @@ export class EndlessTrack implements Track {
 
   /** The land as it looks away from the road: `land` with the mountains on it. */
   country(x: number, z: number): number {
-    return this.land(x, z) + this.massifAt(x, z);
+    const h = this.land(x, z) + this.massifAt(x, z);
+    return this.shelf ? onShelf(h, this.shelf.height(x, z), this.waterLevel) : h;
+  }
+
+  /** Heights between which the land counts as high ground (estimated once, from the land around the start). */
+  private highBand: [number, number] | null = null;
+
+  /** 0..1: how high up height y is in this country (for its bare rock). */
+  altitude(y: number): number {
+    if (!this.highBand) {
+      const hs: number[] = [];
+      for (let j = -20; j <= 20; j++) for (let i = -20; i <= 20; i++) hs.push(this.land(i * 75, j * 75));
+      hs.sort((p, q) => p - q);
+      const lo = hs[Math.floor(hs.length * 0.15)];
+      this.highBand = [lo, Math.max(lo + 1, hs[Math.floor(hs.length * 0.55)])];
+    }
+    return smoothstep(this.highBand[0], this.highBand[1], y);
+  }
+
+  /** Shelf roads: the land tilted across the road (relief.ts), and each settled sample's tilt. */
+  private shelf: Shelf | null = null;
+  private shelfT: number[] = [];
+
+  /** How fully sample i is a shelf (0..1): by its landscape, unless it passes
+   *  something that wants level ground. */
+  private shelfGate(i: number): number {
+    const share = (this.switching ? this.biomeAt(i) : this.base).shelf ?? 0;
+    if (!share || i < START + 150) return 0;
+    if (this.switchbacks.some((sw) => i > sw.a - 60 && i < sw.b + 60) || this.tunnelIdx(i, 80) || this.fords.some((f) => Math.abs(f.i - i) < 70)) return 0;
+    // Hairpins: the land would lean both ways at once.
+    const p = Math.max(0, i - 25);
+    const q = Math.min(this.xs.length - 1, i + 25);
+    if (Math.acos(clamp(this.dxs[p] * this.dxs[q] + this.dzs[p] * this.dzs[q], -1, 1)) > 2.2) return 0;
+    return shelfShare(share, this.base.seed, i);
+  }
+
+  /** How fully a shelf sample i is, and which way (-1..1). */
+  shelfAt(i: number): number {
+    return i >= 0 && i < this.shelfT.length ? this.shelfT[i] : 0;
+  }
+
+  /** Lays the shelves along the road that can no longer be torn up, as the
+   *  massif is (with the same margin before the ground is shown). Returns false
+   *  once it is up to date. */
+  private settleShelf(): boolean {
+    const sh = this.shelf;
+    if (!sh) return false;
+    const to = Math.min(this.xs.length - 40, this.complete ? this.xs.length : this.highWater - LOOKBACK);
+    const from = this.shelfT.length;
+    if (from >= to) return false;
+    const stale = new Set<Tile>();
+    const moved = (x: number, z: number) => {
+      for (const dx of [-8, 8])
+        for (const dz of [-8, 8]) {
+          const t = this.tiles.get(tileKey(Math.floor((x + dx) / TILE_M), Math.floor((z + dz) / TILE_M)));
+          if (t) stale.add(t);
+        }
+    };
+    const ground = (x: number, z: number) => this.land(x, z);
+    const end = Math.min(to, from + 300);
+    for (let i = from; i < end; i += SHELF_STEP) {
+      // Evened along the road: soft ends, and the lean of the land around it.
+      let k = 0;
+      let lean = 0;
+      let n = 0;
+      for (let j = i - 30; j <= i + 30; j += SHELF_STEP) {
+        const c = clamp(j, 0, this.xs.length - 1);
+        k += this.shelfGate(c);
+        lean += leanAcross(ground, this.xs[c], this.zs[c], this.dxs[c], this.dzs[c]);
+        n++;
+      }
+      const jump = this.notesIn(i - 50, i + 50).some((nt) => nt.kind === 'jump');
+      const t = jump ? 0 : shelfTilt(k / n, lean / n);
+      for (let j = i; j < i + SHELF_STEP; j++) this.shelfT.push(t);
+      sh.add(this.xs[i], this.zs[i], this.dxs[i], this.dzs[i], t, moved);
+    }
+    for (const t of stale) {
+      t.heightsDirty = true;
+      t.version++;
+    }
+    return true;
   }
 
   /** Tells the massif of the road that can no longer be torn up, well ahead of
@@ -1606,6 +1693,8 @@ export class EndlessTrack implements Track {
       const gantry = START + Math.round((i - START) / this.sectorLen) * this.sectorLen;
       if (Math.abs(i - gantry) < half + 40) continue;
       if (this.switchbacks.some((sw) => i > sw.a - 150 && i < sw.b + 150)) continue;
+      // Nor on a shelf road, whose land was tilted before these were chosen.
+      if (this.shelf && [i - half - 60, i, i + half + 60].some((j) => Math.abs(this.shelfAt(j)) > 0.1)) continue;
       if (kind === 'tunnel') {
         if (this.coast && this.coast.inland(this.xs[i], this.zs[i]) < 60) continue;
         if (this.legEdgesIn(i - half - 150, i + half + 150).some((e) => e.tunnel)) continue;
@@ -1847,6 +1936,7 @@ export class EndlessTrack implements Track {
           }
           raw += this.massifAt(x, z, t.big[idx]);
         }
+        if (this.shelf) raw = onShelf(raw, this.shelf.height(x, z), this.waterLevel);
         if (nn < 0) {
           let h0 = raw;
           if (this.junctions.length || this.pads.length) h0 = endsHeight(this.junctions, this.pads, x, z, h0, () => false);
@@ -1872,12 +1962,14 @@ export class EndlessTrack implements Track {
         if (bk !== 0 && !flatten && !(this.tunnels.length > 0 && this.tunnelIdx(nn, 30))) ry += bk * clamp(ex * this.dzs[nn] - ez * this.dxs[nn], -(this.halfAt(nn) + 1.5), this.halfAt(nn) + 1.5);
         const hw = this.halfAt(nn);
         let w = smoothstep(hw + 2.5, STAMP_RADIUS - 6, d);
+        const sk = flatten ? 0 : Math.abs(this.shelfAt(nn));
+        w = shelfBlend(w, d, hw, sk);
         // As on the stages: no embankment out over the shore.
         if (this.coast) w = Math.max(w, smoothstep(26, 10, this.coast.inland(x, z)) * smoothstep(hw + 3, hw + 12, d));
         const tunnel = this.tunnels.length > 0 && this.tunnelIdx(nn, 20);
         const ditch = flatten || tunnel ? 0 : -0.55 * Math.exp(-(((d - (hw + 2.6)) / 1.3) ** 2));
         let h = lerp(ry, raw, w);
-        h = openVerge(h, ry, d, hw, this.levels.hills, this.base.seed, nn, ex * this.dzs[nn] - ez * this.dxs[nn] >= 0 ? 1 : -1, STAMP_RADIUS);
+        h = openVerge(h, ry, d, hw, this.levels.hills, this.base.seed, nn, ex * this.dzs[nn] - ez * this.dxs[nn] >= 0 ? 1 : -1, STAMP_RADIUS, sk);
         h += ditch * (1 - w);
         // The public road at the start and the service park's apron.
         if (nn < 200 && (this.junctions.length || this.pads.length)) h = endsHeight(this.junctions, this.pads, x, z, h, () => nn > 90 && d < hw + 4);
@@ -1980,6 +2072,39 @@ export class EndlessTrack implements Track {
   }
 
   surfaceAt(x: number, z: number): SurfaceSample {
+    let s = this.drySurfaceAt(x, z);
+    const l = this.cloudAt(this.lastIdx);
+    if (!l) return s;
+    if (s.onRoad && this.loose.length) s = looseOver(s, this.loose, this.lastIdx);
+    const dense = cloudDensity(l, this.heightAt(x, z));
+    return dense > 0.3 ? { ...s, surface: cloudSurface(s.surface, dense) } : s;
+  }
+
+  private clouds = new Map<string, CloudTrack>();
+  /** Stretches of road [from, to) left loose by a landslide (highland.ts). */
+  loose: [number, number][] = [];
+
+  /** The sea of cloud over sample i, where the land has one (cloud lands). */
+  cloudAt(i: number): CloudLayer | null {
+    const b = this.switching ? this.biomeAt(Math.max(0, i)) : this.base;
+    if (!b.cloud) return null;
+    let t = this.clouds.get(b.id);
+    if (!t) this.clouds.set(b.id, (t = new CloudTrack(b.cloud, this.ys)));
+    return t.at(Math.max(0, i));
+  }
+
+  /** 1 where trees grow at sample i, falling to 0 over the cloud land's tree line. */
+  belowTreeLine(x: number, z: number, i: number): number {
+    const b = this.switching ? this.biomeAt(Math.max(0, i)) : this.base;
+    if (b.cloud?.treeLine === undefined) return 1;
+    const l = this.cloudAt(i);
+    if (!l) return 1;
+    // The road's height stands in for the land's beside it.
+    const t = l.top + b.cloud.treeLine + fbm(x / 120, z / 120, this.base.seed + 5, 2) * 40;
+    return 1 - smoothstep(t - 25, t + 15, this.ys[clamp(i, 0, this.ys.length - 1)]);
+  }
+
+  private drySurfaceAt(x: number, z: number): SurfaceSample {
     const d = this.distanceToRoad(x, z);
     const idx = this.nearestIndex(x, z);
     const onRoad = d < this.halfAt(idx < 0 ? this.lastIdx : idx) + 0.3;
@@ -2012,11 +2137,15 @@ export class EndlessTrack implements Track {
    *  (-1 for none: far from the road, the biome where the car is counts). */
   forestAt(x: number, z: number, i = -2): number {
     if (this.coast && this.coast.inland(x, z) < 46) return 0;
-    if (!this.switching) return forestAtFor(this.base, x, z);
+    if (!this.switching) {
+      const f = forestAtFor(this.base, x, z);
+      if (f <= 0 || this.base.cloud?.treeLine === undefined) return f;
+      return f * this.belowTreeLine(x, z, i === -2 ? this.nearestIndex(x, z) : i < 0 ? this.focus : i);
+    }
     if (i === -2) i = this.nearestIndex(x, z);
     const f = this.blendAt(i < 0 ? this.focus : i, (b) => b.forest);
     // As forestAtFor, with the forest share blended across a biome change.
-    return f > 0 ? smoothstep(0.02, 0.2, fbm(x / 210, z / 210, this.base.seed + 77, 3)) * f : 0;
+    return f > 0 ? smoothstep(0.02, 0.2, fbm(x / 210, z / 210, this.base.seed + 77, 3)) * f * this.belowTreeLine(x, z, i < 0 ? this.focus : i) : 0;
   }
 
   /** A number of the biome, blended across a biome change at sample `i`. */
@@ -2212,7 +2341,9 @@ export class EndlessTrack implements Track {
       const z = this.zs[i] + this.dxs[i] * side * off + (rng() - 0.5) * 3;
       if (this.distanceToRoad(x, z) < this.halfAt(i) + 4) return;
       if (!this.freeSpot(x, z, 1.8)) return;
-      const isRock = rng() < (bm.rocks?.endless ?? bm.rocks?.roadside ?? 0.12);
+      let isRock = rng() < (bm.rocks?.endless ?? bm.rocks?.roadside ?? 0.12);
+      // Over a cloud land's tree line only rocks are left.
+      if (!isRock && bm.cloud?.treeLine !== undefined && rng() > this.belowTreeLine(x, z, i)) isRock = true;
       const scale = 0.6 + rng() * 0.95;
       const h = rng();
       let sp = this.pickSpecies(h, bm);
@@ -2543,7 +2674,7 @@ export class EndlessTrack implements Track {
         if (this.xs.length > this.maxSamples) this.popTo(this.maxSamples);
         continue;
       }
-      if (this.settleMassif()) continue;
+      if (this.settleMassif() || this.settleShelf()) continue;
       const genEnd = this.complete;
       let goal = progress + ahead + 600 + SLOT;
       for (const sw of this.switchbacks) if (sw.a - 100 < goal && sw.b + 100 > goal) goal = sw.b + 100;
