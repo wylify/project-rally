@@ -227,7 +227,7 @@ export function applyConditions(b: Biome, c: Conditions): Biome {
       road *= 0.82;
       verge *= 0.85;
     } else if (c.weather === 'fog') road *= 0.97;
-    if (b.id === 'desert' && c.tempC > 30 && !c.precip) road *= 0.96; // dusty and loose
+    if (b.dusty && c.tempC > 30 && !c.precip) road *= 0.96; // dusty and loose
   }
   o.road = surf(b.road, road);
   o.verge = surf(b.verge, verge, { rolling: b.verge.rolling * vergeRoll });

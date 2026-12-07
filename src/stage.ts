@@ -3817,7 +3817,7 @@ export class Stage implements Track {
       const z = this.zs[i] + this.dxs[i] * side * off + (rng() - 0.5) * 3;
       if (this.clearance(x, z) < 4) return;
       if (!this.freeSpot(x, z, 1.8) || !open(x, z)) return;
-      const isRock = rng() < (b.id === 'desert' ? 0.55 : b.id === 'moor' ? 0.4 : 0.12);
+      const isRock = rng() < (b.rocks?.roadside ?? 0.12);
       const scale = 0.6 + rng() * 0.95;
       // Only palms grow on the sand.
       if (!isRock && !b.species.palm && this.coast && this.coast.sandAt(x, z) > 0.4) return;
@@ -3841,7 +3841,7 @@ export class Stage implements Track {
       if (this.distanceToRoad(x, z) < 30) continue;
       if (!this.freeSpot(x, z, 2) || !open(x, z)) continue;
       const scale = 0.8 + rng() * 1.0;
-      const isRock = rng() < (b.id === 'desert' ? 0.5 : b.id === 'moor' ? 0.35 : 0.08);
+      const isRock = rng() < (b.rocks?.distant ?? 0.08);
       if (!isRock && !b.species.palm && this.coast && this.coast.sandAt(x, z) > 0.4) continue;
       this.addObstacle({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale });
     }

@@ -4,7 +4,7 @@
 import './migrate'; // first: moves progress saved under the old name
 import * as THREE from 'three';
 import GUI from 'lil-gui';
-import { BIOMES, Biome } from './biomes';
+import { BIOMES, Biome, ERA, ORIGINAL, newerBiome } from './biomes';
 import { Stage } from './stage';
 import type { PaceNote, Track, TrackSpec } from './stage';
 import { CHAMPIONSHIPS, RIVALS, STAGE_LEVELS, TRACKS, biomeById, describeSpec, referenceTime, rivalTime, specById, specFromSeed, withLevels } from './tracks';
@@ -56,7 +56,7 @@ import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from '
 import { exportSave, importSave, isPersisted, requestPersistence } from './save';
 import { initBackGuard, warnBeforeLeaving } from './back';
 import { isSaved, loadSaved, removeEntry, renameEntry, saveEntry } from './library';
-import { MAX_KM, PARAMS, buildSpec, decodeBuild, encodeBuild, findSeed, parseShareCode, randomBuild, shareCode, trimBuild } from './builder';
+import { ERA_CODE, MAX_KM, PARAMS, buildSpec, choicesOf, decodeBuild, encodeBuild, findSeed, parseShareCode, randomBuild, shareCode, trimBuild, withEra } from './builder';
 import type { Build, Param } from './builder';
 import type { Saved, SavedRoute } from './library';
 import { TIRES, TIRE_SPECS, rateTires, recommendTire } from './tires';
@@ -563,7 +563,7 @@ function setProgressMarks(fracs: number[]): void {
  *  and road rating. */
 function endlessConfig(seed: number): EndlessConfig {
   const b = builderChoices();
-  const base = b.B !== undefined && BIOMES[b.B] ? BIOMES[b.B] : BIOMES[Math.abs(seed) % BIOMES.length];
+  const base = b.B !== undefined && BIOMES[b.B] ? BIOMES[b.B] : (newerBiome(seed >>> 0, ERA) ?? ORIGINAL[Math.abs(seed) % ORIGINAL.length]);
   return {
     biome: applySeason(base, b.S !== undefined && SEASONS[b.S] ? SEASONS[b.S] : nativeSeason(base)),
     seed,
@@ -575,6 +575,7 @@ function endlessConfig(seed: number): EndlessConfig {
     biomeKm: settings.endlessBiomeKm,
     weatherRate: WEATHER_RATE[settings.endlessWeatherRate] ?? 1,
     levels: { twist: settings.stageTwist, hills: settings.stageHills, hairpins: settings.stageHairpins },
+    era: ERA,
   };
 }
 
@@ -582,7 +583,7 @@ function endlessConfig(seed: number): EndlessConfig {
 function endlessKey(cfg: EndlessConfig): string {
   const b = cfg.biome;
   const ss = b.season && b.season !== nativeSeason(biomeById(b.id)) ? `:${b.season}` : '';
-  const every = biomeEvery(b, cfg.biomeKm, cfg.sectorKm);
+  const every = biomeEvery(b, cfg.biomeKm, cfg.sectorKm, cfg.era ?? 0);
   const wr = cfg.changing && (cfg.weatherRate ?? 1) !== 1 ? `:wx${cfg.weatherRate}` : '';
   const hs = (every ? `:biome${every}` : '') + wr + (cfg.levels ? `:r${encodeLevels(cfg.levels)}` : '');
   return cfg.lengthKm > 0 ? `endless:${b.id}:${cfg.lengthKm}${ss}${hs}` : `endless-dist:${b.id}${ss}${hs}`;
@@ -1403,8 +1404,10 @@ function openBuilder(sel: number | string = 0): void {
 }
 
 /** Saves the builder's choices and draws it again with `label` selected. */
-function setChoices(b: Build, label: string): void {
-  settings.stageBuild = encodeBuild(b);
+/** `newest`: a new seed, rolled with the newest landscapes; else the seed keeps its era. */
+function setChoices(b: Build, label: string, newest = false): void {
+  const era = newest ? ERA : (builderChoices()[ERA_CODE] ?? 0);
+  settings.stageBuild = encodeBuild({ ...choicesOf(b), ...(era ? { [ERA_CODE]: era } : {}) });
   saveSettings();
   renderBuilder(label);
 }
@@ -1441,11 +1444,13 @@ addEventListener('resize', () => {
 });
 function renderBuilder(sel: number | string = 0): void {
   const seed = settings.stageSeed;
-  const choices = builderChoices();
-  const forced = trimBuild(seed, choices);
+  const all = builderChoices();
+  const choices = choicesOf(all);
+  const trimmed = trimBuild(seed, all);
+  const forced = choicesOf(trimmed);
   const spec = seededSpec();
   const levels = chosenLevels(spec);
-  const code = shareCode(seed, forced, levels);
+  const code = shareCode(seed, trimmed, levels);
   const bst = loadBest(spec.id);
   const nChosen = Object.keys(choices).filter((c) => !(c === 'G' && choices.G === 1)).length + [settings.stageTwist, settings.stageHills].filter(Boolean).length + (settings.stageHairpins !== 'mixed' ? 1 : 0);
   const own = Object.keys(choices).length - Object.keys(forced).length;
@@ -1528,9 +1533,9 @@ function renderBuilder(sel: number | string = 0): void {
       sub: nChosen ? 'find a new seed that fits your choices' : 'roll a new random seed',
       hint: 'looks through thousands of seeds for one that already has most of your choices, then builds the rest in',
       action: () => whileBusy('FINDING A STAGE…', () => {
-        settings.stageSeed = findSeed(choices);
-        saveSettings();
-        reopen('NEW STAGE');
+        const b = withEra(choices);
+        settings.stageSeed = findSeed(b);
+        setChoices(b, 'NEW STAGE', true);
       }),
     },
     { label: 'SEED', sub: String(seed), hint: '◀ ▶ step through seeds · press to type a seed or a code', step: seedStep, action: () => {
@@ -1546,9 +1551,9 @@ function renderBuilder(sel: number | string = 0): void {
       hint: 'rolls a few of the choices below for you',
       action: () => whileBusy('FINDING A STAGE…', () => {
         const s0 = Math.floor(Math.random() * 1e6);
-        const b = { G: 1, ...randomBuild(s0) };
+        const b = withEra({ G: 1, ...randomBuild(s0) });
         settings.stageSeed = findSeed(b);
-        setChoices(b, 'SURPRISE ME');
+        setChoices(b, 'SURPRISE ME', true);
       }),
     },
     {
@@ -1732,7 +1737,7 @@ function routeOf(cfg: EndlessConfig): SavedRoute {
   const b = cfg.biome;
   return {
     kind: 'endless',
-    key: `endless:${b.id}:${b.season}:${cfg.seed}:${cfg.lengthKm}:0${cfg.biomeKm ? `:b${cfg.biomeKm}` : ''}${(cfg.weatherRate ?? 1) !== 1 ? `:w${cfg.weatherRate}` : ''}${cfg.levels ? `:r${encodeLevels(cfg.levels)}` : ''}`,
+    key: `endless:${b.id}:${b.season}:${cfg.seed}:${cfg.lengthKm}:0${cfg.biomeKm ? `:b${cfg.biomeKm}` : ''}${(cfg.weatherRate ?? 1) !== 1 ? `:w${cfg.weatherRate}` : ''}${cfg.levels ? `:r${encodeLevels(cfg.levels)}` : ''}${cfg.era ? `:e${cfg.era}` : ''}`,
     name: `${b.name} ${cfg.lengthKm > 0 ? `${cfg.lengthKm} km` : 'forever'}`,
     saved: new Date().toISOString(),
     seed: cfg.seed,
@@ -1746,6 +1751,7 @@ function routeOf(cfg: EndlessConfig): SavedRoute {
     biomeKm: cfg.biomeKm ?? 0,
     weatherRate: cfg.weatherRate ?? 1,
     ...(cfg.levels ? { levels: encodeLevels(cfg.levels) } : {}),
+    ...(cfg.era ? { era: cfg.era } : {}),
   };
 }
 
@@ -1762,6 +1768,7 @@ function routeConfig(r: SavedRoute): EndlessConfig {
     biomeKm: r.biomeKm ?? 0,
     weatherRate: r.weatherRate ?? 1,
     levels: r.levels ? decodeLevels(r.levels) : { twist: 0, hills: 0, hairpins: 'mixed' },
+    era: r.era ?? 0,
   };
 }
 

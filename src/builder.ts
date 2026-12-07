@@ -10,7 +10,7 @@
 // choices, then only the rest are forced: the stage stays as much "the seed's
 // own" as it can, and its code stays short.
 
-import { BIOMES } from './biomes';
+import { BIOMES, ERA } from './biomes';
 import type { Season } from './biomes';
 import type { RoadKind } from './features';
 import { clamp, mulberry32 } from './noise';
@@ -239,8 +239,25 @@ export function paramByCode(code: string): Param | undefined {
   return byCode.get(code);
 }
 
+/** Not a choice in the builder: the era of landscapes the seed rolls from
+ *  (see newerBiome). Written last, and only when above 0, so codes without it
+ *  (all made before newer landscapes) keep meaning the stage they always did. */
+export const ERA_CODE = 'E';
+
 export function encodeBuild(b: Build): string {
-  return ORDER.filter((c) => b[c] !== undefined).map((c) => `${c}${b[c]}`).join('');
+  const era = b[ERA_CODE] ? `${ERA_CODE}${b[ERA_CODE]}` : '';
+  return ORDER.filter((c) => b[c] !== undefined).map((c) => `${c}${b[c]}`).join('') + era;
+}
+
+/** The choices of a build, without its era. */
+export function choicesOf(b: Build): Build {
+  const { [ERA_CODE]: _, ...rest } = b;
+  return rest;
+}
+
+/** A build that rolls its seed with the newest landscapes. */
+export function withEra(b: Build): Build {
+  return ERA ? { ...choicesOf(b), [ERA_CODE]: ERA } : choicesOf(b);
 }
 
 /** Reads a code; letters it doesn't know and values out of range are left out. */
@@ -250,6 +267,7 @@ export function decodeBuild(code: string): Build {
     const p = byCode.get(c);
     const v = Number(n);
     if (p && p.options.some((o) => o.v === v)) out[c] = v;
+    else if (c === ERA_CODE && v >= 1 && v <= ERA) out[c] = v;
   }
   return out;
 }
@@ -259,13 +277,11 @@ export function buildSpec(seed: number, b: Build): TrackSpec {
   const force: { biome?: string; season?: Season } = {};
   if (b.B !== undefined) force.biome = BIOMES[b.B]?.id;
   if (b.S !== undefined) force.season = SEASONS[b.S];
-  const s = fromSeed(seed, force);
+  const s = fromSeed(seed, force, b[ERA_CODE] ?? 0);
   for (const c of ORDER) if (b[c] !== undefined && c !== 'B' && c !== 'S') byCode.get(c)!.apply(s, b[c]);
   const code = encodeBuild(b);
-  if (code) {
-    s.id = `seed:${s.seed}+${code}`;
-    s.name = `${s.name} · custom`;
-  }
+  if (code) s.id = `seed:${s.seed}+${code}`;
+  if (encodeBuild(choicesOf(b))) s.name = `${s.name} · custom`;
   return s;
 }
 
@@ -283,7 +299,7 @@ const sameStage = (a: TrackSpec, b: TrackSpec) => JSON.stringify({ ...a, id: '',
 export function trimBuild(seed: number, b: Build): Build {
   const full = buildSpec(seed, b);
   const out: Build = { ...b };
-  for (const c of ORDER) {
+  for (const c of [...ORDER, ERA_CODE]) {
     if (out[c] === undefined) continue;
     const without = { ...out };
     delete without[c];
@@ -300,12 +316,13 @@ export function trimBuild(seed: number, b: Build): Build {
 export function findSeed(b: Build, tries = 2500, rand: () => number = Math.random): number {
   const wanted = ORDER.filter((c) => b[c] !== undefined);
   if (!wanted.length) return Math.floor(rand() * 1e6);
+  const era = b[ERA_CODE] ?? 0;
   const weight = (c: string) => (c === 'B' || c === 'S' ? 4 : 1);
   let best = 0;
   let bestScore = -1;
   for (let k = 0; k < tries; k++) {
     const seed = Math.floor(rand() * 1e6);
-    const own = fromSeed(seed);
+    const own = fromSeed(seed, {}, era);
     let score = 0;
     // Does the seed's own stage already have it? (Making the choice changes nothing.)
     for (const c of wanted) {

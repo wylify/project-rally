@@ -12,7 +12,7 @@
 //
 // Rendering lives in endlessMesh.ts; this file is pure data and physics.
 
-import { BIOMES } from './biomes';
+import { BIOMES, ERA } from './biomes';
 import type { Biome, Surface } from './biomes';
 import { applySeason, nativeSeason } from './seasons';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
@@ -85,26 +85,24 @@ export interface EndlessConfig {
   weatherRate?: number;
   /** Distance between biome changes in km (0 = the biome stays). */
   biomeKm?: number;
+  /** The landscapes it may pass into (see neighboursOf; unset: the original ones). */
+  era?: number;
 }
 
-/** Landscapes a run may pass into from each biome (inland ones only: the
- *  coastal biomes shape the whole run around the sea). */
-const NEIGHBOURS: Record<string, string[]> = {
-  forest: ['alpine', 'farmland', 'lakes', 'moor'],
-  alpine: ['forest', 'moor', 'lakes'],
-  farmland: ['forest', 'tuscany', 'lakes', 'moor'],
-  tuscany: ['farmland', 'desert'],
-  desert: ['tuscany', 'farmland'],
-  moor: ['forest', 'alpine', 'farmland', 'lakes'],
-  lakes: ['forest', 'farmland', 'moor', 'alpine'],
-  jungle: ['karst', 'asia'],
-  karst: ['jungle', 'asia'],
-  asia: ['karst', 'jungle'],
-};
+/** Landscapes a run of era `era` may pass into from biome `id` (inland ones
+ *  only: the coastal biomes shape the whole run around the sea). A biome's own
+ *  list never changes once released: newer biomes name the older ones they
+ *  border, so runs made before them keep their route. */
+export function neighboursOf(id: string, era: number): string[] {
+  const eraOf = (n: string) => BIOMES.find((b) => b.id === n)?.era ?? 0;
+  const out = (BIOMES.find((b) => b.id === id)?.neighbours ?? []).filter((n) => eraOf(n) <= era);
+  for (const b of BIOMES) if (b.era && b.era <= era && b.neighbours?.includes(id) && !out.includes(b.id)) out.push(b.id);
+  return out;
+}
 
 /** Can an endless run starting in this biome move on into others? */
-export function biomeCanChange(b: Biome): boolean {
-  return !b.shore && !!NEIGHBOURS[b.id];
+export function biomeCanChange(b: Biome, era = ERA): boolean {
+  return !b.shore && neighboursOf(b.id, era).length > 0;
 }
 
 /** Shortest distance between biome changes, as a multiple of the sector length and in km. */
@@ -112,8 +110,8 @@ export const BIOME_MIN_SECTORS = 2;
 export const BIOME_MIN_KM = 3;
 
 /** The distance actually used between biome changes (0 = none). */
-export function biomeEvery(b: Biome, biomeKm: number | undefined, sectorKm: number): number {
-  if (!biomeKm || !biomeCanChange(b)) return 0;
+export function biomeEvery(b: Biome, biomeKm: number | undefined, sectorKm: number, era = ERA): number {
+  if (!biomeKm || !biomeCanChange(b, era)) return 0;
   return Math.max(biomeKm, sectorKm * BIOME_MIN_SECTORS, BIOME_MIN_KM);
 }
 
@@ -357,7 +355,7 @@ export class EndlessTrack implements Track {
     const shore = this.base.shore;
     this.coast = shore ? new Coast(this.base.seed, cfg.seed % 2 ? 1 : -1, shore.cliffs, (z) => this.guideX(z)) : null;
     if (this.coast) this.coast.isles = this.base.isles ?? 0;
-    const every = this.coast ? 0 : biomeEvery(this.base, cfg.biomeKm, cfg.sectorKm);
+    const every = this.coast ? 0 : biomeEvery(this.base, cfg.biomeKm, cfg.sectorKm, cfg.era ?? 0);
     this.legLen = every > 0 ? Math.round(every * 1000) : Infinity;
     this.legs.push(this.base);
     this.legRng = mulberry32(cfg.seed ^ 0x1b873593);
@@ -642,7 +640,8 @@ export class EndlessTrack implements Track {
     while (this.legs.length <= n) {
       const prev = this.legs[this.legs.length - 1];
       const before = this.legs.length > 1 ? this.legs[this.legs.length - 2].id : '';
-      const all = NEIGHBOURS[prev.id] ?? [this.base.id];
+      const all = neighboursOf(prev.id, this.cfg.era ?? 0);
+      if (!all.length) all.push(this.base.id);
       // Onward, not straight back where it came from.
       const fresh = all.filter((id) => id !== before);
       const opts = fresh.length ? fresh : all;
@@ -2213,7 +2212,7 @@ export class EndlessTrack implements Track {
       const z = this.zs[i] + this.dxs[i] * side * off + (rng() - 0.5) * 3;
       if (this.distanceToRoad(x, z) < this.halfAt(i) + 4) return;
       if (!this.freeSpot(x, z, 1.8)) return;
-      const isRock = rng() < (bm.id === 'desert' ? 0.55 : 0.12);
+      const isRock = rng() < (bm.rocks?.endless ?? bm.rocks?.roadside ?? 0.12);
       const scale = 0.6 + rng() * 0.95;
       const h = rng();
       let sp = this.pickSpecies(h, bm);

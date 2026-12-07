@@ -9,7 +9,7 @@
 // times add up; rival drivers get times from a reference pace computed from
 // each stage's corners, grip and hills.
 
-import { BIOMES } from './biomes';
+import { BIOMES, ORIGINAL, newerBiome } from './biomes';
 import { buildSpec, decodeBuild } from './builder';
 import type { Biome, Season } from './biomes';
 import type { RoadKind } from './features';
@@ -77,11 +77,6 @@ export const TRACKS: TrackSpec[] = [
   base({ id: 'asia-autumn', name: 'Bamboo Valley', biome: 'asia', season: 'autumn', seed: 90817, twist: 0.7, elevation: 1.2, width: [2.8, 3.5], town: 0.35, farms: 0.3, bridges: 1, puddles: 0.9, ditch: 0.8, viaducts: 1, fords: 1, length: 3400 }),
   base({ id: 'harbour-autumn', name: 'Harbour Run', biome: 'coast', season: 'autumn', seed: 98765, twist: 0.55, elevation: 0.4, width: [3.1, 3.9], town: 0.45, farms: 0.25, bridges: 1, jumps: 1, puddles: 0.8, ditch: 0.5, coast: { side: -1, cliffs: 0.25 }, arches: 1, surfaces: [[0, 'tarmac'], [0.62, 'gravel']], length: 3200 }),
 ];
-
-const FARMS: Record<string, number> = { farmland: 0.85, forest: 0.3, lakes: 0.3, moor: 0.3, coast: 0.2, beach: 0.05, alpine: 0.15, desert: 0.05, tuscany: 0.8, jungle: 0.1, karst: 0.5, islands: 0.1, asia: 0.45 };
-/** How likely a seeded stage gets a hilltop town in the distance, and an aqueduct. */
-const HILLTOP: Record<string, number> = { tuscany: 0.9, coast: 0.5, alpine: 0.5, moor: 0.4, farmland: 0.4, forest: 0.25, lakes: 0.2, desert: 0.35, islands: 0.4, karst: 0.2, jungle: 0.1, beach: 0.2, asia: 0.5 };
-const AQUEDUCT: Record<string, number> = { tuscany: 0.75, coast: 0.2, desert: 0.18, farmland: 0.15, moor: 0.1 };
 
 /** What each fixed stage is built to: twistiness, elevation and hairpin width
  *  (unset: mixed). */
@@ -152,8 +147,8 @@ export function withLevels(spec: TrackSpec, choice: { twist?: number; hills?: nu
 function vistas(seed: number, b: Biome, season: Season, elevation: number): Partial<TrackSpec> {
   const r = mulberry32(seed ^ 0x165667b1);
   const out: Partial<TrackSpec> = {};
-  if (r() < (AQUEDUCT[b.id] ?? 0)) out.aqueducts = 1;
-  if (r() < (HILLTOP[b.id] ?? 0)) out.hilltop = true;
+  if (r() < (b.aqueduct ?? 0)) out.aqueducts = 1;
+  if (r() < (b.hilltop ?? 0)) out.hilltop = true;
   const snowy = b.groundKind === 'snow' || (season === 'winter' && !b.tropical && b.groundKind !== 'sand');
   if (snowy && elevation > 0.45 && r() < 0.4) out.ski = 1;
   return out;
@@ -165,7 +160,7 @@ function setPieces(seed: number, b: Biome, elevation: number, coastal: boolean):
   const out: Partial<TrackSpec> = {};
   if (r() < 0.14 && b.id !== 'desert') out.fords = r() < 0.3 ? 2 : 1;
   if (r() < 0.12 && (elevation > 0.5 || coastal)) out.tunnels = 1;
-  if (r() < 0.14 && (b.id === 'desert' || b.id === 'coast' || b.id === 'alpine' || b.id === 'moor')) out.arches = 1 + Math.floor(r() * 2);
+  if (r() < 0.14 && b.arches) out.arches = 1 + Math.floor(r() * 2);
   if (r() < 0.16) {
     const kinds: RoadKind[] = b.roadKind === 'tarmac' ? ['tarmac', 'gravel'] : coastal ? ['tarmac', 'sand'] : ['gravel', 'tarmac'];
     const a = 0.25 + r() * 0.2;
@@ -179,22 +174,24 @@ function setPieces(seed: number, b: Biome, elevation: number, coastal: boolean):
 
 /** A complete stage from any seed. `force` picks the landscape and season
  *  instead of the seed (the stage builder); every roll is still made, so the
- *  rest of the stage stays as close to the seed's own as the land allows. */
-export function specFromSeed(seed: number, force: { biome?: string; season?: Season } = {}): TrackSpec {
+ *  rest of the stage stays as close to the seed's own as the land allows.
+ *  `era`: the landscapes the seed may roll (0: the original ones, as seeds
+ *  always have; newer ones take over a share of seeds, see `newerBiome`). */
+export function specFromSeed(seed: number, force: { biome?: string; season?: Season } = {}, era = 0): TrackSpec {
   seed = seed >>> 0;
   const r = mulberry32(seed ^ 0x5bd1e995);
   // Beaches and ultra hills are rolled separately, so that most seeds keep
   // building the stage they did before these existed.
   const extra = mulberry32(seed ^ 0x9e3779b9);
   const beachRoll = extra() < 0.1;
-  const forced = force.biome ? BIOMES.find((x) => x.id === force.biome) : undefined;
+  const forced = force.biome ? BIOMES.find((x) => x.id === force.biome) : newerBiome(seed, era);
   const beach = forced ? forced.id === 'beach' : beachRoll;
   const ultraRoll = extra();
   const ultra = ultraRoll < 0.13 ? 1.15 + extra() * 0.45 : 0;
   const side: 1 | -1 = extra() < 0.5 ? 1 : -1;
   const cliffShare = extra();
-  // Every landscape but the beach (rolled above) equally likely.
-  const LAND = BIOMES.filter((x) => x.id !== 'beach');
+  // Every original landscape but the beach (rolled above) equally likely.
+  const LAND = ORIGINAL.filter((x) => x.id !== 'beach');
   // (A beach seed never rolls a landscape: the same rolls follow either way.)
   const rolled = beachRoll ? biomeById('beach') : LAND[Math.floor(r() * LAND.length)];
   const b = forced ?? rolled;
@@ -204,17 +201,17 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
   const hills = Math.pow(r(), 0.8);
   let climb = r() < 0.4 ? Math.round((r() < 0.6 ? 1 : -1) * (50 + r() * 160) * hills) : 0;
   let elevation = !b.shore && ultra ? ultra : beach ? hills * 0.5 : hills;
-  // Bamboo Hills are never flat.
-  if (b.id === 'asia') elevation = ultra ? Math.min(ultra, 1.35) : 0.55 + hills * 0.6;
+  // Some lands are never flat.
+  if (b.hills) elevation = ultra ? Math.min(ultra, b.hills.ultraMax) : b.hills.min + hills * b.hills.span;
   // Coast roads climb onto the cliffs, never below the sea; beaches stay low.
   if (b.shore) climb = beach ? 0 : Math.round(Math.max(0, climb) * 0.35);
   const coast: TrackSpec['coast'] = b.shore ? { side, cliffs: beach ? cliffShare * 0.25 : b.shore.cliffs < 0.5 ? 0.2 + cliffShare * 0.3 : 0.55 + cliffShare * 0.4 } : undefined;
   const w = 2.95 + r() * 0.9;
   const width: [number, number] = [Math.max(2.65, w - r() * 0.45), Math.min(4.3, w + r() * 0.4)];
   const town = r() < 0.5 ? 0.15 + r() * 0.7 : -1;
-  const farms = (FARMS[b.id] ?? 0.2) * (0.4 + r() * 0.8);
+  const farms = (b.farms ?? 0.2) * (0.4 + r() * 0.8);
   const bridges = Math.floor(r() * 2.6);
-  const jumps = b.id === 'lakes' ? 2 + Math.floor(r() * 4) : Math.floor(r() * 2.5);
+  const jumps = (b.jumps?.min ?? 0) + Math.floor(r() * (b.jumps?.span ?? 2.5));
   const spec: TrackSpec = {
     id: `seed:${seed}`,
     name: `${b.name} #${seed}`,
@@ -239,7 +236,7 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
   // Now and then a coast road leaves the sea and climbs all the way to a
   // summit, or comes down from one to the shore.
   const climbRoll = mulberry32(seed ^ 0x61c88647);
-  if (coast && !beach && (b.id === 'coast' || b.id === 'islands') && climbRoll() < 0.18) {
+  if (coast && !beach && climbRoll() < 0.18) {
     spec.coast = { ...coast, cliffs: 0.12, until: 0.15 + climbRoll() * 0.1 };
     spec.elevation = 1.15 + climbRoll() * 0.2;
     const down = climbRoll() < 0.5;

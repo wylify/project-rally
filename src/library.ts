@@ -5,7 +5,8 @@
 const KEY = 'project-rally:saved-stages';
 
 interface SavedBase {
-  /** Unique key: `seed:<n>[+build][~levels]` or `endless:<biome>:<n>:...`. */
+  /** Unique key: `seed:<n>[+build][~levels]` or `endless:<biome>:<n>:...`
+   *  (a build ending in E<n> is a seed of a newer era of landscapes). */
   key: string;
   name: string;
   /** When it was saved (ISO date). */
@@ -42,6 +43,8 @@ export interface SavedRoute extends SavedBase {
   weatherRate?: number;
   /** The route's levels ("34t"); missing: the run picks them from its seed. */
   levels?: string;
+  /** Landscapes it may pass into (missing: the original ones). */
+  era?: number;
 }
 
 export type Saved = SavedSeed | SavedRoute;

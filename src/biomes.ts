@@ -1,5 +1,11 @@
 // Biomes are pure data: palette, fog, surface grip and scenery density.
 // Seasons (seasons.ts) and time of day / weather (weather.ts) dress a copy.
+//
+// Adding a biome: append it to BIOMES (never insert: the stage builder stores
+// landscapes by their place in the list) with `era` one above the newest, so
+// every seed made before it keeps its stage (see `newerBiome`).
+
+import { mulberry32 } from './noise';
 
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 export type HouseStyle = 'nordic' | 'chalet' | 'adobe' | 'farm' | 'med' | 'stone' | 'tuscan' | 'tropic' | 'asian';
@@ -87,6 +93,30 @@ export interface Biome {
   /** How much likelier (>1) or rarer (<1) each kind of weather is here than
    *  the season alone suggests, for randomly rolled conditions. */
   climate?: { cloudy?: number; fog?: number; precip?: number };
+  // ---- how seeded stages and endless runs use it
+  /** The release of landscapes it came with (unset: the original ones). */
+  era?: number;
+  /** How likely a new seed rolls it, against one original landscape (default 1). */
+  weight?: number;
+  /** Share of farms along a seeded stage (default 0.2), and how likely one
+   *  has a hilltop town (default 0) and an aqueduct (default 0) in view. */
+  farms?: number;
+  hilltop?: number;
+  aqueduct?: number;
+  /** Rock arches can stand over its roads. */
+  arches?: boolean;
+  /** Elevation of a seeded stage when it is never flat: the least it has, how
+   *  much more it may roll, and the cap on ultra hills. */
+  hills?: { min: number; span: number; ultraMax: number };
+  /** Jumps on a seeded stage: at least `min`, plus up to `span` more. */
+  jumps?: { min: number; span: number };
+  /** Share of rocks among the roadside trees, among those further back, and
+   *  along endless roads (default: as by the road). */
+  rocks?: { roadside: number; distant: number; endless?: number };
+  /** Biomes an endless run can move on into from this one. */
+  neighbours?: string[];
+  /** Loose and dusty in the dry heat (less grip over 30 °C). */
+  dusty?: boolean;
   // ---- set by seasons.ts
   season?: Season;
   /** Leaves / dust / mud on the road (0..1), from the season. */
@@ -156,6 +186,9 @@ export const BIOMES: Biome[] = [
     barrier: 'fence',
     fieldColor: 0x7a9a3c,
     fieldColor2: 0x5e7e2e,
+    farms: 0.3,
+    hilltop: 0.25,
+    neighbours: ['alpine', 'farmland', 'lakes', 'moor'],
   },
   {
     id: 'alpine',
@@ -207,6 +240,10 @@ export const BIOMES: Biome[] = [
     barrier: 'armco',
     fieldColor: 0x7a9a4c,
     fieldColor2: 0x6a8a40,
+    farms: 0.15,
+    hilltop: 0.5,
+    arches: true,
+    neighbours: ['forest', 'moor', 'lakes'],
   },
   {
     id: 'desert',
@@ -258,6 +295,13 @@ export const BIOMES: Biome[] = [
     barrier: 'none',
     fieldColor: 0xb09a5a,
     fieldColor2: 0x9a8448,
+    farms: 0.05,
+    hilltop: 0.35,
+    aqueduct: 0.18,
+    arches: true,
+    rocks: { roadside: 0.55, distant: 0.5 },
+    dusty: true,
+    neighbours: ['tuscany', 'farmland'],
   },
   {
     id: 'farmland',
@@ -308,6 +352,10 @@ export const BIOMES: Biome[] = [
     barrier: 'fence',
     fieldColor: 0x8aaa40,
     fieldColor2: 0x6e8e34,
+    farms: 0.85,
+    hilltop: 0.4,
+    aqueduct: 0.15,
+    neighbours: ['forest', 'tuscany', 'lakes', 'moor'],
   },
   {
     id: 'coast',
@@ -360,6 +408,10 @@ export const BIOMES: Biome[] = [
     barrier: 'armco',
     fieldColor: 0x7a8a3c,
     fieldColor2: 0x5e6e34,
+    farms: 0.2,
+    hilltop: 0.5,
+    aqueduct: 0.2,
+    arches: true,
     shore: { cliffs: 0.75 },
     sandColor: 0xcbb488,
     isles: 0.35,
@@ -415,6 +467,13 @@ export const BIOMES: Biome[] = [
     barrier: 'wall',
     fieldColor: 0x6a8a3c,
     fieldColor2: 0x5a7a34,
+    farms: 0.3,
+    hilltop: 0.4,
+    aqueduct: 0.1,
+    arches: true,
+    // (Endless roads have always had fewer moor rocks than stages.)
+    rocks: { roadside: 0.4, distant: 0.35, endless: 0.12 },
+    neighbours: ['forest', 'alpine', 'farmland', 'lakes'],
   },
   {
     id: 'lakes',
@@ -466,6 +525,10 @@ export const BIOMES: Biome[] = [
     barrier: 'none',
     fieldColor: 0x7a9a3c,
     fieldColor2: 0x5e7e2e,
+    farms: 0.3,
+    hilltop: 0.2,
+    jumps: { min: 2, span: 4 },
+    neighbours: ['forest', 'farmland', 'moor', 'alpine'],
   },
   {
     id: 'beach',
@@ -518,6 +581,8 @@ export const BIOMES: Biome[] = [
     barrier: 'none',
     fieldColor: 0x7a9a3c,
     fieldColor2: 0x5e7e2e,
+    farms: 0.05,
+    hilltop: 0.2,
     shore: { cliffs: 0.08 },
     sandColor: 0xeee0bc,
     tropical: true,
@@ -576,6 +641,10 @@ export const BIOMES: Biome[] = [
     barrier: 'wall',
     fieldColor: 0xc8a850,
     fieldColor2: 0xa88a3c,
+    farms: 0.8,
+    hilltop: 0.9,
+    aqueduct: 0.75,
+    neighbours: ['farmland', 'desert'],
   },
   {
     id: 'jungle',
@@ -628,6 +697,9 @@ export const BIOMES: Biome[] = [
     barrier: 'none',
     fieldColor: 0x6aa03a,
     fieldColor2: 0x4a8030,
+    farms: 0.1,
+    hilltop: 0.1,
+    neighbours: ['karst', 'asia'],
     tropical: true,
   },
   {
@@ -682,6 +754,9 @@ export const BIOMES: Biome[] = [
     barrier: 'none',
     fieldColor: 0x7ab83a,
     fieldColor2: 0x5a9a30,
+    farms: 0.5,
+    hilltop: 0.2,
+    neighbours: ['jungle', 'asia'],
     tropical: true,
   },
   {
@@ -735,6 +810,8 @@ export const BIOMES: Biome[] = [
     barrier: 'none',
     fieldColor: 0x7a9a3c,
     fieldColor2: 0x5e7e2e,
+    farms: 0.1,
+    hilltop: 0.4,
     shore: { cliffs: 0.35 },
     sandColor: 0xf2e8cc,
     tropical: true,
@@ -793,5 +870,53 @@ export const BIOMES: Biome[] = [
     // Rice paddies and tea: bright greens.
     fieldColor: 0x8ac83a,
     fieldColor2: 0x6aaa2e,
+    farms: 0.45,
+    hilltop: 0.5,
+    // Bamboo Hills are never flat.
+    hills: { min: 0.55, span: 0.6, ultraMax: 1.35 },
+    neighbours: ['karst', 'jungle'],
   },
 ];
+
+// ------------------------------------------------------------------ eras
+
+/** The newest era of landscapes: what new seeds are rolled with. */
+export const ERA = Math.max(0, ...BIOMES.map((b) => b.era ?? 0));
+
+/** The original landscapes, in their order: the ones every seed's own roll picks from. */
+export const ORIGINAL = BIOMES.filter((b) => !b.era);
+
+/** The original landscapes count as this many in the draw against newer ones
+ *  (the inland ones: beaches have their own roll among them). Never change it. */
+const ORIGINAL_WEIGHT = 12;
+
+/** A stable number in (0, 1] for a seed and a name. */
+function draw(seed: number, name: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
+  return 1 - mulberry32((seed ^ h ^ 0x6a09e667) >>> 0)();
+}
+
+/**
+ * The newer landscape (era 1..`era`) that takes this seed over, if any.
+ *
+ * The original landscapes run as one entrant, each newer one on its own, in a
+ * weighted draw where every entrant scores the seed by its own name. A new
+ * biome only takes the seeds it scores best on, so every other seed keeps
+ * the stage it had, and a stage that a biome of era `e` takes is the same
+ * with any `era` >= `e`.
+ */
+export function newerBiome(seed: number, era: number): Biome | undefined {
+  if (era <= 0) return undefined;
+  let best: Biome | undefined;
+  let bestScore = -Math.log(draw(seed, 'original')) / ORIGINAL_WEIGHT;
+  for (const b of BIOMES) {
+    if (!b.era || b.era > era) continue;
+    const score = -Math.log(draw(seed, b.id)) / (b.weight ?? 1);
+    if (score < bestScore) {
+      bestScore = score;
+      best = b;
+    }
+  }
+  return best;
+}
