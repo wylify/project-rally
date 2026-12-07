@@ -2193,17 +2193,7 @@ function openSound(back: () => void, sel = 0): void {
       },
     };
   });
-  items.push(
-    {
-      label: 'CO-DRIVER VOICE',
-      sub: settings.voice ? 'ON' : 'OFF · CALLS ON SCREEN ONLY',
-      action: () => {
-        setVoice(!settings.voice);
-        openSound(back, items.length - 2);
-      },
-    },
-    { label: 'BACK', action: toSettings },
-  );
+  items.push({ label: 'BACK', action: toSettings });
   setMenu($('settingsList'), items, sel);
 }
 const cycle = <T,>(list: T[], cur: T): T => list[(list.indexOf(cur) + 1) % list.length];
@@ -2359,6 +2349,14 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       label: 'CO-DRIVER CALLS',
       sub: `${noteSizeLabel()} · ${notePosLabel()}`,
       action: () => openNoteSettings(back),
+    },
+    {
+      label: 'CO-DRIVER VOICE',
+      sub: settings.voice ? 'ON' : 'OFF · CALLS ON SCREEN ONLY',
+      action: () => {
+        setVoice(!settings.voice);
+        reopen('CO-DRIVER VOICE')();
+      },
     },
     {
       label: 'CAMERA',

@@ -701,6 +701,9 @@ export function addRail(gb: GB, metal: GB, rail: Rail, st: Stage, b: Biome, seed
         const D1: V3 = [c.x - nx * t * 0.7, c.y + hc, c.z - nz * t * 0.7];
         gb.quadW(A0, C0, C1, A1, stone, k);
         gb.quadW(D0, B0, B1, D1, stone, k * 0.92);
+        // Close the two open ends of the run.
+        if (i === 0) gb.quadW(B0, A0, A1, B1, stone, k * 0.96);
+        if (i === pts.length - 2) gb.quadW(C0, D0, D1, C1, stone, k * 0.96);
         if (winter) gb.surf = SURF.SNOW;
         gb.quadW(A1, C1, D1, B1, winter ? SNOW : stone, winter ? 1 : k * 1.08);
         gb.surf = SURF.DRYSTONE;
