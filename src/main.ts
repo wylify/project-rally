@@ -26,6 +26,7 @@ import { nextGeometryId, releaseSceneryAfterUpload, warmShaders } from './memory
 import { Life } from './life';
 import { drawPreview } from './preview';
 import { CarModel } from './cars/model';
+import { GhostModel } from './cars/ghostModel';
 import { CARS, carById } from './cars/specs';
 import type { CarSpec } from './cars/specs';
 import { Wreck } from './cars/wreck';
@@ -187,34 +188,15 @@ function evictCars(keep: CarModel[], always = false): void {
   }
 }
 
-/** The ghost: the same body shape, washed out to a pale blue. */
-function ghostOf(spec: CarSpec): CarModel {
-  const pale = 0x8fe0ff;
-  return new CarModel({ ...spec, colors: { body: pale, second: 0xffffff, third: pale, roof: pale, wheel: 0xffffff, flap: pale } }, 0.4);
-}
-
 let carSpec = carById(settings.car);
 let carMesh = garageCar(carSpec).model;
 let wreck = garageCar(carSpec).wreck;
-let ghostMesh = ghostOf(carSpec);
-const ghostMats: THREE.ShaderMaterial[] = [];
-let ghostOpacity = -1;
+const ghostMesh = new GhostModel(); // one shape, whatever car is driven
 carMesh.root.visible = false;
-ghostMesh.root.visible = false;
 scene.add(carMesh.root, ghostMesh.root);
-collectGhostMats();
 
 const damage = new Damage();
 let shownDamage = -1;
-
-function collectGhostMats(): void {
-  ghostMats.length = 0;
-  ghostOpacity = -1;
-  ghostMesh.root.traverse((o) => {
-    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
-    if (m && m.uniforms?.uOpacity && m.transparent) ghostMats.push(m);
-  });
-}
 
 /** Fixes everything and sweeps up the bits. */
 function repairCar(): void {
@@ -234,9 +216,7 @@ function repairCar(): void {
 function showCar(spec: CarSpec): void {
   if (spec === carSpec) return;
   repairCar();
-  scene.remove(carMesh.root, ghostMesh.root);
-  ghostMesh.root.traverse((o) => ((o as THREE.Mesh).material as THREE.ShaderMaterial | undefined)?.uniforms?.uMap?.value?.dispose());
-  disposeGroup(ghostMesh.root);
+  scene.remove(carMesh.root);
   // Per-car handling: put back what the old car changed, then apply the new.
   for (const k of Object.keys(carSpec.tuning) as (keyof typeof defaultParams)[]) car.params[k] = defaultParams[k];
   Object.assign(car.params, spec.tuning);
@@ -244,11 +224,8 @@ function showCar(spec: CarSpec): void {
   carSpec = spec;
   audio.setCar(spec.id);
   ({ model: carMesh, wreck } = garageCar(spec));
-  ghostMesh = ghostOf(spec);
-  ghostMesh.root.visible = false;
   carMesh.root.visible = false;
-  scene.add(carMesh.root, ghostMesh.root);
-  collectGhostMats();
+  scene.add(carMesh.root);
 }
 let cond: Conditions | null = null;
 let world: Biome = BIOMES[0]; // the current biome as dressed for the conditions
@@ -499,11 +476,6 @@ function updateEndlessLook(): void {
   precip.setAmount(amount);
 }
 
-function setGhostOpacity(a: number): void {
-  if (Math.abs(a - ghostOpacity) < 0.01) return;
-  ghostOpacity = a;
-  for (const m of ghostMats) m.uniforms.uOpacity.value = a;
-}
 const smoothstep = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -3153,9 +3125,9 @@ function frame(now: number): void {
     ghostMesh.root.visible = false;
     if (best && best.frames.length && (state === 'running' || state === 'finished')) {
       if (sampleGhost(best.frames, raceTime + (state === 'running' ? acc : 0), tmpV, ghostQ)) {
-        ghostMesh.updateRigid(tmpV, ghostQ, raceTime * 30);
+        ghostMesh.place(tmpV, ghostQ);
         ghostMesh.root.visible = true;
-        setGhostOpacity(0.2 + 0.2 * smoothstep(1.5, 9, tmpV.distanceTo(renderP)));
+        ghostMesh.opacity = 0.2 + 0.2 * smoothstep(1.5, 9, tmpV.distanceTo(renderP));
       }
     }
 

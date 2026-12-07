@@ -825,14 +825,14 @@ export class CarModel {
   private lit = false;
   private stopping = false;
 
-  constructor(spec: CarSpec, opacity = 1) {
+  constructor(spec: CarSpec) {
     this.spec = spec;
     const ext = extentsOf(spec);
     this.exhaust.set(-0.4, -0.31, ext.zMin - 0.1);
     // Matte paint: lit by sun and sky, no environment reflection, a faint broad sheen.
-    const mat = retroMaterial({ map: carTexture(spec, ext), texGain: 1, opacity, spec: 0.12, gloss: 24 });
+    const mat = retroMaterial({ map: carTexture(spec, ext), texGain: 1, spec: 0.12, gloss: 24 });
     // Nearly opaque smoked glass: the crew are only a hint behind it.
-    const glassMat = retroMaterial({ map: glassTexture(), texGain: 1, opacity: opacity * 0.9, reflect: 0.12, spec: 0.3, gloss: 70 });
+    const glassMat = retroMaterial({ map: glassTexture(), texGain: 1, opacity: 0.9, reflect: 0.12, spec: 0.3, gloss: 70 });
 
     const meshers = new Map<PartName, Mesher>();
     const glassers = new Map<PartName, Mesher>();
@@ -884,7 +884,7 @@ export class CarModel {
     if (flat) {
       const m = new Mesher(BLANK);
       buildFlatUnderside(m, ext);
-      attach('under', m, retroMaterial({ map: flatUndersideTexture(spec, ext), texGain: 1, opacity, spec: 0.06, gloss: 16 }), 0.6);
+      attach('under', m, retroMaterial({ map: flatUndersideTexture(spec, ext), texGain: 1, spec: 0.06, gloss: 16 }), 0.6);
     } else buildUnderside(ctx.get('under'), spec, ext);
     const both = (outline: P2[]) => [outline, outline.map(([x, y]): P2 => [-x, y]).reverse()];
     decals(ctx.get('lensF'), ctx, spec.face.head.flatMap(both), 1, surface);
@@ -895,7 +895,7 @@ export class CarModel {
     decals(ctx.get('lensR'), ctx, both(spec.face.tail), -1, surface);
     for (const [name, m] of meshers) attach(name, m, mat, 0.75);
 
-    const lampMat = retroMaterial({ unlit: true, opacity });
+    const lampMat = retroMaterial({ unlit: true });
     const glow = (name: PartName, g: THREE.BufferGeometry | null) => {
       if (!g) return null;
       const mesh = new THREE.Mesh(g, lampMat);
@@ -914,7 +914,7 @@ export class CarModel {
     // Wheels: one geometry, turned round for the right-hand side.
     const left = wheelGeometry(spec);
     const right = left.clone().rotateY(Math.PI);
-    const wheelMat = retroMaterial({ opacity, spec: 0.14, gloss: 30 });
+    const wheelMat = retroMaterial({ spec: 0.14, gloss: 30 });
     for (let i = 0; i < 4; i++) {
       const g = new THREE.Group();
       g.add(new THREE.Mesh(i % 2 ? right : left, wheelMat));
@@ -935,12 +935,10 @@ export class CarModel {
       this.body.add(arm);
     }
 
-    // Drop shadow (not for the transparent ghost).
-    if (opacity >= 1) {
-      this.contact = new CarShadow(ext.zMin, ext.zMax);
-      this.shadow = this.contact.mesh;
-      this.root.add(this.shadow);
-    }
+    // Drop shadow.
+    this.contact = new CarShadow(ext.zMin, ext.zMax);
+    this.shadow = this.contact.mesh;
+    this.root.add(this.shadow);
     // The car draws after its shadow (order 1), glass after the rest of the car.
     this.root.traverse((o) => {
       if (o !== this.shadow) o.renderOrder = o.renderOrder === 2 ? 3 : 2;
@@ -1006,7 +1004,7 @@ export class CarModel {
     this.updateShadow(flat, new THREE.Vector3(), new THREE.Quaternion());
   }
 
-  /** For ghosts and the garage: wheels at fixed offsets under the body. */
+  /** For the showroom and garage: wheels at fixed offsets under the body. */
   updateRigid(p: THREE.Vector3, q: THREE.Quaternion, spin: number): void {
     this.body.position.copy(p);
     this.body.quaternion.copy(q);
