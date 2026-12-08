@@ -124,6 +124,8 @@ Per km, on average, tuned per biome:
 
 ### 2.4 Buggy
 
+(The trail car is now a **Baja Bug**, see "WP3 rework" below; the model bullet here is the original brief.)
+
 - Preset (starting values, tuned in WP7): `restLength 0.62`, `wheelRadius 0.46`, `springK ~26000`, `damper ~4200`,
   `reboundRatio 1.6`, a progressive bump stop over the last 0.12 m, `airGravity 1.12`, `mass 1500`, 4WD with a 30% front
   split, lower `turnAssist` and `driftAssist`, and **pitch in the air** with throttle and brake.
@@ -285,6 +287,47 @@ colour as a single input (`BuggyColors`), so the picker can be added later witho
 - Done when: the buggy shows in a garage-style preview with animated suspension, in every swatch;
   it has at most the heaviest rally car's triangle count + 30%; damage parts break off.
 
+#### WP3 rework: the Baja Bug · Sonnet · **DONE (branch `claude/trail-wp3-bajabug-c6c212`)**
+
+The tube-frame buggy is replaced by a Baja Bug (asked for by the user). The class is still `BuggyModel`, with the
+same public members, so `mode.ts`, `menuScenes.ts` and `main.ts` are unchanged.
+
+- `buggyParts.ts`: lofted beetle shell with an upright windscreen, long roof and one sweep down over the exposed
+  engine; high smoked side windows (raked front one, D-shaped rear one) with flat white trim, a rear window reaching far down
+  the tail, a long rounded nose, body-coloured fenders with an accent lip over dark wheel arches and sills joined by running
+  boards, large headlamps sunk into the front fenders, a black basket roof rack on four feet with wooden slats, four lamps,
+  bare flat-four with two stingers and a rear cage, bull bar, snorkel, aerial with pennant, number on the doors and the roof. Round
+  tyres with a painted tread (rows of the palette texture). No spare, no brand marks.
+- `liveries.ts` (new): `BuggyColors` is now `{body, accent, stripe, wheel, cage}`. Every painted vertex looks up a
+  slot of a small palette texture; `BuggyModel.setColors()` repaints in place. `BUGGY_LIVERIES` has five presets
+  (TANGERINE is the default). One material for shell and wheels per model.
+- Damage parts: `glassL/R` smoked side windows (crack and break like a rally car's) · `wing` light bar · `bumperF` bull bar · `bumperR` engine cage ·
+  `mirrorL/R` **front fenders with headlamps** · `bonnet` nose lid (pops loose only).
+- Counts: 9816 triangles (tube buggy 8952, +9.7%), ULTRA LOW 4508 (was 4106, +9.8%); both near the +10% limit; two more draw calls than before for
+  the two glass meshes.
+- Physics: `wheelRadius` 0.46 → **0.51** and `finalDrive` 6.2 → 6.87 (same pull and revs).   `BUGGY_GEOMETRY.halfL` 2.1 → 2.2 for the longer nose and `wheelX` 0.88 → 0.95 so the tyres stand out wider; the car stands 5 cm higher. `trail-bench.ts` `fails: 0`, stage times within 1 s.
+- The fenders sit close over tyres that stand a little wider than them. Past 7 cm of rise above standing,
+  `BuggyModel` draws the body higher instead of letting a wheel into a fender (`BUMP_ROOM`, drawing only; physics,
+  camera and collisions are unaffected).
+- `camera.ts`: trail bonnet eye at (0, 1.0, 0.8).
+
+**Still to update after this change (proposed, not done):**
+- **Words:** "buggy" is still in the TRAIL STAGES hint and list text (`mode.ts`), the GAME row hint (`main.ts`) and
+  comments; use "Baja Bug" or "bug" in what the player reads, and name it in the changelog and README at release.
+- **Colour picker** (see Later): the model side is ready.
+- **Ghost:** trail ghosts use the rally ghost shape (`cars/ghostModel.ts`); give them a bug outline, tinted by livery.
+- **`knock.ts`:** still sizes knock-downs by the rally body (0.88 × 2.05); use the vehicle's geometry (about 1.0 × 2.1).
+- **WP7 tuning:** a rear-engined bug suggests a centre of mass further back, a little more mass on the rear, rear-biased
+  drive (`frontDrive` 0.35 → ~0.2), a livelier tail and air pitch that feels the heavy rear. Each needs the bench and a
+  playtest. The roof lamps and rack reach about y 1.27, just above the body box top of 1.25.
+- **WP5 audio:** an air-cooled flat-four voice for trail: lumpy idle, fan whine, a raspy, hollow exhaust and pops from
+  the stingers.
+- **WP8 dioramas:** the bug is parked side-on and reads well; try a three-quarter angle to show the nose and headlamps,
+  and a few camp props (jerry cans, a tool roll).
+- **WP9 checks:** frame time and draw calls in a run (HIGH and ULTRA LOW), the mobile preset, how the bug reads at
+  night and in rain in all four landscapes, and how the tyres meet fenders and ground on hard landings.
+- **Maybe later:** glass that cracks and breaks (side windows break; the windscreen and rear window are painted).
+
 ### WP4 · Markers, smoke and tyre tracks · Sonnet · M · **DONE (merged; see docs/trail-handover/)**
 - Owns: `src/trail/marks.ts`, `src/trail/smoke.ts`, `src/trail/tracks.ts` (strip builder from a polyline).
 - Done when a demo scene shows sticks in all biome palettes, cairns, flags and a tyre-track strip,
@@ -383,9 +426,11 @@ Version bump, changelog entry (`version.ts`), README section "Trail mode", inclu
 
 ## Later (deferred, return to these)
 
-- **Buggy body colour picker** (deferred 2026-12-08). The 12 swatches, accent derivation, the BUGGY menu item and the ghost tint.
-  `settings.trailBuggyColor` already exists (default 0) and the buggy model takes its colours as one `BuggyColors` input.
-  Do it with or after WP6, when there is a trail menu to put it in.
+- **Buggy body colour picker** (deferred 2026-12-08). The swatches, the BUGGY menu item and the ghost tint.
+  `settings.trailBuggyColor` already exists (default 0, nothing reads it). Since the Baja Bug rework the model side is
+  ready: call `setColors()` on `trail.buggyKit().model` with `BUGGY_LIVERIES[settings.trailBuggyColor].colors`, and pass
+  the same to `new BuggyModel()` (also on the ULTRA LOW rebuild). Decide between the five liveries and the 12 body
+  swatches of the old plan (swatches need accent and stripe derived from the body colour).
 
 ## 5. Risks
 

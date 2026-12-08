@@ -1,31 +1,29 @@
-# WP3 buggy model: hand-over (branch claude/trail-wp3-buggy-2fdb53)
+# WP3 trail car: hand-over (Baja Bug rework, branch claude/trail-wp3-bajabug-c6c212)
 
-Files: src/trail/buggy.ts, src/trail/buggyParts.ts, src/trail/buggyPreview.ts, buggy.html (dev page, no vite.config change).
-Screenshot: wp3-buggy-sheet.jpg (this folder).
+Files: src/trail/buggy.ts, buggyParts.ts, liveries.ts, buggyPreview.ts, buggy.html (dev page).
+Preview: `?sheet`, `?liveries`, `?livery=<index|id>`, `?damage`, `?low`, `?lights`.
 
 ## API
 `new BuggyModel(colors = DEFAULT_BUGGY_COLORS)` implements VehicleModel. Members as CarModel: root, body, wheels, parts,
-exhaust, shadow, update, updateShadow, restShadow, updateRigid, setLamps, lightsOn (set), braking, triangles. Plus `colors`.
-`BUGGY_LAYOUT` (exported from buggy.ts).
+exhaust, shadow, update, updateShadow, restShadow, updateRigid, setLamps, lightsOn (set), braking, triangles.
+Plus `colors` and `setColors(colors)`. Exports `BUGGY_LAYOUT`, `BUGGY_LIVERIES`, `DEFAULT_BUGGY_COLORS`.
 
-## For WP2 (physics)
-- Mounts the model was designed round: x ±0.88, y 0.14, front z 1.42, rear z -1.38 (rally Vehicle hardcodes ±0.79 / 0.02 / 1.27 / -1.25).
-  The model follows WheelState.wheelPos, but with rally mounts it would ride 0.12 m lower and the tyres would sit 9 cm further in.
-- restLength 0.62, wheelRadius 0.46; stands with wheel centre 0.48 below the mount, ground at y = -0.80 (rally: -0.58).
-- Roof about y 0.98, light bar 1.09; Vehicle.bodyPoints top out at 0.75, side 0.88, ends ±2.05 (model: ±0.86 pods, tyres ±1.06, z -2.1..2.1).
+## Paint
+`BuggyColors {body, accent, stripe, wheel, cage}`. Colours in buggyParts.ts are palette slots (`Slot`), not hex:
+the slot is stored in the UV and looked up in a small texture (four rows; only the two tread slots differ by row). Add a colour by adding a slot in liveries.ts.
+Vertex colours stay white, so Wreck's scuffs and repair work whatever the livery.
 
-## For WP6 (integration)
-- No `spec` (CarSpec). Code keyed on model.spec (e.g. a cache by spec.id) needs its own key.
-- `Wreck(car: CarModel)` and `Flames.update(car: CarModel)` are typed on the class (private fields), so cast
-  `model as unknown as CarModel`, or widen those to Pick<CarModel, 'parts'|'setLamps'> / Pick<CarModel,'body'|'exhaust'>.
-  MenuBackdrop.setCar(CarModel) too (uses root only). Menu/garage ground height must be BUGGY_LAYOUT.groundY.
-- ULTRA LOW is read once in the constructor (halfTextures), as CarModel: rebuild on change.
-- Ghost model (cars/ghostModel.ts) not looked at.
+## Geometry
+Mounts x ±0.95, y 0.14, front z 1.42, rear z -1.38; restLength 0.62, wheelRadius 0.51; ground at y = -0.85.
+Fender edges reach x ±0.99 (tyres ±1.14), roof y 1.05, rack and its lamps about 1.27, z -2.13..2.26. BUGGY_GEOMETRY.halfL is 2.2.
+Past 7 cm of wheel rise the drawn body lifts and pitches (`BUMP_ROOM`, buggy.ts), so tyres never enter the fenders.
 
 ## Damage part names (damage.ts / wreck.ts unchanged)
-wing = roof light bar (rear/roof damage) · bumperR = spare tyre (rear) · bumperF = bash bar (front) ·
-bonnet = nose panel · mirrorL/mirrorR = side pods · shell, trim, under, lensR dent only.
-Gaps: nose panel only pops loose, never comes off (Damage never returns 2 for bonnet); pods use mirror rules, so a fairly
-light side hit (>~5 m/s) or hard front-corner hit drops one, with no loose state; no windscreen/glass/flaps/fitF/fitR/lensF;
-Damage.effects: losing `wing` (here the light bar) cuts downforce and rear grip; light bar also breaks on rear hits.
-Suspension damage has no visual (same as rally). Damage's wheel proximity test assumes |z|≈1.26 (buggy 1.4): close enough.
+wing = roof light bar · bumperF = bull bar + skid plate · bumperR = cage round the engine ·
+bonnet = nose lid (pops loose only) · mirrorL/mirrorR = front fenders with headlamps · shell, trim, under, lensR dent only.
+glassL/glassR = smoked side windows (crack, then break).
+Losing `wing` still cuts downforce and rear grip (Damage.effects). The windscreen is painted, not a glass part.
+
+## Gaps
+No `spec` (CarSpec); Wreck is typed on CarModel, so mode.ts casts. ULTRA LOW is read in the constructor.
+Follow-ups are listed in docs/trail-mode-plan.md, "WP3 rework".

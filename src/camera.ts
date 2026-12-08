@@ -55,11 +55,11 @@ const ROOF_RAMP = 30;
 const BONNET_EYE = new THREE.Vector3(0, 0.64, 1.2);
 
 /** Who the camera is set up for: a rally car, or the taller trail buggy
- *  (a little higher and further back, and a higher bonnet eye). */
+ *  (a little higher and further back, and a bonnet eye that clears the spare). */
 export type CamPreset = 'rally' | 'trail';
 const PRESETS: Record<CamPreset, { dist: number; height: number; eye: THREE.Vector3 }> = {
   rally: { dist: 1, height: 1, eye: BONNET_EYE },
-  trail: { dist: 1.14, height: 1.22, eye: new THREE.Vector3(0, 0.95, 0.9) },
+  trail: { dist: 1.14, height: 1.22, eye: new THREE.Vector3(0, 1.0, 0.8) },
 };
 
 export class ChaseCamera {

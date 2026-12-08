@@ -2,9 +2,9 @@
 // sprung, driven and helped. It is the same raycast vehicle as the rally cars
 // (vehicle.ts) with a different layout and setup.
 //
-// The layout matches the buggy model (BUGGY_LAYOUT in buggyParts.ts on the
-// WP3 branch): suspension mounts at ±0.88 m, 0.14 m up, axles at +1.42 / -1.38 m,
-// 0.46 m wheels on 0.62 m of travel.
+// The layout matches the Baja Bug model (BUGGY_LAYOUT in buggyParts.ts):
+// suspension mounts at ±0.95 m, 0.14 m up, axles at +1.42 / -1.38 m,
+// 0.51 m wheels on 0.62 m of travel.
 //
 // Tuned with scripts/trail-bench.ts: it rides whoops at speed, lands its big
 // jumps nose-level with the throttle held, can be pitched in the air, crawls
@@ -14,12 +14,12 @@ import { Vehicle, defaultParams } from '../vehicle';
 import type { VehicleGeometry, VehicleParams } from '../vehicle';
 
 export const BUGGY_GEOMETRY: VehicleGeometry = {
-  wheelX: 0.88,
+  wheelX: 0.95,
   wheelY: 0.14,
   frontZ: 1.42,
   rearZ: -1.38,
   halfW: 1.0,
-  halfL: 2.1,
+  halfL: 2.2,
   under: 0.3,
   top: 1.25,
   inertia: [2.0, 1.45, 4.2],
@@ -30,7 +30,7 @@ export const BUGGY_GEOMETRY: VehicleGeometry = {
 export const BUGGY_PARAMS: Partial<VehicleParams> = {
   mass: 1500,
   restLength: 0.62,
-  wheelRadius: 0.46,
+  wheelRadius: 0.51,
   springK: 20000,
   damper: 2800,
   reboundRatio: 1.7,
@@ -43,10 +43,10 @@ export const BUGGY_PARAMS: Partial<VehicleParams> = {
   airPitch: 1,
   airPitchRate: 1,
   landingSpeed: 9,
-  // Bigger wheels: a shorter final drive keeps the pull, a bigger motor the pace.
+  // Big wheels: a shorter final drive keeps the pull, a bigger motor the pace.
   peakTorque: 420,
   redline: 6800,
-  finalDrive: 6.2,
+  finalDrive: 6.87,
   frontDrive: 0.35,
   // Long travel soaks up the ground; the helpers do less than on a rally car.
   turnAssist: 0.32,
