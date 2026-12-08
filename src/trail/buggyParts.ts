@@ -1,14 +1,17 @@
-// The trail buggy's fixed geometry: the tube frame and cage, the body-coloured
-// skins, the cockpit, the breakable pieces and the wheels. Everything is in
-// body space (+x left, +y up, +z forward, origin at the centre of mass) and is
+// The Baja Bug's fixed geometry: a rounded beetle shell on a chopped,
+// fibreglass-style nose, flared fenders over exposed tyres, a bare flat-four at
+// the back, and the bars, lamps and spare around them. Everything is in body
+// space (+x left, +y up, +z forward, origin at the centre of mass) and is
 // collected per part name, so damage can bend and drop the pieces one by one.
 // The moving suspension is in buggy.ts.
+//
+// Colours are palette slots (liveries.ts), never hex values.
 
 import * as THREE from 'three';
 import { Mesher, v } from '../cars/geom';
-import type { V } from '../cars/geom';
+import type { UV, V } from '../cars/geom';
 import type { PartName } from '../cars/model';
-import type { BuggyColors } from './types';
+import { Slot, slotU } from './liveries';
 
 /**
  * Where the wheels sit, for restLength 0.62 and wheelRadius 0.46. The physics
@@ -31,260 +34,445 @@ export const BUGGY_LAYOUT = {
   zMax: 2.1,
 } as const;
 
-/** Materials that are not part of the livery. */
-export const RUBBER = 0x1d1b19;
-export const STEEL = 0x8d9098;
-export const CHROME = 0xc9ccd4;
-const MOTOR = 0x34363d;
-const SEAT = 0x17171b;
-const BELT = 0xb92a20;
-const GLASS = 0xcfdde8;
-const TAIL_LENS = 0x7a1410;
+/** Round headlamps in the nose: ±x, y, z of the lens face. */
+export const HEAD = { x: 0.27, y: 0.0, z: 1.975, r: 0.105 } as const;
+/** Lamps on the roof bar: x positions on the left (+x) side, mirrored for the right. */
+export const BAR = { xs: [0.12, 0.36], y: 1.12, z: 0.32, r: 0.088 } as const;
+/** Round tail lamps on the rear fenders: ±x, y, z of the lens face. */
+export const TAIL = { x: 0.85, y: 0.115, z: -2.065, r: 0.065 } as const;
+/** Tip of the right-hand exhaust stinger (flames and pops come out here). */
+export const STINGER = { x: 0.4, y: 0.34, z: -2.13 } as const;
 
-/** Light bar lamps: x positions on the left (+x) side, mirrored for the right. */
-export const BAR = { xs: [0.085, 0.25, 0.415], y: 1.015, z: 0.3, r: 0.068 } as const;
-/** Tail lamps: ±x, y, z of the lens face. */
-export const TAIL = { x: 0.47, y: 0.07, z: -1.975, w: 0.14, h: 0.08 } as const;
+/** A Mesher whose colours are palette slots: the slot goes into the UV. */
+export class PaintMesher extends Mesher {
+  constructor() {
+    super([0, 0]);
+  }
 
-export type Get = (name: PartName) => Mesher;
+  private mark(from: number, slot: number): void {
+    const u = slotU(slot as Slot);
+    for (let i = from; i < this.uv.length; i += 2) {
+      this.uv[i] = u;
+      this.uv[i + 1] = 0.5;
+    }
+  }
 
-const darker = (hex: number, k: number) => new THREE.Color(hex).multiplyScalar(k).getHex();
+  override tri(p: [V, V, V], uv: [UV, UV, UV] | null, inside: V, slot = 0): void {
+    const from = this.uv.length;
+    super.tri(p, uv, inside, 0xffffff);
+    this.mark(from, slot);
+  }
+
+  override add(geo: THREE.BufferGeometry, slot: number): void {
+    const from = this.uv.length;
+    super.add(geo, 0xffffff);
+    this.mark(from, slot);
+  }
+
+  /** A quad seen from both sides, with its own colour on the side towards `inside`. */
+  sheet(p: [V, V, V, V], inside: V, front: Slot, back: Slot): void {
+    const mid = p[0].clone().add(p[1]).add(p[2]).add(p[3]).multiplyScalar(0.25);
+    this.quad(p, null, inside, front);
+    this.quad(p, null, mid.multiplyScalar(2).sub(inside), back);
+  }
+}
+
+export type Get = (name: PartName) => PaintMesher;
+
+type P3 = [number, number, number];
 
 /** A run of tube through several points, on the given side of the car. */
-function run(m: Mesher, hex: number, r: number, seg: number, s: number, pts: [number, number, number][]): void {
-  for (let i = 0; i < pts.length - 1; i++) m.tube(v(pts[i][0] * s, pts[i][1], pts[i][2]), v(pts[i + 1][0] * s, pts[i + 1][1], pts[i + 1][2]), r, hex, seg);
+function run(m: Mesher, slot: Slot, r: number, seg: number, s: number, pts: P3[]): void {
+  for (let i = 0; i < pts.length - 1; i++) m.tube(v(pts[i][0] * s, pts[i][1], pts[i][2]), v(pts[i + 1][0] * s, pts[i + 1][1], pts[i + 1][2]), r, slot, seg);
 }
 
 /** A straight cross-member from x to -x. */
-function cross(m: Mesher, hex: number, r: number, seg: number, x: number, y: number, z: number): void {
-  m.tube(v(x, y, z), v(-x, y, z), r, hex, seg);
+function cross(m: Mesher, slot: Slot, r: number, seg: number, x: number, y: number, z: number): void {
+  m.tube(v(x, y, z), v(-x, y, z), r, slot, seg);
 }
 
-/** Chassis rails, roll cage, shock towers, floor and engine deck. */
-function frame(m: Mesher, c: BuggyColors, seg: number): void {
-  const R = 0.036;
-  const r = 0.028;
+/** A flat disc facing along z (`dir` 1 forwards, -1 backwards). */
+const disc = (r: number, n: number, x: number, y: number, z: number, dir: number) => {
+  const g = new THREE.CircleGeometry(r, n);
+  if (dir < 0) g.rotateY(Math.PI);
+  return g.translate(x, y, z);
+};
+
+/** A round can lying along z, `r0` at the front. */
+const can = (r0: number, r1: number, len: number, n: number, x: number, y: number, z: number, open = false) =>
+  new THREE.CylinderGeometry(r0, r1, len, n, 1, open).rotateX(Math.PI / 2).translate(x, y, z);
+
+// ---------------------------------------------------------------- the beetle shell
+
+/** One cross-section of the cabin and tail: z, bottom, belt line, roof edge, crown. */
+interface Station {
+  z: number;
+  yb: number;
+  wb: number;
+  yl: number;
+  wl: number;
+  ys: number;
+  ws: number;
+  yt: number;
+}
+
+const st = (z: number, yb: number, wb: number, yl: number, wl: number, ys: number, ws: number, yt: number): Station => ({ z, yb, wb, yl, wl, ys, ws, yt });
+
+/** From the windscreen's foot back to where the engine lid is chopped off. */
+const CAB: Station[] = [
+  st(0.76, -0.28, 0.6, 0.33, 0.65, 0.39, 0.58, 0.45),
+  st(0.42, -0.29, 0.62, 0.34, 0.69, 0.85, 0.53, 0.97),
+  st(0.14, -0.29, 0.62, 0.35, 0.69, 0.92, 0.55, 1.055),
+  st(-0.12, -0.29, 0.62, 0.35, 0.69, 0.94, 0.555, 1.08),
+  st(-0.2, -0.29, 0.62, 0.35, 0.69, 0.935, 0.555, 1.08),
+  st(-0.56, -0.29, 0.62, 0.36, 0.69, 0.88, 0.54, 1.03),
+  st(-0.82, -0.28, 0.61, 0.37, 0.69, 0.76, 0.52, 0.915),
+  st(-1.1, -0.13, 0.6, 0.34, 0.67, 0.52, 0.5, 0.65),
+  st(-1.34, -0.02, 0.57, 0.28, 0.63, 0.38, 0.45, 0.48),
+  st(-1.52, 0.04, 0.52, 0.21, 0.56, 0.28, 0.38, 0.35),
+  st(-1.64, 0.08, 0.45, 0.15, 0.48, 0.19, 0.31, 0.235),
+];
+
+/** Half width of the stripe down the middle. */
+const STRIPE = 0.12;
+
+/** Left half of a section, bottom to crown. */
+const half = (s: Station): P3[] => [
+  [s.wb, s.yb, s.z],
+  [s.wl, s.yb + (s.yl - s.yb) * 0.55, s.z],
+  [s.wl - 0.015, s.yl, s.z],
+  [s.ws, s.ys, s.z],
+  [s.ws * 0.66, s.ys + (s.yt - s.ys) * 0.72, s.z],
+  [STRIPE, s.yt, s.z],
+];
+
+/** What band `k` (0 sill .. 4 roof, 5 stripe) between section i and i+1 is made of. */
+function band(i: number, k: number): Slot | null {
+  // Open side windows: two a side, with the B-pillar between them.
+  if (k === 2 && (i === 1 || i === 2 || i === 4)) return null;
+  // Windscreen.
+  if (i === 0 && k >= 3) return Slot.Glass;
+  // The little rear window.
+  if (i === 6 && k >= 4) return Slot.Glass;
+  // Sills in a darker shade.
+  if (k === 0) return Slot.BodyDark;
+  if (k === 5) return Slot.Stripe;
+  return Slot.Body;
+}
+
+/** The cabin and tail as a loft, with a dark lining so the open windows look into a cab. */
+function shell(m: PaintMesher, low: boolean): void {
+  for (let i = 0; i < CAB.length - 1; i++) {
+    const a = half(CAB[i]);
+    const b = half(CAB[i + 1]);
+    const inside = v(0, -0.1, (CAB[i].z + CAB[i + 1].z) / 2);
+    const strip = (p: P3, q: P3, r: P3, s: P3, k: number) => {
+      const slot = band(i, k);
+      if (slot === null) return;
+      const quad: [V, V, V, V] = [v(...p), v(...q), v(...r), v(...s)];
+      // Lined where it can be seen into (the same corners, so dents move both).
+      if (i < 6 && k >= 1) m.sheet(quad, inside, slot, Slot.Liner);
+      else m.quad(quad, null, inside, slot);
+    };
+    const flip = (p: P3): P3 => [-p[0], p[1], p[2]];
+    for (let k = 0; k < a.length - 1; k++) {
+      strip(a[k], a[k + 1], b[k], b[k + 1], k);
+      strip(flip(a[k]), flip(a[k + 1]), flip(b[k]), flip(b[k + 1]), k);
+    }
+    strip(a[5], flip(a[5]), b[5], flip(b[5]), 5);
+  }
+  // Close both ends.
+  for (const [s, slot, dir] of [[CAB[0], Slot.BodyDark, 1], [CAB[CAB.length - 1], Slot.Motor, -1]] as const) {
+    const h = half(s);
+    const ring = [...h.map((p) => v(...p)), ...h.map((p) => v(-p[0], p[1], p[2])).reverse()];
+    const from = v(0, (s.yb + s.yt) / 2, s.z - 0.3 * dir);
+    for (let k = 1; k < ring.length - 1; k++) m.tri([ring[0], ring[k], ring[k + 1]], null, from, slot);
+  }
+  // A glint across the windscreen, and the louvres under the rear window.
+  if (low) return;
+  const w = (x: number, t: number): V => v(x, 0.45 + (0.97 - 0.45) * t + 0.012, 0.76 + (0.42 - 0.76) * t + 0.01);
+  m.quad([w(0.3, 0.2), w(0.2, 0.2), w(0.1, 0.82), w(0.0, 0.82)], null, v(0, 0, 0), Slot.GlassShine);
+  for (let k = 0; k < 3; k++)
+    for (const x of [-0.24, 0.24]) m.box(0.26, 0.016, 0.026, x, 0.628 - k * 0.057, -1.148 - k * 0.075, Slot.Ink, -0.64);
+}
+
+// ---------------------------------------------------------------- the nose
+
+/** z, bottom y, half width low, shoulder y, half width at the top, top y. */
+const NOSE: [number, number, number, number, number, number][] = [
+  [0.76, -0.28, 0.57, 0.26, 0.45, 0.43],
+  [1.04, -0.22, 0.45, 0.25, 0.34, 0.4],
+  [1.44, -0.22, 0.4, 0.2, 0.3, 0.335],
+  [1.72, -0.2, 0.41, 0.15, 0.29, 0.255],
+  [1.9, -0.15, 0.42, 0.07, 0.31, 0.14],
+];
+
+const noseRing = ([z, yb, w, ys, wt, yt]: (typeof NOSE)[number]): V[] => [v(w, yb, z), v(w, ys, z), v(wt, yt - 0.015, z), v(STRIPE, yt + 0.012, z), v(-STRIPE, yt + 0.012, z), v(-wt, yt - 0.015, z), v(-w, ys, z), v(-w, yb, z)];
+
+/** The nose under the lid: the front third is the fibreglass clip, in the accent colour. */
+function nose(m: PaintMesher, low: boolean): void {
+  for (let i = 0; i < NOSE.length - 1; i++) {
+    const a = noseRing(NOSE[i]);
+    const b = noseRing(NOSE[i + 1]);
+    const inside = v(0, -0.3, (NOSE[i][0] + NOSE[i + 1][0]) / 2);
+    for (let k = 0; k < a.length - 1; k++) m.quad([a[k], a[k + 1], b[k], b[k + 1]], null, inside, i >= 2 ? Slot.Accent : k === 3 ? Slot.Stripe : Slot.Body);
+  }
+  const end = noseRing(NOSE[NOSE.length - 1]);
+  const back = v(0, 0, 1.5);
+  for (let k = 1; k < end.length - 1; k++) m.tri([end[0], end[k], end[k + 1]], null, back, Slot.Accent);
+  // Headlamps in round pods, a grin of a grille slot and amber blinkers.
+  const n = low ? 8 : 12;
   for (const s of [1, -1]) {
-    // Lower rails, nose to tail.
-    run(m, c.frame, R, seg, s, [[0.27, -0.16, 1.92], [0.34, -0.3, 1.1], [0.6, -0.3, 0.72], [0.6, -0.3, -0.6], [0.42, -0.24, -0.85], [0.4, -0.08, -1.9]]);
-    // Upper rails of the nose.
-    run(m, c.frame, r, seg, s, [[0.27, -0.04, 1.92], [0.33, 0.1, 1.3], [0.56, 0.17, 0.72]]);
-    run(m, c.frame, r, seg, s, [[0.27, -0.16, 1.92], [0.27, -0.04, 1.92]]);
-    // A-pillar, roof rail, main hoop leg.
-    run(m, c.frame, R, seg, s, [[0.6, -0.3, 0.72], [0.62, 0.2, 0.7], [0.53, 0.88, 0.24], [0.53, 0.91, -0.58], [0.62, 0.18, -0.64], [0.6, -0.3, -0.6]]);
-    // Door bars, crossed.
-    run(m, c.frame, r, seg, s, [[0.63, 0.2, 0.7], [0.63, 0.15, -0.64]]);
-    run(m, c.frame, r, seg, s, [[0.61, -0.3, 0.68], [0.63, 0.17, -0.62]]);
-    // Rear stays down to the tail, deck edge and the posts under it.
-    run(m, c.frame, R, seg, s, [[0.53, 0.91, -0.58], [0.56, 0.18, -1.72], [0.5, 0.14, -1.92], [0.4, -0.08, -1.9]]);
-    run(m, c.frame, r, seg, s, [[0.62, 0.18, -0.64], [0.56, 0.18, -1.72]]);
-    run(m, c.frame, r, seg, s, [[0.4, -0.12, -1.55], [0.56, 0.18, -1.72]]);
-    // Shock towers.
-    run(m, c.frame, r, seg, s, [[0.34, -0.3, 1.12], [0.4, 0.46, 1.38], [0.56, 0.17, 0.72]]);
-    run(m, c.frame, r, seg, s, [[0.55, 0.52, -1.1], [0.42, -0.2, -1.0]]);
-    run(m, c.frame, r, seg, s, [[0.55, 0.52, -1.1], [0.62, 0.18, -0.64]]);
+    const x = HEAD.x * s;
+    m.add(can(HEAD.r + 0.025, HEAD.r + 0.045, 0.14, n, x, HEAD.y, HEAD.z - 0.085, true), Slot.Accent);
+    m.add(new THREE.RingGeometry(HEAD.r, HEAD.r + 0.027, n).translate(x, HEAD.y, HEAD.z - 0.014), Slot.Chrome);
+    m.add(disc(HEAD.r + 0.002, n, x, HEAD.y, HEAD.z - 0.018, 1), Slot.Lens);
+    m.box(0.055, 0.045, 0.025, 0.37 * s, 0.1, 1.87, Slot.Amber);
   }
-  cross(m, c.frame, R, seg, 0.53, 0.88, 0.24);
-  cross(m, c.frame, R, seg, 0.53, 0.91, -0.58);
-  cross(m, c.frame, r, seg, 0.62, 0.2, 0.7);
-  cross(m, c.frame, r, seg, 0.62, 0.18, -0.64);
-  cross(m, c.frame, r, seg, 0.4, 0.46, 1.38);
-  cross(m, c.frame, r, seg, 0.55, 0.52, -1.1);
-  cross(m, c.frame, r, seg, 0.27, -0.04, 1.92);
-  cross(m, c.frame, r, seg, 0.27, -0.16, 1.92);
-  cross(m, c.frame, r, seg, 0.4, -0.08, -1.9);
-  cross(m, c.frame, r, seg, 0.5, 0.14, -1.92);
-  // A diagonal across the main hoop.
-  m.tube(v(0.53, 0.91, -0.58), v(-0.62, 0.18, -0.64), r, c.frame, seg);
+  m.box(0.18, 0.035, 0.015, 0, -0.075, 1.905, Slot.Ink);
+  // Brackets the front coilovers hang from.
+  for (const s of [1, -1]) run(m, Slot.Cage, 0.034, low ? 4 : 6, s, [[0.36, 0.2, 1.32], [0.5, 0.36, 1.36], [0.36, 0.22, 1.46]]);
 }
 
-function floorAndEngine(m: Mesher, c: BuggyColors, low: boolean): void {
-  const pan = darker(c.frame, 1.7);
-  // Cockpit floor and firewall.
-  m.box(1.18, 0.04, 1.34, 0, -0.31, 0.06, pan);
-  m.box(1.14, 0.5, 0.035, 0, -0.06, -0.64, pan);
-  // Flat deck over the engine.
-  m.box(1.06, 0.035, 1.12, 0, 0.17, -1.2, pan);
-  // Engine and gearbox below it.
-  m.box(0.62, 0.3, 0.56, 0, -0.04, -1.05, MOTOR);
-  m.box(0.36, 0.2, 0.34, 0, -0.13, -1.5, STEEL);
-  if (!low) {
-    for (const x of [-0.2, 0.2]) m.box(0.16, 0.1, 0.44, x, 0.14, -0.95, STEEL);
-    // Louvres in the deck, ahead of the spare.
-    for (let i = 0; i < 4; i++) m.box(0.8, 0.018, 0.035, 0, 0.196, -0.72 - i * 0.075, c.frame);
-    // Radiator in front of the cockpit.
-    m.box(0.5, 0.22, 0.07, 0, 0.0, 1.72, MOTOR);
+/** The lid over the nose with the spare strapped on: it pops loose in a front hit. */
+function lid(m: PaintMesher, spare: Mesher): void {
+  const lift = v(0, 0.016, 0);
+  for (let i = 0; i < 3; i++) {
+    const a = noseRing(NOSE[i]).map((p) => p.add(lift));
+    const b = noseRing(NOSE[i + 1]).map((p) => p.add(lift));
+    const inside = v(0, -0.3, (NOSE[i][0] + NOSE[i + 1][0]) / 2);
+    for (let k = 2; k < 5; k++) m.quad([a[k], a[k + 1], b[k], b[k + 1]], null, inside, k === 3 ? Slot.Stripe : Slot.Body);
   }
-  // Exhaust: out from the engine to the tail.
-  m.tube(v(-0.25, -0.05, -1.25), v(-0.42, 0.05, -1.6), 0.048, STEEL);
-  m.tube(v(-0.42, 0.05, -1.6), v(-0.42, 0.05, -2.02), 0.062, STEEL, low ? 6 : 9);
+  // The spare, lying on the lid, its face up and tipped with the slope.
+  const turn = new THREE.Matrix4()
+    .makeTranslation(0, 0.455, 1.32)
+    .multiply(new THREE.Matrix4().makeRotationX(0.17))
+    .multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 2))
+    .multiply(new THREE.Matrix4().makeScale(0.7, 0.7, 0.7));
+  const p = new THREE.Vector3();
+  for (let i = 0; i < spare.pos.length; i += 3) {
+    p.set(spare.pos[i], spare.pos[i + 1], spare.pos[i + 2]).applyMatrix4(turn);
+    m.pos.push(p.x, p.y, p.z);
+    m.col.push(1, 1, 1);
+  }
+  m.uv.push(...spare.uv);
+  // A strap over it.
+  m.box(0.05, 0.02, 0.68, 0, 0.605, 1.307, Slot.Stripe, 0.17);
 }
 
-function cockpit(m: Mesher, c: BuggyColors, low: boolean): void {
-  const z = -0.2;
+// ---------------------------------------------------------------- fenders
+
+/** Height of the middle of a fender's arch (a little above the standing wheel). */
+const ARCH_Y = -0.3;
+
+/**
+ * A flared fender: an arch over the wheel at `zc` from angle `a0` to `a1`
+ * (0 = straight ahead, 90 = on top), on side `s`.
+ */
+function fender(m: PaintMesher, s: number, zc: number, a0: number, a1: number, low: boolean): void {
+  const n = low ? 4 : 8;
+  // [x, radius] across the fender: inner edge, crown, shoulder, outer lip.
+  const cut: [number, number][] = [[0.63, 0.76], [0.84, 0.81], [1.02, 0.78], [1.065, 0.715]];
+  const at = (i: number, k: number): V => {
+    const a = THREE.MathUtils.degToRad(a0 + ((a1 - a0) * i) / n);
+    return v(cut[k][0] * s, ARCH_Y + Math.sin(a) * cut[k][1], zc + Math.cos(a) * cut[k][1]);
+  };
+  const mid = v(0.84 * s, ARCH_Y, zc);
+  for (let i = 0; i < n; i++)
+    for (let k = 0; k < cut.length - 1; k++) m.sheet([at(i, k), at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)], mid, k === 2 ? Slot.AccentDark : Slot.Accent, Slot.Cage);
+}
+
+/** One cut-back front fender and its stay: it comes off in a side or corner hit. */
+function frontFender(m: PaintMesher, s: number, low: boolean): void {
+  fender(m, s, BUGGY_LAYOUT.frontZ, 38, 158, low);
+  run(m, Slot.Cage, 0.02, 4, s, [[0.41, 0.17, 1.12], [0.68, 0.43, 1.12]]);
+  run(m, Slot.Cage, 0.02, 4, s, [[0.41, 0.12, 1.7], [0.68, 0.39, 1.74]]);
+}
+
+// ---------------------------------------------------------------- the rest
+
+/** Front bull bar with a skid plate under the nose. */
+function bullBar(m: PaintMesher, seg: number): void {
+  for (const s of [1, -1]) {
+    run(m, Slot.Cage, 0.04, seg, s, [[0.3, -0.18, 1.86], [0.34, -0.17, 2.09], [0.43, 0.04, 2.08], [0.38, 0.17, 1.9], [0.3, 0.18, 1.72]]);
+    run(m, Slot.Cage, 0.03, seg, s, [[0.43, 0.04, 2.08], [0.56, -0.06, 1.88], [0.4, -0.18, 1.8]]);
+  }
+  cross(m, Slot.Cage, 0.04, seg, 0.34, -0.17, 2.09);
+  cross(m, Slot.Cage, 0.03, seg, 0.4, -0.04, 2.09);
+  m.sheet([v(0.3, -0.34, 1.55), v(-0.3, -0.34, 1.55), v(0.34, -0.17, 2.08), v(-0.34, -0.17, 2.08)], v(0, 1, 1.8), Slot.Chrome, Slot.Steel);
+}
+
+/** The cage round the engine: it comes off in a hard rear hit. */
+function rearCage(m: PaintMesher, seg: number): void {
+  for (const s of [1, -1]) {
+    run(m, Slot.Cage, 0.04, seg, s, [[0.55, -0.2, -1.2], [0.56, -0.18, -2.06], [0.57, 0.16, -2.08], [0.55, 0.36, -1.7], [0.54, 0.45, -1.32]]);
+    run(m, Slot.Cage, 0.028, seg, s, [[0.56, -0.18, -2.06], [0.55, 0.28, -1.5]]);
+  }
+  cross(m, Slot.Cage, 0.04, seg, 0.56, -0.18, -2.06);
+  cross(m, Slot.Cage, 0.034, seg, 0.57, 0.16, -2.08);
+}
+
+/** The bare air-cooled flat four, its gearbox and exhaust stingers, and the floor. */
+function underside(m: PaintMesher, low: boolean): void {
+  const n = low ? 6 : 10;
+  m.box(1.16, 0.04, 1.5, 0, -0.3, 0.04, Slot.CageLight);
+  // The front axle's two tubes, bare across the nose.
+  cross(m, Slot.CageLight, 0.055, low ? 4 : 7, 0.4, -0.23, 1.45);
+  cross(m, Slot.CageLight, 0.05, low ? 4 : 7, 0.4, 0.0, 1.5);
+  // Gearbox, crankcase, a cylinder bank each side.
+  m.box(0.3, 0.2, 0.36, 0, -0.14, -1.38, Slot.Motor);
+  m.box(0.34, 0.24, 0.36, 0, -0.09, -1.73, Slot.MotorLight);
+  for (const s of [1, -1]) {
+    m.box(0.2, 0.15, 0.3, 0.27 * s, -0.12, -1.74, Slot.Motor);
+    m.box(0.07, 0.17, 0.32, 0.4 * s, -0.12, -1.74, Slot.Chrome);
+    if (!low) for (let k = 0; k < 3; k++) m.box(0.19, 0.19, 0.026, 0.26 * s, -0.12, -1.64 - k * 0.1, Slot.Steel);
+    // Carburettor and its round air filter.
+    if (!low) m.tube(v(0.24 * s, -0.04, -1.74), v(0.26 * s, 0.09, -1.74), 0.035, Slot.Steel, 5);
+    m.add(new THREE.CylinderGeometry(0.085, 0.085, 0.07, n).translate(0.26 * s, 0.12, -1.74), Slot.Chrome);
+    // Headers into the stingers: up, back and flared.
+    run(m, Slot.Steel, 0.038, low ? 4 : 6, s, [[0.3, -0.18, -1.72], [0.4, -0.16, -1.96], [STINGER.x, 0.02, -2.09]]);
+    run(m, Slot.Chrome, 0.05, n, s, [[STINGER.x, 0.02, -2.09], [STINGER.x, STINGER.y - 0.06, STINGER.z + 0.01]]);
+    m.tube(v(STINGER.x * s, STINGER.y - 0.06, STINGER.z + 0.01), v(STINGER.x * s, STINGER.y, STINGER.z), 0.068, Slot.Chrome, n);
+    m.add(new THREE.CircleGeometry(0.062, n).rotateX(-Math.PI / 2).translate(STINGER.x * s, STINGER.y - 0.005, STINGER.z), Slot.Ink);
+  }
+  // The fan housing standing over it all, with its pulley and belt.
+  m.add(can(0.2, 0.2, 0.15, n + 2, 0, 0.07, -1.72), Slot.Stripe);
+  m.add(disc(0.13, n, 0, 0.07, -1.797, -1), Slot.Motor);
+  m.add(can(0.07, 0.07, 0.05, n, 0, 0.07, -1.815), Slot.Chrome);
+  m.add(can(0.085, 0.085, 0.04, n, 0, -0.12, -1.93), Slot.Chrome);
+  if (!low) for (const s of [1, -1]) m.tube(v(0.068 * s, 0.07, -1.83), v(0.083 * s, -0.12, -1.93), 0.012, Slot.Ink, 3);
+}
+
+function cockpit(m: PaintMesher, low: boolean): void {
+  const z = -0.18;
   for (const s of [1, -1]) {
     const x = 0.3 * s;
-    const helmet = s > 0 ? c.accent : c.body;
-    m.ball(0.125, 0.13, 0.135, x, 0.54, z, helmet, low ? 6 : 10);
-    m.box(0.42, 0.6, 0.12, x, 0.1, z - 0.2, SEAT, -0.14);
+    // Big helmets: they are what shows through the windows.
+    const helmet = s > 0 ? Slot.Plate : Slot.Stripe;
+    m.ball(0.15, 0.155, 0.16, x, 0.62, z, helmet, low ? 6 : 9);
+    m.box(0.2, 0.06, 0.05, x, 0.625, z + 0.14, Slot.Ink);
+    m.box(0.4, 0.66, 0.12, x, 0.14, z - 0.22, Slot.Seat, -0.12);
+    m.box(0.3, 0.32, 0.2, x, 0.33, z - 0.04, Slot.Suit);
     if (low) continue;
-    m.box(0.4, 0.1, 0.42, x, -0.2, z + 0.02, SEAT);
-    m.ball(0.17, 0.2, 0.12, x, 0.2, z - 0.05, darker(c.frame, 2.2));
-    m.box(0.17, 0.05, 0.04, x, 0.535, z + 0.12, 0x101016);
-    for (const dx of [-0.07, 0.07]) m.box(0.045, 0.24, 0.02, x + dx, 0.22, z + 0.058, BELT);
-    m.tube(v(x + 0.1 * s, 0.26, z), v(x + 0.04 * s, 0.14, z + 0.4), 0.036, darker(c.frame, 2.2), 5);
+    for (const dx of [-0.07, 0.07]) m.box(0.045, 0.26, 0.02, x + dx, 0.34, z + 0.068, Slot.Belt);
+    m.tube(v(x + 0.11 * s, 0.43, z), v(x + 0.05 * s, 0.3, z + 0.36), 0.04, Slot.Suit, 5);
   }
-  // Dash and, on the left, the steering wheel.
-  m.box(1.1, 0.12, 0.2, 0, 0.14, 0.55, SEAT);
-  if (!low) m.add(new THREE.TorusGeometry(0.15, 0.022, 4, 10).rotateX(-0.4).translate(0.3, 0.15, 0.32), SEAT);
-}
-
-/** The nose skin: a loft that narrows quickly so the front wheels can steer. */
-function nose(m: Mesher, c: BuggyColors): void {
-  // z, top y, half width at the top, bottom edge y, half width at the bottom.
-  const cuts: [number, number, number, number, number][] = [
-    [0.74, 0.27, 0.5, 0.0, 0.59],
-    [1.02, 0.23, 0.33, 0.02, 0.43],
-    [1.55, 0.14, 0.28, -0.04, 0.36],
-    [1.99, 0.02, 0.25, -0.14, 0.31],
-  ];
-  const ring = ([z, top, wt, bot, wb]: (typeof cuts)[number]): V[] => [v(wb, bot, z), v(wt, top, z), v(wt * 0.34, top + 0.025, z), v(-wt * 0.34, top + 0.025, z), v(-wt, top, z), v(-wb, bot, z)];
-  for (let i = 0; i < cuts.length - 1; i++) {
-    const a = ring(cuts[i]);
-    const b = ring(cuts[i + 1]);
-    const inside = v(0, -0.4, (cuts[i][0] + cuts[i + 1][0]) / 2);
-    // The middle strip is the racing stripe.
-    for (let k = 0; k < a.length - 1; k++) m.quad([a[k], a[k + 1], b[k], b[k + 1]], null, inside, k === 2 ? c.accent : c.body);
-  }
-  const end = ring(cuts[cuts.length - 1]);
-  const mid = v(0, -0.08, cuts[cuts.length - 1][0] - 0.3);
-  for (let k = 1; k < end.length - 1; k++) m.tri([end[0], end[k], end[k + 1]], null, mid, darker(c.body, 0.8));
-  // Grille slot and two small marker lamps.
-  m.box(0.3, 0.05, 0.015, 0, -0.07, 2.0, c.frame);
-  for (const x of [-0.19, 0.19]) m.box(0.07, 0.045, 0.02, x, -0.045, 2.0, GLASS);
-}
-
-/** Bash bar with a skid plate under the nose. */
-function bumper(m: Mesher, c: BuggyColors, seg: number): void {
-  for (const s of [1, -1]) {
-    run(m, c.frame, 0.038, seg, s, [[0.27, -0.16, 1.92], [0.36, -0.14, 2.07], [0.42, 0.02, 2.06], [0.33, 0.1, 1.97], [0.27, -0.04, 1.92]]);
-  }
-  cross(m, c.frame, 0.038, seg, 0.36, -0.14, 2.07);
-  cross(m, c.frame, 0.03, seg, 0.42, 0.02, 2.06);
-  m.quad([v(0.28, -0.33, 1.6), v(-0.28, -0.33, 1.6), v(0.34, -0.15, 2.07), v(-0.34, -0.15, 2.07)], null, v(0, 1, 1.8), c.accent);
-  m.quad([v(0.28, -0.318, 1.6), v(-0.28, -0.318, 1.6), v(0.34, -0.138, 2.07), v(-0.34, -0.138, 2.07)], null, v(0, -1, 1.8), STEEL);
-}
-
-/** One side pod: a body-coloured box between the wheels. */
-function pod(m: Mesher, c: BuggyColors, s: number): void {
-  const x0 = 0.64;
-  const x1 = 0.86;
-  // (z, y) outline, chamfered at both ends so the wheels have room.
-  m.prism([[0.84, -0.28], [0.66, 0.03], [-0.62, 0.03], [-0.84, -0.12], [-0.84, -0.31], [0.78, -0.34]], x0 * s, x1 * s, c.body);
-  m.box(0.012, 0.06, 1.18, (x1 + 0.006) * s, -0.1, -0.03, c.accent);
-  // Step plate underneath.
-  m.box(0.2, 0.025, 1.36, 0.75 * s, -0.345, -0.02, STEEL);
+  m.box(1.14, 0.12, 0.2, 0, 0.27, 0.56, Slot.Seat);
+  if (!low) m.add(new THREE.TorusGeometry(0.15, 0.024, 4, 10).rotateX(-0.4).translate(0.3, 0.3, 0.33), Slot.Seat);
+  // The roll hoop behind the crew.
+  for (const s of [1, -1]) run(m, Slot.Chrome, 0.035, low ? 4 : 6, s, [[0.55, -0.28, -0.52], [0.46, 0.84, -0.52], [0, 0.94, -0.52]]);
 }
 
 /** Seven-segment strokes of a digit: a b c d e f g. */
 const SEGMENTS = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg'];
+const STROKE: Record<string, [number, number, boolean]> = { a: [0, 1, true], b: [1, 0.5, false], c: [1, -0.5, false], d: [0, -1, true], e: [-1, -0.5, false], f: [-1, 0.5, false], g: [0, 0, true] };
 
-/** Number boards on the doors, reading the right way from each side. */
-function boards(m: Mesher, c: BuggyColors, number: string): void {
+/**
+ * Calls `bar(u, v, w, h)` for each stroke of a number centred on 0, `u` towards
+ * the reader's right, `v` up, in units of `size` (the digit's half height).
+ */
+function digits(number: string, size: number, bar: (u: number, v: number, w: number, h: number) => void): void {
+  const w = size * 0.55;
+  const t = size * 0.34;
+  [...number].forEach((d, i) => {
+    const at = (i - (number.length - 1) / 2) * (w * 2 + t * 1.8);
+    for (const k of SEGMENTS[Number(d)]) {
+      const [x, y, flat] = STROKE[k];
+      bar(at + x * w, y * size, flat ? w * 2 + t : t, flat ? t : size + t * 0.4);
+    }
+  });
+}
+
+/** Number plates on the doors and the roof, the snorkel, the whip, mirrors and side steps. */
+function trimmings(m: PaintMesher, low: boolean, number: string): void {
+  const seg = low ? 4 : 6;
   for (const s of [1, -1]) {
-    const x = 0.672 * s;
-    const cz = -0.18;
-    const cy = 0.36;
-    m.box(0.02, 0.34, 0.56, x, cy, cz, c.accent);
-    for (const dy of [-0.2, 0.2]) m.box(0.024, 0.035, 0.56, x, cy + dy, cz, c.body);
-    // Seen from the left (+x) the reader's left is +z; from the right, -z.
-    [...number].forEach((d, i) => {
-      const zc = cz + s * (0.11 - i * 0.22);
-      for (const k of SEGMENTS[Number(d)]) {
-        const flat = k === 'a' || k === 'd' || k === 'g';
-        const dy = { a: 0.1, b: 0.05, c: -0.05, d: -0.1, e: -0.05, f: 0.05, g: 0 }[k]!;
-        const u = flat ? 0 : k === 'b' || k === 'c' ? 0.055 : -0.055;
-        m.box(0.008, flat ? 0.032 : 0.1, flat ? 0.14 : 0.032, x + 0.013 * s, cy + dy, zc - s * u, c.frame);
-      }
-    });
+    const x = 0.698 * s;
+    const y = 0.07;
+    const z = -0.16;
+    m.box(0.016, 0.36, 0.5, x, y, z, Slot.Plate);
+    for (const dy of [-0.2, 0.2]) m.box(0.02, 0.035, 0.5, x, y + dy, z, Slot.Stripe);
+    // Seen from the left (+x) the reader's right is -z.
+    digits(number, 0.11, (u, up, w, h) => m.box(0.008, h, w, x + 0.011 * s, y + up, z - u * s, Slot.Ink));
+    // Round mirrors on stalks.
+    if (!low) {
+      run(m, Slot.Cage, 0.016, 4, s, [[0.64, 0.36, 0.62], [0.8, 0.47, 0.64]]);
+      m.ball(0.075, 0.065, 0.055, 0.82 * s, 0.49, 0.64, Slot.Chrome, 8);
+    }
+    // Side step bar.
+    run(m, Slot.Cage, 0.04, seg, s, [[0.6, -0.26, 0.74], [0.8, -0.32, 0.6], [0.8, -0.32, -0.56], [0.6, -0.26, -0.68]]);
+    // Coilover mounts, standing off the tail.
+    run(m, Slot.Cage, 0.036, seg, s, [[0.62, 0.32, -0.98], [0.71, 0.45, -1.14], [0.6, 0.28, -1.28]]);
   }
+  // The number on the roof, for the chase camera (up is towards the nose).
+  m.box(0.56, 0.014, 0.38, 0, 1.083, -0.22, Slot.Plate, -0.05);
+  digits(number, 0.12, (u, up, w, h) => m.box(w, 0.008, h, -u, 1.094 + up * 0.05, -0.22 + up, Slot.Ink, -0.05));
+  // Snorkel up the right rear pillar, with its mushroom cap.
+  run(m, Slot.Cage, 0.058, seg + 1, -1, [[0.5, 0.36, -1.25], [0.64, 0.52, -1.08], [0.63, 0.97, -0.78]]);
+  m.add(new THREE.CylinderGeometry(0.11, 0.09, 0.09, low ? 6 : 10).translate(-0.63, 1.02, -0.77), Slot.Chrome);
+  m.add(new THREE.SphereGeometry(0.11, low ? 6 : 10, 3, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.55, 1).translate(-0.63, 1.065, -0.77), Slot.Stripe);
+  // A whip aerial with a pennant.
+  m.tube(v(0.54, 0.45, -1.32), v(0.58, 1.66, -1.52), 0.009, Slot.Cage, 3);
+  const flag: [V, V, V] = [v(0.58, 1.66, -1.52), v(0.576, 1.5, -1.494), v(0.58, 1.58, -1.82)];
+  m.tri(flag, null, v(-1, 1.58, -1.6), Slot.Stripe);
+  m.tri(flag, null, v(2, 1.58, -1.6), Slot.Stripe);
 }
 
-/** The roof panel, bowed a little, on top of the cage. */
-function roof(m: Mesher, c: BuggyColors): void {
-  m.prism([[0.27, 0.92], [0.2, 0.955], [-0.2, 0.975], [-0.6, 0.955], [-0.6, 0.925], [0.25, 0.9]], -0.55, 0.55, c.body);
-  m.box(0.24, 0.012, 0.64, 0, 0.976, -0.2, c.accent);
-}
-
-/** A bar of six lamps across the front of the roof. */
-function lightBar(m: Mesher, c: BuggyColors, low: boolean): void {
+/** Four round lamps on a bar over the windscreen. */
+function lightBar(m: PaintMesher, low: boolean): void {
   const sides = low ? 6 : 10;
   const { y, z, r } = BAR;
-  cross(m, c.frame, 0.022, low ? 4 : 6, 0.53, y - 0.075, z - 0.04);
-  for (const s of [1, -1]) run(m, c.frame, 0.022, low ? 4 : 6, s, [[0.5, y - 0.075, z - 0.04], [0.53, 0.88, 0.24]]);
+  cross(m, Slot.Cage, 0.025, low ? 4 : 6, 0.48, y - 0.085, z - 0.05);
+  for (const s of [1, -1]) run(m, Slot.Cage, 0.025, low ? 4 : 6, s, [[0.46, y - 0.085, z - 0.05], [0.5, 0.9, 0.32]]);
   for (const s of [1, -1])
     for (const bx of BAR.xs) {
       const x = bx * s;
-      m.add(new THREE.CylinderGeometry(r, r * 0.75, 0.09, sides, 1, true).rotateX(Math.PI / 2).translate(x, y, z), c.frame);
-      m.add(new THREE.CircleGeometry(r * 0.75, sides).rotateY(Math.PI).translate(x, y, z - 0.045), c.frame);
-      m.add(new THREE.CircleGeometry(r - 0.008, sides).translate(x, y, z + 0.042), GLASS);
+      m.add(can(r, r * 0.7, 0.11, sides, x, y, z, true), Slot.Cage);
+      m.add(disc(r * 0.7, sides, x, y, z - 0.055, -1), Slot.Stripe);
+      m.add(disc(r - 0.01, sides, x, y, z + 0.05, 1), Slot.Lens);
     }
 }
 
-/** The spare, lying flat on the engine deck under a strap. */
-function spare(m: Mesher, c: BuggyColors, wheel: Mesher): void {
-  const turn = new THREE.Matrix4().makeRotationZ(Math.PI / 2);
-  const p = new THREE.Vector3();
-  for (let i = 0; i < wheel.pos.length; i += 3) {
-    p.set(wheel.pos[i], wheel.pos[i + 1], wheel.pos[i + 2]).applyMatrix4(turn);
-    m.pos.push(p.x, p.y + 0.37, p.z - 1.55);
-    m.col.push(wheel.col[i], wheel.col[i + 1], wheel.col[i + 2]);
-    m.uv.push(0, 0);
-  }
-  m.box(0.08, 0.025, 0.96, 0, 0.56, -1.55, c.body);
-}
-
-function tailLamps(m: Mesher): void {
-  const { x, y, z, w, h } = TAIL;
+function tailLamps(m: PaintMesher, low: boolean): void {
+  const { x, y, z, r } = TAIL;
+  const n = low ? 6 : 10;
   for (const s of [1, -1]) {
-    m.box(w + 0.03, h + 0.03, 0.05, x * s, y, z + 0.034, MOTOR);
-    m.box(w, h, 0.02, x * s, y, z + 0.01, TAIL_LENS);
+    m.add(can(r + 0.018, r + 0.018, 0.07, n, x * s, y, z + 0.042), Slot.Chrome);
+    m.add(disc(r, n, x * s, y, z + 0.005, -1), Slot.TailLens);
   }
 }
 
-/** Collects every static part. `wheel` is the geometry the spare is made from. */
-export function buildBuggyBody(get: Get, c: BuggyColors, low: boolean, wheel: Mesher): void {
+/** Collects every static part. `spare` is a wheel for the one on the nose. */
+export function buildBuggyBody(get: Get, low: boolean, spare: Mesher): void {
   const seg = low ? 4 : 6;
-  frame(get('shell'), c, seg);
-  floorAndEngine(get('under'), c, low);
-  cockpit(get('interior'), c, low);
-  nose(get('bonnet'), c);
-  bumper(get('bumperF'), c, seg);
-  pod(get('mirrorL'), c, 1);
-  pod(get('mirrorR'), c, -1);
-  // ULTRA LOW: fewer draw calls (neither of these ever comes off).
-  const trim = get(low ? 'shell' : 'trim');
-  roof(trim, c);
-  boards(trim, c, '27');
-  // A rear bar across the tail.
-  cross(trim, c.frame, 0.03, seg, 0.52, -0.04, -1.98);
-  for (const s of [1, -1]) run(trim, c.frame, 0.026, seg, s, [[0.4, -0.08, -1.9], [0.52, -0.04, -1.98], [0.5, 0.14, -1.92]]);
-  lightBar(get('wing'), c, low);
-  spare(get('bumperR'), c, wheel);
-  tailLamps(get('lensR'));
+  const body = get('shell');
+  shell(body, low);
+  nose(body, low);
+  for (const s of [1, -1]) fender(body, s, BUGGY_LAYOUT.rearZ, 28, 152, low);
+  underside(get('under'), low);
+  cockpit(get('interior'), low);
+  lid(get('bonnet'), spare);
+  bullBar(get('bumperF'), seg);
+  rearCage(get('bumperR'), seg);
+  frontFender(get('mirrorL'), 1, low);
+  frontFender(get('mirrorR'), -1, low);
+  // ULTRA LOW: one draw call fewer (neither of these ever comes off).
+  trimmings(get(low ? 'shell' : 'trim'), low, '27');
+  lightBar(get('wing'), low);
+  tailLamps(get('lensR'), low);
 }
 
 /**
- * A big knobbly tyre on a beadlock rim, axle along x, outer face towards +x.
+ * A big knobbly tyre on a fat steel wheel, axle along x, outer face towards +x.
  * The outside of the knobs is the physics wheel radius.
  */
-export function buggyWheel(c: BuggyColors, low: boolean): Mesher {
-  const m = new Mesher([0, 0]);
+export function buggyWheel(low: boolean): PaintMesher {
+  const m = new PaintMesher();
   const R = BUGGY_LAYOUT.wheelRadius;
-  const SEG = low ? 10 : 16;
-  const tread = low ? R : R - 0.035;
+  const SEG = low ? 10 : 14;
+  const tread = low ? R : R - 0.04;
   // [radius, offset along the axle]
-  const prof: [number, number][] = [[0.27, -0.15], [0.37, -0.175], [tread, -0.14], [tread, 0.14], [0.37, 0.175], [0.27, 0.15]];
+  const prof: [number, number][] = [[0.26, -0.15], [0.37, -0.18], [tread, -0.14], [tread, 0.14], [0.37, 0.18], [0.26, 0.15]];
   const at = (i: number, k: number): V => {
     const a = (i / SEG) * Math.PI * 2;
     return v(prof[k][1], Math.cos(a) * prof[k][0], Math.sin(a) * prof[k][0]);
@@ -298,36 +486,32 @@ export function buggyWheel(c: BuggyColors, low: boolean): Mesher {
       // A point just inside this band, so every face looks out of the tyre.
       const ir = (prof[k][0] + prof[k + 1][0]) / 2 - (dx / len) * 0.05;
       const ix = (prof[k][1] + prof[k + 1][1]) / 2 + (dr / len) * 0.05;
-      const hex = low && k === 2 && i % 2 ? 0x37322c : RUBBER;
-      m.quad([at(i, k), at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)], null, v(ix, Math.cos(a) * ir, Math.sin(a) * ir), hex);
+      const slot = low && k === 2 && i % 2 ? Slot.TreadLight : Slot.Rubber;
+      m.quad([at(i, k), at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)], null, v(ix, Math.cos(a) * ir, Math.sin(a) * ir), slot);
     }
-  // Two staggered rows of knobs, wrapping onto the shoulders.
+  // Two staggered rows of chunky knobs, wrapping onto the shoulders.
   if (!low)
     for (let i = 0; i < SEG; i++)
       for (const [side, off] of [[1, 0], [-1, 0.5]]) {
         const a = ((i + off) / SEG) * Math.PI * 2;
-        m.add(new THREE.BoxGeometry(0.155, 0.055, 0.095).translate(0.093 * side, R - 0.0275, 0).rotateX(a), i % 2 ? 0x2e2a26 : 0x3a352f);
+        m.add(new THREE.BoxGeometry(0.16, 0.062, 0.11).translate(0.096 * side, R - 0.031, 0).rotateX(a), i % 2 ? Slot.Tread : Slot.TreadLight);
       }
   const face = (g: THREE.BufferGeometry, x: number) => g.rotateY(Math.PI / 2).translate(x, 0, 0);
-  const n = low ? 8 : 16;
-  // Inner cap, dished face and brake disc.
-  m.add(new THREE.CircleGeometry(0.27, n).rotateY(-Math.PI / 2).translate(-0.15, 0, 0), RUBBER);
-  m.add(face(new THREE.CircleGeometry(0.27, n), 0.06), 0x141416);
-  m.add(face(new THREE.CircleGeometry(0.17, n), 0.07), 0x6e6f75);
-  // Beadlock ring, from the tyre bead in to the rim.
-  m.add(face(new THREE.RingGeometry(0.225, 0.275, n), 0.162), c.accent);
-  m.add(face(new THREE.RingGeometry(0.19, 0.225, n), 0.155), c.frame);
+  const n = low ? 8 : 14;
+  // Inner cap, then the dished wheel with its lip.
+  m.add(new THREE.CircleGeometry(0.26, n).rotateY(-Math.PI / 2).translate(-0.15, 0, 0), Slot.Rubber);
+  m.add(face(new THREE.CircleGeometry(0.22, n), 0.095), Slot.Wheel);
+  m.add(face(new THREE.RingGeometry(0.235, 0.275, n), 0.165), Slot.Wheel);
   for (let i = 0; i < n; i++) {
     const p = (k: number, x: number, r: number): V => v(x, Math.cos((k / n) * Math.PI * 2) * r, Math.sin((k / n) * Math.PI * 2) * r);
     const a = ((i + 0.5) / n) * Math.PI * 2;
-    m.quad([p(i, 0.155, 0.19), p(i, 0.06, 0.2), p(i + 1, 0.155, 0.19), p(i + 1, 0.06, 0.2)], null, v(0.1, Math.cos(a), Math.sin(a)), darker(c.frame, 1.6));
+    m.quad([p(i, 0.165, 0.235), p(i, 0.095, 0.22), p(i + 1, 0.165, 0.235), p(i + 1, 0.095, 0.22)], null, v(0.13, Math.cos(a), Math.sin(a)), Slot.WheelDark);
   }
-  // Six thick spokes and the hub.
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const pt = (r: number, half: number): [number, number] => [Math.cos(a) * r - Math.sin(a) * half, Math.sin(a) * r + Math.cos(a) * half];
-    m.prism([pt(0.05, -0.034), pt(0.2, -0.026), pt(0.2, 0.026), pt(0.05, 0.034)], 0.09, 0.135, darker(c.frame, 1.6), STEEL);
+  // Five round holes and a domed chrome cap.
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    m.add(face(new THREE.CircleGeometry(0.046, low ? 5 : 7), 0.099).translate(0, Math.cos(a) * 0.142, Math.sin(a) * 0.142), Slot.Ink);
   }
-  m.add(new THREE.CylinderGeometry(0.065, 0.085, 0.09, low ? 6 : 10).rotateZ(-Math.PI / 2).translate(0.12, 0, 0), c.body);
+  m.add(new THREE.CylinderGeometry(0.052, 0.088, 0.08, low ? 6 : 9).rotateZ(-Math.PI / 2).translate(0.13, 0, 0), Slot.Chrome);
   return m;
 }

@@ -2,8 +2,8 @@
 // sprung, driven and helped. It is the same raycast vehicle as the rally cars
 // (vehicle.ts) with a different layout and setup.
 //
-// The layout matches the buggy model (BUGGY_LAYOUT in buggyParts.ts on the
-// WP3 branch): suspension mounts at ±0.88 m, 0.14 m up, axles at +1.42 / -1.38 m,
+// The layout matches the Baja Bug model (BUGGY_LAYOUT in buggyParts.ts):
+// suspension mounts at ±0.88 m, 0.14 m up, axles at +1.42 / -1.38 m,
 // 0.46 m wheels on 0.62 m of travel.
 //
 // Tuned with scripts/trail-bench.ts: it rides whoops at speed, lands its big

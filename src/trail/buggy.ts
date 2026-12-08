@@ -1,13 +1,17 @@
-// The trail buggy: an open tube-frame desert racer on long-travel suspension.
-// Same public surface as CarModel (cars/model.ts), so the game can use either.
+// The trail car: a Baja Bug, a rounded beetle on long-travel suspension with
+// its engine bare at the back. Same public surface as CarModel (cars/model.ts),
+// so the game can use either. (The class keeps the name BuggyModel.)
 //
 // The panels are named like a rally car's, so damage.ts and wreck.ts work on
 // them unchanged:
-//   shell    tube frame and cage        wing       roof light bar
-//   bonnet   nose panel                 bumperR    spare tyre on the back
-//   bumperF  bash bar and skid plate    mirrorL/R  side pods
-//   trim     roof panel, number boards  under      floor, deck, engine
-//   interior seats and crew             lensR      tail lamps
+//   shell    beetle shell, nose clip, rear fenders   wing       roof light bar
+//   bonnet   nose lid and spare tyre                 bumperR    cage round the engine
+//   bumperF  bull bar and skid plate                 mirrorL/R  front fenders
+//   trim     number plates, snorkel, steps, aerial   under      floor, engine, stingers
+//   interior seats and crew                          lensR      tail lamps
+//
+// All paint comes from one small palette texture (liveries.ts): one material
+// for the shell and the wheels, and `setColors` repaints without rebuilding.
 //
 // The suspension is drawn as two instanced meshes (every tube, every spring),
 // re-posed from the wheel positions each frame: 2 draw calls for all four
@@ -23,12 +27,13 @@ import { WHEEL_R } from '../cars/shape';
 import { retroMaterial } from '../retro';
 import { halfTextures } from '../textures';
 import type { WheelState } from '../vehicle';
-import { BAR, BUGGY_LAYOUT, CHROME, STEEL, TAIL, buggyWheel, buildBuggyBody } from './buggyParts';
+import { BAR, BUGGY_LAYOUT, HEAD, PaintMesher, STINGER, TAIL, buggyWheel, buildBuggyBody } from './buggyParts';
+import { DEFAULT_BUGGY_COLORS, Slot, palette, paletteTexture } from './liveries';
 import type { BuggyColors, VehicleModel } from './types';
 
 export { BUGGY_LAYOUT };
-
-export const DEFAULT_BUGGY_COLORS: BuggyColors = { body: 0xe8641c, frame: 0x1b1c20, accent: 0xf2f0ea };
+export { BUGGY_LIVERIES, DEFAULT_BUGGY_COLORS } from './liveries';
+export type { BuggyLivery } from './liveries';
 
 /** Points on the chassis the suspension hangs from, for the left (+x) side. */
 const PIVOT = {
@@ -36,12 +41,12 @@ const PIVOT = {
   lowerR: v(0.29, -0.23, 1.68),
   upperF: v(0.35, 0.02, 1.22),
   upperR: v(0.31, 0.01, 1.6),
-  shockFront: v(0.43, 0.47, 1.4),
+  shockFront: v(0.5, 0.36, 1.36),
   tie: v(0.2, -0.05, 1.66),
   frontDiff: v(0.12, -0.2, 1.42),
-  trail: v(0.58, -0.22, -0.42),
+  trail: v(0.66, -0.22, -0.42),
   panhard: v(0.12, -0.2, -1.5),
-  shockRear: v(0.56, 0.52, -1.1),
+  shockRear: v(0.71, 0.45, -1.14),
   rearDiff: v(0.16, -0.13, -1.44),
 };
 
@@ -69,9 +74,10 @@ function springGeometry(low: boolean): THREE.BufferGeometry {
 }
 
 export class BuggyModel implements VehicleModel {
-  readonly colors: BuggyColors;
-  /** The tip of the tailpipe, in body space. */
-  readonly exhaust = new THREE.Vector3(-0.42, 0.05, -2.04);
+  /** The livery it wears. Change it with `setColors`. */
+  colors: BuggyColors;
+  /** The tip of the right-hand stinger, in body space. */
+  readonly exhaust = new THREE.Vector3(-STINGER.x, STINGER.y, STINGER.z);
   body = new THREE.Group();
   wheels: THREE.Group[] = [];
   root = new THREE.Group();
@@ -87,7 +93,13 @@ export class BuggyModel implements VehicleModel {
   private tail: THREE.Mesh[] = [];
   private tailBright: THREE.BufferGeometry[] = [];
   private tailDim: THREE.BufferGeometry[] = [];
+  /** The roof lamps' glow (they go when the light bar does). */
+  private barGlow!: THREE.Mesh;
   private working = [true, true, true, true];
+  private paint = paletteTexture();
+  private palette: number[];
+  /** The palette slot of each suspension tube instance. */
+  private linkSlots: Slot[] = new Array(TUBES * 4).fill(Slot.Cage);
   /** Corners whose suspension colours have been set. */
   private painted = [false, false, false, false];
   private tintColor = new THREE.Color();
@@ -109,19 +121,22 @@ export class BuggyModel implements VehicleModel {
   private from = new THREE.Vector3();
 
   constructor(colors: BuggyColors = DEFAULT_BUGGY_COLORS) {
-    this.colors = colors;
+    this.colors = { ...colors };
+    this.palette = palette(colors);
+    this.paint.paint(this.palette);
     // ULTRA LOW (read once, like CarModel: rebuild the model when it changes).
     const low = halfTextures();
-    const paint = retroMaterial({ spec: 0.12, gloss: 24 });
+    const paint = retroMaterial({ map: this.paint.texture, texGain: 1, spec: 0.16, gloss: 28 });
+    paint.addEventListener('dispose', () => this.paint.texture.dispose());
 
-    const wheel = buggyWheel(colors, low);
-    const meshers = new Map<PartName, Mesher>();
+    const wheel = buggyWheel(low);
+    const meshers = new Map<PartName, PaintMesher>();
     const get = (name: PartName) => {
       let m = meshers.get(name);
-      if (!m) meshers.set(name, (m = new Mesher([0, 0])));
+      if (!m) meshers.set(name, (m = new PaintMesher()));
       return m;
     };
-    buildBuggyBody(get, colors, low, wheel);
+    buildBuggyBody(get, low, wheel);
     for (const [name, m] of meshers) {
       const { geo, pivot } = m.build(0.75);
       const mesh = new THREE.Mesh(geo, paint);
@@ -140,10 +155,9 @@ export class BuggyModel implements VehicleModel {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(wheel.uv, 2));
     g.computeVertexNormals();
     const right = g.clone().rotateY(Math.PI);
-    const wheelMat = retroMaterial({ spec: 0.14, gloss: 30 });
     for (let i = 0; i < 4; i++) {
       const group = new THREE.Group();
-      group.add(new THREE.Mesh(i % 2 ? right : g, wheelMat));
+      group.add(new THREE.Mesh(i % 2 ? right : g, paint));
       this.wheels.push(group);
       this.root.add(group);
     }
@@ -184,18 +198,28 @@ export class BuggyModel implements VehicleModel {
       this.body.add(mesh);
       return mesh;
     };
-    // Headlights: the light bar, three lamps a side.
-    this.head = [1, -1].map((s) => {
-      const m = new Mesher([0, 0]);
-      for (const x of BAR.xs) m.add(new THREE.CircleGeometry(BAR.r - 0.012, 8).translate(x * s, BAR.y, BAR.z + 0.047), 0xfff4c8);
+    const flat = (m: Mesher) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(m.pos, 3));
       g.setAttribute('color', new THREE.Float32BufferAttribute(m.col, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(m.uv, 2));
       g.computeVertexNormals();
-      return glow(s > 0 ? 'headL' : 'headR', g);
+      return g;
+    };
+    const lens = (m: Mesher, r: number, x: number, y: number, z: number) => m.add(new THREE.CircleGeometry(r, 10).translate(x, y, z), 0xfff4c8);
+    // The two round headlamps.
+    this.head = [1, -1].map((s) => {
+      const m = new Mesher([0, 0]);
+      lens(m, HEAD.r - 0.008, HEAD.x * s, HEAD.y, HEAD.z - 0.008);
+      return glow(s > 0 ? 'headL' : 'headR', flat(m));
     });
-    const face = (s: number, hex: number) => tint(new THREE.PlaneGeometry(TAIL.w * 0.9, TAIL.h * 0.86).rotateY(Math.PI).translate(TAIL.x * s, TAIL.y, TAIL.z - 0.006), hex);
+    // The four on the roof, in one piece: not a damage panel.
+    const bar = new Mesher([0, 0]);
+    for (const s of [1, -1]) for (const x of BAR.xs) lens(bar, BAR.r - 0.016, x * s, BAR.y, BAR.z + 0.056);
+    this.barGlow = new THREE.Mesh(flat(bar), mat);
+    this.barGlow.visible = false;
+    this.body.add(this.barGlow);
+    const face = (s: number, hex: number) => tint(new THREE.CircleGeometry(TAIL.r * 0.9, 10).rotateY(Math.PI).translate(TAIL.x * s, TAIL.y, TAIL.z - 0.002), hex);
     this.tail = [1, -1].map((s) => {
       const bright = face(s, 0xff3020);
       const mesh = glow(s > 0 ? 'tailL' : 'tailR', bright);
@@ -206,13 +230,27 @@ export class BuggyModel implements VehicleModel {
     });
   }
 
+  /**
+   * Repaints the bug: the palette texture and the suspension's instance colours.
+   * No geometry is rebuilt, and dents and scuffs stay.
+   */
+  setColors(colors: BuggyColors): void {
+    this.colors = { ...colors };
+    this.palette = palette(colors);
+    this.paint.paint(this.palette);
+    this.linkSlots.forEach((slot, k) => this.links.setColorAt(k, this.tintColor.set(this.palette[slot])));
+    for (let i = 0; i < 4; i++) this.springs.setColorAt(i, this.tintColor.set(this.palette[Slot.Stripe]));
+    this.links.instanceColor!.needsUpdate = true;
+    this.springs.instanceColor!.needsUpdate = true;
+  }
+
   /** Triangles in the whole buggy, counted as CarModel counts them. */
   get triangles(): number {
     let n = 0;
     this.root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       const g = mesh.geometry;
-      if (!g || o === this.shadow || this.head.includes(mesh) || this.tail.includes(mesh)) return;
+      if (!g || o === this.shadow || mesh === this.barGlow || this.head.includes(mesh) || this.tail.includes(mesh)) return;
       const times = (o as THREE.InstancedMesh).isInstancedMesh ? (o as THREE.InstancedMesh).count : 1;
       n += ((g.index ? g.index.count : g.getAttribute('position').count) / 3) * times;
     });
@@ -267,16 +305,19 @@ export class BuggyModel implements VehicleModel {
   private linkCorner(i: number, steer: number, spin: number): void {
     const s = i % 2 ? -1 : 1;
     const front = i < 2;
-    const { frame, body, accent } = this.colors;
     // The wheel centre, in body space.
     this.invQ.copy(this.body.quaternion).invert();
     const hub = this.hub.copy(this.wheels[i].position).sub(this.body.position).applyQuaternion(this.invQ);
     let k = i * TUBES;
     const end = k + TUBES;
     const paint = !this.painted[i];
-    const tube = (a: THREE.Vector3, b: THREE.Vector3, r: number, hex: number) => {
+    const tube = (a: THREE.Vector3, b: THREE.Vector3, r: number, slot: Slot) => {
       this.lay(this.links, k, a, b, r);
-      if (paint) this.links.setColorAt(k, this.tintColor.set(hex));
+      // Colours are set once (and again only by `setColors`).
+      if (paint) {
+        this.linkSlots[k] = slot;
+        this.links.setColorAt(k, this.tintColor.set(this.palette[slot]));
+      }
       k++;
     };
     const chassis = (p: THREE.Vector3, out: THREE.Vector3) => out.set(p.x * s, p.y, p.z);
@@ -285,22 +326,22 @@ export class BuggyModel implements VehicleModel {
     const { a, b, c, from } = this;
 
     // Upright behind the wheel, and its stub axle.
-    tube(at(0.2, -0.14, 0, a), at(0.2, 0.14, 0, b), 0.045, STEEL);
-    tube(at(0.2, 0, 0, a), at(0.08, 0, 0, b), 0.055, STEEL);
+    tube(at(0.2, -0.14, 0, a), at(0.2, 0.14, 0, b), 0.045, Slot.Steel);
+    tube(at(0.2, 0, 0, a), at(0.08, 0, 0, b), 0.055, Slot.Steel);
     let foot: number;
     if (front) {
       // Double wishbones.
       at(0.2, -0.12, 0, c);
-      tube(chassis(PIVOT.lowerF, a), c, 0.034, frame);
-      tube(chassis(PIVOT.lowerR, a), c, 0.034, frame);
-      tube(chassis(PIVOT.lowerF, a).lerp(c, 0.55), chassis(PIVOT.lowerR, b).lerp(c, 0.55), 0.024, frame);
+      tube(chassis(PIVOT.lowerF, a), c, 0.034, Slot.Cage);
+      tube(chassis(PIVOT.lowerR, a), c, 0.034, Slot.Cage);
+      tube(chassis(PIVOT.lowerF, a).lerp(c, 0.55), chassis(PIVOT.lowerR, b).lerp(c, 0.55), 0.024, Slot.Cage);
       at(0.2, 0.12, 0, c);
-      tube(chassis(PIVOT.upperF, a), c, 0.026, frame);
-      tube(chassis(PIVOT.upperR, a), c, 0.026, frame);
+      tube(chassis(PIVOT.upperF, a), c, 0.026, Slot.Cage);
+      tube(chassis(PIVOT.upperR, a), c, 0.026, Slot.Cage);
       // Tie rod: its end swings with the steering.
       const turn = -steer;
       b.set(hub.x - 0.19 * s * Math.cos(turn) + 0.12 * Math.sin(turn), hub.y, hub.z + 0.12 * Math.cos(turn) + 0.19 * s * Math.sin(turn));
-      tube(chassis(PIVOT.tie, a), b, 0.016, STEEL);
+      tube(chassis(PIVOT.tie, a), b, 0.016, Slot.Steel);
       chassis(PIVOT.shockFront, from);
       // The coilover stands on the lower arm, near the hub.
       foot = 0.86;
@@ -311,12 +352,12 @@ export class BuggyModel implements VehicleModel {
     } else {
       // A long boxed trailing arm from beside the cab back to the hub.
       chassis(PIVOT.trail, from);
-      tube(from, at(0.21, 0.1, 0.03, b), 0.036, frame);
-      tube(from, at(0.21, -0.11, 0.03, b), 0.042, frame);
-      tube(a.copy(from).lerp(at(0.21, 0.1, 0.03, b), 0.55), c.copy(from).lerp(at(0.21, -0.11, 0.03, b), 0.55), 0.024, frame);
-      tube(a.copy(from).lerp(at(0.21, -0.11, 0.03, b), 0.55), at(0.21, 0.1, 0.03, c), 0.022, frame);
+      tube(from, at(0.21, 0.1, 0.03, b), 0.036, Slot.Cage);
+      tube(from, at(0.21, -0.11, 0.03, b), 0.042, Slot.Cage);
+      tube(a.copy(from).lerp(at(0.21, 0.1, 0.03, b), 0.55), c.copy(from).lerp(at(0.21, -0.11, 0.03, b), 0.55), 0.024, Slot.Cage);
+      tube(a.copy(from).lerp(at(0.21, -0.11, 0.03, b), 0.55), at(0.21, 0.1, 0.03, c), 0.022, Slot.Cage);
       // Lateral link to the middle of the car.
-      tube(chassis(PIVOT.panhard, a), at(0.22, -0.06, -0.06, b), 0.024, frame);
+      tube(chassis(PIVOT.panhard, a), at(0.22, -0.06, -0.06, b), 0.024, Slot.Cage);
       chassis(PIVOT.shockRear, from);
       c.copy(chassis(PIVOT.trail, a)).lerp(at(0.21, 0.1, 0.03, b), 0.83);
     }
@@ -326,28 +367,28 @@ export class BuggyModel implements VehicleModel {
     const len = this.dir.length();
     this.dir.divideScalar(len);
     a.copy(from).addScaledVector(this.dir, Math.min(0.32, len * 0.7));
-    tube(from, a, 0.044, body);
+    tube(from, a, 0.044, Slot.Body);
     b.copy(c).addScaledVector(this.dir, -Math.min(0.46, len * 0.9));
-    tube(b, c, 0.022, CHROME);
+    tube(b, c, 0.022, Slot.Chrome);
     a.copy(from).addScaledVector(this.dir, 0.04);
     b.copy(c).addScaledVector(this.dir, -0.04);
     this.lay(this.springs, i, a, b, 1);
-    if (paint) this.springs.setColorAt(i, this.tintColor.set(accent));
+    if (paint) this.springs.setColorAt(i, this.tintColor.set(this.palette[Slot.Stripe]));
 
     // Drive shaft, turning with the wheel (all four are driven).
     chassis(front ? PIVOT.frontDiff : PIVOT.rearDiff, a);
     at(0.18, 0, 0, b);
-    tube(a, b, 0.026, STEEL);
+    tube(a, b, 0.026, Slot.Steel);
     const off = 0.026;
     a.lerp(b, 0.5);
     c.set(a.x, a.y + Math.cos(spin) * off, a.z + Math.sin(spin) * off);
     b.lerpVectors(a, b, 0.35);
     b.y += Math.cos(spin) * off;
     b.z += Math.sin(spin) * off;
-    tube(c, b, 0.012, CHROME);
+    tube(c, b, 0.012, Slot.Chrome);
 
     // Any unused instances collapse to nothing.
-    while (k < end) tube(hub, hub, 0, frame);
+    while (k < end) tube(hub, hub, 0, Slot.Cage);
     if (paint) {
       this.painted[i] = true;
       this.links.instanceColor!.needsUpdate = true;
@@ -401,9 +442,9 @@ export class BuggyModel implements VehicleModel {
   }
 
   private glowState(): void {
-    // The headlamps are the light bar: no bar, no beam to see.
-    const bar = this.parts.wing?.visible ?? false;
-    this.head.forEach((m, i) => (m.visible = this.lit && this.working[i] && bar));
+    this.head.forEach((m, i) => (m.visible = this.lit && this.working[i]));
+    // No light bar, no roof lamps to see.
+    this.barGlow.visible = this.lit && (this.working[0] || this.working[1]) && (this.parts.wing?.visible ?? false);
     // Tail lamps: dim whenever the lights are on, bright under braking.
     this.tail.forEach((m, i) => {
       m.visible = (this.stopping || this.lit) && this.working[i + 2];

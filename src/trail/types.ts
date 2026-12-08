@@ -128,12 +128,19 @@ export const GATE_PENALTY = 10;
 
 // ---------------------------------------------------------------- vehicles
 
-/** A trail vehicle's body colour choice: index into the swatches. */
+/** A trail vehicle's paint: the one colour input of its model, which derives the
+ *  darker shades itself (trail/liveries.ts). */
 export interface BuggyColors {
+  /** The shell. */
   body: number;
-  /** Derived from the body colour so every pick looks designed. */
-  frame: number;
+  /** Fibreglass nose and fenders. */
   accent: number;
+  /** Racing stripe, springs, pennant. */
+  stripe: number;
+  /** Steel wheels. */
+  wheel: number;
+  /** Bumpers, cage and suspension arms. */
+  cage: number;
 }
 
 /** What the game needs of a trail vehicle model (CarModel has the same shape). */

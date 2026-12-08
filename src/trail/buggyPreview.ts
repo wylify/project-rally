@@ -1,9 +1,11 @@
-// Dev-only viewer for the trail buggy (buggy.html), rendered like garage.html.
+// Dev-only viewer for the trail car, the Baja Bug (buggy.html), rendered like garage.html.
 // The buggy orbits while each wheel cycles through its full suspension travel,
 // spinning and steering. Not part of the production build.
 //   ?yaw=<deg> &pitch=<deg>  a still view · ?travel=<0..1>  hold the springs
 //   (0 droop, 1 bump) · ?steer=<rad> · ?damage  crashed · ?lights · ?low  ULTRA LOW
 //   ?sheet  four fixed views in one picture.
+//   ?livery=<index or id>  one of BUGGY_LIVERIES (also the LIVERY button, which
+//   repaints in place) · ?liveries  every livery in one picture.
 
 import * as THREE from 'three';
 import { BIOMES } from '../biomes';
@@ -15,7 +17,7 @@ import { RetroPipeline, retroMaterial, retroUniforms } from '../retro';
 import { buildSky, colorGeo } from '../stageMesh';
 import { setHalfTextures } from '../textures';
 import type { WheelState } from '../vehicle';
-import { BUGGY_LAYOUT, BuggyModel } from './buggy';
+import { BUGGY_LAYOUT, BUGGY_LIVERIES, BuggyModel } from './buggy';
 
 THREE.ColorManagement.enabled = false;
 
@@ -48,13 +50,14 @@ scene.add(buildSky(biome));
 const ground = new THREE.Mesh(colorGeo(new THREE.CircleGeometry(60, 48).rotateX(-Math.PI / 2), 0x8a7356), retroMaterial());
 scene.add(ground);
 
-const model = new BuggyModel();
+let livery = Math.max(0, BUGGY_LIVERIES.findIndex((l, i) => [l.id, String(i)].includes(params.get('livery') ?? '')));
+const model = new BuggyModel(BUGGY_LIVERIES[livery].colors);
 scene.add(model.root);
 
 // The same counter for both, so the budget compares like with like.
 const rally = CARS.map((spec) => ({ name: spec.name, tris: new CarModel(spec).triangles })).sort((a, b) => b.tris - a.tris);
 const budget = Math.floor(rally[0].tris * 1.3);
-const report = `buggy ${model.triangles} triangles · heaviest rally car ${rally[0].name} ${rally[0].tris} · budget ${budget}${low ? ' (ULTRA LOW)' : ''}`;
+const report = `baja bug ${model.triangles} triangles · heaviest rally car ${rally[0].name} ${rally[0].tris} · budget ${budget}${low ? ' (ULTRA LOW)' : ''}`;
 console.log(report);
 
 // Wreck is typed for CarModel but only uses `parts` and `setLamps`.
@@ -125,8 +128,11 @@ const state = {
 let yaw = THREE.MathUtils.degToRad(num('yaw') ?? 38);
 let pitch = THREE.MathUtils.degToRad(num('pitch') ?? 13);
 const info = document.getElementById('info')!;
-document.getElementById('name')!.textContent = 'TRAIL BUGGY';
-document.getElementById('blurb')!.textContent = 'TUBE FRAME · LONG TRAVEL';
+const title = () => {
+  document.getElementById('name')!.textContent = 'BAJA BUG';
+  document.getElementById('blurb')!.textContent = `${BUGGY_LIVERIES[livery].name} · LONG TRAVEL · FLAT FOUR`;
+};
+title();
 if (params.has('damage')) crash();
 
 const bar = document.getElementById('bar')!;
@@ -145,13 +151,19 @@ add('ORBIT', () => (state.spin = !state.spin), () => state.spin);
 add('SUSPENSION', () => (state.cycle = !state.cycle), () => state.cycle);
 add('LIGHTS', () => (state.lights = !state.lights), () => state.lights);
 add('BRAKE', () => (state.brake = !state.brake), () => state.brake);
+add('LIVERY', () => {
+  livery = (livery + 1) % BUGGY_LIVERIES.length;
+  model.setColors(BUGGY_LIVERIES[livery].colors);
+  title();
+});
 add('CRASH', crash);
 add('REPAIR', () => {
   damage.reset();
   wreck.repair();
 });
 add(low ? 'FULL DETAIL' : 'ULTRA LOW', () => (location.search = low ? '' : '?low'));
-add('SHEET', () => (location.search = '?sheet'));
+add('SHEET', () => (location.search = `?sheet&livery=${livery}`));
+add('LIVERIES', () => (location.search = '?liveries'));
 
 let drag: { x: number; y: number } | null = null;
 canvas.addEventListener('pointerdown', (e) => {
@@ -194,6 +206,31 @@ function sheet(): void {
   ctx.fillText(report, 12, 24);
 }
 
+/** Every livery, front and rear three-quarter, repainting the one model. */
+function liveries(): void {
+  document.body.classList.add('sheet');
+  const out = document.getElementById('sheet') as HTMLCanvasElement;
+  const cw = 640;
+  const ch = 360;
+  out.width = cw * 2;
+  out.height = ch * BUGGY_LIVERIES.length;
+  const ctx = out.getContext('2d')!;
+  setFloor(rest);
+  pose(() => rest, 0.25, 0.3);
+  model.lightsOn = state.lights;
+  BUGGY_LIVERIES.forEach((l, row) => {
+    model.setColors(l.colors);
+    [[36, 14], [214, 20]].forEach(([y, p], col) => {
+      aim(THREE.MathUtils.degToRad(y), THREE.MathUtils.degToRad(p), 10);
+      draw(cw, ch);
+      ctx.drawImage(canvas, col * cw, row * ch);
+    });
+    ctx.font = '900 22px "Arial Black", Arial';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(l.name, 14, row * ch + 30);
+  });
+}
+
 let time = 0;
 let spin = 0;
 let last = performance.now();
@@ -219,8 +256,9 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
-if (params.has('sheet')) sheet();
+if (params.has('liveries')) liveries();
+else if (params.has('sheet')) sheet();
 else requestAnimationFrame(frame);
 
 // For checks from the console.
-Object.assign(window, { buggy: { model, wheels, damage, wreck, pose, rally } });
+Object.assign(window, { buggy: { model, wheels, damage, wreck, pose, rally, liveries: BUGGY_LIVERIES } });
