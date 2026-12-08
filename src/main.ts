@@ -39,6 +39,7 @@ import { CAM_LABEL, CAM_MODES, CamMode, ChaseCamera } from './camera';
 import { Input } from './input';
 import { CarAudio } from './audio';
 import { Flames } from './flames';
+import { BUG_ENGINE } from './sound/profiles';
 import { Dust } from './particles';
 import { CHANGELOG, VERSION, markSeen, unseenReleases } from './version';
 import type { Release } from './version';
@@ -261,6 +262,7 @@ function useVehicle(buggy: boolean): void {
   }
   carMesh.root.position.y = 0;
   audio.setOffroad(buggy);
+  audio.setCar(buggy ? BUG_ENGINE : carSpec.id);
   chase.setPreset(buggy ? 'trail' : 'rally');
   carMesh.root.visible = false;
   scene.add(carMesh.root);
@@ -836,7 +838,7 @@ function startRun(): void {
   showOverlay(null);
   $('hud').classList.remove('hidden');
   $('split').textContent = '';
-  audio.setCar(carSpec.id);
+  audio.setCar(inBuggy ? BUG_ENGINE : carSpec.id);
   audio.start();
 }
 

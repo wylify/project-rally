@@ -1,5 +1,7 @@
 // How each car's engine and exhaust sound. Pure data, read by the engine DSP.
 
+import { BUG_VOICES } from './bugProfiles';
+
 export interface EngineProfile {
   /** Firing times of the cylinders within one 720° cycle, 0..1. */
   firing: number[];
@@ -55,7 +57,12 @@ const turboFour: EngineProfile = {
   whine: 0.7,
 };
 
+/** The trail Baja Bug's id here (it isn't one of the rally cars). */
+export const BUG_ENGINE = 'bug';
+
 const PROFILES: Record<string, EngineProfile> = {
+  // Air-cooled flat four with open stingers.
+  [BUG_ENGINE]: BUG_VOICES.find((v) => v.id === 'race')!.profile,
   kestrel: turboFour,
   vela: { ...turboFour, rpmScale: 1.04, headerMs: 1.9, pipeMs: 7.4, formants: [[145, 1.5, 1], [520, 2.4, 0.85], [1550, 2.8, 0.5]], rasp: 0.65, turbo: 0.7, antiLag: 0.65 },
   // Flat four with unequal headers.
