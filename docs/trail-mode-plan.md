@@ -276,7 +276,7 @@ Original brief:
   neutral input, the pitch control can save a nose-heavy jump, a rock garden can be crawled, and the rally benches
   are unchanged.
 
-### WP3 · Buggy model · Sonnet · M
+### WP3 · Buggy model · Sonnet · M · **DONE (merged into `trail/wp0`; hand-over in docs/trail-handover/)**
 
 **Colour picker deferred (user, 2026-12-08):** WP3 builds the buggy with one fixed default livery, but keeps the body
 colour as a single input (`BuggyColors`), so the picker can be added later without touching the model. See **Later**.
@@ -285,12 +285,12 @@ colour as a single input (`BuggyColors`), so the picker can be added later witho
 - Done when: the buggy shows in a garage-style preview with animated suspension, in every swatch;
   it has at most the heaviest rally car's triangle count + 30%; damage parts break off.
 
-### WP4 · Markers, smoke and tyre tracks · Sonnet · M
+### WP4 · Markers, smoke and tyre tracks · Sonnet · M · **DONE (merged; see docs/trail-handover/)**
 - Owns: `src/trail/marks.ts`, `src/trail/smoke.ts`, `src/trail/tracks.ts` (strip builder from a polyline).
 - Done when a demo scene shows sticks in all biome palettes, cairns, flags and a tyre-track strip,
   with ≤ 2 draw calls per marker type and smoke animating only near the camera.
 
-### WP5 · Off-road audio · Sonnet · S
+### WP5 · Off-road audio · Sonnet · S · **DONE (merged; see docs/trail-handover/)**
 - Owns: `src/sound/offroad.ts`. Thumps, bump-stop clunk, landing, rattle, all from `WheelState`, all procedural.
 
 ### WP6 · Integration + menu toggle · Opus · L
