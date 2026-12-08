@@ -616,13 +616,14 @@ function trimmings(m: PaintMesher, low: boolean, number: string): void {
     // Coilover mounts, standing off the tail.
     run(m, Slot.Cage, 0.036, seg, s, [[0.56, 0.19, -0.98], [0.62, 0.24, -1.14], [0.54, 0.17, -1.28]]);
   }
-  // The number on a board in the roof rack, for the chase camera (up is towards the nose).
-  const nz = -0.54;
-  const ny = RACK_Y + 0.032;
-  m.box(0.52, 0.014, 0.28, 0, ny, nz, Slot.Plate);
-  digits(number, 0.09, (u, up, w, h) => {
-    if (low) m.add(new THREE.PlaneGeometry(w, h).rotateX(-Math.PI / 2).translate(-u, ny + 0.012, nz + up), Slot.Ink);
-    else m.box(w, 0.008, h, -u, ny + 0.011, nz + up, Slot.Ink);
+  // The number on the roof, under the rack, for the chase camera (up is towards the nose).
+  const nz = -0.45;
+  const ny = topY(0, nz) + 0.006;
+  if (low) m.add(new THREE.PlaneGeometry(0.56, 0.34).rotateX(-Math.PI / 2).translate(0, ny, nz), Slot.Plate);
+  else m.box(0.56, 0.012, 0.34, 0, ny, nz, Slot.Plate);
+  digits(number, 0.12, (u, up, w, h) => {
+    if (low) m.add(new THREE.PlaneGeometry(w, h).rotateX(-Math.PI / 2).translate(-u, ny + 0.008, nz + up), Slot.Ink);
+    else m.box(w, 0.008, h, -u, ny + 0.008, nz + up, Slot.Ink);
   });
   // Snorkel up the right rear pillar, with its mushroom cap.
   run(m, Slot.Cage, 0.058, seg + 1, -1, [[0.58, 0.42, -1.62], [0.68, 0.58, -1.52], [0.6, 0.86, -1.34]]);
@@ -657,10 +658,10 @@ function roofRack(m: PaintMesher, low: boolean): void {
     }
   }
   for (const z of [front, back]) cross(m, Slot.Cage, 0.022, slat, x, RACK_Y, z);
-  // Wooden slats (ULTRA LOW: two wide flat ones).
-  for (const z of low ? [-0.02, -0.56] : [0.22, -0.04, -0.3, -0.56, -0.82]) {
-    if (low) m.add(new THREE.PlaneGeometry(x * 2, 0.22).rotateX(-Math.PI / 2).translate(0, RACK_Y + 0.012, z), Slot.Wood);
-    else m.box(x * 2, 0.024, 0.15, 0, RACK_Y + 0.008, z, Slot.Wood);
+  // Wooden slats, narrow enough that the roof number reads between them (ULTRA LOW: three flat ones).
+  for (const z of low ? [0.16, -0.32, -0.8] : [0.27, 0.075, -0.12, -0.315, -0.51, -0.705, -0.9]) {
+    if (low) m.add(new THREE.PlaneGeometry(x * 2, 0.1).rotateX(-Math.PI / 2).translate(0, RACK_Y + 0.012, z), Slot.Wood);
+    else m.box(x * 2, 0.022, 0.085, 0, RACK_Y + 0.008, z, Slot.Wood);
   }
   if (low) {
     for (const s of [1, -1]) run(m, Slot.Cage, 0.024, 3, s, [[x, RACK_Y, front], [x, RIM_Y, front - 0.06], [x, RIM_Y, back], [x, RACK_Y, back]]);
