@@ -292,19 +292,23 @@ colour as a single input (`BuggyColors`), so the picker can be added later witho
 The tube-frame buggy is replaced by a Baja Bug (asked for by the user). The class is still `BuggyModel`, with the
 same public members, so `mode.ts`, `menuScenes.ts` and `main.ts` are unchanged.
 
-- `buggyParts.ts`: lofted beetle shell with open side windows and a lined cab, chopped nose with an accent-coloured
-  front clip, spare on the nose lid, flared fenders that run into the body and are joined by running boards, round
-  headlamps on the front fenders, bare flat-four with two stingers and a rear
-  cage, bull bar, four roof lamps, snorkel, chrome window and belt lines, aerial with pennant, number on doors and roof. No brand marks.
+- `buggyParts.ts`: lofted beetle shell with an arched roof, bellied doors, open side windows and a lined cab, a
+  rounded nose with an accent-coloured front clip, close-fitting fenders over dark wheel wells joined by running
+  boards, headlamps set into the front fenders, upright windscreen and oval rear window with chrome seals, chrome roof
+  rack carrying the spare and four lamps, bare flat-four with two stingers and a rear cage, bull bar, snorkel, aerial
+  with pennant, number on doors and roof. Round tyres with a painted tread (rows of the palette texture). No brand marks.
 - `liveries.ts` (new): `BuggyColors` is now `{body, accent, stripe, wheel, cage}`. Every painted vertex looks up a
   slot of a small palette texture; `BuggyModel.setColors()` repaints in place. `BUGGY_LIVERIES` has five presets
   (TANGERINE is the default). One material for shell and wheels per model.
-- Damage parts: `wing` light bar · `bumperF` bull bar · `bumperR` engine cage · `mirrorL/R` **front fenders with headlamps** ·
-  `bonnet` nose lid with spare (pops loose only).
-- Counts: 9450 triangles (was 8952, +5.6%), ULTRA LOW 4472 (was 4106, +8.9%); draw calls 18 / 17 as before
-  (one more small one while the headlights are on).
-- Physics untouched: same mounts, wheels and `BUGGY_GEOMETRY`; `trail-bench.ts` output is identical, `fails: 0`.
-- `camera.ts`: trail bonnet eye moved to (0, 1.0, 0.8) so the spare doesn't fill the view.
+- Damage parts: `wing` light bar and spare · `bumperF` bull bar · `bumperR` engine cage ·
+  `mirrorL/R` **front fenders with headlamps** · `bonnet` nose lid (pops loose only).
+- Counts: 9467 triangles (tube buggy 8952, +5.8%), ULTRA LOW about 4400 (was 4106); no parts added, so draw calls are
+  as before (18 / 17).
+- Physics: `wheelRadius` 0.46 → **0.51** and `finalDrive` 6.2 → 6.87 (same pull and revs). Mounts and
+  `BUGGY_GEOMETRY` unchanged; the car stands 5 cm higher. `trail-bench.ts` `fails: 0`, stage times within 1 s.
+- The fenders sit close to the tyres, so `BuggyModel` draws a wheel at most about 14 cm above its standing place
+  (`BUMP_SHOWN`): on a hard landing the tyre sinks into the ground instead of passing through the fender.
+- `camera.ts`: trail bonnet eye at (0, 1.0, 0.8).
 
 **Still to update after this change (proposed, not done):**
 - **Words:** "buggy" is still in the TRAIL STAGES hint and list text (`mode.ts`), the GAME row hint (`main.ts`) and
@@ -314,13 +318,13 @@ same public members, so `mode.ts`, `menuScenes.ts` and `main.ts` are unchanged.
 - **`knock.ts`:** still sizes knock-downs by the rally body (0.88 × 2.05); use the vehicle's geometry (about 1.0 × 2.1).
 - **WP7 tuning:** a rear-engined bug suggests a centre of mass further back, a little more mass on the rear, rear-biased
   drive (`frontDrive` 0.35 → ~0.2), a livelier tail and air pitch that feels the heavy rear. Each needs the bench and a
-  playtest. The roof lamps reach y 1.21, just inside the body box top of 1.25.
+  playtest. The spare on the roof rack reaches about y 1.45, above the body box top of 1.25.
 - **WP5 audio:** an air-cooled flat-four voice for trail: lumpy idle, fan whine, a raspy, hollow exhaust and pops from
   the stingers.
-- **WP8 dioramas:** the bug is parked side-on and reads well; try a three-quarter angle to show the nose and spare,
+- **WP8 dioramas:** the bug is parked side-on and reads well; try a three-quarter angle to show the nose and rack,
   and a few camp props (jerry cans, a tool roll).
 - **WP9 checks:** frame time and draw calls in a run (HIGH and ULTRA LOW), the mobile preset, how the bug reads at
-  night and in rain in all four landscapes, and fender clipping at full bump in a slow-motion look.
+  night and in rain in all four landscapes, and how the tyres meet fenders and ground on hard landings.
 - **Maybe later:** glass that cracks and breaks (the windscreen is painted, side windows are open).
 
 ### WP4 · Markers, smoke and tyre tracks · Sonnet · M · **DONE (merged; see docs/trail-handover/)**

@@ -14,7 +14,7 @@ import type { PartName } from '../cars/model';
 import { Slot, slotU } from './liveries';
 
 /**
- * Where the wheels sit, for restLength 0.62 and wheelRadius 0.46. The physics
+ * Where the wheels sit, for restLength 0.62 and wheelRadius 0.51. The physics
  * preset should use the same mounts; the model itself follows whatever
  * `WheelState.wheelPos` says.
  */
@@ -24,22 +24,22 @@ export const BUGGY_LAYOUT = {
   mountY: 0.14,
   frontZ: 1.42,
   rearZ: -1.38,
-  wheelRadius: 0.46,
+  wheelRadius: 0.51,
   restLength: 0.62,
   /** Mount to wheel centre, standing still (about 0.14 m of compression). */
   restDrop: 0.48,
   /** The ground under a buggy standing level with its origin at 0. */
-  groundY: 0.14 - 0.48 - 0.46,
+  groundY: 0.14 - 0.48 - 0.51,
   zMin: -2.1,
   zMax: 2.1,
 } as const;
 
-/** Round headlamps standing on the front fenders: ±x, y, z of the lens face. */
-export const HEAD = { x: 0.83, y: 0.34, z: 2.015, r: 0.095 } as const;
-/** Lamps on the roof bar: x positions on the left (+x) side, mirrored for the right. */
-export const BAR = { xs: [0.12, 0.36], y: 1.12, z: 0.32, r: 0.088 } as const;
+/** Round headlamps set into the noses of the front fenders: ±x, y, z of the lens face. */
+export const HEAD = { x: 0.81, y: 0.235, z: 2.01, r: 0.11 } as const;
+/** Lamps on the front of the roof rack: x positions on the left (+x) side, mirrored for the right. */
+export const BAR = { xs: [0.12, 0.36], y: 1.2, z: 0.45, r: 0.082 } as const;
 /** Round tail lamps on the rear fenders: ±x, y, z of the lens face. */
-export const TAIL = { x: 0.85, y: 0.17, z: -2.045, r: 0.06 } as const;
+export const TAIL = { x: 0.86, y: 0.15, z: -1.93, r: 0.06 } as const;
 /** Tip of the right-hand exhaust stinger (flames and pops come out here). */
 export const STINGER = { x: 0.4, y: 0.34, z: -2.13 } as const;
 
@@ -53,7 +53,7 @@ export class PaintMesher extends Mesher {
     const u = slotU(slot as Slot);
     for (let i = from; i < this.uv.length; i += 2) {
       this.uv[i] = u;
-      this.uv[i + 1] = 0.5;
+      this.uv[i + 1] = 0.125;
     }
   }
 
@@ -67,6 +67,20 @@ export class PaintMesher extends Mesher {
     const from = this.uv.length;
     super.add(geo, 0xffffff);
     this.mark(from, slot);
+  }
+
+  /**
+   * Wraps the vertices from uv index `from` round a wheel (axle along x): v
+   * counts tread blocks, so a patterned slot draws the tread.
+   */
+  wrap(from: number, blocks: number, mid: number): void {
+    for (let i = from; i < this.uv.length; i += 2) {
+      const k = (i / 2) * 3;
+      let a = Math.atan2(this.pos[k + 2], this.pos[k + 1]);
+      while (a - mid > Math.PI) a -= Math.PI * 2;
+      while (mid - a > Math.PI) a += Math.PI * 2;
+      this.uv[i + 1] = (a / (Math.PI * 2)) * blocks;
+    }
   }
 
   /** A quad seen from both sides, with its own colour on the side towards `inside`. */
@@ -104,7 +118,7 @@ const can = (r0: number, r1: number, len: number, n: number, x: number, y: numbe
 
 // ---------------------------------------------------------------- the beetle shell
 
-/** One cross-section of the cabin and tail: z, bottom, belt line, roof edge, crown. */
+/** One cross-section of the cabin and tail: z, bottom, belt line, roof edge, crown, and how far the side bellies out. */
 interface Station {
   z: number;
   yb: number;
@@ -114,23 +128,28 @@ interface Station {
   ys: number;
   ws: number;
   yt: number;
+  b: number;
 }
 
-const st = (z: number, yb: number, wb: number, yl: number, wl: number, ys: number, ws: number, yt: number): Station => ({ z, yb, wb, yl, wl, ys, ws, yt });
+const st = (z: number, yb: number, wb: number, yl: number, wl: number, ys: number, ws: number, yt: number, b: number): Station => ({ z, yb, wb, yl, wl, ys, ws, yt, b });
 
-/** From the windscreen's foot back to where the engine lid is chopped off. */
+/**
+ * From the windscreen's foot back to where the engine lid is chopped off: one
+ * long arc over the roof and down the tail, with the doors bellied out.
+ */
 const CAB: Station[] = [
-  st(0.76, -0.28, 0.6, 0.33, 0.65, 0.39, 0.58, 0.45),
-  st(0.42, -0.29, 0.62, 0.34, 0.69, 0.85, 0.53, 0.97),
-  st(0.14, -0.29, 0.62, 0.35, 0.69, 0.92, 0.55, 1.055),
-  st(-0.12, -0.29, 0.62, 0.35, 0.69, 0.94, 0.555, 1.08),
-  st(-0.2, -0.29, 0.62, 0.35, 0.69, 0.935, 0.555, 1.08),
-  st(-0.56, -0.29, 0.62, 0.36, 0.69, 0.88, 0.54, 1.03),
-  st(-0.82, -0.28, 0.61, 0.37, 0.69, 0.76, 0.52, 0.915),
-  st(-1.1, -0.13, 0.6, 0.34, 0.67, 0.52, 0.5, 0.65),
-  st(-1.34, -0.02, 0.57, 0.28, 0.63, 0.38, 0.45, 0.48),
-  st(-1.52, 0.04, 0.52, 0.21, 0.56, 0.28, 0.38, 0.35),
-  st(-1.64, 0.08, 0.45, 0.15, 0.48, 0.19, 0.31, 0.235),
+  st(0.7, -0.28, 0.6, 0.37, 0.67, 0.45, 0.6, 0.54, 0.03),
+  st(0.46, -0.29, 0.62, 0.38, 0.7, 0.9, 0.56, 1.02, 0.075),
+  st(0.22, -0.29, 0.63, 0.38, 0.715, 0.965, 0.57, 1.11, 0.095),
+  st(-0.12, -0.29, 0.63, 0.385, 0.725, 0.985, 0.58, 1.155, 0.1),
+  st(-0.2, -0.29, 0.63, 0.385, 0.725, 0.98, 0.58, 1.152, 0.1),
+  st(-0.5, -0.29, 0.63, 0.39, 0.715, 0.915, 0.56, 1.1, 0.08),
+  st(-0.72, -0.29, 0.62, 0.395, 0.705, 0.805, 0.54, 1.0, 0.045),
+  st(-0.96, -0.21, 0.61, 0.395, 0.69, 0.655, 0.52, 0.835, 0.015),
+  st(-1.18, -0.09, 0.59, 0.36, 0.665, 0.51, 0.49, 0.65, 0),
+  st(-1.4, 0.01, 0.55, 0.29, 0.62, 0.375, 0.43, 0.46, 0),
+  st(-1.56, 0.06, 0.5, 0.21, 0.545, 0.27, 0.36, 0.32, 0),
+  st(-1.66, 0.09, 0.44, 0.15, 0.46, 0.19, 0.3, 0.225, 0),
 ];
 
 /** Half width of the stripe down the middle. */
@@ -139,25 +158,65 @@ const STRIPE = 0.12;
 /** Left half of a section, bottom to crown. */
 const half = (s: Station): P3[] => [
   [s.wb, s.yb, s.z],
-  [s.wl, s.yb + (s.yl - s.yb) * 0.55, s.z],
+  [s.wl + s.b * 0.65, s.yb + (s.yl - s.yb) * 0.22, s.z],
+  [s.wl + s.b, s.yb + (s.yl - s.yb) * 0.56, s.z],
   [s.wl - 0.015, s.yl, s.z],
   [s.ws, s.ys, s.z],
   [s.ws * 0.66, s.ys + (s.yt - s.ys) * 0.72, s.z],
   [STRIPE, s.yt, s.z],
 ];
 
-/** What band `k` (0 sill .. 4 roof, 5 stripe) between section i and i+1 is made of. */
+/** The section at any `z`, between the two stations around it. */
+function section(z: number): Station {
+  const at = (k: keyof Station) => along(CAB, z, (s) => s.z, (s) => s[k]);
+  return st(z, at('yb'), at('wb'), at('yl'), at('wl'), at('ys'), at('ws'), at('yt'), at('b'));
+}
+
+/** Height of the roof (or tail, or windscreen) above the point (x, z). */
+function topY(x: number, z: number): number {
+  const h = half(section(z));
+  const ax = Math.abs(x);
+  for (let k = 5; k >= 3; k--) {
+    const [x0, y0] = h[k + 1];
+    const [x1, y1] = h[k];
+    if (ax <= x1) return y0 + (y1 - y0) * THREE.MathUtils.clamp((ax - x0) / (x1 - x0), 0, 1);
+  }
+  return h[4][1];
+}
+
+/** Half width of the body's side at height `y`. */
+function sideX(z: number, y: number): number {
+  const h = half(section(z));
+  let k = 0;
+  while (k < 2 && h[k + 1][1] < y) k++;
+  const t = THREE.MathUtils.clamp((y - h[k][1]) / (h[k + 1][1] - h[k][1]), 0, 1);
+  return h[k][0] + (h[k + 1][0] - h[k][0]) * t;
+}
+
+/** What band `k` (0 sill .. 5 roof, 6 stripe) between section i and i+1 is made of. */
 function band(i: number, k: number): Slot | null {
   // Open side windows: two a side, with the B-pillar between them.
-  if (k === 2 && (i === 1 || i === 2 || i === 4)) return null;
-  // Windscreen.
-  if (i === 0 && k >= 3) return Slot.Glass;
-  // The little rear window.
-  if (i === 6 && k >= 4) return Slot.Glass;
+  if (k === 3 && (i === 1 || i === 2 || i === 4 || i === 5)) return null;
   // Sills in a darker shade.
   if (k === 0) return Slot.BodyDark;
-  if (k === 5) return Slot.Stripe;
+  if (k === 6) return Slot.Stripe;
   return Slot.Body;
+}
+
+/**
+ * A window laid just proud of the shell: `cols` are [x, z of the lower edge,
+ * z of the upper edge] from one side to the other, with a chrome seal round it.
+ */
+function pane(m: PaintMesher, low: boolean, cols: [number, number, number][]): void {
+  const at = (x: number, z: number, lift = 0.012): V => v(x, topY(x, z) + lift, z + (z > 0 ? lift : -lift));
+  for (let i = 0; i < cols.length - 1; i++) {
+    const [x0, a0, b0] = cols[i];
+    const [x1, a1, b1] = cols[i + 1];
+    m.quad([at(x0, a0), at(x1, a1), at(x0, b0), at(x1, b1)], null, v(0, 0, -0.2), Slot.Glass);
+  }
+  if (low) return;
+  const rim = [...cols.map(([x, a]) => at(x, a, 0.016)), ...cols.map(([x, , b]) => at(x, b, 0.016)).reverse()];
+  rim.forEach((p, i) => m.tube(p, rim[(i + 1) % rim.length], 0.015, Slot.Chrome, 3));
 }
 
 /** The cabin and tail as a loft, with a dark lining so the open windows look into a cab. */
@@ -179,7 +238,7 @@ function shell(m: PaintMesher, low: boolean): void {
       strip(a[k], a[k + 1], b[k], b[k + 1], k);
       strip(flip(a[k]), flip(a[k + 1]), flip(b[k]), flip(b[k + 1]), k);
     }
-    strip(a[5], flip(a[5]), b[5], flip(b[5]), 5);
+    strip(a[6], flip(a[6]), b[6], flip(b[6]), 6);
   }
   // Close both ends.
   for (const [s, slot, dir] of [[CAB[0], Slot.BodyDark, 1], [CAB[CAB.length - 1], Slot.Motor, -1]] as const) {
@@ -188,41 +247,47 @@ function shell(m: PaintMesher, low: boolean): void {
     const from = v(0, (s.yb + s.yt) / 2, s.z - 0.3 * dir);
     for (let k = 1; k < ring.length - 1; k++) m.tri([ring[0], ring[k], ring[k + 1]], null, from, slot);
   }
-  // A glint across the windscreen, and the louvres under the rear window.
+  // The windscreen: nearly upright, one piece, with rounded corners.
+  const t = (k: number) => THREE.MathUtils.lerp(0.7, 0.46, k);
+  const screen: [number, number, number][] = [[0.52, 0.2, 0.76], [0.47, 0.11, 0.87], [0.37, 0.09, 0.9], [0.12, 0.07, 0.92]].map(([x, a, b]) => [x, t(a), t(b)]);
+  pane(m, low, [...screen, ...[...screen].reverse().map(([x, a, b]): [number, number, number] => [-x, a, b])]);
+  // The little oval rear window.
+  const rear: [number, number, number][] = [[0.34, -0.96, -0.86], [0.27, -1.04, -0.79], [0.12, -1.07, -0.76]];
+  pane(m, low, [...rear, ...[...rear].reverse().map(([x, a, b]): [number, number, number] => [-x, a, b])]);
   if (low) return;
-  // Chrome: the belt line, the frames of the side windows and the windscreen.
+  // A glint across the windscreen.
+  const g = (x: number, k: number): V => v(x, topY(x, t(k)) + 0.018, t(k) + 0.018);
+  m.quad([g(0.33, 0.2), g(0.24, 0.2), g(0.19, 0.8), g(0.1, 0.8)], null, v(0, 0, -0.2), Slot.GlassShine);
+  // Chrome: the belt line and the frames of the side windows.
   const line = (s: number, pts: P3[], r = 0.014) => run(m, Slot.Chrome, r, 3, s, pts);
   const edge = (i: number, k: number, out = 0.006): P3 => {
     const p = half(CAB[i])[k];
     return [p[0] + out, p[1], p[2]];
   };
   for (const side of [1, -1]) {
-    line(side, [0, 1, 3, 5, 6, 7].map((i) => edge(i, 2)), 0.016);
-    for (const [a, b] of [[1, 3], [4, 5]]) {
-      const top = a === 1 ? [edge(1, 3), edge(2, 3), edge(3, 3)] : [edge(a, 3), edge(b, 3)];
-      line(side, [edge(a, 2), ...top, edge(b, 2)]);
+    line(side, [0, 1, 3, 5, 6, 7].map((i) => edge(i, 3)), 0.016);
+    for (const run3 of [[1, 2, 3], [4, 5, 6]]) {
+      line(side, [edge(run3[0], 3), ...run3.map((i) => edge(i, 4)), edge(run3[2], 3)]);
     }
-    line(side, [edge(0, 3, 0), edge(1, 4, 0)]);
     // Door handle.
-    m.box(0.02, 0.025, 0.11, 0.695 * side, 0.27, -0.06, Slot.Chrome);
+    m.box(0.02, 0.025, 0.11, (sideX(-0.08, 0.27) + 0.012) * side, 0.27, -0.08, Slot.Chrome);
   }
-  const rail = half(CAB[1])[4];
-  cross(m, Slot.Chrome, 0.014, 3, rail[0], rail[1] + 0.005, rail[2] + 0.005);
-  const w = (x: number, t: number): V => v(x, 0.45 + (0.97 - 0.45) * t + 0.012, 0.76 + (0.42 - 0.76) * t + 0.01);
-  m.quad([w(0.3, 0.2), w(0.2, 0.2), w(0.1, 0.82), w(0.0, 0.82)], null, v(0, 0, 0), Slot.GlassShine);
-  for (let k = 0; k < 3; k++)
-    for (const x of [-0.24, 0.24]) m.box(0.26, 0.016, 0.026, x, 0.628 - k * 0.057, -1.148 - k * 0.075, Slot.Ink, -0.64);
+  // Louvres in the engine lid.
+  for (let k = 0; k < 3; k++) {
+    const z = -1.2 - k * 0.07;
+    for (const x of [-0.23, 0.23]) m.box(0.24, 0.016, 0.026, x, topY(x, z) + 0.006, z, Slot.Ink, -0.7);
+  }
 }
 
 // ---------------------------------------------------------------- the nose
 
 /** z, bottom y, half width low, shoulder y, half width at the top, top y. */
 const NOSE: [number, number, number, number, number, number][] = [
-  [0.76, -0.28, 0.57, 0.26, 0.45, 0.43],
-  [1.04, -0.22, 0.45, 0.25, 0.34, 0.4],
-  [1.44, -0.22, 0.4, 0.2, 0.3, 0.335],
-  [1.72, -0.2, 0.41, 0.15, 0.29, 0.255],
-  [1.9, -0.15, 0.42, 0.07, 0.31, 0.14],
+  [0.7, -0.28, 0.58, 0.35, 0.46, 0.52],
+  [1.04, -0.22, 0.46, 0.35, 0.36, 0.505],
+  [1.4, -0.22, 0.42, 0.3, 0.32, 0.445],
+  [1.7, -0.2, 0.43, 0.22, 0.31, 0.335],
+  [1.9, -0.15, 0.44, 0.09, 0.3, 0.175],
 ];
 
 const noseRing = ([z, yb, w, ys, wt, yt]: (typeof NOSE)[number]): V[] => [v(w, yb, z), v(w, ys, z), v(wt, yt - 0.015, z), v(STRIPE, yt + 0.012, z), v(-STRIPE, yt + 0.012, z), v(-wt, yt - 0.015, z), v(-w, ys, z), v(-w, yb, z)];
@@ -238,16 +303,14 @@ function nose(m: PaintMesher, low: boolean): void {
   const end = noseRing(NOSE[NOSE.length - 1]);
   const back = v(0, 0, 1.5);
   for (let k = 1; k < end.length - 1; k++) m.tri([end[0], end[k], end[k + 1]], null, back, Slot.Accent);
-  // A slim grille slot and amber blinkers: the headlamps are out on the fenders.
-  m.box(0.34, 0.075, 0.012, 0, -0.035, 1.901, Slot.Chrome);
-  for (const dy of [-0.017, 0.017]) m.box(0.3, 0.017, 0.012, 0, -0.035 + dy, 1.906, Slot.Ink);
-  for (const s of [1, -1]) m.box(0.08, 0.05, 0.025, 0.31 * s, 0.01, 1.9, Slot.Amber);
+  // Amber blinkers: the headlamps are out in the fenders.
+  for (const s of [1, -1]) m.box(0.09, 0.05, 0.025, 0.3 * s, 0.0, 1.9, Slot.Amber);
   // Brackets the front coilovers hang from.
-  for (const s of [1, -1]) run(m, Slot.Cage, 0.034, low ? 4 : 6, s, [[0.36, 0.17, 1.32], [0.52, 0.27, 1.36], [0.36, 0.17, 1.46]]);
+  for (const s of [1, -1]) run(m, Slot.Cage, 0.034, low ? 3 : 6, s, [[0.36, 0.13, 1.32], [0.5, 0.22, 1.36], [0.36, 0.13, 1.46]]);
 }
 
-/** The lid over the nose with the spare strapped on: it pops loose in a front hit. */
-function lid(m: PaintMesher, spare: Mesher): void {
+/** The rounded lid over the nose: it pops loose in a front hit. */
+function lid(m: PaintMesher): void {
   const lift = v(0, 0.016, 0);
   for (let i = 0; i < 3; i++) {
     const a = noseRing(NOSE[i]).map((p) => p.add(lift));
@@ -255,27 +318,12 @@ function lid(m: PaintMesher, spare: Mesher): void {
     const inside = v(0, -0.3, (NOSE[i][0] + NOSE[i + 1][0]) / 2);
     for (let k = 2; k < 5; k++) m.quad([a[k], a[k + 1], b[k], b[k + 1]], null, inside, k === 3 ? Slot.Stripe : Slot.Body);
   }
-  // The spare, lying on the lid, its face up and tipped with the slope.
-  const turn = new THREE.Matrix4()
-    .makeTranslation(0, 0.455, 1.32)
-    .multiply(new THREE.Matrix4().makeRotationX(0.17))
-    .multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 2))
-    .multiply(new THREE.Matrix4().makeScale(0.7, 0.7, 0.7));
-  const p = new THREE.Vector3();
-  for (let i = 0; i < spare.pos.length; i += 3) {
-    p.set(spare.pos[i], spare.pos[i + 1], spare.pos[i + 2]).applyMatrix4(turn);
-    m.pos.push(p.x, p.y, p.z);
-    m.col.push(1, 1, 1);
-  }
-  m.uv.push(...spare.uv);
-  // A strap over it.
-  m.box(0.05, 0.016, 0.56, 0, 0.58, 1.31, Slot.Stripe, 0.17);
 }
 
 // ---------------------------------------------------------------- fenders
 
-/** Height of the middle of a fender's arch (a little above the standing wheel). */
-const ARCH_Y = -0.33;
+/** Height of the middle of a fender's arch: the standing wheel's centre. */
+const ARCH_Y = -0.34;
 
 /** A value of the station (or nose cut) list at `z`, between the two around it. */
 function along<T>(list: T[], z: number, zOf: (t: T) => number, value: (t: T) => number): number {
@@ -291,7 +339,7 @@ function along<T>(list: T[], z: number, zOf: (t: T) => number, value: (t: T) => 
 /** Where a fender's inner flange meets the body beside the point (y, z): [x, y, z]. */
 function anchor(front: boolean, y: number, z: number): P3 {
   if (front) {
-    const az = THREE.MathUtils.clamp(z, 0.76, 1.89);
+    const az = THREE.MathUtils.clamp(z, 0.7, 1.89);
     const nose = (k: number) => along(NOSE, az, (n) => n[0], (n) => n[k]);
     return [nose(2) - 0.02, Math.min(y, nose(3)), az];
   }
@@ -306,10 +354,10 @@ function anchor(front: boolean, y: number, z: number): P3 {
  * read as one piece; a chrome-edged lip finishes the outside.
  */
 function fender(m: PaintMesher, s: number, front: boolean, a0: number, a1: number, low: boolean): void {
-  const n = low ? 4 : 9;
+  const n = low ? 4 : 11;
   const zc = front ? BUGGY_LAYOUT.frontZ : BUGGY_LAYOUT.rearZ;
   // [x, radius] across the fender: shoulder by the body, crown, outer roll, lip.
-  const cut: [number, number][] = [[0.66, 0.745], [0.84, 0.79], [1.0, 0.765], [1.06, 0.7]];
+  const cut: [number, number][] = [[0.68, 0.6], [0.87, 0.665], [1.02, 0.645], [1.085, 0.575]];
   const point = (i: number, x: number, r: number): P3 => {
     const a = THREE.MathUtils.degToRad(a0 + ((a1 - a0) * i) / n);
     return [x, ARCH_Y + Math.sin(a) * r, zc + Math.cos(a) * r];
@@ -318,35 +366,55 @@ function fender(m: PaintMesher, s: number, front: boolean, a0: number, a1: numbe
     const first = point(i, cut[0][0], cut[0][1]);
     return [anchor(front, first[1] - 0.04, first[2]), ...cut.map(([x, r]) => point(i, x, r))].map((p) => v(p[0] * s, p[1], p[2]));
   };
-  const mid = v(0.84 * s, ARCH_Y, zc);
+  const mid = v(0.87 * s, ARCH_Y, zc);
   for (let i = 0; i < n; i++) {
     const a = ring(i);
     const b = ring(i + 1);
-    for (let k = 0; k < a.length - 1; k++) m.sheet([a[k], a[k + 1], b[k], b[k + 1]], mid, k === 3 ? Slot.AccentDark : Slot.Accent, Slot.Cage);
+    for (let k = 0; k < a.length - 1; k++) m.sheet([a[k], a[k + 1], b[k], b[k + 1]], mid, k === 3 ? Slot.AccentDark : Slot.Accent, Slot.Ink);
   }
+  // The dark wheel well behind the tyre.
+  const x = (front ? 0.47 : 0.7) * s;
+  const hubAt = v(x, ARCH_Y - 0.02, zc);
+  const rim = (i: number): V => {
+    const a = THREE.MathUtils.degToRad(a0 + ((a1 - a0) * i) / (low ? 4 : 7));
+    return v(x, ARCH_Y + Math.sin(a) * 0.62, zc + Math.cos(a) * 0.62);
+  };
+  for (let i = 0; i < (low ? 4 : 7); i++) m.tri([hubAt, rim(i), rim(i + 1)], null, v(0, ARCH_Y, zc), Slot.Ink);
 }
 
-/** A headlamp in a bullet-shaped pod on top of a front fender. */
+/**
+ * A headlamp set into the nose of a front fender: the fender swells into a
+ * round housing that fades back into its crown.
+ */
 function headlamp(m: PaintMesher, s: number, low: boolean): void {
-  const n = low ? 6 : 10;
+  const n = low ? 6 : 12;
   const { y, z, r } = HEAD;
   const x = HEAD.x * s;
-  m.add(can(r + 0.022, r + 0.022, 0.07, n, x, y, z - 0.045, true), Slot.Accent);
-  m.add(can(r + 0.022, 0.045, 0.16, n, x, y, z - 0.16, low), Slot.Accent);
-  m.add(new THREE.RingGeometry(r - 0.004, r + 0.022, n).translate(x, y, z - 0.01), Slot.Chrome);
-  m.add(disc(r, n, x, y, z - 0.014, 1), Slot.Lens);
+  // [z, centre y, radius] from the lens back into the fender.
+  const rings: [number, number, number][] = [[z - 0.01, y, r + 0.024], [z - 0.14, y + 0.012, r + 0.034], [z - 0.34, y + 0.025, r], [z - 0.56, y + 0.02, 0.03]];
+  const at = ([rz, cy, rr]: [number, number, number], i: number): V => {
+    const a = (i / n) * Math.PI * 2;
+    return v(x + Math.cos(a) * rr, cy + Math.sin(a) * rr, rz);
+  };
+  for (let k = 0; k < rings.length - 1; k++) {
+    const inside = v(x, rings[k][1], (rings[k][0] + rings[k + 1][0]) / 2);
+    for (let i = 0; i < n; i++) m.quad([at(rings[k], i), at(rings[k], i + 1), at(rings[k + 1], i), at(rings[k + 1], i + 1)], null, inside, Slot.Accent);
+  }
+  m.add(new THREE.RingGeometry(r - 0.004, r + 0.024, n).translate(x, y, z - 0.01), Slot.Chrome);
+  if (!low) m.add(new THREE.RingGeometry(r - 0.022, r - 0.004, n).translate(x, y, z - 0.012), Slot.Steel);
+  m.add(disc(r - 0.004, n, x, y, z - 0.014, 1), Slot.Lens);
 }
 
 /** One front fender with its headlamp: they come off in a side or corner hit. */
 function frontFender(m: PaintMesher, s: number, low: boolean): void {
-  fender(m, s, true, 38, 168, low);
+  fender(m, s, true, 28, 165, low);
   headlamp(m, s, low);
 }
 
 /** The running board that joins a front fender to the rear one. */
 function runningBoard(m: PaintMesher, s: number, low: boolean): void {
-  m.box(0.34, 0.045, 1.38, 0.76 * s, -0.225, 0.0, Slot.Cage);
-  if (!low) m.box(0.035, 0.06, 1.38, 0.935 * s, -0.222, 0.0, Slot.Chrome);
+  m.box(0.34, 0.045, 1.54, 0.76 * s, -0.215, 0.02, Slot.Cage);
+  if (!low) m.box(0.035, 0.06, 1.54, 0.935 * s, -0.212, 0.02, Slot.Chrome);
 }
 
 // ---------------------------------------------------------------- the rest
@@ -390,7 +458,7 @@ function underside(m: PaintMesher, low: boolean): void {
     if (!low) m.tube(v(0.24 * s, -0.04, -1.74), v(0.26 * s, 0.09, -1.74), 0.035, Slot.Steel, 5);
     m.add(new THREE.CylinderGeometry(0.085, 0.085, 0.07, n).translate(0.26 * s, 0.12, -1.74), Slot.Chrome);
     // Headers into the stingers: up, back and flared.
-    run(m, Slot.Steel, 0.038, low ? 4 : 6, s, [[0.3, -0.18, -1.72], [0.4, -0.16, -1.96], [STINGER.x, 0.02, -2.09]]);
+    run(m, Slot.Steel, 0.038, low ? 3 : 6, s, [[0.3, -0.18, -1.72], [0.4, -0.16, -1.96], [STINGER.x, 0.02, -2.09]]);
     run(m, Slot.Chrome, 0.05, n, s, [[STINGER.x, 0.02, -2.09], [STINGER.x, STINGER.y - 0.06, STINGER.z + 0.01]]);
     m.tube(v(STINGER.x * s, STINGER.y - 0.06, STINGER.z + 0.01), v(STINGER.x * s, STINGER.y, STINGER.z), 0.068, Slot.Chrome, n);
     m.add(new THREE.CircleGeometry(0.062, n).rotateX(-Math.PI / 2).translate(STINGER.x * s, STINGER.y - 0.005, STINGER.z), Slot.Ink);
@@ -420,7 +488,7 @@ function cockpit(m: PaintMesher, low: boolean): void {
   m.box(1.14, 0.12, 0.2, 0, 0.27, 0.56, Slot.Seat);
   if (!low) m.add(new THREE.TorusGeometry(0.15, 0.024, 4, 10).rotateX(-0.4).translate(0.3, 0.3, 0.33), Slot.Seat);
   // The roll hoop behind the crew.
-  for (const s of [1, -1]) run(m, Slot.Chrome, 0.035, low ? 4 : 6, s, [[0.55, -0.28, -0.52], [0.46, 0.84, -0.52], [0, 0.94, -0.52]]);
+  for (const s of [1, -1]) run(m, Slot.Chrome, 0.035, low ? 3 : 6, s, [[0.55, -0.28, -0.52], [0.46, 0.84, -0.52], [0, 0.94, -0.52]]);
 }
 
 /** Seven-segment strokes of a digit: a b c d e f g. */
@@ -445,28 +513,39 @@ function digits(number: string, size: number, bar: (u: number, v: number, w: num
 
 /** Number plates on the doors and the roof, the snorkel, the whip, mirrors and side steps. */
 function trimmings(m: PaintMesher, low: boolean, number: string): void {
-  const seg = low ? 4 : 6;
+  const seg = low ? 3 : 6;
   for (const s of [1, -1]) {
-    const x = 0.698 * s;
-    const y = 0.07;
+    const y = 0.065;
     const z = -0.16;
-    m.box(0.016, 0.36, 0.5, x, y, z, Slot.Plate);
-    if (!low) for (const dy of [-0.2, 0.2]) m.box(0.02, 0.035, 0.5, x, y + dy, z, Slot.Stripe);
+    // The plate is bent round the belly of the door.
+    const on = (py: number, pz: number, lift: number): V => v((sideX(pz, py) + lift) * s, py, pz);
+    for (const [y0, y1, slot] of [[-0.09, 0.07, Slot.Plate], [0.07, 0.22, Slot.Plate], [-0.115, -0.09, Slot.Stripe], [0.22, 0.245, Slot.Stripe]] as const)
+      for (const [z0, z1] of [[-0.41, -0.16], [-0.16, 0.09]]) m.quad([on(y0, z0, 0.01), on(y1, z0, 0.01), on(y0, z1, 0.01), on(y1, z1, 0.01)], null, v(0, y, z), slot);
     // Seen from the left (+x) the reader's right is -z.
-    digits(number, 0.11, (u, up, w, h) => m.box(0.008, h, w, x + 0.011 * s, y + up, z - u * s, Slot.Ink));
+    // (ULTRA LOW paints the strokes flat.)
+    digits(number, 0.1, (u, up, w, h) => {
+      const x = (sideX(z - u * s, y + up) + 0.015) * s;
+      if (low) m.add(new THREE.PlaneGeometry(w, h).rotateY((s * Math.PI) / 2).translate(x, y + up, z - u * s), Slot.Ink);
+      else m.box(0.008, h, w, x, y + up, z - u * s, Slot.Ink);
+    });
     // Round mirrors on stalks.
     if (!low) {
-      run(m, Slot.Cage, 0.016, 4, s, [[0.64, 0.36, 0.62], [0.8, 0.47, 0.64]]);
-      m.ball(0.075, 0.065, 0.055, 0.82 * s, 0.49, 0.64, Slot.Chrome, 8);
+      run(m, Slot.Cage, 0.016, 4, s, [[0.68, 0.38, 0.6], [0.82, 0.49, 0.62]]);
+      m.ball(0.075, 0.065, 0.055, 0.84 * s, 0.51, 0.62, Slot.Chrome, 8);
     }
     // Coilover mounts, standing off the tail.
-    run(m, Slot.Cage, 0.036, seg, s, [[0.62, 0.26, -0.98], [0.7, 0.33, -1.14], [0.6, 0.22, -1.28]]);
+    run(m, Slot.Cage, 0.036, seg, s, [[0.56, 0.19, -0.98], [0.62, 0.24, -1.14], [0.54, 0.17, -1.28]]);
   }
   // The number on the roof, for the chase camera (up is towards the nose).
-  m.box(0.56, 0.014, 0.38, 0, 1.083, -0.22, Slot.Plate, -0.05);
-  digits(number, 0.12, (u, up, w, h) => m.box(w, 0.008, h, -u, 1.094 + up * 0.05, -0.22 + up, Slot.Ink, -0.05));
+  const nz = -0.46;
+  const ny = topY(0, nz) + 0.004;
+  m.box(0.52, 0.014, 0.3, 0, ny, nz, Slot.Plate, -0.17);
+  digits(number, 0.1, (u, up, w, h) => {
+    if (low) m.add(new THREE.PlaneGeometry(w, h).rotateX(-Math.PI / 2 - 0.17).translate(-u, ny + 0.012 + up * 0.17, nz + up), Slot.Ink);
+    else m.box(w, 0.008, h, -u, ny + 0.011 + up * 0.17, nz + up, Slot.Ink, -0.17);
+  });
   // Snorkel up the right rear pillar, with its mushroom cap.
-  run(m, Slot.Cage, 0.058, seg + 1, -1, [[0.5, 0.36, -1.25], [0.64, 0.52, -1.08], [0.63, 0.97, -0.78]]);
+  run(m, Slot.Cage, 0.058, seg + 1, -1, [[0.5, 0.4, -1.25], [0.66, 0.54, -1.06], [0.63, 0.97, -0.78]]);
   m.add(new THREE.CylinderGeometry(0.11, 0.09, 0.09, low ? 6 : 10).translate(-0.63, 1.02, -0.77), Slot.Chrome);
   m.add(new THREE.SphereGeometry(0.11, low ? 6 : 10, 3, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.55, 1).translate(-0.63, 1.065, -0.77), Slot.Stripe);
   // A whip aerial with a pennant.
@@ -476,12 +555,48 @@ function trimmings(m: PaintMesher, low: boolean, number: string): void {
   m.tri(flag, null, v(2, 1.58, -1.6), Slot.Stripe);
 }
 
-/** Four round lamps on a bar over the windscreen. */
+/** How high the roof rack's rails run over the crown of the roof. */
+const railY = (z: number) => topY(0, z) + 0.065;
+
+/** A chrome roof rack: curved rails, slats and legs down to the gutters. */
+function roofRack(m: PaintMesher, low: boolean): void {
+  const zs = [0.38, 0.12, -0.2, -0.5, -0.72];
+  const x = 0.52;
+  for (const s of [1, -1]) {
+    run(m, Slot.Chrome, 0.022, low ? 3 : 5, s, zs.map((z): P3 => [x, railY(z), z]));
+    for (const z of [zs[0], zs[2], zs[4]]) {
+      const gutter = section(z);
+      run(m, Slot.Chrome, 0.018, 3, s, [[x, railY(z), z], [gutter.ws + 0.01, gutter.ys, z]]);
+    }
+  }
+  for (const z of low ? [zs[0], zs[4]] : zs) cross(m, Slot.Chrome, 0.02, low ? 3 : 4, x, railY(z), z);
+}
+
+/** The spare strapped flat on the rack. `spare` is a wheel. */
+function spareWheel(m: PaintMesher, spare: Mesher): void {
+  const z = 0.07;
+  const y = railY(z) + 0.11;
+  const turn = new THREE.Matrix4()
+    .makeTranslation(0, y, z)
+    .multiply(new THREE.Matrix4().makeRotationX(-0.08))
+    .multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 2))
+    .multiply(new THREE.Matrix4().makeScale(0.6, 0.6, 0.6));
+  const p = new THREE.Vector3();
+  for (let i = 0; i < spare.pos.length; i += 3) {
+    p.set(spare.pos[i], spare.pos[i + 1], spare.pos[i + 2]).applyMatrix4(turn);
+    m.pos.push(p.x, p.y, p.z);
+    m.col.push(1, 1, 1);
+  }
+  m.uv.push(...spare.uv);
+  m.box(0.05, 0.016, 0.66, 0, y + 0.115, z, Slot.Stripe, -0.08);
+}
+
+/** Four round lamps on a bar at the front of the rack. */
 function lightBar(m: PaintMesher, low: boolean): void {
   const sides = low ? 6 : 10;
   const { y, z, r } = BAR;
-  cross(m, Slot.Cage, 0.025, low ? 4 : 6, 0.48, y - 0.085, z - 0.05);
-  for (const s of [1, -1]) run(m, Slot.Cage, 0.025, low ? 4 : 6, s, [[0.46, y - 0.085, z - 0.05], [0.5, 0.9, 0.32]]);
+  cross(m, Slot.Cage, 0.025, low ? 3 : 6, 0.48, y - 0.085, z - 0.05);
+  for (const s of [1, -1]) run(m, Slot.Cage, 0.025, low ? 3 : 6, s, [[0.46, y - 0.085, z - 0.05], [0.52, railY(0.38), 0.38]]);
   for (const s of [1, -1])
     for (const bx of BAR.xs) {
       const x = bx * s;
@@ -500,40 +615,50 @@ function tailLamps(m: PaintMesher, low: boolean): void {
   }
 }
 
-/** Collects every static part. `spare` is a wheel for the one on the nose. */
+/** Collects every static part. `spare` is a wheel for the one on the roof. */
 export function buildBuggyBody(get: Get, low: boolean, spare: Mesher): void {
-  const seg = low ? 4 : 6;
+  const seg = low ? 3 : 6;
   const body = get('shell');
   shell(body, low);
   nose(body, low);
   for (const s of [1, -1]) {
-    fender(body, s, false, 12, 150, low);
+    fender(body, s, false, 15, 152, low);
     runningBoard(body, s, low);
   }
   underside(get('under'), low);
   cockpit(get('interior'), low);
-  lid(get('bonnet'), spare);
+  lid(get('bonnet'));
   bullBar(get('bumperF'), seg);
   rearCage(get('bumperR'), seg);
   frontFender(get('mirrorL'), 1, low);
   frontFender(get('mirrorR'), -1, low);
   // ULTRA LOW: one draw call fewer (neither of these ever comes off).
-  trimmings(get(low ? 'shell' : 'trim'), low, '27');
+  const trim = get(low ? 'shell' : 'trim');
+  trimmings(trim, low, '27');
+  roofRack(trim, low);
   lightBar(get('wing'), low);
+  spareWheel(get('wing'), spare);
   tailLamps(get('lensR'), low);
 }
 
+/** Tread blocks round a tyre. */
+const BLOCKS = 14;
+
 /**
- * A big knobbly tyre on a fat steel wheel, axle along x, outer face towards +x.
- * The outside of the knobs is the physics wheel radius.
+ * A big round tyre on a fat steel wheel, axle along x, outer face towards +x.
+ * The crown is the physics wheel radius. The tread is painted, not modelled.
  */
 export function buggyWheel(low: boolean): PaintMesher {
   const m = new PaintMesher();
   const R = BUGGY_LAYOUT.wheelRadius;
-  const SEG = low ? 10 : 14;
-  const tread = low ? R : R - 0.02;
-  // [radius, offset along the axle]
-  const prof: [number, number][] = [[0.235, -0.145], [0.38, -0.175], [tread, -0.135], [tread, 0.135], [0.38, 0.175], [0.235, 0.145]];
+  const SEG = low ? 10 : 20;
+  // [radius, offset along the axle]: a fat, rounded section.
+  const prof: [number, number][] = low
+    ? [[0.285, -0.155], [0.43, -0.19], [R, -0.115], [R, 0.115], [0.43, 0.19], [0.285, 0.155]]
+    : [[0.285, -0.155], [0.385, -0.19], [0.455, -0.18], [R - 0.012, -0.12], [R, 0], [R - 0.012, 0.12], [0.455, 0.18], [0.385, 0.19], [0.285, 0.155]];
+  // Which strips carry the tread, staggered from one to the next.
+  const first = low ? 1 : 2;
+  const tread = [Slot.Tread, Slot.TreadAlt, Slot.TreadAlt, Slot.Tread];
   const at = (i: number, k: number): V => {
     const a = (i / SEG) * Math.PI * 2;
     return v(prof[k][1], Math.cos(a) * prof[k][0], Math.sin(a) * prof[k][0]);
@@ -547,32 +672,27 @@ export function buggyWheel(low: boolean): PaintMesher {
       // A point just inside this band, so every face looks out of the tyre.
       const ir = (prof[k][0] + prof[k + 1][0]) / 2 - (dx / len) * 0.05;
       const ix = (prof[k][1] + prof[k + 1][1]) / 2 + (dr / len) * 0.05;
-      const slot = low && k === 2 && i % 2 ? Slot.TreadLight : Slot.Rubber;
+      const slot = tread[k - first] ?? Slot.Rubber;
+      const from = m.uv.length;
       m.quad([at(i, k), at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)], null, v(ix, Math.cos(a) * ir, Math.sin(a) * ir), slot);
+      if (slot !== Slot.Rubber) m.wrap(from, BLOCKS, a > Math.PI ? a - Math.PI * 2 : a);
     }
-  // Two staggered rows of low tread blocks.
-  if (!low)
-    for (let i = 0; i < SEG; i++)
-      for (const [side, off] of [[1, 0], [-1, 0.5]]) {
-        const a = ((i + off) / SEG) * Math.PI * 2;
-        m.add(new THREE.BoxGeometry(0.12, 0.028, 0.13).translate(0.07 * side, R - 0.014, 0).rotateX(a), Slot.Tread);
-      }
   const face = (g: THREE.BufferGeometry, x: number) => g.rotateY(Math.PI / 2).translate(x, 0, 0);
-  const n = low ? 8 : 14;
+  const n = SEG;
   // Inner cap, then the dished wheel with its lip.
-  m.add(new THREE.CircleGeometry(0.235, n).rotateY(-Math.PI / 2).translate(-0.145, 0, 0), Slot.Rubber);
-  m.add(face(new THREE.CircleGeometry(0.205, n), 0.115), Slot.Wheel);
-  m.add(face(new THREE.RingGeometry(0.215, 0.24, n), 0.152), Slot.Chrome);
+  m.add(new THREE.CircleGeometry(0.285, low ? 8 : 12).rotateY(-Math.PI / 2).translate(-0.155, 0, 0), Slot.Rubber);
+  m.add(face(new THREE.CircleGeometry(0.248, n), 0.12), Slot.Wheel);
+  m.add(face(new THREE.RingGeometry(0.26, 0.287, n), 0.157), Slot.Chrome);
   for (let i = 0; i < n; i++) {
     const p = (k: number, x: number, r: number): V => v(x, Math.cos((k / n) * Math.PI * 2) * r, Math.sin((k / n) * Math.PI * 2) * r);
     const a = ((i + 0.5) / n) * Math.PI * 2;
-    m.quad([p(i, 0.152, 0.215), p(i, 0.115, 0.205), p(i + 1, 0.152, 0.215), p(i + 1, 0.115, 0.205)], null, v(0.13, Math.cos(a), Math.sin(a)), Slot.WheelDark);
+    m.quad([p(i, 0.157, 0.26), p(i, 0.12, 0.248), p(i + 1, 0.157, 0.26), p(i + 1, 0.12, 0.248)], null, v(0.135, Math.cos(a), Math.sin(a)), Slot.WheelDark);
   }
   // Five small vents and a smooth domed hubcap.
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2;
-    m.add(face(new THREE.CircleGeometry(0.024, low ? 4 : 6), 0.118).translate(0, Math.cos(a) * 0.148, Math.sin(a) * 0.148), Slot.Ink);
+    m.add(face(new THREE.CircleGeometry(0.036, low ? 4 : 7), 0.123).translate(0, Math.cos(a) * 0.178, Math.sin(a) * 0.178), Slot.Ink);
   }
-  m.add(new THREE.CylinderGeometry(0.05, 0.095, 0.05, low ? 6 : 10).rotateZ(-Math.PI / 2).translate(0.14, 0, 0), Slot.Chrome);
+  m.add(new THREE.CylinderGeometry(0.058, 0.11, 0.055, low ? 6 : 12).rotateZ(-Math.PI / 2).translate(0.147, 0, 0), Slot.Chrome);
   return m;
 }

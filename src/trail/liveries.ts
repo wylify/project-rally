@@ -47,7 +47,7 @@ export const enum Slot {
   CageLight,
   Rubber,
   Tread,
-  TreadLight,
+  TreadAlt,
   Steel,
   Chrome,
   Motor,
@@ -79,8 +79,8 @@ export function palette(c: BuggyColors): number[] {
   p[Slot.Cage] = c.cage;
   p[Slot.CageLight] = lift(c.cage, 34);
   p[Slot.Rubber] = 0x1d1b19;
-  p[Slot.Tread] = 0x2e2a26;
-  p[Slot.TreadLight] = 0x3b362f;
+  p[Slot.Tread] = 0x282522;
+  p[Slot.TreadAlt] = 0x282522;
   p[Slot.Steel] = 0x8d9098;
   p[Slot.Chrome] = 0xcdd1da;
   p[Slot.Motor] = 0x50545e;
@@ -102,17 +102,32 @@ export function palette(c: BuggyColors): number[] {
 /** The texture coordinate of a slot's texel. */
 export const slotU = (slot: Slot): number => (slot + 0.5) / Slot.Count;
 
-/** One texel per slot. `paint` rewrites it in place. */
+/** The dark of the grooves between tread blocks. */
+const GROOVE = 0x161413;
+
+/** Rows in the palette: one tread block and the groove after it. */
+const ROWS = 4;
+
+/**
+ * One column per slot, four rows that all hold the slot's colour, except in the
+ * two tread slots, where one row is the groove (half a block apart, so the
+ * grooves stagger). `paint` rewrites it in place.
+ */
 export function paletteTexture(): { texture: THREE.DataTexture; paint(colors: number[]): void } {
-  const data = new Uint8Array(Slot.Count * 4);
-  const texture = new THREE.DataTexture(data, Slot.Count, 1);
+  const data = new Uint8Array(Slot.Count * ROWS * 4);
+  const texture = new THREE.DataTexture(data, Slot.Count, ROWS);
   texture.magFilter = texture.minFilter = THREE.NearestFilter;
+  texture.wrapT = THREE.RepeatWrapping;
   texture.generateMipmaps = false;
   texture.colorSpace = THREE.NoColorSpace;
   return {
     texture,
     paint(colors) {
-      colors.forEach((hex, i) => data.set([(hex >> 16) & 255, (hex >> 8) & 255, hex & 255, 255], i * 4));
+      for (let row = 0; row < ROWS; row++)
+        colors.forEach((hex, i) => {
+          const c = (i === Slot.Tread && row === 3) || (i === Slot.TreadAlt && row === 1) ? GROOVE : hex;
+          data.set([(c >> 16) & 255, (c >> 8) & 255, c & 255, 255], (row * Slot.Count + i) * 4);
+        });
       texture.needsUpdate = true;
     },
   };

@@ -10,16 +10,17 @@ Plus `colors` and `setColors(colors)`. Exports `BUGGY_LAYOUT`, `BUGGY_LIVERIES`,
 
 ## Paint
 `BuggyColors {body, accent, stripe, wheel, cage}`. Colours in buggyParts.ts are palette slots (`Slot`), not hex:
-the slot is stored in the UV and looked up in a one-row texture. Add a colour by adding a slot in liveries.ts.
+the slot is stored in the UV and looked up in a small texture (four rows; only the two tread slots differ by row). Add a colour by adding a slot in liveries.ts.
 Vertex colours stay white, so Wreck's scuffs and repair work whatever the livery.
 
 ## Geometry
-Mounts x ±0.88, y 0.14, front z 1.42, rear z -1.38; restLength 0.62, wheelRadius 0.46; ground at y = -0.80.
-Fender edges reach x ±1.06, roof y 1.08, lamps 1.21, z -2.13..2.12. BUGGY_GEOMETRY (trail/vehicle.ts) unchanged.
+Mounts x ±0.88, y 0.14, front z 1.42, rear z -1.38; restLength 0.62, wheelRadius 0.51; ground at y = -0.85.
+Fender edges reach x ±1.09, roof y 1.16, spare on the rack about 1.45, z -2.13..2.12. BUGGY_GEOMETRY unchanged.
+Wheels are drawn at most about 14 cm above standing (`BUMP_SHOWN`, buggy.ts), so they stay under the fenders.
 
 ## Damage part names (damage.ts / wreck.ts unchanged)
-wing = roof light bar · bumperF = bull bar + skid plate · bumperR = cage round the engine ·
-bonnet = nose lid + spare (pops loose only) · mirrorL/mirrorR = front fenders with headlamps · shell, trim, under, lensR dent only.
+wing = roof light bar + spare · bumperF = bull bar + skid plate · bumperR = cage round the engine ·
+bonnet = nose lid (pops loose only) · mirrorL/mirrorR = front fenders with headlamps · shell, trim, under, lensR dent only.
 Losing `wing` still cuts downforce and rear grip (Damage.effects). No glass parts.
 
 ## Gaps

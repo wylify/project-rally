@@ -4,10 +4,10 @@
 //
 // The panels are named like a rally car's, so damage.ts and wreck.ts work on
 // them unchanged:
-//   shell    shell, nose, rear fenders, boards       wing       roof light bar
-//   bonnet   nose lid and spare tyre                 bumperR    cage round the engine
+//   shell    shell, nose, rear fenders, boards       wing       roof light bar, spare
+//   bonnet   nose lid                                bumperR    cage round the engine
 //   bumperF  bull bar and skid plate                 mirrorL/R  front fenders, headlamps
-//   trim     number plates, snorkel, mirrors, aerial   under      floor, engine, stingers
+//   trim     numbers, roof rack, snorkel, mirrors      under      floor, engine, stingers
 //   interior seats and crew                          lensR      tail lamps
 //
 // All paint comes from one small palette texture (liveries.ts): one material
@@ -41,14 +41,21 @@ const PIVOT = {
   lowerR: v(0.29, -0.23, 1.68),
   upperF: v(0.35, 0.02, 1.22),
   upperR: v(0.31, 0.01, 1.6),
-  shockFront: v(0.52, 0.27, 1.36),
+  shockFront: v(0.5, 0.22, 1.36),
   tie: v(0.2, -0.05, 1.66),
   frontDiff: v(0.12, -0.2, 1.42),
   trail: v(0.66, -0.22, -0.42),
   panhard: v(0.12, -0.2, -1.5),
-  shockRear: v(0.7, 0.33, -1.14),
+  shockRear: v(0.62, 0.24, -1.14),
   rearDiff: v(0.16, -0.13, -1.44),
 };
+
+/**
+ * How far a wheel is drawn above its standing place, at most. The springs have
+ * far more bump than the fenders have room for, so the drawing eases off: on a
+ * hard landing the tyre sinks into the ground rather than through the fender.
+ */
+const BUMP_SHOWN = 0.14;
 
 /** Tubes per corner (see `linkCorner`). */
 const TUBES = 12;
@@ -264,13 +271,24 @@ export class BuggyModel implements VehicleModel {
     for (let i = 0; i < 4; i++) {
       const w = wheels[i];
       const g = this.wheels[i];
-      g.position.copy(w.wheelPos);
+      this.tuck(g.position.copy(w.wheelPos), car);
       this.steerQ.setFromAxisAngle(this.axisY, -w.steer);
       this.spinQ.setFromAxisAngle(this.axisX, w.spin);
       g.quaternion.copy(car.q).multiply(this.steerQ).multiply(this.spinQ);
       this.linkCorner(i, w.steer, w.spin);
     }
     this.linksChanged();
+  }
+
+  /** Eases a wheel's rise above its standing place (see BUMP_SHOWN). */
+  private tuck(wheel: THREE.Vector3, car: { p: THREE.Vector3; q: THREE.Quaternion }): void {
+    this.invQ.copy(car.q).invert();
+    const at = this.a.copy(wheel).sub(car.p).applyQuaternion(this.invQ);
+    const stand = BUGGY_LAYOUT.mountY - BUGGY_LAYOUT.restDrop;
+    const rise = at.y - stand;
+    if (rise <= 0) return;
+    at.y = stand + BUMP_SHOWN * Math.tanh(rise / BUMP_SHOWN);
+    wheel.copy(at.applyQuaternion(car.q)).add(car.p);
   }
 
   /** For the showroom and menus: wheels at their standing height under the body. */
