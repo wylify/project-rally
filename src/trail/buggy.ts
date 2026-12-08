@@ -53,11 +53,12 @@ const PIVOT = {
 };
 
 /**
- * How far a wheel is drawn above its standing place, at most. The springs have
- * far more bump than the fenders have room for, so the drawing eases off: on a
- * hard landing the tyre sinks into the ground rather than through the fender.
+ * How far a wheel may rise above its standing place before the drawn body
+ * gives way. The springs have far more bump than the fenders have room for, so
+ * past this the body is drawn that much higher: on a landing it stops short of
+ * the tyres, which stay on the ground and never pass through a fender.
  */
-const BUMP_SHOWN = 0.14;
+const BUMP_ROOM = 0.07;
 
 /** Tubes per corner (see `linkCorner`). */
 const TUBES = 12;
@@ -289,10 +290,11 @@ export class BuggyModel implements VehicleModel {
     this.body.position.copy(car.p);
     this.body.quaternion.copy(car.q);
     if (!wheels) return;
+    this.holdOffWheels(car, wheels);
     for (let i = 0; i < 4; i++) {
       const w = wheels[i];
       const g = this.wheels[i];
-      this.tuck(g.position.copy(w.wheelPos), car);
+      g.position.copy(w.wheelPos);
       this.steerQ.setFromAxisAngle(this.axisY, -w.steer);
       this.spinQ.setFromAxisAngle(this.axisX, w.spin);
       g.quaternion.copy(car.q).multiply(this.steerQ).multiply(this.spinQ);
@@ -301,15 +303,23 @@ export class BuggyModel implements VehicleModel {
     this.linksChanged();
   }
 
-  /** Eases a wheel's rise above its standing place (see BUMP_SHOWN). */
-  private tuck(wheel: THREE.Vector3, car: { p: THREE.Vector3; q: THREE.Quaternion }): void {
+  /** Lifts and pitches the drawn body so no wheel is higher than BUMP_ROOM. */
+  private holdOffWheels(car: { p: THREE.Vector3; q: THREE.Quaternion }, wheels: WheelState[]): void {
+    const L = BUGGY_LAYOUT;
     this.invQ.copy(car.q).invert();
-    const at = this.a.copy(wheel).sub(car.p).applyQuaternion(this.invQ);
-    const stand = BUGGY_LAYOUT.mountY - BUGGY_LAYOUT.restDrop;
-    const rise = at.y - stand;
-    if (rise <= 0) return;
-    at.y = stand + BUMP_SHOWN * Math.tanh(rise / BUMP_SHOWN);
-    wheel.copy(at.applyQuaternion(car.q)).add(car.p);
+    let front = 0;
+    let rear = 0;
+    for (let i = 0; i < 4; i++) {
+      const y = this.a.copy(wheels[i].wheelPos).sub(car.p).applyQuaternion(this.invQ).y;
+      const over = y - (L.mountY - L.restDrop) - BUMP_ROOM;
+      if (i < 2) front = Math.max(front, over);
+      else rear = Math.max(rear, over);
+    }
+    if (!front && !rear) return;
+    const base = L.frontZ - L.rearZ;
+    const heave = (front * -L.rearZ + rear * L.frontZ) / base;
+    this.body.position.add(this.a.set(0, heave, 0).applyQuaternion(car.q));
+    this.body.quaternion.multiply(this.q.setFromAxisAngle(this.axisX, Math.atan2(rear - front, base)));
   }
 
   /** For the showroom and menus: wheels at their standing height under the body. */

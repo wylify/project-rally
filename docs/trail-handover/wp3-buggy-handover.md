@@ -15,8 +15,8 @@ Vertex colours stay white, so Wreck's scuffs and repair work whatever the livery
 
 ## Geometry
 Mounts x ±0.88, y 0.14, front z 1.42, rear z -1.38; restLength 0.62, wheelRadius 0.51; ground at y = -0.85.
-Fender edges reach x ±1.09, roof y 1.17, roof lamps about 1.28, z -2.13..2.26. BUGGY_GEOMETRY.halfL is 2.2.
-Wheels are drawn at most about 14 cm above standing (`BUMP_SHOWN`, buggy.ts), so they stay under the fenders.
+Fender edges reach x ±0.99 (tyres ±1.07), roof y 1.17, roof lamps about 1.39, z -2.13..2.26. BUGGY_GEOMETRY.halfL is 2.2.
+Past 7 cm of wheel rise the drawn body lifts and pitches (`BUMP_ROOM`, buggy.ts), so tyres never enter the fenders.
 
 ## Damage part names (damage.ts / wreck.ts unchanged)
 wing = roof light bar · bumperF = bull bar + skid plate · bumperR = cage round the engine ·
