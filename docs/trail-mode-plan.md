@@ -293,14 +293,15 @@ The tube-frame buggy is replaced by a Baja Bug (asked for by the user). The clas
 same public members, so `mode.ts`, `menuScenes.ts` and `main.ts` are unchanged.
 
 - `buggyParts.ts`: lofted beetle shell with open side windows and a lined cab, chopped nose with an accent-coloured
-  front clip and round headlamps, spare on the nose lid, flared fenders, bare flat-four with two stingers and a rear
-  cage, bull bar, four roof lamps, snorkel, side steps, aerial with pennant, number on doors and roof. No brand marks.
+  front clip, spare on the nose lid, flared fenders that run into the body and are joined by running boards, round
+  headlamps on the front fenders, bare flat-four with two stingers and a rear
+  cage, bull bar, four roof lamps, snorkel, chrome window and belt lines, aerial with pennant, number on doors and roof. No brand marks.
 - `liveries.ts` (new): `BuggyColors` is now `{body, accent, stripe, wheel, cage}`. Every painted vertex looks up a
   slot of a small palette texture; `BuggyModel.setColors()` repaints in place. `BUGGY_LIVERIES` has five presets
   (TANGERINE is the default). One material for shell and wheels per model.
-- Damage parts: `wing` light bar · `bumperF` bull bar · `bumperR` engine cage · `mirrorL/R` **front fenders** ·
+- Damage parts: `wing` light bar · `bumperF` bull bar · `bumperR` engine cage · `mirrorL/R` **front fenders with headlamps** ·
   `bonnet` nose lid with spare (pops loose only).
-- Counts: 9053 triangles (was 8952), ULTRA LOW 4509 (was 4106, +9.8%); draw calls 18 / 17 as before
+- Counts: 9450 triangles (was 8952, +5.6%), ULTRA LOW 4472 (was 4106, +8.9%); draw calls 18 / 17 as before
   (one more small one while the headlights are on).
 - Physics untouched: same mounts, wheels and `BUGGY_GEOMETRY`; `trail-bench.ts` output is identical, `fails: 0`.
 - `camera.ts`: trail bonnet eye moved to (0, 1.0, 0.8) so the spare doesn't fill the view.

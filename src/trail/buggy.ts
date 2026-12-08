@@ -4,10 +4,10 @@
 //
 // The panels are named like a rally car's, so damage.ts and wreck.ts work on
 // them unchanged:
-//   shell    beetle shell, nose clip, rear fenders   wing       roof light bar
+//   shell    shell, nose, rear fenders, boards       wing       roof light bar
 //   bonnet   nose lid and spare tyre                 bumperR    cage round the engine
-//   bumperF  bull bar and skid plate                 mirrorL/R  front fenders
-//   trim     number plates, snorkel, steps, aerial   under      floor, engine, stingers
+//   bumperF  bull bar and skid plate                 mirrorL/R  front fenders, headlamps
+//   trim     number plates, snorkel, mirrors, aerial   under      floor, engine, stingers
 //   interior seats and crew                          lensR      tail lamps
 //
 // All paint comes from one small palette texture (liveries.ts): one material
@@ -41,12 +41,12 @@ const PIVOT = {
   lowerR: v(0.29, -0.23, 1.68),
   upperF: v(0.35, 0.02, 1.22),
   upperR: v(0.31, 0.01, 1.6),
-  shockFront: v(0.5, 0.36, 1.36),
+  shockFront: v(0.52, 0.27, 1.36),
   tie: v(0.2, -0.05, 1.66),
   frontDiff: v(0.12, -0.2, 1.42),
   trail: v(0.66, -0.22, -0.42),
   panhard: v(0.12, -0.2, -1.5),
-  shockRear: v(0.71, 0.45, -1.14),
+  shockRear: v(0.7, 0.33, -1.14),
   rearDiff: v(0.16, -0.13, -1.44),
 };
 
@@ -442,7 +442,9 @@ export class BuggyModel implements VehicleModel {
   }
 
   private glowState(): void {
-    this.head.forEach((m, i) => (m.visible = this.lit && this.working[i]));
+    // A headlamp goes with its fender.
+    const fenders = [this.parts.mirrorL, this.parts.mirrorR];
+    this.head.forEach((m, i) => (m.visible = this.lit && this.working[i] && (fenders[i]?.visible ?? false)));
     // No light bar, no roof lamps to see.
     this.barGlow.visible = this.lit && (this.working[0] || this.working[1]) && (this.parts.wing?.visible ?? false);
     // Tail lamps: dim whenever the lights are on, bright under braking.

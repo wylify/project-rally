@@ -34,12 +34,12 @@ export const BUGGY_LAYOUT = {
   zMax: 2.1,
 } as const;
 
-/** Round headlamps in the nose: ±x, y, z of the lens face. */
-export const HEAD = { x: 0.27, y: 0.0, z: 1.975, r: 0.105 } as const;
+/** Round headlamps standing on the front fenders: ±x, y, z of the lens face. */
+export const HEAD = { x: 0.83, y: 0.34, z: 2.015, r: 0.095 } as const;
 /** Lamps on the roof bar: x positions on the left (+x) side, mirrored for the right. */
 export const BAR = { xs: [0.12, 0.36], y: 1.12, z: 0.32, r: 0.088 } as const;
 /** Round tail lamps on the rear fenders: ±x, y, z of the lens face. */
-export const TAIL = { x: 0.85, y: 0.115, z: -2.065, r: 0.065 } as const;
+export const TAIL = { x: 0.85, y: 0.17, z: -2.045, r: 0.06 } as const;
 /** Tip of the right-hand exhaust stinger (flames and pops come out here). */
 export const STINGER = { x: 0.4, y: 0.34, z: -2.13 } as const;
 
@@ -190,6 +190,24 @@ function shell(m: PaintMesher, low: boolean): void {
   }
   // A glint across the windscreen, and the louvres under the rear window.
   if (low) return;
+  // Chrome: the belt line, the frames of the side windows and the windscreen.
+  const line = (s: number, pts: P3[], r = 0.014) => run(m, Slot.Chrome, r, 3, s, pts);
+  const edge = (i: number, k: number, out = 0.006): P3 => {
+    const p = half(CAB[i])[k];
+    return [p[0] + out, p[1], p[2]];
+  };
+  for (const side of [1, -1]) {
+    line(side, [0, 1, 3, 5, 6, 7].map((i) => edge(i, 2)), 0.016);
+    for (const [a, b] of [[1, 3], [4, 5]]) {
+      const top = a === 1 ? [edge(1, 3), edge(2, 3), edge(3, 3)] : [edge(a, 3), edge(b, 3)];
+      line(side, [edge(a, 2), ...top, edge(b, 2)]);
+    }
+    line(side, [edge(0, 3, 0), edge(1, 4, 0)]);
+    // Door handle.
+    m.box(0.02, 0.025, 0.11, 0.695 * side, 0.27, -0.06, Slot.Chrome);
+  }
+  const rail = half(CAB[1])[4];
+  cross(m, Slot.Chrome, 0.014, 3, rail[0], rail[1] + 0.005, rail[2] + 0.005);
   const w = (x: number, t: number): V => v(x, 0.45 + (0.97 - 0.45) * t + 0.012, 0.76 + (0.42 - 0.76) * t + 0.01);
   m.quad([w(0.3, 0.2), w(0.2, 0.2), w(0.1, 0.82), w(0.0, 0.82)], null, v(0, 0, 0), Slot.GlassShine);
   for (let k = 0; k < 3; k++)
@@ -220,18 +238,12 @@ function nose(m: PaintMesher, low: boolean): void {
   const end = noseRing(NOSE[NOSE.length - 1]);
   const back = v(0, 0, 1.5);
   for (let k = 1; k < end.length - 1; k++) m.tri([end[0], end[k], end[k + 1]], null, back, Slot.Accent);
-  // Headlamps in round pods, a grin of a grille slot and amber blinkers.
-  const n = low ? 8 : 12;
-  for (const s of [1, -1]) {
-    const x = HEAD.x * s;
-    m.add(can(HEAD.r + 0.025, HEAD.r + 0.045, 0.14, n, x, HEAD.y, HEAD.z - 0.085, true), Slot.Accent);
-    m.add(new THREE.RingGeometry(HEAD.r, HEAD.r + 0.027, n).translate(x, HEAD.y, HEAD.z - 0.014), Slot.Chrome);
-    m.add(disc(HEAD.r + 0.002, n, x, HEAD.y, HEAD.z - 0.018, 1), Slot.Lens);
-    m.box(0.055, 0.045, 0.025, 0.37 * s, 0.1, 1.87, Slot.Amber);
-  }
-  m.box(0.18, 0.035, 0.015, 0, -0.075, 1.905, Slot.Ink);
+  // A slim grille slot and amber blinkers: the headlamps are out on the fenders.
+  m.box(0.34, 0.075, 0.012, 0, -0.035, 1.901, Slot.Chrome);
+  for (const dy of [-0.017, 0.017]) m.box(0.3, 0.017, 0.012, 0, -0.035 + dy, 1.906, Slot.Ink);
+  for (const s of [1, -1]) m.box(0.08, 0.05, 0.025, 0.31 * s, 0.01, 1.9, Slot.Amber);
   // Brackets the front coilovers hang from.
-  for (const s of [1, -1]) run(m, Slot.Cage, 0.034, low ? 4 : 6, s, [[0.36, 0.2, 1.32], [0.5, 0.36, 1.36], [0.36, 0.22, 1.46]]);
+  for (const s of [1, -1]) run(m, Slot.Cage, 0.034, low ? 4 : 6, s, [[0.36, 0.17, 1.32], [0.52, 0.27, 1.36], [0.36, 0.17, 1.46]]);
 }
 
 /** The lid over the nose with the spare strapped on: it pops loose in a front hit. */
@@ -257,36 +269,84 @@ function lid(m: PaintMesher, spare: Mesher): void {
   }
   m.uv.push(...spare.uv);
   // A strap over it.
-  m.box(0.05, 0.02, 0.68, 0, 0.605, 1.307, Slot.Stripe, 0.17);
+  m.box(0.05, 0.016, 0.56, 0, 0.58, 1.31, Slot.Stripe, 0.17);
 }
 
 // ---------------------------------------------------------------- fenders
 
 /** Height of the middle of a fender's arch (a little above the standing wheel). */
-const ARCH_Y = -0.3;
+const ARCH_Y = -0.33;
 
-/**
- * A flared fender: an arch over the wheel at `zc` from angle `a0` to `a1`
- * (0 = straight ahead, 90 = on top), on side `s`.
- */
-function fender(m: PaintMesher, s: number, zc: number, a0: number, a1: number, low: boolean): void {
-  const n = low ? 4 : 8;
-  // [x, radius] across the fender: inner edge, crown, shoulder, outer lip.
-  const cut: [number, number][] = [[0.63, 0.76], [0.84, 0.81], [1.02, 0.78], [1.065, 0.715]];
-  const at = (i: number, k: number): V => {
-    const a = THREE.MathUtils.degToRad(a0 + ((a1 - a0) * i) / n);
-    return v(cut[k][0] * s, ARCH_Y + Math.sin(a) * cut[k][1], zc + Math.cos(a) * cut[k][1]);
-  };
-  const mid = v(0.84 * s, ARCH_Y, zc);
-  for (let i = 0; i < n; i++)
-    for (let k = 0; k < cut.length - 1; k++) m.sheet([at(i, k), at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)], mid, k === 2 ? Slot.AccentDark : Slot.Accent, Slot.Cage);
+/** A value of the station (or nose cut) list at `z`, between the two around it. */
+function along<T>(list: T[], z: number, zOf: (t: T) => number, value: (t: T) => number): number {
+  const sorted = [...list].sort((a, b) => zOf(a) - zOf(b));
+  let i = 0;
+  while (i < sorted.length - 2 && zOf(sorted[i + 1]) < z) i++;
+  const a = sorted[i];
+  const b = sorted[i + 1];
+  const t = THREE.MathUtils.clamp((z - zOf(a)) / (zOf(b) - zOf(a)), 0, 1);
+  return THREE.MathUtils.lerp(value(a), value(b), t);
 }
 
-/** One cut-back front fender and its stay: it comes off in a side or corner hit. */
+/** Where a fender's inner flange meets the body beside the point (y, z): [x, y, z]. */
+function anchor(front: boolean, y: number, z: number): P3 {
+  if (front) {
+    const az = THREE.MathUtils.clamp(z, 0.76, 1.89);
+    const nose = (k: number) => along(NOSE, az, (n) => n[0], (n) => n[k]);
+    return [nose(2) - 0.02, Math.min(y, nose(3)), az];
+  }
+  const az = THREE.MathUtils.clamp(z, -1.5, -0.6);
+  const cab = (value: (s: Station) => number) => along(CAB, az, (s) => s.z, value);
+  return [cab((s) => s.wl) - 0.06, THREE.MathUtils.clamp(y, cab((s) => s.yb) + 0.02, cab((s) => s.yl)), az];
+}
+
+/**
+ * A fender over the wheel at `zc`, from angle `a0` to `a1` (0 = straight ahead,
+ * 90 = on top), on side `s`. Its inner flange runs into the body, so the two
+ * read as one piece; a chrome-edged lip finishes the outside.
+ */
+function fender(m: PaintMesher, s: number, front: boolean, a0: number, a1: number, low: boolean): void {
+  const n = low ? 4 : 9;
+  const zc = front ? BUGGY_LAYOUT.frontZ : BUGGY_LAYOUT.rearZ;
+  // [x, radius] across the fender: shoulder by the body, crown, outer roll, lip.
+  const cut: [number, number][] = [[0.66, 0.745], [0.84, 0.79], [1.0, 0.765], [1.06, 0.7]];
+  const point = (i: number, x: number, r: number): P3 => {
+    const a = THREE.MathUtils.degToRad(a0 + ((a1 - a0) * i) / n);
+    return [x, ARCH_Y + Math.sin(a) * r, zc + Math.cos(a) * r];
+  };
+  const ring = (i: number): V[] => {
+    const first = point(i, cut[0][0], cut[0][1]);
+    return [anchor(front, first[1] - 0.04, first[2]), ...cut.map(([x, r]) => point(i, x, r))].map((p) => v(p[0] * s, p[1], p[2]));
+  };
+  const mid = v(0.84 * s, ARCH_Y, zc);
+  for (let i = 0; i < n; i++) {
+    const a = ring(i);
+    const b = ring(i + 1);
+    for (let k = 0; k < a.length - 1; k++) m.sheet([a[k], a[k + 1], b[k], b[k + 1]], mid, k === 3 ? Slot.AccentDark : Slot.Accent, Slot.Cage);
+  }
+}
+
+/** A headlamp in a bullet-shaped pod on top of a front fender. */
+function headlamp(m: PaintMesher, s: number, low: boolean): void {
+  const n = low ? 6 : 10;
+  const { y, z, r } = HEAD;
+  const x = HEAD.x * s;
+  m.add(can(r + 0.022, r + 0.022, 0.07, n, x, y, z - 0.045, true), Slot.Accent);
+  m.add(can(r + 0.022, 0.045, 0.16, n, x, y, z - 0.16, low), Slot.Accent);
+  m.add(new THREE.RingGeometry(r - 0.004, r + 0.022, n).translate(x, y, z - 0.01), Slot.Chrome);
+  m.add(disc(r, n, x, y, z - 0.014, 1), Slot.Lens);
+}
+
+/** One front fender with its headlamp: they come off in a side or corner hit. */
 function frontFender(m: PaintMesher, s: number, low: boolean): void {
-  fender(m, s, BUGGY_LAYOUT.frontZ, 38, 158, low);
-  run(m, Slot.Cage, 0.02, 4, s, [[0.41, 0.17, 1.12], [0.68, 0.43, 1.12]]);
-  run(m, Slot.Cage, 0.02, 4, s, [[0.41, 0.12, 1.7], [0.68, 0.39, 1.74]]);
+  fender(m, s, true, 38, 168, low);
+  headlamp(m, s, low);
+}
+
+/** The running board that joins a front fender to the rear one. */
+function runningBoard(m: PaintMesher, s: number, low: boolean): void {
+  m.box(0.34, 0.045, 1.38, 0.76 * s, -0.225, 0.0, Slot.Cage);
+  if (!low) m.box(0.035, 0.06, 1.38, 0.935 * s, -0.222, 0.0, Slot.Chrome);
 }
 
 // ---------------------------------------------------------------- the rest
@@ -391,7 +451,7 @@ function trimmings(m: PaintMesher, low: boolean, number: string): void {
     const y = 0.07;
     const z = -0.16;
     m.box(0.016, 0.36, 0.5, x, y, z, Slot.Plate);
-    for (const dy of [-0.2, 0.2]) m.box(0.02, 0.035, 0.5, x, y + dy, z, Slot.Stripe);
+    if (!low) for (const dy of [-0.2, 0.2]) m.box(0.02, 0.035, 0.5, x, y + dy, z, Slot.Stripe);
     // Seen from the left (+x) the reader's right is -z.
     digits(number, 0.11, (u, up, w, h) => m.box(0.008, h, w, x + 0.011 * s, y + up, z - u * s, Slot.Ink));
     // Round mirrors on stalks.
@@ -399,10 +459,8 @@ function trimmings(m: PaintMesher, low: boolean, number: string): void {
       run(m, Slot.Cage, 0.016, 4, s, [[0.64, 0.36, 0.62], [0.8, 0.47, 0.64]]);
       m.ball(0.075, 0.065, 0.055, 0.82 * s, 0.49, 0.64, Slot.Chrome, 8);
     }
-    // Side step bar.
-    run(m, Slot.Cage, 0.04, seg, s, [[0.6, -0.26, 0.74], [0.8, -0.32, 0.6], [0.8, -0.32, -0.56], [0.6, -0.26, -0.68]]);
     // Coilover mounts, standing off the tail.
-    run(m, Slot.Cage, 0.036, seg, s, [[0.62, 0.32, -0.98], [0.71, 0.45, -1.14], [0.6, 0.28, -1.28]]);
+    run(m, Slot.Cage, 0.036, seg, s, [[0.62, 0.26, -0.98], [0.7, 0.33, -1.14], [0.6, 0.22, -1.28]]);
   }
   // The number on the roof, for the chase camera (up is towards the nose).
   m.box(0.56, 0.014, 0.38, 0, 1.083, -0.22, Slot.Plate, -0.05);
@@ -448,7 +506,10 @@ export function buildBuggyBody(get: Get, low: boolean, spare: Mesher): void {
   const body = get('shell');
   shell(body, low);
   nose(body, low);
-  for (const s of [1, -1]) fender(body, s, BUGGY_LAYOUT.rearZ, 28, 152, low);
+  for (const s of [1, -1]) {
+    fender(body, s, false, 12, 150, low);
+    runningBoard(body, s, low);
+  }
   underside(get('under'), low);
   cockpit(get('interior'), low);
   lid(get('bonnet'), spare);
@@ -470,9 +531,9 @@ export function buggyWheel(low: boolean): PaintMesher {
   const m = new PaintMesher();
   const R = BUGGY_LAYOUT.wheelRadius;
   const SEG = low ? 10 : 14;
-  const tread = low ? R : R - 0.04;
+  const tread = low ? R : R - 0.02;
   // [radius, offset along the axle]
-  const prof: [number, number][] = [[0.26, -0.15], [0.37, -0.18], [tread, -0.14], [tread, 0.14], [0.37, 0.18], [0.26, 0.15]];
+  const prof: [number, number][] = [[0.235, -0.145], [0.38, -0.175], [tread, -0.135], [tread, 0.135], [0.38, 0.175], [0.235, 0.145]];
   const at = (i: number, k: number): V => {
     const a = (i / SEG) * Math.PI * 2;
     return v(prof[k][1], Math.cos(a) * prof[k][0], Math.sin(a) * prof[k][0]);
@@ -489,29 +550,29 @@ export function buggyWheel(low: boolean): PaintMesher {
       const slot = low && k === 2 && i % 2 ? Slot.TreadLight : Slot.Rubber;
       m.quad([at(i, k), at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)], null, v(ix, Math.cos(a) * ir, Math.sin(a) * ir), slot);
     }
-  // Two staggered rows of chunky knobs, wrapping onto the shoulders.
+  // Two staggered rows of low tread blocks.
   if (!low)
     for (let i = 0; i < SEG; i++)
       for (const [side, off] of [[1, 0], [-1, 0.5]]) {
         const a = ((i + off) / SEG) * Math.PI * 2;
-        m.add(new THREE.BoxGeometry(0.16, 0.062, 0.11).translate(0.096 * side, R - 0.031, 0).rotateX(a), i % 2 ? Slot.Tread : Slot.TreadLight);
+        m.add(new THREE.BoxGeometry(0.12, 0.028, 0.13).translate(0.07 * side, R - 0.014, 0).rotateX(a), Slot.Tread);
       }
   const face = (g: THREE.BufferGeometry, x: number) => g.rotateY(Math.PI / 2).translate(x, 0, 0);
   const n = low ? 8 : 14;
   // Inner cap, then the dished wheel with its lip.
-  m.add(new THREE.CircleGeometry(0.26, n).rotateY(-Math.PI / 2).translate(-0.15, 0, 0), Slot.Rubber);
-  m.add(face(new THREE.CircleGeometry(0.22, n), 0.095), Slot.Wheel);
-  m.add(face(new THREE.RingGeometry(0.235, 0.275, n), 0.165), Slot.Wheel);
+  m.add(new THREE.CircleGeometry(0.235, n).rotateY(-Math.PI / 2).translate(-0.145, 0, 0), Slot.Rubber);
+  m.add(face(new THREE.CircleGeometry(0.205, n), 0.115), Slot.Wheel);
+  m.add(face(new THREE.RingGeometry(0.215, 0.24, n), 0.152), Slot.Chrome);
   for (let i = 0; i < n; i++) {
     const p = (k: number, x: number, r: number): V => v(x, Math.cos((k / n) * Math.PI * 2) * r, Math.sin((k / n) * Math.PI * 2) * r);
     const a = ((i + 0.5) / n) * Math.PI * 2;
-    m.quad([p(i, 0.165, 0.235), p(i, 0.095, 0.22), p(i + 1, 0.165, 0.235), p(i + 1, 0.095, 0.22)], null, v(0.13, Math.cos(a), Math.sin(a)), Slot.WheelDark);
+    m.quad([p(i, 0.152, 0.215), p(i, 0.115, 0.205), p(i + 1, 0.152, 0.215), p(i + 1, 0.115, 0.205)], null, v(0.13, Math.cos(a), Math.sin(a)), Slot.WheelDark);
   }
-  // Five round holes and a domed chrome cap.
+  // Five small vents and a smooth domed hubcap.
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2;
-    m.add(face(new THREE.CircleGeometry(0.046, low ? 5 : 7), 0.099).translate(0, Math.cos(a) * 0.142, Math.sin(a) * 0.142), Slot.Ink);
+    m.add(face(new THREE.CircleGeometry(0.024, low ? 4 : 6), 0.118).translate(0, Math.cos(a) * 0.148, Math.sin(a) * 0.148), Slot.Ink);
   }
-  m.add(new THREE.CylinderGeometry(0.052, 0.088, 0.08, low ? 6 : 9).rotateZ(-Math.PI / 2).translate(0.13, 0, 0), Slot.Chrome);
+  m.add(new THREE.CylinderGeometry(0.05, 0.095, 0.05, low ? 6 : 10).rotateZ(-Math.PI / 2).translate(0.14, 0, 0), Slot.Chrome);
   return m;
 }
