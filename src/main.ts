@@ -64,6 +64,14 @@ import type { Saved, SavedRoute } from './library';
 import { TIRES, TIRE_SPECS, rateTires, recommendTire } from './tires';
 import { MenuBackdrop, PARK_Y } from './menuScene';
 import type { TireId } from './tires';
+import { RALLY_GEOMETRY } from './vehicle';
+import { MENU_SCENES } from './menuScene';
+import { makeBuggy, makeRallyCar } from './trail/vehicle';
+import type { TrailTrack } from './trail/track';
+import type { TrailView } from './trail/view';
+import type { TrailSpec } from './trail/types';
+import { GATE_PENALTY } from './trail/types';
+import * as trail from './trail/mode';
 
 THREE.ColorManagement.enabled = false;
 
@@ -129,7 +137,11 @@ function resize(): void {
 let state: State = 'menu';
 let stage: Track | null = null;
 /** The endless (procedural) run, when that mode is being played. */
-let endless: { track: EndlessTrack; view: EndlessView; cfg: EndlessConfig } | null = null;
+let endless: { track: EndlessTrack; view: EndlessView; cfg: EndlessConfig; trail: TrailSpec | null } | null = null;
+/** The trail run being driven (its gates and penalty), and where its menus go back to. */
+let trailRun: trail.TrailRun | null = null;
+let trailBack: () => void = () => openMainMenu();
+let trailHud: trail.TrailHud | null = null;
 let stageGroup: THREE.Group | null = null;
 let sky: THREE.Mesh | null = null;
 const car = new Vehicle();
@@ -229,6 +241,29 @@ function showCar(spec: CarSpec): void {
   carMesh.root.visible = false;
   scene.add(carMesh.root);
 }
+/** Driving the trail buggy (true) or the chosen rally car. */
+let inBuggy = false;
+/** Puts the buggy (trail) or the rally car in the scene and under the physics. */
+function useVehicle(buggy: boolean): void {
+  if (buggy === inBuggy) return;
+  repairCar();
+  scene.remove(carMesh.root);
+  inBuggy = buggy;
+  if (buggy) {
+    ({ model: carMesh, wreck } = trail.buggyKit());
+    makeBuggy(car);
+  } else {
+    ({ model: carMesh, wreck } = garageCar(carSpec));
+    makeRallyCar(car, RALLY_GEOMETRY);
+    Object.assign(car.params, carSpec.tuning);
+    car.updateInertia();
+  }
+  carMesh.root.position.y = 0;
+  audio.setOffroad(buggy);
+  chase.setPreset(buggy ? 'trail' : 'rally');
+  carMesh.root.visible = false;
+  scene.add(carMesh.root);
+}
 /** Cars are built for one detail level: into or out of ULTRA LOW, build them again. */
 function rebuildCars(): void {
   const { visible } = carMesh.root;
@@ -237,7 +272,8 @@ function rebuildCars(): void {
     disposeGroup(c.model.root);
   }
   garageCars.clear();
-  ({ model: carMesh, wreck } = garageCar(carSpec));
+  const bk = trail.rebuildBuggy(disposeGroup);
+  ({ model: carMesh, wreck } = inBuggy ? bk : garageCar(carSpec));
   carMesh.root.visible = visible;
   scene.add(carMesh.root);
   // The damage so far, without throwing the lost pieces off a second time.
@@ -549,6 +585,7 @@ function stageConditions(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: We
 
 function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }, pre?: Conditions): void {
   unloadWorld();
+  useVehicle(false);
   currentSpec = spec;
   const base = seasoned(spec);
   carMesh.root.visible = true;
@@ -620,12 +657,16 @@ function endlessKey(cfg: EndlessConfig): string {
   return cfg.lengthKm > 0 ? `endless:${b.id}:${cfg.lengthKm}${ss}${hs}` : `endless-dist:${b.id}${ss}${hs}`;
 }
 
-function loadEndless(cfg: EndlessConfig): void {
+/** An endless rally run, or a trail run (from its spec). */
+function loadEndless(src: EndlessConfig | TrailSpec): void {
   unloadWorld();
+  const spec = 'id' in src ? src : null;
+  useVehicle(!!spec);
   carMesh.root.visible = true;
-  const track = new EndlessTrack(cfg);
-  const view = new EndlessView(track, GFX[settings.graphics].density, viewShare(track.base.fogFar));
-  endless = { track, view, cfg };
+  const track = spec ? trail.trailTrack(spec) : new EndlessTrack(src as EndlessConfig);
+  const view = spec ? trail.trailView(track as TrailTrack, GFX[settings.graphics].density, viewShare(track.base.fogFar)) : new EndlessView(track, GFX[settings.graphics].density, viewShare(track.base.fogFar));
+  const cfg = track.cfg;
+  endless = { track, view, cfg, trail: spec };
   stage = track;
   scene.add(view.root);
   view.prime(track.startIndex, track.xs[track.startIndex], track.zs[track.startIndex]);
@@ -669,7 +710,7 @@ function updateEndlessLabel(): void {
   lastSector = k;
   lastLeg = leg;
   const c = tr.condAt(k, leg);
-  const name = tr.legBiome(leg).name.toUpperCase();
+  const name = (endless.trail?.name ?? tr.legBiome(leg).name).toUpperCase();
   const total = Number.isFinite(tr.finishIndex) ? `${endless.cfg.lengthKm} KM` : 'ENDLESS';
   const of = Number.isFinite(tr.sectorCount) ? `/${tr.sectorCount}` : '';
   $('stageName').innerHTML = `${name} · ${total} · SECTOR ${k + 1}${of} · <span id="km"></span><br><span class="cond">${c.label} · ${c.grip} · ${TIRE_SPECS[tire].name} TYRES</span>`;
@@ -756,11 +797,15 @@ function startRun(): void {
   tiltWarned = false;
   if (endless && maxProgress > endless.track.startIndex + 400) {
     // Retry: the start area has been streamed out, rebuild the same route.
-    loadEndless(endless.cfg);
+    loadEndless(endless.trail ?? endless.cfg);
   }
   if (!stage) return;
   repairCar();
-  car.tire = tire;
+  // (The buggy runs on its own all-round knobblies.)
+  car.tire = endless?.trail ? 'allround' : tire;
+  trailRun = endless?.trail ? new trail.TrailRun(endless.track as TrailTrack) : null;
+  if (trailRun) trailHud ??= new trail.TrailHud();
+  trailHud?.show(!!trailRun);
   knock.reset();
   car.reset(stage, stage.startIndex);
   prevP.copy(car.p);
@@ -782,7 +827,7 @@ function startRun(): void {
   splitMsgTimer = 0;
   lastCalled = -1;
   stuckTimer = 0;
-  best = endless ? loadBest(endlessKey(endless.cfg)) : loadBest(currentSpec.id);
+  best = endless?.trail ? trail.loadTrailBest(endless.trail) : endless ? loadBest(endlessKey(endless.cfg)) : loadBest(currentSpec.id);
   recorder.reset();
   chase.recentre();
   state = 'countdown';
@@ -1062,14 +1107,26 @@ function openMainMenu(sel: number | string = 0): void {
     fs.onclick = () => toggleFullscreen();
     mainPanel.prepend(fs);
   }
-  const stages: MenuItem[] = [
-    { label: 'CAR', sub: carSpec.name, action: () => openCarMenu() },
-    { label: 'STAGES', sub: `${TRACKS.length} ready-made stages · pick one and set a time`, action: () => openStageList() },
-    { label: 'CHAMPIONSHIP', sub: `${CHAMPIONSHIPS.length} series of stages against rival drivers`, action: () => openChampList() },
-    { label: 'RALLY BUILDER', sub: `make your own stage (up to ${MAX_KM} km), or drive an endless road`, action: () => openBuilder() },
-  ];
-  const mine = loadSaved().length;
-  stages.push({ label: 'SAVED STAGES', sub: mine ? `${mine} saved · stages and endless routes you kept` : 'stages and routes you save in the RALLY BUILDER show up here', action: () => openSavedList() });
+  const isTrail = settings.menuMode === 'trail';
+  const modeRow: MenuItem = {
+    label: 'GAME',
+    sub: isTrail ? 'RALLY · <b>▸ TRAIL ◂</b>' : '<b>▸ RALLY ◂</b> · TRAIL',
+    step: () => setMenuMode(isTrail ? 'rally' : 'trail'),
+    action: () => setMenuMode(isTrail ? 'rally' : 'trail'),
+    hint: isTrail ? 'off-road in the buggy: smoke gates, jumps and open ground' : 'stages, championships and endless roads',
+  };
+  const stages: MenuItem[] = [modeRow];
+  if (isTrail) stages.push(...trail.trailMenuItems(trailHost));
+  else {
+    stages.push(
+      { label: 'CAR', sub: carSpec.name, action: () => openCarMenu() },
+      { label: 'STAGES', sub: `${TRACKS.length} ready-made stages · pick one and set a time`, action: () => openStageList() },
+      { label: 'CHAMPIONSHIP', sub: `${CHAMPIONSHIPS.length} series of stages against rival drivers`, action: () => openChampList() },
+      { label: 'RALLY BUILDER', sub: `make your own stage (up to ${MAX_KM} km), or drive an endless road`, action: () => openBuilder() },
+    );
+    const mine = loadSaved().length;
+    stages.push({ label: 'SAVED STAGES', sub: mine ? `${mine} saved · stages and endless routes you kept` : 'stages and routes you save in the RALLY BUILDER show up here', action: () => openSavedList() });
+  }
   stages.push(
     { label: 'SETTINGS', sub: 'controls, sound, graphics and more', action: () => openSettings(openMainMenu) },
     { label: 'DEVICE CHECK', sub: 'what your device and browser support', action: () => openBrowserInfo(() => openMainMenu('DEVICE CHECK')) },
@@ -1098,6 +1155,25 @@ function openMainMenu(sel: number | string = 0): void {
     });
   }
   setMenu($('stageList'), stages, typeof sel === 'string' ? Math.max(0, stages.findIndex((i) => i.label === sel)) : sel);
+}
+
+/** RALLY / TRAIL: the main menu's items, its backdrop and the vehicle all follow (remembered). */
+function setMenuMode(mode: 'rally' | 'trail'): void {
+  if (settings.menuMode !== mode) {
+    settings.menuMode = mode;
+    saveSettings();
+    // A run of the other game kept for RETRY is let go.
+    unloadWorld();
+    stage = null;
+    useVehicle(false);
+  }
+  applyBackdropScenes();
+  openMainMenu('GAME');
+}
+
+function applyBackdropScenes(): void {
+  if (settings.menuMode === 'trail') backdrop.setScenes(trail.TRAIL_MENU_SCENES, trail.trailSceneDresser);
+  else backdrop.setScenes(MENU_SCENES);
 }
 
 /** TIME OF DAY and WEATHER rows for the single-stage screens. RANDOM rolls
@@ -1897,11 +1973,14 @@ function menuSceneLabel(): string {
 
 /** Parks the car to show (the one in the picker, else the player's) on the backdrop's road. */
 function syncParkedCar(): void {
-  const { model, wreck: w } = garageCar(garage.open ? CARS[garage.index] : carSpec);
+  const buggy = settings.menuMode === 'trail' && !garage.open;
+  const { model, wreck: w } = buggy ? trail.buggyKit() : garageCar(garage.open ? CARS[garage.index] : carSpec);
   if (backdrop.carModel !== model || model.root.parent !== backdrop.scene) {
     w.repair();
     model.updateRigid(new THREE.Vector3(), new THREE.Quaternion(), 0);
-    model.restShadow(PARK_Y);
+    // (The buggy stands taller: lift it onto the road.)
+    model.root.position.y = buggy ? trail.buggyLift(PARK_Y) : 0;
+    model.restShadow(buggy ? PARK_Y - model.root.position.y : PARK_Y);
     model.lightsOn = false;
     model.braking = false;
     model.root.visible = true;
@@ -1919,6 +1998,7 @@ function syncParkedCar(): void {
 function leaveBackdrop(): void {
   backdrop.deactivate(true);
   evictCars([carMesh], true);
+  carMesh.root.position.y = 0;
   if (carMesh.root.parent !== scene) scene.add(carMesh.root);
   carMesh.root.visible = !!stage;
   if (stage) applyLook(world);
@@ -2170,7 +2250,7 @@ function openPause(): void {
     { label: endless ? 'RESTART RUN' : 'RESTART STAGE', action: retry },
   ];
   if (endless && !Number.isFinite(endless.track.finishIndex) && pausedFrom === 'running') items.push({ label: 'END RUN', sub: 'see your distance', action: () => finishRun() });
-  items.push({ label: 'SETTINGS', action: () => openSettings(openPause) }, { label: 'QUIT TO MENU', action: () => (endless ? openBuilder() : champRun ? openChampMenu(champRun.champ) : openMainMenu()) });
+  items.push({ label: 'SETTINGS', action: () => openSettings(openPause) }, { label: 'QUIT TO MENU', action: () => (endless?.trail ? trailBack() : endless ? openBuilder() : champRun ? openChampMenu(champRun.champ) : openMainMenu()) });
   setMenu($('pauseList'), items);
 }
 
@@ -2636,6 +2716,7 @@ input.pad.onConnect = (name, connected) => {
 };
 
 function finishRun(): void {
+  if (trailRun && endless?.trail) return finishTrail(endless.trail, trailRun);
   state = 'finished';
   const time = raceTime;
   const tr = endless?.track;
@@ -2718,6 +2799,48 @@ function finishRun(): void {
         { label: 'MENU', action: () => (currentSpec.id.startsWith('seed:') ? openBuilder() : openStageList(currentSpec.name.toUpperCase())) },
       ]);
   }, 1500);
+}
+
+/** End of a trail run: the record (with the gate penalty) and the trail results. */
+function finishTrail(spec: TrailSpec, run: trail.TrailRun): void {
+  state = 'finished';
+  const result: trail.TrailResult = { spec, run, time: raceTime, dist: Math.max(0, progress - (stage?.startIndex ?? 0)), splits: [...splits], frames: recorder.frames, resets, damage: damage.any ? damage.total : 0 };
+  const { best: prev, record } = trail.bankTrailResult(result);
+  setTimeout(() => {
+    if (state !== 'finished') return;
+    showOverlay('results');
+    const forever = spec.lengthKm === 0;
+    $('resTitle').textContent = `${spec.name.toUpperCase()} — ${forever ? 'RUN OVER' : 'COMPLETE'}`;
+    $('resRecord').textContent = forever ? '★ NEW DISTANCE RECORD ★' : '★ NEW TRAIL RECORD ★';
+    $('resRecord').classList.toggle('hidden', !record);
+    $('resBody').innerHTML = trail.trailResultRows(result, prev, fmt).join('');
+    setMenu($('resList'), trail.trailResultItems(trailHost, spec, retry, trailBack));
+  }, 1500);
+}
+
+/** What the trail menus (src/trail/mode.ts) use of the game's menus. */
+const trailHost: trail.TrailMenuHost<MenuItem> = {
+  item: (label, action, sub, extra) => ({ label, action, sub, ...extra }),
+  stepper: (label, value, step, action, hint) => ({ label, sub: value, step, action: action ?? (() => step(1)), hint }),
+  openList,
+  openMain: (sel) => openMainMenu(sel ?? 0),
+  start: (spec, back) => startTrail(spec, back),
+  toast,
+  askName,
+  copy: copyText,
+  confirm: confirmAction,
+  fmt,
+};
+
+/** A trail run: built behind the loading cover, then straight to the start. */
+function startTrail(spec: TrailSpec, back: () => void): void {
+  trailBack = back;
+  askTilt(); // first, while still inside the tap (iOS requirement)
+  void requestPersistence();
+  whileBusy('BUILDING THE TRAIL…', () => {
+    loadEndless(spec);
+    startRun();
+  });
 }
 
 function nextStageItem(): MenuItem {
@@ -3029,6 +3152,10 @@ function simStep(inp: DriveInput): void {
     if (stage.surfaceAt(car.p.x, car.p.z).onRoad && car.up.y > 0.7) lastGood = idx;
   }
   if (state === 'running') checkWrongWay();
+  if (state === 'running' && trailRun) {
+    const missed = trailRun.step(car.p, progress);
+    if (missed) toast(`GATE MISSED +${missed.length * GATE_PENALTY} S`);
+  }
   if (state === 'running') {
     while (splitIdx < stage.checkpoints.length && progress >= stage.checkpoints[splitIdx] && progress - stage.checkpoints[splitIdx] < 40) {
       splits.push(raceTime);
@@ -3053,7 +3180,9 @@ function resetToRoad(): void {
   if (!stage) return;
   offTrackTimer = 0;
   stuckTimer = 0;
-  car.reset(stage, Math.max(stage.startIndex, lastGood - 4));
+  if (trailRun) trailRun.reset(car, lastGood - 4);
+  else car.reset(stage, Math.max(stage.startIndex, lastGood - 4));
+  audio.resetOffroad();
   prevP.copy(car.p);
   prevQ.copy(car.q);
   chase.snap();
@@ -3232,6 +3361,7 @@ function frame(now: number): void {
       if (highland) car.v.multiplyScalar(Math.pow(0.95, highland.update(dt, progress, renderP, car.v, chase.camera.position)));
       // Windmill sails.
       endless?.view.animate(dt);
+      if (endless?.trail) (endless.view as TrailView).smoke.update(chase.camera.position, dt);
       for (const wheel of (stageGroup?.userData.spinners as THREE.Object3D[] | undefined) ?? []) wheel.rotation.z += dt * 0.7;
       audio.update(dt, car, {
         trackside: {
@@ -3285,7 +3415,8 @@ function frame(now: number): void {
         resetToRoad();
       }
     } else waterTimer = 0;
-    const offBy = stage.distanceToRoad(car.p.x, car.p.z);
+    // (Trail: measured from the edge of the trail's corridor.)
+    const offBy = trailRun ? trailRun.offBy(car.p.x, car.p.z, progress) : stage.distanceToRoad(car.p.x, car.p.z);
     const stuck = car.up.y < 0.3 || (state === 'running' && car.speed < 1 && offBy > 8);
     stuckTimer = stuck ? stuckTimer + dt : 0;
     $('hint').textContent = stuckTimer > 1.5 ? resetHint() : offTrackTimer > 0.8 ? 'TOO FAR FROM THE ROAD' : '';
@@ -3338,6 +3469,7 @@ function frame(now: number): void {
     menuFocus(dt);
     const g = GFX[settings.graphics];
     backdrop.update(dt, { mode: garage.open ? 'garage' : 'home', live: menuSceneLive(), focusX: focus.x, focusY: focus.y, quality: g.density, reach: g.fog, stickX: menuStick().x, stickY: menuStick().y });
+    if (settings.menuMode === 'trail' && menuSceneLive()) trail.menuSmokeUpdate(backdrop.camera.position, dt);
   } else {
     if (backdrop.active) leaveBackdrop();
     if (stage) {
@@ -3447,7 +3579,8 @@ function showNote(html: string): void {
 let lastKm = -1;
 function updateHud(dt: number): void {
   if (!stage) return;
-  setText($('time'), fmt(raceTime));
+  setText($('time'), fmt(raceTime + (trailRun?.penalty ?? 0)));
+  if (trailRun) trailHud?.update(trailRun, car, progress, state === 'running');
   drawMinimap();
   setText($('speed'), String(Math.round(car.kmh)));
   setText($('gear'), car.gearLabel);
@@ -3507,6 +3640,7 @@ canvas.addEventListener('webglcontextrestored', () => {
 applyFps();
 applyDriftSetting();
 chase.setMode(settings.camera as CamMode);
+applyBackdropScenes();
 $('version').textContent = `v${VERSION}`;
 openMainMenu();
 $('boot').remove();
@@ -3519,7 +3653,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
+(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

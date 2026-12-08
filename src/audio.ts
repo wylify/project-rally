@@ -11,6 +11,7 @@ import { Trackside } from './sound/trackside';
 import type { TracksideFrame } from './sound/trackside';
 import { engineProfile } from './sound/profiles';
 import { WorldSound, groundOf } from './sound/world';
+import { OffroadAudio } from './sound/offroad';
 import type { Ground } from './sound/world';
 import type { CamMode } from './camera';
 import type { Vehicle } from './vehicle';
@@ -49,6 +50,10 @@ const MIX: Record<CamMode, [number, number, number, number]> = {
 
 export class CarAudio {
   private ctx: AudioContext | null = null;
+  /** Trail runs: suspension thumps, clunks and landings (src/sound/offroad.ts). Null for rally. */
+  private offroad: OffroadAudio | null = null;
+  private offroadOn = false;
+  private worldGain: GainNode | null = null;
   private volumeGain!: GainNode;
   private exhaustTone!: BiquadFilterNode;
   private exhaustGain!: GainNode;
@@ -156,6 +161,8 @@ export class CarAudio {
     crash.connect(this.effectsVolume);
     crash.connect(this.echoIn);
     this.world = new WorldSound(ctx, worldGain, crash);
+    this.worldGain = worldGain;
+    this.setOffroad(this.offroadOn);
     this.trackside = new Trackside(ctx, this.effectsVolume);
 
     void this.startEngine(ctx);
@@ -231,9 +238,27 @@ export class CarAudio {
     this.applyVolume();
   }
 
+  /** Off-road sounds on (a trail run) or off (rally). */
+  setOffroad(on: boolean): void {
+    this.offroadOn = on;
+    if (on && !this.offroad && this.ctx && this.worldGain) {
+      this.offroad = new OffroadAudio(this.ctx, this.worldGain);
+      this.offroad.setActive(this.active);
+    } else if (!on) {
+      this.offroad?.dispose();
+      this.offroad = null;
+    }
+  }
+
+  /** After a teleport (a reset): no false landing. */
+  resetOffroad(): void {
+    this.offroad?.events.reset();
+  }
+
   /** Silent in menus, while paused and when the tab is hidden. */
   setActive(on: boolean): void {
     if (on === this.active) return;
+    this.offroad?.setActive(on);
     this.active = on;
     const ctx = this.ctx;
     if (!ctx) return;
@@ -296,10 +321,11 @@ export class CarAudio {
       this.fallSpeed = Math.max(0, -car.v.y);
     } else {
       if (this.airTime > 0.3) {
-        this.world.thump(0.2 + this.fallSpeed / 10);
+        // (Off-road sound makes its own landings and knocks.)
+        if (!this.offroad) this.world.thump(0.2 + this.fallSpeed / 10);
         this.knockCooldown = 0.6;
       } else if (knock > 3.2 && this.knockCooldown <= 0) {
-        this.world.thump((knock - 2.5) / 8);
+        if (!this.offroad) this.world.thump((knock - 2.5) / 8);
         this.knockCooldown = 0.8;
       }
       this.airTime = 0;
@@ -324,6 +350,7 @@ export class CarAudio {
     this.exhaustTone.frequency.setTargetAtTime(bright, t, 0.1);
     this.closeGain.gain.setTargetAtTime(close, t, 0.1);
     this.trackside?.update(dt, scene.trackside);
+    this.offroad?.update(dt, car);
     const around = this.trackside!.echo;
     // The camera sets how much echo you hear; the place sets which kind.
     this.slapSend.gain.setTargetAtTime(echo * around.slap * 1.1, t, 0.5);
