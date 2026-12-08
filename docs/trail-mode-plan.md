@@ -295,7 +295,7 @@ same public members, so `mode.ts`, `menuScenes.ts` and `main.ts` are unchanged.
 - `buggyParts.ts`: lofted beetle shell with an upright windscreen, long roof and one sweep down over the exposed
   engine; high smoked side windows (raked front one, D-shaped rear one) with flat white trim, a rear window reaching far down
   the tail, a long rounded nose, body-coloured fenders with an accent lip over dark wheel arches and sills joined by running
-  boards, large headlamps sunk into the front fenders, a black basket roof rack with four lamps and the number board,
+  boards, large headlamps sunk into the front fenders, a black basket roof rack on four feet with wooden slats, four lamps and the number board,
   bare flat-four with two stingers and a rear cage, bull bar, snorkel, aerial with pennant, number on the doors. Round
   tyres with a painted tread (rows of the palette texture). No spare, no brand marks.
 - `liveries.ts` (new): `BuggyColors` is now `{body, accent, stripe, wheel, cage}`. Every painted vertex looks up a
@@ -303,7 +303,7 @@ same public members, so `mode.ts`, `menuScenes.ts` and `main.ts` are unchanged.
   (TANGERINE is the default). One material for shell and wheels per model.
 - Damage parts: `glassL/R` smoked side windows (crack and break like a rally car's) · `wing` light bar · `bumperF` bull bar · `bumperR` engine cage ·
   `mirrorL/R` **front fenders with headlamps** · `bonnet` nose lid (pops loose only).
-- Counts: 9804 triangles (tube buggy 8952, +9.5%), ULTRA LOW 4512 (was 4106, +9.9%); both near the +10% limit; two more draw calls than before for
+- Counts: 9804 triangles (tube buggy 8952, +9.5%), ULTRA LOW 4516 (was 4106, +10.0%); both near the +10% limit; two more draw calls than before for
   the two glass meshes.
 - Physics: `wheelRadius` 0.46 → **0.51** and `finalDrive` 6.2 → 6.87 (same pull and revs).   `BUGGY_GEOMETRY.halfL` 2.1 → 2.2 for the longer nose and `wheelX` 0.88 → 0.95 so the tyres stand out wider; the car stands 5 cm higher. `trail-bench.ts` `fails: 0`, stage times within 1 s.
 - The fenders sit close over tyres that stand a little wider than them. Past 7 cm of rise above standing,

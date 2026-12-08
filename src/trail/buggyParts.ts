@@ -37,7 +37,7 @@ export const BUGGY_LAYOUT = {
 /** Round headlamps set into the noses of the front fenders: ±x, y, z of the lens face. */
 export const HEAD = { x: 0.78, y: 0.17, z: 1.99, r: 0.15 } as const;
 /** Lamps on the front of the roof rack: x positions on the left (+x) side, mirrored for the right. */
-export const BAR = { xs: [0.12, 0.36], y: 1.185, z: 0.57, r: 0.082 } as const;
+export const BAR = { xs: [0.12, 0.36], y: 1.185, z: 0.49, r: 0.082 } as const;
 /** Round tail lamps on the rear fenders: ±x, y, z of the lens face. */
 export const TAIL = { x: 0.82, y: 0.15, z: -1.93, r: 0.06 } as const;
 /** Tip of the right-hand exhaust stinger (flames and pops come out here). */
@@ -617,8 +617,8 @@ function trimmings(m: PaintMesher, low: boolean, number: string): void {
     run(m, Slot.Cage, 0.036, seg, s, [[0.56, 0.19, -0.98], [0.62, 0.24, -1.14], [0.54, 0.17, -1.28]]);
   }
   // The number on a board in the roof rack, for the chase camera (up is towards the nose).
-  const nz = -0.5;
-  const ny = RACK_Y + 0.03;
+  const nz = -0.54;
+  const ny = RACK_Y + 0.032;
   m.box(0.52, 0.014, 0.28, 0, ny, nz, Slot.Plate);
   digits(number, 0.09, (u, up, w, h) => {
     if (low) m.add(new THREE.PlaneGeometry(w, h).rotateX(-Math.PI / 2).translate(-u, ny + 0.012, nz + up), Slot.Ink);
@@ -640,23 +640,28 @@ const RACK_Y = 1.1;
 const RIM_Y = 1.245;
 
 /**
- * A black basket rack: a flat floor of slats, a rail of rounded loops round the
- * sides and back, and three feet a side down to the roof gutters.
+ * A basket rack: black rails with rounded loops round the sides and back, a
+ * floor of wooden slats, and four feet down to the roof gutters.
  */
 function roofRack(m: PaintMesher, low: boolean): void {
   const x = 0.54;
-  const front = 0.5;
-  const back = -0.98;
+  const front = 0.42;
+  const back = -1.06;
   const slat = low ? 3 : 4;
   for (const s of [1, -1]) {
     run(m, Slot.Cage, 0.024, slat, s, [[x, RACK_Y, front], [x, RACK_Y, back]]);
-    for (const z of low ? [0.34, -0.88] : [0.34, -0.3, -0.88]) {
+    for (const z of [0.26, -0.96]) {
       const gutter = section(z);
       run(m, Slot.Cage, 0.022, 3, s, [[x, RACK_Y, z], [gutter.ws + 0.012, gutter.ys, z]]);
       if (!low) m.box(0.06, 0.07, 0.1, (gutter.ws + 0.012) * s, gutter.ys, z, Slot.Cage);
     }
   }
-  for (const z of low ? [front, back] : [front, 0.13, -0.24, -0.61, back]) cross(m, Slot.Cage, 0.022, slat, x, RACK_Y, z);
+  for (const z of [front, back]) cross(m, Slot.Cage, 0.022, slat, x, RACK_Y, z);
+  // Wooden slats (ULTRA LOW: two wide flat ones).
+  for (const z of low ? [-0.02, -0.56] : [0.22, -0.04, -0.3, -0.56, -0.82]) {
+    if (low) m.add(new THREE.PlaneGeometry(x * 2, 0.22).rotateX(-Math.PI / 2).translate(0, RACK_Y + 0.012, z), Slot.Wood);
+    else m.box(x * 2, 0.024, 0.15, 0, RACK_Y + 0.008, z, Slot.Wood);
+  }
   if (low) {
     for (const s of [1, -1]) run(m, Slot.Cage, 0.024, 3, s, [[x, RACK_Y, front], [x, RIM_Y, front - 0.06], [x, RIM_Y, back], [x, RACK_Y, back]]);
     return;
@@ -679,7 +684,7 @@ function lightBar(m: PaintMesher, low: boolean): void {
   const sides = low ? 6 : 10;
   const { y, z, r } = BAR;
   cross(m, Slot.Cage, 0.025, low ? 3 : 6, 0.48, y - 0.085, z - 0.05);
-  for (const s of [1, -1]) run(m, Slot.Cage, 0.025, low ? 3 : 6, s, [[0.46, y - 0.085, z - 0.05], [0.54, RACK_Y, 0.5]]);
+  for (const s of [1, -1]) run(m, Slot.Cage, 0.025, low ? 3 : 6, s, [[0.46, y - 0.085, z - 0.05], [0.54, RACK_Y, 0.42]]);
   for (const s of [1, -1])
     for (const bx of BAR.xs) {
       const x = bx * s;

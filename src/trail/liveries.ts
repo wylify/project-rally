@@ -63,6 +63,7 @@ export const enum Slot {
   Plate,
   Ink,
   Liner,
+  Wood,
   Count,
 }
 
@@ -96,6 +97,7 @@ export function palette(c: BuggyColors): number[] {
   p[Slot.Plate] = 0xf6f4ec;
   p[Slot.Ink] = 0x15151a;
   p[Slot.Liner] = 0x26252a;
+  p[Slot.Wood] = 0xa8723a;
   return p;
 }
 
