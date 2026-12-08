@@ -145,7 +145,7 @@ Per km, on average, tuned per biome:
 - Fixed stages (`TRAIL_STAGES`, 6): named seeds pinned to an era. 2× desert, then moor, alpine, jungle, and one
   "mixed" stage with a biome change. They are **frozen at release** by a trail fingerprint, so records stay valid.
 - New scripts: `scripts/trail-fingerprint.ts` and `scripts/trail-era-check.ts`, which mirror the rally ones.
-- **Adding a trail biome later = one `TRAIL_BIOMES` entry + one menu scene + run both trail scripts.**
+- **Adding a trail biome later = one `TRAIL_BIOMES` entry + one menu scene (`trail/menuScenes.ts`) + run both trail scripts.**
   This is written up in a comment at the top of `src/trail/biomes.ts` and in the README.
 
 ### 2.6 Rules and HUD
@@ -324,7 +324,7 @@ Notes for later packages:
   carry no penalty (a choice made here). The buggy always runs all-round tyres (no tyre menu on trails). Off-road
   audio has now been wired but still not listened to. Rally roadside dressing (crowds, tape, chevrons, bales from
   `placePiece`) still appears on trails; `knock.ts` still sizes knock-downs by the rally body.
-- **WP8:** `TRAIL_MENU_SCENES` + `trailSceneDresser` in mode.ts are stand-ins (rally diorama builder in the trail
+- **WP8 (done since):** `TRAIL_MENU_SCENES` + `trailSceneDresser` in mode.ts were stand-ins (rally diorama builder in the trail
   biomes, tyre tracks, one smoking gate; the buggy is lifted by `buggyLift(PARK_Y)`). Replace them; main.ts calls
   `trail.menuSmokeUpdate` each menu frame. The backdrop disposes scene meshes but not `InstancedMesh`, so the menu
   SmokeField keeps a stale entry per scene built.
@@ -341,7 +341,23 @@ Notes for later packages:
 ### WP7 · Tuning · Opus + your playtests · iterative
 Buggy feel, type and jump mix per biome, gate density, penalty size. Then **freeze the 6 stages** (trail fingerprint baseline).
 
-### WP8 · Menu backdrop scenes · Sonnet · S
+### WP8 · Menu backdrop scenes · Sonnet · S · **DONE (branch `claude/trail-wp8-scenes-e9782b`)**
+
+What landed:
+- `src/trail/menuScenes.ts`: `TRAIL_MENU_SCENES` + `trailSceneDresser` for desert, moor, alpine and jungle: no road;
+  the buggy stands in its own tyre tracks (an older pair strays off), three smoke gates (ahead, behind, a warning one),
+  cairns, flags, broken bushes, and per landscape boulders, tufts, peat pools / mud puddles and logs.
+  `mode.ts` re-exports it, so `main.ts` is untouched.
+- `menuScene.ts`: `SceneSpec.offRoad` (no ribbon or marker posts, ground at wheel height, a worn soil strip, foliage
+  kept off the tall-screen camera ring) and `root.userData.onDispose`. Both off for rally.
+- The smoke leak is fixed: `onDispose` removes the scene's smoke, knock-down sticks and instance buffers. Over 40
+  RALLY/TRAIL toggles the smoke list stays at 1 (0 on rally) and draw calls and geometry count stay flat.
+- Checked: typecheck; era, tire and crash baselines identical; the six rally backdrop scenes hash the same as before
+  (seeded `Math.random`); the four scenes at desktop size and the mobile preset.
+- To note: on a phone the menu panel covers almost all of the backdrop (rally too); the phone framing was checked
+  with the panel hidden.
+
+Original brief:
 - Owns: `src/trail/menuScenes.ts`. Four trail dioramas through WP0's backdrop hook. Done when they're checked in the browser.
 
 ### WP9 · Performance and looks pass · Sonnet · S–M

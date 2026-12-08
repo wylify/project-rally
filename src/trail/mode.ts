@@ -18,18 +18,12 @@ import type { Vehicle } from '../vehicle';
 import type { CarModel } from '../cars/model';
 import { Wreck } from '../cars/wreck';
 import type { BestRun } from '../ghost';
-import type { MenuBackdrop, SceneDresser } from '../menuScene';
-import { retroMaterial } from '../retro';
-import { colorGeo } from '../stageMesh';
 import { settings, saveSettings } from '../settings';
 import { BUGGY_LAYOUT, BuggyModel } from './buggy';
 import { TRAIL_BIOMES, TRAIL_ERA, trailBiomeById } from './biomes';
 import { TRAIL_STAGES, trailEndlessSpec, trailSpecFromSeed } from './specs';
 import { TrailTrack } from './track';
 import { TrailView } from './view';
-import { SmokeField } from './smoke';
-import { STICK_HEIGHT } from './marks';
-import { tyreTrackGeometry, tyreTrackMaterial, tyreTrackMesh } from './tyreTracks';
 import { GATE_PENALTY, TRAIL_STORE } from './types';
 import type { Gate, TrailSpec } from './types';
 import type { TimeOfDay, Weather } from '../weather';
@@ -311,48 +305,7 @@ export function trailView(track: TrailTrack, quality: number, reach: number): Tr
 }
 
 // ------------------------------------------------------------------ menu backdrop
-type SceneList = Parameters<MenuBackdrop['setScenes']>[0];
-
-/** Stand-in trail scenes until WP8's dioramas: the rally scene builder in the
- *  four trail landscapes, dressed with tyre tracks and a smoking gate. */
-export const TRAIL_MENU_SCENES: SceneList = [
-  { name: 'DESERT TRAIL', biome: 'desert', season: 'summer', turn: 0.35, shape: 's', dip: 2, seed: 101 },
-  { name: 'MOORLAND TRAIL', biome: 'moor', season: 'summer', turn: -0.45, shape: 'u', dip: 5, seed: 113 },
-  { name: 'ALPINE TRAIL', biome: 'alpine', season: 'summer', turn: 0.5, shape: 's', dip: -5, seed: 127 },
-  { name: 'JUNGLE TRAIL', biome: 'jungle', season: 'summer', turn: -0.4, shape: 'u', dip: 4, seed: 139 },
-];
-
-/** Smoke of the menu scenes (animated by `menuSmokeUpdate`). */
-const menuSmoke = new SmokeField();
-let menuTrackMat: THREE.ShaderMaterial | null = null;
-
-export const trailSceneDresser: SceneDresser = ({ spec, land, root }) => {
-  const tb = TRAIL_BIOMES.find((b) => b.base === spec.biome) ?? TRAIL_BIOMES[0];
-  // Earlier cars' tracks down the road, a little off its middle.
-  const line: { x: number; z: number }[] = [];
-  for (let z = -70; z <= 70; z += 2) line.push({ x: land.road.x(z) + 0.6 * Math.sin(z / 23), z });
-  if (!menuTrackMat) menuTrackMat = tyreTrackMaterial();
-  const g = tyreTrackGeometry(line, (x, z) => land.height(x, z), { seed: spec.seed, fadeStart: 8, fadeEnd: 8 });
-  if (g) root.add(tyreTrackMesh(g, menuTrackMat.clone()));
-  // A gate ahead of the car: two sticks and their smoke.
-  const z = 16;
-  const cx = land.road.x(z);
-  const cols: { x: number; y: number; z: number; color: number }[] = [];
-  for (const [k, color] of [[-1, tb.smoke[0]], [1, tb.smoke[1]]] as const) {
-    const x = cx + k * 4.2;
-    const y = land.height(x, z);
-    const stick = new THREE.Mesh(colorGeo(new THREE.CylinderGeometry(0.05, 0.05, STICK_HEIGHT, 6).translate(0, STICK_HEIGHT / 2, 0), color), retroMaterial({}));
-    stick.position.set(x, y, z);
-    root.add(stick);
-    cols.push({ x, y, z, color });
-  }
-  menuSmoke.build(root, cols);
-};
-
-/** Keeps the menu scene's smoke moving. */
-export function menuSmokeUpdate(camera: THREE.Vector3, dt: number): void {
-  menuSmoke.update(camera, dt);
-}
+export { TRAIL_MENU_SCENES, menuSmokeCount, menuSmokeUpdate, trailSceneDresser } from './menuScenes';
 
 // ------------------------------------------------------------------ menus
 /** What the trail menus need of the game. */
