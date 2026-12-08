@@ -2,12 +2,12 @@
 //
 // A physics step places each wheel from the pose the step starts with, then
 // moves the car. Drawn as they are, the wheels trail the body by one step of
-// travel (about 28 cm at 120 km/h), which puts the bug's tyres into its
-// fenders. So take each wheel where it sits on that starting pose and put it
-// in the same place on the pose being drawn.
+// travel (about 28 cm at 120 km/h), which puts the tyres into the arches.
+// So take each wheel where it sits on that starting pose and put it in the same
+// place on the pose being drawn.
 
 import * as THREE from 'three';
-import type { WheelState } from '../vehicle';
+import type { WheelState } from './vehicle';
 
 const saved = [0, 1, 2, 3].map(() => new THREE.Vector3());
 const turn = new THREE.Quaternion();
