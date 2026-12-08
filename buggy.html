@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Project Rally — Buggy preview</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #10141c; color: #f4f2ea; font: 700 13px 'Arial Black', Arial, sans-serif; overflow: hidden; }
+      canvas { display: block; image-rendering: pixelated; touch-action: none; }
+      #view { width: 100vw; height: 100vh; }
+      #title { position: fixed; left: 16px; top: 12px; text-shadow: 2px 2px 0 #000; pointer-events: none; }
+      #title h1 { margin: 0; font-size: 24px; font-style: italic; }
+      #title div { color: #ffd24a; margin-top: 2px; }
+      #title small { color: #c8d0da; }
+      #bar { position: fixed; left: 0; right: 0; bottom: 12px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding: 0 8px; }
+      button { font: inherit; color: inherit; background: #1c2536; border: 2px solid #55688c; padding: 6px 10px; cursor: pointer; }
+      button.on { background: #b81e24; border-color: #ffd24a; }
+      body.sheet { overflow: auto; }
+      body.sheet #title, body.sheet #bar, body.sheet #view { display: none; }
+      #sheet { display: none; width: 100%; height: auto; }
+      body.sheet #sheet { display: block; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <canvas id="sheet"></canvas>
+    <div id="title"><h1 id="name"></h1><div id="blurb"></div><small id="info"></small></div>
+    <div id="bar"></div>
+    <script type="module" src="/src/trail/buggyPreview.ts"></script>
+  </body>
+</html>
