@@ -293,7 +293,45 @@ colour as a single input (`BuggyColors`), so the picker can be added later witho
 ### WP5 · Off-road audio · Sonnet · S · **DONE (merged; see docs/trail-handover/)**
 - Owns: `src/sound/offroad.ts`. Thumps, bump-stop clunk, landing, rattle, all from `WheelState`, all procedural.
 
-### WP6 · Integration + menu toggle · Opus · L
+### WP6 · Integration + menu toggle · Opus · L · **DONE (branch `claude/trail-wp6-integrate-d29464`)**
+
+What landed:
+- `src/trail/view.ts`: `TrailView extends EndlessView`. `tintRoad` fades the ribbon into the verge by clarity
+  (grass strip between two-track ruts, sandy wash floor); `dressPiece` adds gate sticks + smoke, tyre tracks on the
+  racing line where clarity < 0.9, cairns by single tracks and orange flags over open ground. One SmokeField and one
+  tyre-track material per run, in the kit's shared set.
+- `src/trail/mode.ts`: trail run glue. `TrailRun` (gates judged when the car comes level: |side| ≤ half + 0.5 m;
+  route gates only, warning gates never penalise; +`GATE_PENALTY` per miss), reset onto the racing line (never behind
+  the last gate passed), `offBy` = distance outside the corridor for the auto reset; `TrailHud` (GATES n/m · +x S under
+  the clock, an arrow to the next gate where clarity < 0.55); records/ghosts as `trail:best:<key>`, saved trails as
+  `trail:saved`; share codes `TRAIL-<seed>-<LANDSCAPE>-<km>[-E<era>]` (km 0 = endless; a fixed stage's code maps back
+  to it); trail menus (TRAIL STAGES, TRAIL BUILDER seed/endless, SAVED TRAILS, results); stand-in backdrop scenes.
+- `main.ts`: a GAME row (RALLY · TRAIL stepper, ←/→ or tap) at the top of the main menu, saved in `settings.menuMode`;
+  `useVehicle()` swaps buggy ⇄ rally car (model, physics via `makeBuggy`/`makeRallyCar` + car tuning, off-road audio,
+  camera preset); `loadEndless` takes a `TrailSpec`; branches in startRun, simStep (gates), resetToRoad, the auto
+  reset's distance, updateHud, finishRun (`finishTrail`), the pause menu's QUIT and the parked menu car.
+- `camera.ts`: `setPreset('trail')`: chase views ×1.14 further, ×1.22 higher, bonnet eye raised. `audio.ts`:
+  `setOffroad` / `resetOffroad` (WP5 hand-over); rally skips nothing. `settings.ts`: `trailBuilder`, `trailSeed`,
+  `trailBiome`, `trailKm`, `trailEndlessBiome`, `trailEndlessKm`.
+- Checked in the browser: all 6 fixed stages, a seeded stage (from its share code), a 10 km endless run and a forever
+  run (END RUN) to their results; gates passed and missed (toast, clock, results); manual and auto reset; toggle
+  persists over a reload and swaps menus and backdrop; rally stage afterwards with the rally car's exact params.
+  Rally baselines (era, tire, crash, fingerprint 120) identical; trail fingerprint = WIP baseline, 0 stream mismatches.
+
+Notes for later packages:
+- **WP7:** the trail sector length (`TRAIL_SECTOR_KM` = 2 in mode.ts) shapes the route (gantry easing): keep it when
+  freezing. Open-ground gates are 20–27 m wide, so missing one takes real effort; tune `half`/`GATE_SLACK`. Warning gates
+  carry no penalty (a choice made here). The buggy always runs all-round tyres (no tyre menu on trails). Off-road
+  audio has now been wired but still not listened to. Rally roadside dressing (crowds, tape, chevrons, bales from
+  `placePiece`) still appears on trails; `knock.ts` still sizes knock-downs by the rally body.
+- **WP8:** `TRAIL_MENU_SCENES` + `trailSceneDresser` in mode.ts are stand-ins (rally diorama builder in the trail
+  biomes, tyre tracks, one smoking gate; the buggy is lifted by `buggyLift(PARK_Y)`). Replace them; main.ts calls
+  `trail.menuSmokeUpdate` each menu frame. The backdrop disposes scene meshes but not `InstancedMesh`, so the menu
+  SmokeField keeps a stale entry per scene built.
+- **WP9:** not measured yet. Per piece: ≤ 1 stick mesh + 1 smoke mesh + tyre-track meshes (one per faint run) +
+  cairns + flags. `tintRoad` calls `palAt` once per sample. Backups (`save.ts`) only export `project-rally:` keys, so
+  trail records and saved trails are not in BACK UP / RESTORE yet.
+- **Later:** the buggy colour picker (no BUGGY menu row yet).
 - Owns: `src/trail/view.ts`, `src/trail/mode.ts`, `main.ts`, `camera.ts` (trail preset), `settings.ts` (trail fields).
 - Joins WP1–WP5; adds the RALLY/TRAIL toggle and trail menus (stages, builder with seed/endless, saved trails, buggy colour),
   gates, penalty and HUD arrow, trail reset, co-driver calls, records and ghosts under `trail:`, share codes.

@@ -124,6 +124,15 @@ export interface Settings {
   menuMode: 'rally' | 'trail';
   /** Trail buggy body colour (index into the buggy swatches; -1: random each run). */
   trailBuggyColor: number;
+  /** TRAIL BUILDER: a stage from a seed, or an endless run. */
+  trailBuilder: 'seed' | 'endless';
+  /** TRAIL BUILDER seed stage: its seed, landscape ('auto': the seed's) and length (0: the seed's). */
+  trailSeed: number;
+  trailBiome: string;
+  trailKm: number;
+  /** TRAIL BUILDER endless run: landscape and length (0: forever). */
+  trailEndlessBiome: string;
+  trailEndlessKm: number;
 }
 
 export type NotePos = 'bottom-left' | 'bottom' | 'middle' | 'top-left';
@@ -191,6 +200,12 @@ const defaults: Settings = {
   menuScene: 'auto',
   menuMode: 'rally',
   trailBuggyColor: 0,
+  trailBuilder: 'seed',
+  trailSeed: 4101,
+  trailBiome: 'auto',
+  trailKm: 0,
+  trailEndlessBiome: 'desert',
+  trailEndlessKm: 10,
 };
 
 function load(): Settings {

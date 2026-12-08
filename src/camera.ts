@@ -54,10 +54,19 @@ const ROOF_RAMP = 30;
 // Camera mount relative to the centre of mass (car local: +x left, +z forward).
 const BONNET_EYE = new THREE.Vector3(0, 0.64, 1.2);
 
+/** Who the camera is set up for: a rally car, or the taller trail buggy
+ *  (a little higher and further back, and a higher bonnet eye). */
+export type CamPreset = 'rally' | 'trail';
+const PRESETS: Record<CamPreset, { dist: number; height: number; eye: THREE.Vector3 }> = {
+  rally: { dist: 1, height: 1, eye: BONNET_EYE },
+  trail: { dist: 1.14, height: 1.22, eye: new THREE.Vector3(0, 0.95, 0.9) },
+};
+
 export class ChaseCamera {
   camera: THREE.PerspectiveCamera;
   mode: CamMode = 'chase';
   private yaw = 0;
+  private preset = PRESETS.rally;
   private height = 0; // followed car height
   private vy = 0; // smoothed climb rate, fed forward so climbs cause no lag
   private rise = 0; // camera height above `height`
@@ -111,6 +120,11 @@ export class ChaseCamera {
     this.mode = CAM_MODES[(CAM_MODES.indexOf(this.mode) + 1) % CAM_MODES.length];
     this.initialised = false;
     return this.mode;
+  }
+
+  setPreset(p: CamPreset): void {
+    this.preset = PRESETS[p];
+    this.initialised = false;
   }
 
   setMode(m: CamMode): void {
@@ -178,7 +192,7 @@ export class ChaseCamera {
       this.mountVel.y += ((ty - this.mountOff.y) * k - this.mountVel.y * c) * dt;
       this.mountVel.z += ((tz - this.mountOff.z) * k - this.mountVel.z * c) * dt;
       this.mountOff.addScaledVector(this.mountVel, dt);
-      cam.position.copy(this.hr.copy(BONNET_EYE).add(this.mountOff)).applyQuaternion(pose.q).add(pose.p);
+      cam.position.copy(this.hr.copy(this.preset.eye).add(this.mountOff)).applyQuaternion(pose.q).add(pose.p);
 
       // Roll: mostly follows the car, keeping the horizon only slightly level.
       const level = this.horizonLevel;
@@ -222,10 +236,10 @@ export class ChaseCamera {
       const dir = this.roadDir;
       // Tall screens: stand further back so the car does not fill the width.
       const narrow = 1 + 0.35 * clamp(1 - cam.aspect, 0, 0.6);
-      const dist = (rig.dist + 0.6 * sf) * narrow;
+      const dist = (rig.dist + 0.6 * sf) * narrow * this.preset.dist;
       const x = cp.x - sy * dist;
       const z = cp.z - cy * dist;
-      const base = (rig.height + rig.heightFast * sf) * narrow;
+      const base = (rig.height + rig.heightFast * sf) * narrow * this.preset.height;
 
       // Tunnel near (from just behind the camera to a little ahead of the car):
       // ease the tunnel rules in, so nothing switches from one frame to the next.
