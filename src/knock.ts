@@ -141,8 +141,6 @@ const postKey = (x: number, z: number) => `${Math.round(x * 100)},${Math.round(z
 const cellKey = (ix: number, iz: number) => (ix + 5e5) * 1e6 + iz + 5e5;
 const UP = new THREE.Vector3(0, 1, 0);
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-const BODY_HALF_W = 0.88;
-const BODY_HALF_L = 2.05;
 
 const m4 = new THREE.Matrix4();
 const qa = new THREE.Quaternion();
@@ -355,12 +353,13 @@ export class Knockables {
     const sp = Math.hypot(car.v.x, car.v.z);
     if (sp < 1) return;
     // The body's footprint, as the car's obstacle test sees it.
+    const { halfW, halfL } = car.geometry;
     const f = va.set(0, 0, 1).applyQuaternion(car.q);
     const flat = Math.hypot(f.x, f.z);
     if (flat < 0.05) return;
     const fx = f.x / flat;
     const fz = f.z / flat;
-    const hz = BODY_HALF_W + (BODY_HALF_L - BODY_HALF_W) * Math.min(1, flat);
+    const hz = halfW + (halfL - halfW) * Math.min(1, flat);
     const bottom = car.p.y - 0.3 - 0.6 * (1 - Math.abs(car.up.y));
     const cx = Math.floor(car.p.x / CELL);
     const cz = Math.floor(car.p.z / CELL);
@@ -376,7 +375,7 @@ export class Knockables {
             const dz = it.legs[k + 1] - car.p.z;
             const a = dx * fx + dz * fz;
             const b = dx * fz - dz * fx;
-            if (Math.abs(a) > hz + r || Math.abs(b) > BODY_HALF_W + r) continue;
+            if (Math.abs(a) > hz + r || Math.abs(b) > halfW + r) continue;
             this.knock(it, car, sp, b, fx, fz, it.legs[k], it.legs[k + 1], it.y + 0.45);
             break;
           }
@@ -623,6 +622,7 @@ export class Knockables {
 /** Where along a line (0 at its first end, 1 at its second) it crosses the car's
  *  footprint, or null if it misses. */
 function crossing(x0: number, z0: number, x1: number, z1: number, car: Vehicle, fx: number, fz: number, hz: number): number | null {
+  const { halfW } = car.geometry;
   // Ends in the footprint's axes (a along the nose, b across).
   const ax = x0 - car.p.x;
   const az = z0 - car.p.z;
@@ -636,8 +636,8 @@ function crossing(x0: number, z0: number, x1: number, z1: number, car: Vehicle, 
   for (const [p, q] of [
     [-da, a0 + hz],
     [da, hz - a0],
-    [-db, b0 + BODY_HALF_W],
-    [db, BODY_HALF_W - b0],
+    [-db, b0 + halfW],
+    [db, halfW - b0],
   ]) {
     if (Math.abs(p) < 1e-9) {
       if (q < 0) return null;
