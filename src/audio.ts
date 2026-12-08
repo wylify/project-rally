@@ -1,10 +1,11 @@
 // The game's sound, all synthesised. The engine and exhaust run sample by sample
-// on the audio thread (sound/engineDsp.ts); tyres, weather and crashes are in
+// on the audio thread (sound/engineDsp.ts, with sound/bugDsp.ts on top for the
+// Baja Bug); tyres, weather and crashes are in
 // sound/world.ts. This file wires them together, mixes them for the camera in
 // use and turns what the car is doing into sound events.
 
 import workletUrl from './sound/engine.worklet.ts?worker&url';
-import { EngineDsp } from './sound/engineDsp';
+import { BugVoice } from './sound/bugDsp';
 import type { EngineEvent, EngineState } from './sound/engineDsp';
 import type { BangMessage, EngineMessage } from './sound/engine.worklet';
 import { Trackside } from './sound/trackside';
@@ -187,7 +188,7 @@ export class CarAudio {
         console.warn('Engine worklet unavailable, using the fallback', e);
       }
     }
-    const dsp = new EngineDsp(ctx.sampleRate, engineProfile(this.carId));
+    const dsp = new BugVoice(ctx.sampleRate, engineProfile(this.carId));
     const node = ctx.createScriptProcessor(1024, 0, 2);
     const a = new Float32Array(128);
     const b = new Float32Array(128);

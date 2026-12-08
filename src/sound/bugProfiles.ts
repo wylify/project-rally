@@ -1,5 +1,5 @@
-// Candidate voices for the Baja Bug's air-cooled flat-four, to listen to on
-// bug-engine.html and pick from. Nothing here is wired into the game. Pure data,
+// Voices for the Baja Bug's air-cooled flat-four. The game uses `race` (see
+// profiles.ts); the others can still be heard on bug-engine.html. Pure data,
 // read by bugDsp.ts (which runs the usual engine DSP and adds the extras).
 
 import type { EngineProfile } from './profiles';

@@ -1,5 +1,5 @@
-// Dev page (bug-engine.html): hear each candidate Baja Bug voice by hand, in a
-// rev sweep, or on a pretend drive through the gears.
+// Dev page (bug-engine.html): hear each Baja Bug voice by hand, in a rev sweep,
+// or on a pretend drive through the gears. The game uses B.
 
 import workletUrl from './bugEngine.worklet.ts?worker&url';
 import type { BugMessage } from './bugEngine.worklet';
