@@ -57,7 +57,8 @@ function trailLevels(tb: TrailBiome, seed: number): { twist: number; hills: numb
     const x = r();
     return x < 0.3 ? -1 : x > 0.75 ? 1 : 0;
   };
-  return { twist: clamp(tb.twist + nudge(), 1, 5), hills: clamp(tb.hills + nudge(), 1, 5) };
+  // Never the top hill level: its grades and drops are too much for a narrow trail.
+  return { twist: clamp(tb.twist + nudge(), 1, 5), hills: clamp(tb.hills + nudge(), 1, 4) };
 }
 
 function trailConfig(spec: TrailSpec, o: TrailRunOptions): TrailEndlessConfig {

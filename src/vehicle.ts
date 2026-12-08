@@ -67,6 +67,8 @@ export const defaultParams = {
   bumpStopRebound: 90000, // N/m while extending (less: absorbs more than it gives back)
   bumpStopProg: 0, // 0 = linear; >0 stiffens toward full travel: k * (1 + prog * depth / bumpStop)
   airPitch: 0, // rad/s² of pitch from throttle (nose up) and brake (nose down) while airborne
+  airPitchRate: 1, // rad/s: the pitch speed air pitch builds up to, at most
+  landingSpeed: 5, // m/s: landing on the bump stops faster than this counts as a knock (damage)
 };
 export type VehicleParams = typeof defaultParams;
 
@@ -114,9 +116,26 @@ const tmp = {
   boxes: [] as ObstacleBox[],
 };
 
-/** Half extents of the body's footprint (matches the body contact points). */
-const BODY_HALF_W = 0.88;
-const BODY_HALF_L = 2.05;
+/** Where a car's wheels and body are, from its centre of mass (car local: +x left, +y up, +z forward). */
+export interface VehicleGeometry {
+  /** Wheel mounts: half track, height, front and rear axle. */
+  wheelX: number;
+  wheelY: number;
+  frontZ: number;
+  rearZ: number;
+  /** Body box: half width and half length of the footprint, underside below and top above the centre. */
+  halfW: number;
+  halfL: number;
+  under: number;
+  top: number;
+  /** Width, height and length the inertia is worked out from. */
+  inertia: [number, number, number];
+  /** Height of the centre above the road when the car is put back on it. */
+  resetLift: number;
+}
+
+/** The rally cars (all of them share it). */
+export const RALLY_GEOMETRY: VehicleGeometry = { wheelX: 0.79, wheelY: 0.02, frontZ: 1.27, rearZ: -1.25, halfW: 0.88, halfL: 2.05, under: 0.3, top: 0.75, inertia: [1.75, 1.3, 4.0], resetLift: 0.75 };
 /** Rock meshes bulge past their placement radius. */
 const ROCK_REACH = 1.2;
 
@@ -252,13 +271,12 @@ export class Vehicle {
   /** Handicap from crash damage; neutral on a healthy car. */
   effects: DriveEffects = noEffects();
 
-  constructor() {
-    const fz = 1.27;
-    const rz = -1.25;
-    const tx = 0.79;
-    const y = 0.02;
-    const mk = (x: number, z: number, front: boolean, left: boolean): WheelState => ({
-      local: new THREE.Vector3(x, y, z),
+  /** Wheel and body layout (rally cars, or the trail buggy). */
+  geometry: VehicleGeometry = RALLY_GEOMETRY;
+
+  constructor(geometry: VehicleGeometry = RALLY_GEOMETRY) {
+    const mk = (front: boolean, left: boolean): WheelState => ({
+      local: new THREE.Vector3(),
       front,
       left,
       compression: 0,
@@ -279,18 +297,25 @@ export class Vehicle {
       wheelPos: new THREE.Vector3(),
     });
     // +x is left
-    this.wheels = [mk(tx, fz, true, true), mk(-tx, fz, true, false), mk(tx, rz, false, true), mk(-tx, rz, false, false)];
-    for (const sx of [-0.88, 0.88])
-      for (const sy of [-0.3, 0.75])
-        for (const sz of [-2.05, 2.05]) this.bodyPoints.push(new THREE.Vector3(sx, sy, sz));
+    this.wheels = [mk(true, true), mk(true, false), mk(false, true), mk(false, false)];
+    for (let k = 0; k < 8; k++) this.bodyPoints.push(new THREE.Vector3());
+    this.setGeometry(geometry);
+  }
+
+  /** Puts the wheels and body where `g` says (and works out the inertia again). */
+  setGeometry(g: VehicleGeometry): void {
+    this.geometry = g;
+    for (const wh of this.wheels) wh.local.set(wh.left ? g.wheelX : -g.wheelX, g.wheelY, wh.front ? g.frontZ : g.rearZ);
+    let k = 0;
+    for (const sx of [-g.halfW, g.halfW])
+      for (const sy of [-g.under, g.top])
+        for (const sz of [-g.halfL, g.halfL]) this.bodyPoints[k++].set(sx, sy, sz);
     this.updateInertia();
   }
 
   updateInertia(): void {
     const m = this.params.mass;
-    const w = 1.75,
-      h = 1.3,
-      l = 4.0;
+    const [w, h, l] = this.geometry.inertia;
     // Slightly inflated yaw/pitch inertia makes the car feel planted.
     const ix = (m / 12) * (h * h + l * l) * 1.1;
     const iy = (m / 12) * (w * w + l * l) * 0.95;
@@ -305,7 +330,7 @@ export class Vehicle {
     const yaw = Math.atan2(stage.dxs[i], stage.dzs[i]);
     // On this stretch of road, not on a bridge over it (or under one).
     if (stage.ys[i] !== undefined) stage.level = stage.ys[i] + 0.5;
-    this.p.set(x, stage.heightAt(x, z) + 0.75, z);
+    this.p.set(x, stage.heightAt(x, z) + this.geometry.resetLift, z);
     this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
     this.v.set(0, 0, 0);
     this.w.set(0, 0, 0);
@@ -465,7 +490,7 @@ export class Vehicle {
       wh.prevCompression = wh.compression;
       // Slamming onto the bump stops can bend things.
       const sink = -this.v.dot(this.up);
-      if (comp > P.restLength - 0.04 && wh.prevCompression <= P.restLength - 0.04 && sink > 5) this.hit(wh.local, 0, 1, 0, sink, 'landing');
+      if (comp > P.restLength - 0.04 && wh.prevCompression <= P.restLength - 0.04 && sink > P.landingSpeed) this.hit(wh.local, 0, 1, 0, sink, 'landing');
       if (comp > 0) {
         wh.contact = true;
         this.airborne = false;
@@ -738,7 +763,11 @@ export class Vehicle {
       // A touch of air stability so jumps land nose-first.
       this.w.multiplyScalar(1 - 1.2 * dt);
       // Throttle lifts the nose, brake drops it (trail buggy; 0 on rally cars).
-      if (P.airPitch > 0) this.w.addScaledVector(this.right, (throttle - brake) * P.airPitch * dt);
+      if (P.airPitch > 0) {
+        const want = throttle - brake;
+        const rate = this.w.dot(this.right);
+        if (want * rate < P.airPitchRate * Math.abs(want)) this.w.addScaledVector(this.right, want * P.airPitch * dt);
+      }
     }
     this.p.addScaledVector(this.v, dt);
     const wq = tmp.q.set(this.w.x, this.w.y, this.w.z, 0).multiply(this.q);
@@ -920,11 +949,12 @@ export class Vehicle {
       fx = -rt.z / rl;
       fz = rt.x / rl;
     }
-    const hz = BODY_HALF_W + (BODY_HALF_L - BODY_HALF_W) * Math.min(1, flat);
-    const hx = BODY_HALF_W;
+    const G = this.geometry;
+    const hz = G.halfW + (G.halfL - G.halfW) * Math.min(1, flat);
+    const hx = G.halfW;
     // Lowest point of the body below its centre (it clears low things when it
     // flies over them). Read afresh for each obstacle: a landing lifts the car.
-    const under = 0.3 + 0.6 * (1 - Math.abs(this.up.y));
+    const under = G.under + 0.6 * (1 - Math.abs(this.up.y));
     const boxes = tmp.boxes;
     boxes.length = 0;
     // Sideways push-out shared by every obstacle this step: a chain of rail

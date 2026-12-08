@@ -246,7 +246,31 @@ Original brief:
 - Done when: the stats for 50 seeds per biome match 2.2 and 2.3 (type mix, width histogram, gate spacing, jumps per km,
   landing checks); the same seed gives the same trail; trail-era-check passes with 2 made-up future biomes.
 
-### WP2 · Buggy physics · Opus · L
+### WP2 · Buggy physics · Opus · L · **DONE (branch `trail/wp0`)**
+
+What landed:
+- `vehicle.ts`: `VehicleGeometry` + `RALLY_GEOMETRY` (the old fixed wheel/body/inertia/reset numbers) and
+  `Vehicle.setGeometry()`, so one `Vehicle` can be switched between a rally car and the buggy. New params
+  `landingSpeed` (5, as before) and `airPitchRate` (the pitch speed air pitch builds up to). Rally benches unchanged.
+- `src/trail/vehicle.ts`: `BUGGY_GEOMETRY` (matches the WP3 model's `BUGGY_LAYOUT`), `BUGGY_PARAMS`, `makeBuggy(car)`,
+  `makeRallyCar(car, geometry)`. Long travel (0.62 m), 0.46 m wheels, softer springs, a progressive bump stop,
+  air gravity 1.12, air pitch 1 rad/s² capped at 1 rad/s, landing knocks only above 9 m/s, 420 Nm with a shorter
+  final drive, lighter assists.
+- `scripts/trail-bench.ts`: a test strip (whoops, kicker, big jump, air pitch, drop, rock garden; buggy vs rally car)
+  and an autopilot down the six fixed stages. `fails: 0`.
+- Trail hills capped at E4 (E5's 25% grades and drops beside a 3 m wide lane were too much).
+
+Measured: whoops 12 × 0.5 m at 80 km/h, buggy out at 104 km/h with no knocks, rally car 68 km/h with 4 knocks.
+Big jump 2.6 m: 0.7–1.2 s of air; neutral input lands level, throttle held lands 9–21° nose-high (rear wheels
+first), brake lands nose-down. Fixed stages on autopilot: no resets, no landing knocks (rally car: 19).
+
+Notes for later:
+- **WP6:** `knock.ts` still uses the rally body size (0.88 × 2.05) for knock-down props; use the vehicle's geometry.
+  The headless bench has no trees (they come with the tile meshes), so tree hits are untested.
+- **WP7:** big jumps give about 1 s of air; make them bigger if they feel tame. Shelf roads (a drop on one side) are
+  on in all four landscapes; check they suit narrow trails.
+
+Original brief:
 - Owns: `src/trail/vehicle.ts`, `src/trail/bumps.ts`, `scripts/trail-bench.ts`.
 - Done when the bench passes: straight whoops at 60 km/h with no rollover, a big jump landed nose-level with
   neutral input, the pitch control can save a nose-heavy jump, a rock garden can be crawled, and the rally benches
