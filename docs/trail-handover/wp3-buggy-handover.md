@@ -14,8 +14,8 @@ the slot is stored in the UV and looked up in a small texture (four rows; only t
 Vertex colours stay white, so Wreck's scuffs and repair work whatever the livery.
 
 ## Geometry
-Mounts x ±0.88, y 0.14, front z 1.42, rear z -1.38; restLength 0.62, wheelRadius 0.51; ground at y = -0.85.
-Fender edges reach x ±0.99 (tyres ±1.07), roof y 1.13, rack and its lamps about 1.36, z -2.13..2.26. BUGGY_GEOMETRY.halfL is 2.2.
+Mounts x ±0.95, y 0.14, front z 1.42, rear z -1.38; restLength 0.62, wheelRadius 0.51; ground at y = -0.85.
+Fender edges reach x ±0.99 (tyres ±1.14), roof y 1.05, rack and its lamps about 1.27, z -2.13..2.26. BUGGY_GEOMETRY.halfL is 2.2.
 Past 7 cm of wheel rise the drawn body lifts and pitches (`BUMP_ROOM`, buggy.ts), so tyres never enter the fenders.
 
 ## Damage part names (damage.ts / wreck.ts unchanged)

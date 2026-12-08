@@ -20,7 +20,7 @@ import { Slot, slotU } from './liveries';
  */
 export const BUGGY_LAYOUT = {
   /** Suspension mounts: ±x, y, front and rear z. */
-  mountX: 0.88,
+  mountX: 0.95,
   mountY: 0.14,
   frontZ: 1.42,
   rearZ: -1.38,
@@ -37,7 +37,7 @@ export const BUGGY_LAYOUT = {
 /** Round headlamps set into the noses of the front fenders: ±x, y, z of the lens face. */
 export const HEAD = { x: 0.78, y: 0.17, z: 1.99, r: 0.15 } as const;
 /** Lamps on the front of the roof rack: x positions on the left (+x) side, mirrored for the right. */
-export const BAR = { xs: [0.12, 0.36], y: 1.28, z: 0.57, r: 0.082 } as const;
+export const BAR = { xs: [0.12, 0.36], y: 1.185, z: 0.57, r: 0.082 } as const;
 /** Round tail lamps on the rear fenders: ±x, y, z of the lens face. */
 export const TAIL = { x: 0.82, y: 0.15, z: -1.93, r: 0.06 } as const;
 /** Tip of the right-hand exhaust stinger (flames and pops come out here). */
@@ -148,19 +148,19 @@ const st = (z: number, yb: number, wb: number, yl: number, wl: number, ys: numbe
  */
 const CAB: Station[] = [
   st(0.7, -0.28, 0.6, 0.42, 0.665, 0.47, 0.6, 0.54, 0.03),
-  st(0.6, -0.285, 0.61, 0.45, 0.68, 0.7, 0.58, 0.775, 0.05, 0.5, 0.505),
-  st(0.52, -0.29, 0.62, 0.46, 0.69, 0.9, 0.565, 1.0, 0.065, 0.5, 0.66),
-  st(0.36, -0.29, 0.625, 0.46, 0.7, 0.945, 0.565, 1.068, 0.08, 0.5, 0.89),
-  st(0.05, -0.29, 0.63, 0.46, 0.71, 0.975, 0.57, 1.112, 0.095, 0.505, 0.915),
-  st(-0.26, -0.29, 0.63, 0.46, 0.715, 0.985, 0.575, 1.125, 0.1, 0.505, 0.92),
-  st(-0.34, -0.29, 0.63, 0.46, 0.715, 0.985, 0.575, 1.126, 0.1, 0.51, 0.92),
-  st(-0.66, -0.29, 0.63, 0.47, 0.71, 0.965, 0.57, 1.11, 0.09, 0.515, 0.91),
-  st(-0.92, -0.28, 0.625, 0.47, 0.7, 0.915, 0.56, 1.062, 0.065, 0.52, 0.845),
-  st(-1.08, -0.23, 0.615, 0.47, 0.695, 0.865, 0.55, 1.005, 0.045, 0.535, 0.755),
-  st(-1.17, -0.2, 0.61, 0.47, 0.69, 0.825, 0.545, 0.96, 0.035, 0.595, 0.64),
-  st(-1.32, -0.1, 0.6, 0.46, 0.675, 0.725, 0.53, 0.86, 0.02),
-  st(-1.47, 0.04, 0.58, 0.45, 0.655, 0.625, 0.505, 0.74, 0.01),
-  st(-1.61, 0.19, 0.55, 0.42, 0.62, 0.535, 0.47, 0.625, 0),
+  st(0.6, -0.285, 0.61, 0.45, 0.68, 0.7, 0.58, 0.742, 0.05, 0.5, 0.505),
+  st(0.52, -0.29, 0.62, 0.46, 0.69, 0.89, 0.565, 0.955, 0.065, 0.5, 0.66),
+  st(0.36, -0.29, 0.625, 0.46, 0.7, 0.926, 0.565, 1.005, 0.08, 0.5, 0.89),
+  st(0.05, -0.29, 0.63, 0.46, 0.71, 0.946, 0.57, 1.042, 0.095, 0.505, 0.915),
+  st(-0.26, -0.29, 0.63, 0.46, 0.715, 0.952, 0.575, 1.052, 0.1, 0.505, 0.92),
+  st(-0.34, -0.29, 0.63, 0.46, 0.715, 0.952, 0.575, 1.052, 0.1, 0.51, 0.92),
+  st(-0.66, -0.29, 0.63, 0.47, 0.71, 0.936, 0.57, 1.04, 0.09, 0.515, 0.91),
+  st(-0.92, -0.28, 0.625, 0.47, 0.7, 0.886, 0.56, 0.995, 0.065, 0.52, 0.845),
+  st(-1.08, -0.23, 0.615, 0.47, 0.695, 0.836, 0.55, 0.945, 0.045, 0.535, 0.755),
+  st(-1.17, -0.2, 0.61, 0.47, 0.69, 0.8, 0.545, 0.908, 0.035, 0.595, 0.64),
+  st(-1.32, -0.1, 0.6, 0.46, 0.675, 0.71, 0.53, 0.822, 0.02),
+  st(-1.47, 0.04, 0.58, 0.45, 0.655, 0.615, 0.505, 0.715, 0.01),
+  st(-1.61, 0.19, 0.55, 0.42, 0.62, 0.53, 0.47, 0.612, 0),
   st(-1.74, 0.29, 0.5, 0.39, 0.56, 0.455, 0.42, 0.505, 0),
   st(-1.83, 0.3, 0.41, 0.34, 0.46, 0.37, 0.34, 0.38, 0),
 ];
@@ -235,8 +235,8 @@ function sideX(z: number, y: number, list: Station[] = CAB): number {
 function band(i: number, k: number): Slot | null {
   // The side windows, with the B-pillar between them.
   if (k === 4 && WINDOWS.some(([a, b]) => i >= a && i < b)) return null;
-  // Sills in a darker shade.
-  if (k === 0) return Slot.BodyDark;
+  // Dark sills.
+  if (k === 0) return Slot.Liner;
   if (k === 8) return Slot.Stripe;
   return Slot.Body;
 }
@@ -255,6 +255,41 @@ function pane(m: PaintMesher, low: boolean, cols: [number, number, number][]): v
   if (low) return;
   const rim = [...cols.map(([x, a]) => at(x, a, 0.016)), ...cols.map(([x, , b]) => at(x, b, 0.016)).reverse()];
   rim.forEach((p, i) => m.tube(p, rim[(i + 1) % rim.length], 0.015, Slot.Chrome, 3));
+}
+
+/** A point lying on the slope of the cabin's side at (z, y), on side `s`. */
+function onSide(z: number, y: number, s: number): V {
+  const c = section(z);
+  const t = (y - c.yl) / Math.max(1e-3, c.ys - c.yl);
+  return v((THREE.MathUtils.lerp(c.wl - 0.012, c.ws, t) + 0.006) * s, y, z);
+}
+
+/** A flat band of trim just outside a window's outline, given as (z, y) corners. */
+function trim(m: PaintMesher, s: number, outline: [number, number][]): void {
+  const pts = outline.filter((p, i) => {
+    const q = outline[(i + 1) % outline.length];
+    return Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.012;
+  });
+  const n = pts.length;
+  // Which way round the outline goes decides which side is out.
+  const turn = Math.sign(pts.reduce((sum, [z, y], i) => sum + z * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * y, 0));
+  const out = (i: number): [number, number] => {
+    const normal = (a: [number, number], b: [number, number]): [number, number] => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      return [((b[1] - a[1]) / len) * turn, ((a[0] - b[0]) / len) * turn];
+    };
+    const p = pts[i];
+    const a = normal(pts[(i + n - 1) % n], p);
+    const b = normal(p, pts[(i + 1) % n]);
+    // A mitred corner, kept short where the outline turns sharply.
+    const k = 0.026 / Math.max(0.6, 1 + a[0] * b[0] + a[1] * b[1]);
+    return [p[0] + (a[0] + b[0]) * k, p[1] + (a[1] + b[1]) * k];
+  };
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const [p, q, po, qo] = [pts[i], pts[j], out(i), out(j)];
+    m.quad([onSide(p[0], p[1], s), onSide(po[0], po[1], s), onSide(q[0], q[1], s), onSide(qo[0], qo[1], s)], null, v(0, 0.5, p[0]), Slot.Chrome);
+  }
 }
 
 /** The cabin and tail as a loft, with smoked side windows and a dark lining behind them. */
@@ -302,18 +337,15 @@ function shell(m: PaintMesher, glass: GetGlass, low: boolean): void {
   // A glint across the windscreen.
   const g = (x: number, k: number): V => v(x, topY(x, t(k)) + 0.018, t(k) + 0.018);
   m.quad([g(0.33, 0.2), g(0.24, 0.2), g(0.19, 0.8), g(0.1, 0.8)], null, v(0, 0, -0.2), Slot.GlassShine);
-  // Black rubber round the side windows, and the quarter light's bar.
-  const edge = (i: number, k: number): P3 => {
-    const p = half(CAB[i])[k];
-    return [p[0] + 0.007, p[1], p[2]];
-  };
+  // White trim round the side windows and across the quarter light.
   for (const side of [1, -1]) {
     for (const [a, b] of WINDOWS) {
-      const along4 = CAB.slice(a, b + 1).map((_, n) => edge(a + n, 4));
-      const along5 = CAB.slice(a, b + 1).map((_, n) => edge(a + n, 5)).reverse();
-      run(m, Slot.Ink, 0.017, 3, side, [...along4, ...along5, along4[0]]);
+      const stations = CAB.slice(a, b + 1);
+      trim(m, side, [...stations.map((s): [number, number] => [s.z, s.w0]), ...[...stations].reverse().map((s): [number, number] => [s.z, s.w1])]);
     }
-    run(m, Slot.Ink, 0.013, 3, side, [edge(3, 4), edge(3, 5)]);
+    const bar = CAB[3];
+    const flat = (z: number, y: number): V => onSide(z, y, side);
+    m.quad([flat(bar.z, bar.w0), flat(bar.z - 0.022, bar.w0), flat(bar.z, bar.w1), flat(bar.z - 0.022, bar.w1)], null, v(0, 0.5, bar.z), Slot.Chrome);
     m.box(0.02, 0.028, 0.12, (sideX(-0.18, 0.38) + 0.012) * side, 0.38, -0.18, Slot.Chrome);
     // The door's shut lines.
     for (const z of [0.64, -0.3]) run(m, Slot.BodyDark, 0.011, 3, side, [-0.2, -0.03, 0.2, 0.47].map((y): P3 => [sideX(z, y) + 0.004, y, z]));
@@ -334,7 +366,7 @@ function skin(m: PaintMesher, a: Station, b: Station, from: number, lift: number
   const pb = half(b);
   const at = (p: P3, s: number): V => v(p[0] * s, p[1] + lift, p[2]);
   for (const s of [1, -1])
-    for (let k = from; k < pa.length - 1; k++) m.quad([at(pa[k], s), at(pa[k + 1], s), at(pb[k], s), at(pb[k + 1], s)], null, inside, k === 0 ? Slot.BodyDark : Slot.Body);
+    for (let k = from; k < pa.length - 1; k++) m.quad([at(pa[k], s), at(pa[k + 1], s), at(pb[k], s), at(pb[k + 1], s)], null, inside, k === 0 ? Slot.Liner : Slot.Body);
   m.quad([at(pa[8], 1), at(pa[8], -1), at(pb[8], 1), at(pb[8], -1)], null, inside, stripe ? Slot.Stripe : Slot.Body);
 }
 
@@ -385,6 +417,25 @@ function anchor(front: boolean, y: number, z: number): P3 {
 }
 
 /**
+ * The body inside a wheel arch, painted dark: a skin lying just proud of the
+ * panels from the wheel's centre height up to under the fender.
+ */
+function wheelArch(m: PaintMesher, s: number, front: boolean, low: boolean): void {
+  const zc = front ? BUGGY_LAYOUT.frontZ : BUGGY_LAYOUT.rearZ;
+  const list = front ? NOSE : CAB;
+  const n = low ? 4 : 8;
+  const at = (i: number, r: number): V => {
+    const a = (i / n) * Math.PI;
+    const z = zc + Math.cos(a) * r;
+    const y = ARCH_Y + Math.sin(a) * r;
+    return v((sideX(z, y, list) + 0.042) * s, y, z);
+  };
+  const rings = low ? [0, 0.58] : [0, 0.2, 0.4, 0.59];
+  for (let k = 0; k < rings.length - 1; k++)
+    for (let i = 0; i < n; i++) m.quad([at(i, rings[k]), at(i, rings[k + 1]), at(i + 1, rings[k]), at(i + 1, rings[k + 1])], null, v(0, ARCH_Y, zc), Slot.Ink);
+}
+
+/**
  * A fender over the wheel at `zc`, from angle `a0` to `a1` (0 = straight ahead,
  * 90 = on top), on side `s`. Its inner flange runs into the body, so the two
  * read as one piece; a chrome-edged lip finishes the outside.
@@ -408,14 +459,7 @@ function fender(m: PaintMesher, s: number, front: boolean, a0: number, a1: numbe
     const b = ring(i + 1);
     for (let k = 0; k < a.length - 1; k++) m.sheet([a[k], a[k + 1], b[k], b[k + 1]], mid, k === 3 ? Slot.Accent : Slot.Body, Slot.Ink);
   }
-  // The dark wheel well behind the tyre.
-  const x = (front ? 0.47 : 0.69) * s;
-  const hubAt = v(x, ARCH_Y - 0.02, zc);
-  const rim = (i: number): V => {
-    const a = THREE.MathUtils.degToRad(a0 + ((a1 - a0) * i) / (low ? 4 : 7));
-    return v(x, ARCH_Y + Math.sin(a) * 0.62, zc + Math.cos(a) * 0.62);
-  };
-  for (let i = 0; i < (low ? 4 : 7); i++) m.tri([hubAt, rim(i), rim(i + 1)], null, v(0, ARCH_Y, zc), Slot.Ink);
+  wheelArch(m, s, front, low);
 }
 
 /**
@@ -581,9 +625,9 @@ function trimmings(m: PaintMesher, low: boolean, number: string): void {
     else m.box(w, 0.008, h, -u, ny + 0.011, nz + up, Slot.Ink);
   });
   // Snorkel up the right rear pillar, with its mushroom cap.
-  run(m, Slot.Cage, 0.058, seg + 1, -1, [[0.58, 0.42, -1.62], [0.68, 0.6, -1.52], [0.6, 0.9, -1.34]]);
-  m.add(new THREE.CylinderGeometry(0.11, 0.09, 0.09, low ? 6 : 10).translate(-0.6, 0.95, -1.33), Slot.Chrome);
-  m.add(new THREE.SphereGeometry(0.11, low ? 6 : 10, 3, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.55, 1).translate(-0.6, 0.995, -1.33), Slot.Stripe);
+  run(m, Slot.Cage, 0.058, seg + 1, -1, [[0.58, 0.42, -1.62], [0.68, 0.58, -1.52], [0.6, 0.86, -1.34]]);
+  m.add(new THREE.CylinderGeometry(0.11, 0.09, 0.09, low ? 6 : 10).translate(-0.6, 0.91, -1.33), Slot.Chrome);
+  m.add(new THREE.SphereGeometry(0.11, low ? 6 : 10, 3, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.55, 1).translate(-0.6, 0.955, -1.33), Slot.Stripe);
   // A whip aerial with a pennant.
   m.tube(v(0.62, 0.42, -1.45), v(0.66, 1.72, -1.68), 0.009, Slot.Cage, 3);
   const flag: [V, V, V] = [v(0.66, 1.72, -1.68), v(0.656, 1.56, -1.652), v(0.66, 1.64, -1.98)];
@@ -592,8 +636,8 @@ function trimmings(m: PaintMesher, low: boolean, number: string): void {
 }
 
 /** The roof rack's floor and the top of its basket rail. */
-const RACK_Y = 1.19;
-const RIM_Y = 1.35;
+const RACK_Y = 1.1;
+const RIM_Y = 1.245;
 
 /**
  * A black basket rack: a flat floor of slats, a rail of rounded loops round the

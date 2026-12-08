@@ -293,8 +293,8 @@ The tube-frame buggy is replaced by a Baja Bug (asked for by the user). The clas
 same public members, so `mode.ts`, `menuScenes.ts` and `main.ts` are unchanged.
 
 - `buggyParts.ts`: lofted beetle shell with an upright windscreen, long roof and one sweep down over the exposed
-  engine; high smoked side windows (raked front one, D-shaped rear one) in black seals, a rear window reaching far down
-  the tail, a long rounded nose, body-coloured fenders with an accent lip over dark wheel wells joined by running
+  engine; high smoked side windows (raked front one, D-shaped rear one) with flat white trim, a rear window reaching far down
+  the tail, a long rounded nose, body-coloured fenders with an accent lip over dark wheel arches and sills joined by running
   boards, large headlamps sunk into the front fenders, a black basket roof rack with four lamps and the number board,
   bare flat-four with two stingers and a rear cage, bull bar, snorkel, aerial with pennant, number on the doors. Round
   tyres with a painted tread (rows of the palette texture). No spare, no brand marks.
@@ -303,10 +303,9 @@ same public members, so `mode.ts`, `menuScenes.ts` and `main.ts` are unchanged.
   (TANGERINE is the default). One material for shell and wheels per model.
 - Damage parts: `glassL/R` smoked side windows (crack and break like a rally car's) · `wing` light bar · `bumperF` bull bar · `bumperR` engine cage ·
   `mirrorL/R` **front fenders with headlamps** · `bonnet` nose lid (pops loose only).
-- Counts: 9844 triangles (tube buggy 8952, +10.0%, at the limit), ULTRA LOW about 4510 (was 4106, also at the limit); two more draw calls than before for
+- Counts: 9804 triangles (tube buggy 8952, +9.5%), ULTRA LOW 4512 (was 4106, +9.9%); both near the +10% limit; two more draw calls than before for
   the two glass meshes.
-- Physics: `wheelRadius` 0.46 → **0.51** and `finalDrive` 6.2 → 6.87 (same pull and revs). Mounts unchanged,
-  `BUGGY_GEOMETRY.halfL` 2.1 → 2.2 for the longer nose; the car stands 5 cm higher. `trail-bench.ts` `fails: 0`, stage times within 1 s.
+- Physics: `wheelRadius` 0.46 → **0.51** and `finalDrive` 6.2 → 6.87 (same pull and revs).   `BUGGY_GEOMETRY.halfL` 2.1 → 2.2 for the longer nose and `wheelX` 0.88 → 0.95 so the tyres stand out wider; the car stands 5 cm higher. `trail-bench.ts` `fails: 0`, stage times within 1 s.
 - The fenders sit close over tyres that stand a little wider than them. Past 7 cm of rise above standing,
   `BuggyModel` draws the body higher instead of letting a wheel into a fender (`BUMP_ROOM`, drawing only; physics,
   camera and collisions are unaffected).
@@ -320,7 +319,7 @@ same public members, so `mode.ts`, `menuScenes.ts` and `main.ts` are unchanged.
 - **`knock.ts`:** still sizes knock-downs by the rally body (0.88 × 2.05); use the vehicle's geometry (about 1.0 × 2.1).
 - **WP7 tuning:** a rear-engined bug suggests a centre of mass further back, a little more mass on the rear, rear-biased
   drive (`frontDrive` 0.35 → ~0.2), a livelier tail and air pitch that feels the heavy rear. Each needs the bench and a
-  playtest. The roof lamps and rack reach about y 1.36, above the body box top of 1.25.
+  playtest. The roof lamps and rack reach about y 1.27, just above the body box top of 1.25.
 - **WP5 audio:** an air-cooled flat-four voice for trail: lumpy idle, fan whine, a raspy, hollow exhaust and pops from
   the stingers.
 - **WP8 dioramas:** the bug is parked side-on and reads well; try a three-quarter angle to show the nose and headlamps,

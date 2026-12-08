@@ -3,7 +3,7 @@
 // (vehicle.ts) with a different layout and setup.
 //
 // The layout matches the Baja Bug model (BUGGY_LAYOUT in buggyParts.ts):
-// suspension mounts at ±0.88 m, 0.14 m up, axles at +1.42 / -1.38 m,
+// suspension mounts at ±0.95 m, 0.14 m up, axles at +1.42 / -1.38 m,
 // 0.51 m wheels on 0.62 m of travel.
 //
 // Tuned with scripts/trail-bench.ts: it rides whoops at speed, lands its big
@@ -14,7 +14,7 @@ import { Vehicle, defaultParams } from '../vehicle';
 import type { VehicleGeometry, VehicleParams } from '../vehicle';
 
 export const BUGGY_GEOMETRY: VehicleGeometry = {
-  wheelX: 0.88,
+  wheelX: 0.95,
   wheelY: 0.14,
   frontZ: 1.42,
   rearZ: -1.38,
