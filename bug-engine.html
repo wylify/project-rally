@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Baja Bug engine voices</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body { margin: 0 auto; max-width: 640px; padding: 20px 16px; background: #16140f; color: #eee6d4; font: 15px/1.5 system-ui, sans-serif; }
+      h1 { font-size: 18px; margin: 0 0 4px; }
+      p { margin: 0 0 14px; color: #b9b09c; }
+      button { font: inherit; padding: 9px 14px; background: #2c281e; color: inherit; border: 1px solid #5a5240; border-radius: 6px; cursor: pointer; }
+      button[aria-pressed='true'] { background: #b8641e; border-color: #e08a3c; }
+      .voice { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+      .voice button { flex: 0 0 170px; text-align: left; }
+      .voice span { font-size: 13px; color: #b9b09c; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+      label { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+      label b { flex: 0 0 80px; font-weight: 500; }
+      input[type='range'] { flex: 1; }
+      #state { font: 13px/1.6 ui-monospace, monospace; white-space: pre-wrap; margin-top: 12px; }
+    </style>
+  </head>
+  <body>
+    <h1>Baja Bug engine voices</h1>
+    <p>Pick a voice, then a way to play it. You can switch voices while it runs. Mixed like the chase camera, without tyres or echo.</p>
+    <div id="voices"></div>
+    <div class="row">
+      <button id="manual">Throttle by hand</button>
+      <button id="sweep">Rev sweep</button>
+      <button id="drive">Drive loop</button>
+      <button id="stop">Stop</button>
+      <button id="mute">Mute</button>
+    </div>
+    <label><b>Throttle</b><input id="throttle" type="range" min="0" max="1" step="0.01" value="0" /></label>
+    <label><b>Volume</b><input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" /></label>
+    <div id="state"></div>
+    <script type="module" src="/src/sound/bugEnginePreview.ts"></script>
+  </body>
+</html>
