@@ -658,8 +658,8 @@ function roofRack(m: PaintMesher, low: boolean): void {
     }
   }
   for (const z of [front, back]) cross(m, Slot.Cage, 0.022, slat, x, RACK_Y, z);
-  // Wooden slats, narrow enough that the roof number reads between them (ULTRA LOW: three flat ones).
-  for (const z of low ? [0.16, -0.32, -0.8] : [0.27, 0.075, -0.12, -0.315, -0.51, -0.705, -0.9]) {
+  // Wooden slats (ULTRA LOW: three flat ones).
+  for (const z of low ? [0.16, -0.32, -0.8] : [0.27, 0.036, -0.198, -0.432, -0.666, -0.9]) {
     if (low) m.add(new THREE.PlaneGeometry(x * 2, 0.1).rotateX(-Math.PI / 2).translate(0, RACK_Y + 0.012, z), Slot.Wood);
     else m.box(x * 2, 0.022, 0.085, 0, RACK_Y + 0.008, z, Slot.Wood);
   }

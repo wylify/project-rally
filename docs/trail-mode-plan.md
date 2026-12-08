@@ -303,7 +303,7 @@ same public members, so `mode.ts`, `menuScenes.ts` and `main.ts` are unchanged.
   (TANGERINE is the default). One material for shell and wheels per model.
 - Damage parts: `glassL/R` smoked side windows (crack and break like a rally car's) · `wing` light bar · `bumperF` bull bar · `bumperR` engine cage ·
   `mirrorL/R` **front fenders with headlamps** · `bonnet` nose lid (pops loose only).
-- Counts: 9828 triangles (tube buggy 8952, +9.8%), ULTRA LOW 4508 (was 4106, +9.8%); both near the +10% limit; two more draw calls than before for
+- Counts: 9816 triangles (tube buggy 8952, +9.7%), ULTRA LOW 4508 (was 4106, +9.8%); both near the +10% limit; two more draw calls than before for
   the two glass meshes.
 - Physics: `wheelRadius` 0.46 → **0.51** and `finalDrive` 6.2 → 6.87 (same pull and revs).   `BUGGY_GEOMETRY.halfL` 2.1 → 2.2 for the longer nose and `wheelX` 0.88 → 0.95 so the tyres stand out wider; the car stands 5 cm higher. `trail-bench.ts` `fails: 0`, stage times within 1 s.
 - The fenders sit close over tyres that stand a little wider than them. Past 7 cm of rise above standing,
