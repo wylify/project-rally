@@ -56,7 +56,6 @@ export const enum Slot {
   Suit,
   Belt,
   Glass,
-  GlassShine,
   Lens,
   TailLens,
   Amber,
@@ -90,7 +89,6 @@ export function palette(c: BuggyColors): number[] {
   p[Slot.Suit] = 0x3c3f4a;
   p[Slot.Belt] = 0xb92a20;
   p[Slot.Glass] = 0x24405c;
-  p[Slot.GlassShine] = 0x6f9cc0;
   p[Slot.Lens] = 0xdfeaf2;
   p[Slot.TailLens] = 0x9a1a12;
   p[Slot.Amber] = 0xf09a18;

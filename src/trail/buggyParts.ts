@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { Mesher, v } from '../cars/geom';
 import type { UV, V } from '../cars/geom';
 import type { PartName } from '../cars/model';
+import type { PaneRanges, VertexRange } from './buggyGlass';
 import { Slot, slotU } from './liveries';
 
 /**
@@ -244,17 +245,21 @@ function band(i: number, k: number): Slot | null {
 /**
  * A window laid just proud of the shell: `cols` are [x, z of the lower edge,
  * z of the upper edge] from one side to the other, with a chrome seal round it.
+ * Returns the vertices of the window itself, for the breakable glass over it.
  */
-function pane(m: PaintMesher, low: boolean, cols: [number, number, number][]): void {
+function pane(m: PaintMesher, low: boolean, cols: [number, number, number][]): VertexRange {
   const at = (x: number, z: number, lift = 0.012): V => v(x, topY(x, z) + lift, z + (z > 0 ? lift : -lift));
+  const from = m.pos.length / 3;
   for (let i = 0; i < cols.length - 1; i++) {
     const [x0, a0, b0] = cols[i];
     const [x1, a1, b1] = cols[i + 1];
     m.quad([at(x0, a0), at(x1, a1), at(x0, b0), at(x1, b1)], null, v(0, 0, -0.2), Slot.Glass);
   }
-  if (low) return;
+  const range: VertexRange = [from, m.pos.length / 3];
+  if (low) return range;
   const rim = [...cols.map(([x, a]) => at(x, a, 0.016)), ...cols.map(([x, , b]) => at(x, b, 0.016)).reverse()];
   rim.forEach((p, i) => m.tube(p, rim[(i + 1) % rim.length], 0.015, Slot.Chrome, 3));
+  return range;
 }
 
 /** A point lying on the slope of the cabin's side at (z, y), on side `s`. */
@@ -293,7 +298,7 @@ function trim(m: PaintMesher, s: number, outline: [number, number][]): void {
 }
 
 /** The cabin and tail as a loft, with smoked side windows and a dark lining behind them. */
-function shell(m: PaintMesher, glass: GetGlass, low: boolean): void {
+function shell(m: PaintMesher, glass: GetGlass, low: boolean): PaneRanges {
   for (let i = 0; i < CAB.length - 1; i++) {
     const a = half(CAB[i]);
     const b = half(CAB[i + 1]);
@@ -329,14 +334,12 @@ function shell(m: PaintMesher, glass: GetGlass, low: boolean): void {
   // The windscreen: nearly upright, one piece, with rounded corners.
   const t = (k: number) => THREE.MathUtils.lerp(0.7, 0.52, k);
   const screen: [number, number, number][] = [[0.52, 0.2, 0.76], [0.47, 0.11, 0.87], [0.37, 0.09, 0.9], [0.12, 0.07, 0.92]].map(([x, a, b]) => [x, t(a), t(b)]);
-  pane(m, low, [...screen, ...[...screen].reverse().map(([x, a, b]): [number, number, number] => [-x, a, b])]);
+  const windscreen = pane(m, low, [...screen, ...[...screen].reverse().map(([x, a, b]): [number, number, number] => [-x, a, b])]);
   // The little oval rear window.
   const rear: [number, number, number][] = [[0.38, -1.47, -1.25], [0.31, -1.54, -1.18], [0.13, -1.57, -1.15]];
-  pane(m, low, [...rear, ...[...rear].reverse().map(([x, a, b]): [number, number, number] => [-x, a, b])]);
-  if (low) return;
-  // A glint across the windscreen.
-  const g = (x: number, k: number): V => v(x, topY(x, t(k)) + 0.018, t(k) + 0.018);
-  m.quad([g(0.33, 0.2), g(0.24, 0.2), g(0.19, 0.8), g(0.1, 0.8)], null, v(0, 0, -0.2), Slot.GlassShine);
+  const rearGlass = pane(m, low, [...rear, ...[...rear].reverse().map(([x, a, b]): [number, number, number] => [-x, a, b])]);
+  const panes = { windscreen, rearGlass };
+  if (low) return panes;
   // White trim round the side windows and across the quarter light.
   for (const side of [1, -1]) {
     for (const [a, b] of WINDOWS) {
@@ -355,6 +358,7 @@ function shell(m: PaintMesher, glass: GetGlass, low: boolean): void {
     const z = -1.62 - k * 0.048;
     for (const x of [-0.23, 0.23]) m.box(0.24, 0.016, 0.026, x, topY(x, z) + 0.006, z, Slot.Ink, -0.72);
   }
+  return panes;
 }
 
 // ---------------------------------------------------------------- the nose
@@ -704,11 +708,11 @@ function tailLamps(m: PaintMesher, low: boolean): void {
   }
 }
 
-/** Collects every static part. */
-export function buildBuggyBody(get: Get, glass: GetGlass, low: boolean): void {
+/** Collects every static part. Returns where the screens are in the shell. */
+export function buildBuggyBody(get: Get, glass: GetGlass, low: boolean): PaneRanges {
   const seg = low ? 3 : 6;
   const body = get('shell');
-  shell(body, glass, low);
+  const panes = shell(body, glass, low);
   nose(body, low);
   for (const s of [1, -1]) {
     fender(body, s, false, 15, 152, low);
@@ -727,6 +731,7 @@ export function buildBuggyBody(get: Get, glass: GetGlass, low: boolean): void {
   roofRack(trim, low);
   lightBar(get('wing'), low);
   tailLamps(get('lensR'), low);
+  return panes;
 }
 
 /** Tread blocks round a tyre. */

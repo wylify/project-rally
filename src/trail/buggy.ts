@@ -10,6 +10,7 @@
 //   trim     numbers, roof rack, snorkel, mirrors      under      floor, engine, stingers
 //   interior seats and crew                          lensR      tail lamps
 //   glassL/R smoked side windows
+// The windscreen and rear window crack and smash too: see buggyGlass.ts.
 //
 // All paint comes from one small palette texture (liveries.ts): one material
 // for the shell and the wheels, and `setColors` repaints without rebuilding.
@@ -29,6 +30,7 @@ import { glassTexture } from '../cars/paint';
 import { retroMaterial } from '../retro';
 import { halfTextures } from '../textures';
 import type { WheelState } from '../vehicle';
+import { BuggyGlass } from './buggyGlass';
 import { BAR, BUGGY_LAYOUT, HEAD, PaintMesher, STINGER, TAIL, buggyWheel, buildBuggyBody } from './buggyParts';
 import { DEFAULT_BUGGY_COLORS, Slot, palette, paletteTexture } from './liveries';
 import type { BuggyColors, VehicleModel } from './types';
@@ -94,6 +96,8 @@ export class BuggyModel implements VehicleModel {
   shadow: THREE.Mesh | null = null;
   /** Panels by name, each with its pivot at its own centre. */
   parts: Partial<Record<PartName, THREE.Mesh>> = {};
+  /** The breakable windscreen and rear window (driven by BuggyWreck). */
+  readonly glazing: BuggyGlass;
   private links: THREE.InstancedMesh;
   private springs: THREE.InstancedMesh;
   private contact: CarShadow;
@@ -152,7 +156,7 @@ export class BuggyModel implements VehicleModel {
       if (!m) panes.set(name, (m = new Mesher([0, 0])));
       return m;
     };
-    buildBuggyBody(get, glass, low);
+    const screens = buildBuggyBody(get, glass, low);
     for (const [name, m] of meshers) {
       const { geo, pivot } = m.build(0.75);
       const mesh = new THREE.Mesh(geo, paint);
@@ -172,6 +176,7 @@ export class BuggyModel implements VehicleModel {
       this.parts[name] = mesh;
       this.body.add(mesh);
     }
+    this.glazing = new BuggyGlass(this.parts.shell!, screens, low);
     this.buildLamps();
     this.root.add(this.body);
 

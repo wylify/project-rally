@@ -2,7 +2,8 @@
 // The buggy orbits while each wheel cycles through its full suspension travel,
 // spinning and steering. Not part of the production build.
 //   ?yaw=<deg> &pitch=<deg>  a still view · ?travel=<0..1>  hold the springs
-//   (0 droop, 1 bump) · ?steer=<rad> · ?damage  crashed · ?lights · ?low  ULTRA LOW
+//   (0 droop, 1 bump) · ?steer=<rad> · ?knock  cracked screens · ?damage  crashed
+//   · ?lights · ?low  ULTRA LOW
 //   ?sheet  four fixed views in one picture.
 //   ?livery=<index or id>  one of BUGGY_LIVERIES (also the LIVERY button, which
 //   repaints in place) · ?liveries  every livery in one picture.
@@ -11,13 +12,13 @@ import * as THREE from 'three';
 import { BIOMES } from '../biomes';
 import { CarModel } from '../cars/model';
 import { CARS } from '../cars/specs';
-import { Wreck } from '../cars/wreck';
 import { Damage } from '../damage';
 import { RetroPipeline, retroMaterial, retroUniforms } from '../retro';
 import { buildSky, colorGeo } from '../stageMesh';
 import { setHalfTextures } from '../textures';
 import type { WheelState } from '../vehicle';
 import { BUGGY_LAYOUT, BUGGY_LIVERIES, BuggyModel } from './buggy';
+import { BuggyWreck } from './buggyGlass';
 
 THREE.ColorManagement.enabled = false;
 
@@ -60,9 +61,16 @@ const budget = Math.floor(rally[0].tris * 1.3);
 const report = `baja bug ${model.triangles} triangles · heaviest rally car ${rally[0].name} ${rally[0].tris} · budget ${budget}${low ? ' (ULTRA LOW)' : ''}`;
 console.log(report);
 
-// Wreck is typed for CarModel but only uses `parts` and `setLamps`.
-const wreck = new Wreck(model as unknown as CarModel);
+const wreck = new BuggyWreck(model);
 const damage = new Damage();
+/** A light blow over the windscreen and one over the rear window: both crack. */
+function knock(): void {
+  for (const [x, z] of [[0.35, 0.55], [-0.3, -1.35]]) {
+    damage.tick(1);
+    damage.apply([{ x, y: 0.9, z, nx: 0, ny: -1, nz: 0, speed: 8, kind: 'tree' }]);
+  }
+  wreck.apply(damage);
+}
 function crash(): void {
   const hit = (x: number, y: number, z: number, nx: number, nz: number) => {
     damage.tick(1);
@@ -133,6 +141,7 @@ const title = () => {
   document.getElementById('blurb')!.textContent = `${BUGGY_LIVERIES[livery].name} · LONG TRAVEL · FLAT FOUR`;
 };
 title();
+if (params.has('knock')) knock();
 if (params.has('damage')) crash();
 
 const bar = document.getElementById('bar')!;
@@ -156,6 +165,7 @@ add('LIVERY', () => {
   model.setColors(BUGGY_LIVERIES[livery].colors);
   title();
 });
+add('KNOCK', knock);
 add('CRASH', crash);
 add('REPAIR', () => {
   damage.reset();
