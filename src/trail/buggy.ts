@@ -4,11 +4,12 @@
 //
 // The panels are named like a rally car's, so damage.ts and wreck.ts work on
 // them unchanged:
-//   shell    shell, nose, rear fenders, boards       wing       roof light bar, spare
+//   shell    shell, nose, rear fenders, boards       wing       roof light bar
 //   bonnet   nose lid                                bumperR    cage round the engine
 //   bumperF  bull bar and skid plate                 mirrorL/R  front fenders, headlamps
 //   trim     numbers, roof rack, snorkel, mirrors      under      floor, engine, stingers
 //   interior seats and crew                          lensR      tail lamps
+//   glassL/R smoked side windows
 //
 // All paint comes from one small palette texture (liveries.ts): one material
 // for the shell and the wheels, and `setColors` repaints without rebuilding.
@@ -24,6 +25,7 @@ import type { PartName } from '../cars/model';
 import { CarShadow } from '../cars/shadow';
 import type { ShadowGround } from '../cars/shadow';
 import { WHEEL_R } from '../cars/shape';
+import { glassTexture } from '../cars/paint';
 import { retroMaterial } from '../retro';
 import { halfTextures } from '../textures';
 import type { WheelState } from '../vehicle';
@@ -143,10 +145,27 @@ export class BuggyModel implements VehicleModel {
       if (!m) meshers.set(name, (m = new PaintMesher()));
       return m;
     };
-    buildBuggyBody(get, low, wheel);
+    const panes = new Map<PartName, Mesher>();
+    const glass = (name: PartName) => {
+      let m = panes.get(name);
+      if (!m) panes.set(name, (m = new Mesher([0, 0])));
+      return m;
+    };
+    buildBuggyBody(get, glass, low);
     for (const [name, m] of meshers) {
       const { geo, pivot } = m.build(0.75);
       const mesh = new THREE.Mesh(geo, paint);
+      mesh.position.copy(pivot);
+      mesh.name = name;
+      this.parts[name] = mesh;
+      this.body.add(mesh);
+    }
+    // Smoked side windows, named like a rally car's, so they crack and break:
+    // the crew are only a hint behind them.
+    const smoked = retroMaterial({ map: glassTexture(), texGain: 1, opacity: 0.8, reflect: 0.12, spec: 0.3, gloss: 70 });
+    for (const [name, m] of panes) {
+      const { geo, pivot } = m.build(0.6);
+      const mesh = new THREE.Mesh(geo, smoked);
       mesh.position.copy(pivot);
       mesh.name = name;
       this.parts[name] = mesh;
@@ -188,6 +207,8 @@ export class BuggyModel implements VehicleModel {
     this.root.traverse((o) => {
       if (o !== this.shadow) o.renderOrder = 2;
     });
+    // Glass after the rest of the car.
+    for (const name of panes.keys()) this.parts[name]!.renderOrder = 3;
     this.updateRigid(new THREE.Vector3(), new THREE.Quaternion(), 0);
   }
 

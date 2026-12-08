@@ -19,7 +19,7 @@ export const BUGGY_GEOMETRY: VehicleGeometry = {
   frontZ: 1.42,
   rearZ: -1.38,
   halfW: 1.0,
-  halfL: 2.1,
+  halfL: 2.2,
   under: 0.3,
   top: 1.25,
   inertia: [2.0, 1.45, 4.2],

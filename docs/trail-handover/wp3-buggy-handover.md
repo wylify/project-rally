@@ -15,13 +15,14 @@ Vertex colours stay white, so Wreck's scuffs and repair work whatever the livery
 
 ## Geometry
 Mounts x ±0.88, y 0.14, front z 1.42, rear z -1.38; restLength 0.62, wheelRadius 0.51; ground at y = -0.85.
-Fender edges reach x ±1.09, roof y 1.16, spare on the rack about 1.45, z -2.13..2.12. BUGGY_GEOMETRY unchanged.
+Fender edges reach x ±1.09, roof y 1.17, roof lamps about 1.28, z -2.13..2.26. BUGGY_GEOMETRY.halfL is 2.2.
 Wheels are drawn at most about 14 cm above standing (`BUMP_SHOWN`, buggy.ts), so they stay under the fenders.
 
 ## Damage part names (damage.ts / wreck.ts unchanged)
-wing = roof light bar + spare · bumperF = bull bar + skid plate · bumperR = cage round the engine ·
+wing = roof light bar · bumperF = bull bar + skid plate · bumperR = cage round the engine ·
 bonnet = nose lid (pops loose only) · mirrorL/mirrorR = front fenders with headlamps · shell, trim, under, lensR dent only.
-Losing `wing` still cuts downforce and rear grip (Damage.effects). No glass parts.
+glassL/glassR = smoked side windows (crack, then break).
+Losing `wing` still cuts downforce and rear grip (Damage.effects). The windscreen is painted, not a glass part.
 
 ## Gaps
 No `spec` (CarSpec); Wreck is typed on CarModel, so mode.ts casts. ULTRA LOW is read in the constructor.
