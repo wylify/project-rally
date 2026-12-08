@@ -70,7 +70,7 @@ import { makeBuggy, makeRallyCar } from './trail/vehicle';
 import type { TrailTrack } from './trail/track';
 import type { TrailView } from './trail/view';
 import type { TrailSpec } from './trail/types';
-import { carryWheels, putWheelsBack } from './trail/wheelPose';
+import { carryWheels, putWheelsBack } from './wheelPose';
 import { GATE_PENALTY } from './trail/types';
 import * as trail from './trail/mode';
 
@@ -3210,7 +3210,6 @@ let fpsAcc = 0;
 let fpsFrames = 0;
 let fps = 0;
 const tmpV = new THREE.Vector3();
-const delta = new THREE.Vector3();
 
 function frame(now: number): void {
   requestAnimationFrame(frame);
@@ -3313,15 +3312,12 @@ function frame(now: number): void {
     const alpha = state === 'paused' ? 1 : acc / DT;
     renderP.lerpVectors(prevP, car.p, alpha);
     renderQ.slerpQuaternions(prevQ, car.q, alpha);
-    delta.subVectors(renderP, car.p);
-    // The buggy's wheels go with the body exactly (see trail/wheelPose.ts).
-    if (endless?.trail) carryWheels(car.wheels, prevP, prevQ, renderP, renderQ);
-    else for (const w of car.wheels) w.wheelPos.add(delta);
+    // The wheels go with the body exactly (see wheelPose.ts).
+    carryWheels(car.wheels, prevP, prevQ, renderP, renderQ);
     carMesh.update({ p: renderP, q: renderQ }, car.wheels);
     carMesh.updateShadow(stage, renderP, renderQ);
     carMesh.braking = inp.brake > 0.15 && car.forwardSpeed > 0.5;
-    if (endless?.trail) putWheelsBack(car.wheels);
-    else for (const w of car.wheels) w.wheelPos.sub(delta);
+    putWheelsBack(car.wheels);
 
     showDamage(dt);
     if (state !== 'paused') flames.update(dt, carMesh, renderP, renderQ, car.v);
