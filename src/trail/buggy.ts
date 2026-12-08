@@ -1,0 +1,414 @@
+// The trail buggy: an open tube-frame desert racer on long-travel suspension.
+// Same public surface as CarModel (cars/model.ts), so the game can use either.
+//
+// The panels are named like a rally car's, so damage.ts and wreck.ts work on
+// them unchanged:
+//   shell    tube frame and cage        wing       roof light bar
+//   bonnet   nose panel                 bumperR    spare tyre on the back
+//   bumperF  bash bar and skid plate    mirrorL/R  side pods
+//   trim     roof panel, number boards  under      floor, deck, engine
+//   interior seats and crew             lensR      tail lamps
+//
+// The suspension is drawn as two instanced meshes (every tube, every spring),
+// re-posed from the wheel positions each frame: 2 draw calls for all four
+// corners, and the arms, coilovers and drive shafts follow any amount of travel.
+
+import * as THREE from 'three';
+import { Mesher, tint, v } from '../cars/geom';
+import type { V } from '../cars/geom';
+import type { PartName } from '../cars/model';
+import { CarShadow } from '../cars/shadow';
+import type { ShadowGround } from '../cars/shadow';
+import { WHEEL_R } from '../cars/shape';
+import { retroMaterial } from '../retro';
+import { halfTextures } from '../textures';
+import type { WheelState } from '../vehicle';
+import { BAR, BUGGY_LAYOUT, CHROME, STEEL, TAIL, buggyWheel, buildBuggyBody } from './buggyParts';
+import type { BuggyColors, VehicleModel } from './types';
+
+export { BUGGY_LAYOUT };
+
+export const DEFAULT_BUGGY_COLORS: BuggyColors = { body: 0xe8641c, frame: 0x1b1c20, accent: 0xf2f0ea };
+
+/** Points on the chassis the suspension hangs from, for the left (+x) side. */
+const PIVOT = {
+  lowerF: v(0.31, -0.25, 1.18),
+  lowerR: v(0.29, -0.23, 1.68),
+  upperF: v(0.35, 0.02, 1.22),
+  upperR: v(0.31, 0.01, 1.6),
+  shockFront: v(0.43, 0.47, 1.4),
+  tie: v(0.2, -0.05, 1.66),
+  frontDiff: v(0.12, -0.2, 1.42),
+  trail: v(0.58, -0.22, -0.42),
+  panhard: v(0.12, -0.2, -1.5),
+  shockRear: v(0.56, 0.52, -1.1),
+  rearDiff: v(0.16, -0.13, -1.44),
+};
+
+/** Tubes per corner (see `linkCorner`). */
+const TUBES = 12;
+const Z = new THREE.Vector3(0, 0, 1);
+
+/** A coil spring running along z from 0 to 1, stretched to length by its instance. */
+function springGeometry(low: boolean): THREE.BufferGeometry {
+  const m = new Mesher([0, 0]);
+  const turns = low ? 4 : 6;
+  const per = low ? 5 : 8;
+  const n = turns * per;
+  const at = (i: number): V => {
+    const a = (i / per) * Math.PI * 2;
+    return v(Math.cos(a) * 0.062, Math.sin(a) * 0.062, i / n);
+  };
+  for (let i = 0; i < n; i++) m.tube(at(i), at(i + 1), 0.014, 0xffffff, 3);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(m.pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(m.col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(m.uv, 2));
+  g.computeVertexNormals();
+  return g;
+}
+
+export class BuggyModel implements VehicleModel {
+  readonly colors: BuggyColors;
+  /** The tip of the tailpipe, in body space. */
+  readonly exhaust = new THREE.Vector3(-0.42, 0.05, -2.04);
+  body = new THREE.Group();
+  wheels: THREE.Group[] = [];
+  root = new THREE.Group();
+  shadow: THREE.Mesh | null = null;
+  /** Panels by name, each with its pivot at its own centre. */
+  parts: Partial<Record<PartName, THREE.Mesh>> = {};
+  private links: THREE.InstancedMesh;
+  private springs: THREE.InstancedMesh;
+  private contact: CarShadow;
+  /** Stand-ins for the wheels, so the rally car's shadow suits bigger tyres. */
+  private feet = [0, 1, 2, 3].map(() => new THREE.Object3D());
+  private head: THREE.Mesh[] = [];
+  private tail: THREE.Mesh[] = [];
+  private tailBright: THREE.BufferGeometry[] = [];
+  private tailDim: THREE.BufferGeometry[] = [];
+  private working = [true, true, true, true];
+  /** Corners whose suspension colours have been set. */
+  private painted = [false, false, false, false];
+  private tintColor = new THREE.Color();
+  private lit = false;
+  private stopping = false;
+  private spinQ = new THREE.Quaternion();
+  private steerQ = new THREE.Quaternion();
+  private invQ = new THREE.Quaternion();
+  private axisX = new THREE.Vector3(1, 0, 0);
+  private axisY = new THREE.Vector3(0, 1, 0);
+  private mat4 = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private dir = new THREE.Vector3();
+  private scale = new THREE.Vector3();
+  private hub = new THREE.Vector3();
+  private a = new THREE.Vector3();
+  private b = new THREE.Vector3();
+  private c = new THREE.Vector3();
+  private from = new THREE.Vector3();
+
+  constructor(colors: BuggyColors = DEFAULT_BUGGY_COLORS) {
+    this.colors = colors;
+    // ULTRA LOW (read once, like CarModel: rebuild the model when it changes).
+    const low = halfTextures();
+    const paint = retroMaterial({ spec: 0.12, gloss: 24 });
+
+    const wheel = buggyWheel(colors, low);
+    const meshers = new Map<PartName, Mesher>();
+    const get = (name: PartName) => {
+      let m = meshers.get(name);
+      if (!m) meshers.set(name, (m = new Mesher([0, 0])));
+      return m;
+    };
+    buildBuggyBody(get, colors, low, wheel);
+    for (const [name, m] of meshers) {
+      const { geo, pivot } = m.build(0.75);
+      const mesh = new THREE.Mesh(geo, paint);
+      mesh.position.copy(pivot);
+      mesh.name = name;
+      this.parts[name] = mesh;
+      this.body.add(mesh);
+    }
+    this.buildLamps();
+    this.root.add(this.body);
+
+    // Wheels: one geometry, turned round for the right-hand side.
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(wheel.pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(wheel.col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(wheel.uv, 2));
+    g.computeVertexNormals();
+    const right = g.clone().rotateY(Math.PI);
+    const wheelMat = retroMaterial({ spec: 0.14, gloss: 30 });
+    for (let i = 0; i < 4; i++) {
+      const group = new THREE.Group();
+      group.add(new THREE.Mesh(i % 2 ? right : g, wheelMat));
+      this.wheels.push(group);
+      this.root.add(group);
+    }
+
+    // Suspension. Instance colours tint a white tube and a white spring.
+    const bar = tint(new THREE.CylinderGeometry(1, 1, 1, low ? 4 : 6, 1, false).rotateX(Math.PI / 2).translate(0, 0, 0.5), 0xffffff);
+    const metal = retroMaterial({ spec: 0.18, gloss: 30 });
+    this.links = new THREE.InstancedMesh(bar, metal, TUBES * 4);
+    this.springs = new THREE.InstancedMesh(springGeometry(low), metal, 4);
+    for (const m of [this.links, this.springs]) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      // Posed every frame; a bounding sphere would go stale.
+      m.frustumCulled = false;
+      this.body.add(m);
+    }
+
+    this.contact = new CarShadow(BUGGY_LAYOUT.zMin, BUGGY_LAYOUT.zMax);
+    this.shadow = this.contact.mesh;
+    this.root.add(this.shadow);
+    // The car draws after its shadow (order 1).
+    this.root.traverse((o) => {
+      if (o !== this.shadow) o.renderOrder = 2;
+    });
+    this.updateRigid(new THREE.Vector3(), new THREE.Quaternion(), 0);
+  }
+
+  private buildLamps(): void {
+    const mat = retroMaterial({ unlit: true });
+    const glow = (name: PartName, g: THREE.BufferGeometry) => {
+      g.computeBoundingBox();
+      const pivot = g.boundingBox!.getCenter(new THREE.Vector3());
+      g.translate(-pivot.x, -pivot.y, -pivot.z);
+      const mesh = new THREE.Mesh(g, mat);
+      mesh.position.copy(pivot);
+      mesh.visible = false;
+      mesh.name = name;
+      this.parts[name] = mesh;
+      this.body.add(mesh);
+      return mesh;
+    };
+    // Headlights: the light bar, three lamps a side.
+    this.head = [1, -1].map((s) => {
+      const m = new Mesher([0, 0]);
+      for (const x of BAR.xs) m.add(new THREE.CircleGeometry(BAR.r - 0.012, 8).translate(x * s, BAR.y, BAR.z + 0.047), 0xfff4c8);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(m.pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(m.col, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(m.uv, 2));
+      g.computeVertexNormals();
+      return glow(s > 0 ? 'headL' : 'headR', g);
+    });
+    const face = (s: number, hex: number) => tint(new THREE.PlaneGeometry(TAIL.w * 0.9, TAIL.h * 0.86).rotateY(Math.PI).translate(TAIL.x * s, TAIL.y, TAIL.z - 0.006), hex);
+    this.tail = [1, -1].map((s) => {
+      const bright = face(s, 0xff3020);
+      const mesh = glow(s > 0 ? 'tailL' : 'tailR', bright);
+      const dim = face(s, 0x8a1208).translate(-mesh.position.x, -mesh.position.y, -mesh.position.z);
+      this.tailBright.push(bright);
+      this.tailDim.push(dim);
+      return mesh;
+    });
+  }
+
+  /** Triangles in the whole buggy, counted as CarModel counts them. */
+  get triangles(): number {
+    let n = 0;
+    this.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const g = mesh.geometry;
+      if (!g || o === this.shadow || this.head.includes(mesh) || this.tail.includes(mesh)) return;
+      const times = (o as THREE.InstancedMesh).isInstancedMesh ? (o as THREE.InstancedMesh).count : 1;
+      n += ((g.index ? g.index.count : g.getAttribute('position').count) / 3) * times;
+    });
+    return n;
+  }
+
+  update(car: { p: THREE.Vector3; q: THREE.Quaternion }, wheels?: WheelState[]): void {
+    this.body.position.copy(car.p);
+    this.body.quaternion.copy(car.q);
+    if (!wheels) return;
+    for (let i = 0; i < 4; i++) {
+      const w = wheels[i];
+      const g = this.wheels[i];
+      g.position.copy(w.wheelPos);
+      this.steerQ.setFromAxisAngle(this.axisY, -w.steer);
+      this.spinQ.setFromAxisAngle(this.axisX, w.spin);
+      g.quaternion.copy(car.q).multiply(this.steerQ).multiply(this.spinQ);
+      this.linkCorner(i, w.steer, w.spin);
+    }
+    this.linksChanged();
+  }
+
+  /** For the showroom and menus: wheels at their standing height under the body. */
+  updateRigid(p: THREE.Vector3, q: THREE.Quaternion, spin: number): void {
+    const L = BUGGY_LAYOUT;
+    this.body.position.copy(p);
+    this.body.quaternion.copy(q);
+    for (let i = 0; i < 4; i++) {
+      const g = this.wheels[i];
+      g.position.set(i % 2 ? -L.mountX : L.mountX, L.mountY - L.restDrop, i < 2 ? L.frontZ : L.rearZ).applyQuaternion(q).add(p);
+      this.spinQ.setFromAxisAngle(this.axisX, spin);
+      g.quaternion.copy(q).multiply(this.spinQ);
+      this.linkCorner(i, 0, spin);
+    }
+    this.linksChanged();
+  }
+
+  private linksChanged(): void {
+    this.links.instanceMatrix.needsUpdate = true;
+    this.springs.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Lays instance `k` of a mesh from a to b (body space). */
+  private lay(mesh: THREE.InstancedMesh, k: number, a: THREE.Vector3, b: THREE.Vector3, r: number): void {
+    this.dir.subVectors(b, a);
+    const len = Math.max(1e-4, this.dir.length());
+    this.q.setFromUnitVectors(Z, this.dir.divideScalar(len));
+    mesh.setMatrixAt(k, this.mat4.compose(a, this.q, this.scale.set(r, r, len)));
+  }
+
+  /** Arms, coilover, hub and drive shaft of one corner, meeting its wheel. */
+  private linkCorner(i: number, steer: number, spin: number): void {
+    const s = i % 2 ? -1 : 1;
+    const front = i < 2;
+    const { frame, body, accent } = this.colors;
+    // The wheel centre, in body space.
+    this.invQ.copy(this.body.quaternion).invert();
+    const hub = this.hub.copy(this.wheels[i].position).sub(this.body.position).applyQuaternion(this.invQ);
+    let k = i * TUBES;
+    const end = k + TUBES;
+    const paint = !this.painted[i];
+    const tube = (a: THREE.Vector3, b: THREE.Vector3, r: number, hex: number) => {
+      this.lay(this.links, k, a, b, r);
+      if (paint) this.links.setColorAt(k, this.tintColor.set(hex));
+      k++;
+    };
+    const chassis = (p: THREE.Vector3, out: THREE.Vector3) => out.set(p.x * s, p.y, p.z);
+    /** A point beside the wheel: `in` towards the middle, up and forward of the centre. */
+    const at = (inward: number, up: number, fwd: number, out: THREE.Vector3) => out.set(hub.x - inward * s, hub.y + up, hub.z + fwd);
+    const { a, b, c, from } = this;
+
+    // Upright behind the wheel, and its stub axle.
+    tube(at(0.2, -0.14, 0, a), at(0.2, 0.14, 0, b), 0.045, STEEL);
+    tube(at(0.2, 0, 0, a), at(0.08, 0, 0, b), 0.055, STEEL);
+    let foot: number;
+    if (front) {
+      // Double wishbones.
+      at(0.2, -0.12, 0, c);
+      tube(chassis(PIVOT.lowerF, a), c, 0.034, frame);
+      tube(chassis(PIVOT.lowerR, a), c, 0.034, frame);
+      tube(chassis(PIVOT.lowerF, a).lerp(c, 0.55), chassis(PIVOT.lowerR, b).lerp(c, 0.55), 0.024, frame);
+      at(0.2, 0.12, 0, c);
+      tube(chassis(PIVOT.upperF, a), c, 0.026, frame);
+      tube(chassis(PIVOT.upperR, a), c, 0.026, frame);
+      // Tie rod: its end swings with the steering.
+      const turn = -steer;
+      b.set(hub.x - 0.19 * s * Math.cos(turn) + 0.12 * Math.sin(turn), hub.y, hub.z + 0.12 * Math.cos(turn) + 0.19 * s * Math.sin(turn));
+      tube(chassis(PIVOT.tie, a), b, 0.016, STEEL);
+      chassis(PIVOT.shockFront, from);
+      // The coilover stands on the lower arm, near the hub.
+      foot = 0.86;
+      chassis(PIVOT.lowerF, a).add(chassis(PIVOT.lowerR, b)).multiplyScalar(0.5);
+      at(0.2, -0.12, 0, c);
+      c.lerpVectors(a, c, foot);
+      c.y += 0.03;
+    } else {
+      // A long boxed trailing arm from beside the cab back to the hub.
+      chassis(PIVOT.trail, from);
+      tube(from, at(0.21, 0.1, 0.03, b), 0.036, frame);
+      tube(from, at(0.21, -0.11, 0.03, b), 0.042, frame);
+      tube(a.copy(from).lerp(at(0.21, 0.1, 0.03, b), 0.55), c.copy(from).lerp(at(0.21, -0.11, 0.03, b), 0.55), 0.024, frame);
+      tube(a.copy(from).lerp(at(0.21, -0.11, 0.03, b), 0.55), at(0.21, 0.1, 0.03, c), 0.022, frame);
+      // Lateral link to the middle of the car.
+      tube(chassis(PIVOT.panhard, a), at(0.22, -0.06, -0.06, b), 0.024, frame);
+      chassis(PIVOT.shockRear, from);
+      c.copy(chassis(PIVOT.trail, a)).lerp(at(0.21, 0.1, 0.03, b), 0.83);
+    }
+
+    // Coilover from `from` (chassis) down to `c`: damper body, shaft and spring.
+    this.dir.subVectors(c, from);
+    const len = this.dir.length();
+    this.dir.divideScalar(len);
+    a.copy(from).addScaledVector(this.dir, Math.min(0.32, len * 0.7));
+    tube(from, a, 0.044, body);
+    b.copy(c).addScaledVector(this.dir, -Math.min(0.46, len * 0.9));
+    tube(b, c, 0.022, CHROME);
+    a.copy(from).addScaledVector(this.dir, 0.04);
+    b.copy(c).addScaledVector(this.dir, -0.04);
+    this.lay(this.springs, i, a, b, 1);
+    if (paint) this.springs.setColorAt(i, this.tintColor.set(accent));
+
+    // Drive shaft, turning with the wheel (all four are driven).
+    chassis(front ? PIVOT.frontDiff : PIVOT.rearDiff, a);
+    at(0.18, 0, 0, b);
+    tube(a, b, 0.026, STEEL);
+    const off = 0.026;
+    a.lerp(b, 0.5);
+    c.set(a.x, a.y + Math.cos(spin) * off, a.z + Math.sin(spin) * off);
+    b.lerpVectors(a, b, 0.35);
+    b.y += Math.cos(spin) * off;
+    b.z += Math.sin(spin) * off;
+    tube(c, b, 0.012, CHROME);
+
+    // Any unused instances collapse to nothing.
+    while (k < end) tube(hub, hub, 0, frame);
+    if (paint) {
+      this.painted[i] = true;
+      this.links.instanceColor!.needsUpdate = true;
+      this.springs.instanceColor!.needsUpdate = true;
+    }
+  }
+
+  /**
+   * Lays the shadow on the ground for the pose. Call after `update` or
+   * `updateRigid`, which place the wheels.
+   */
+  updateShadow(ground: ShadowGround, p: THREE.Vector3, q: THREE.Quaternion): void {
+    // The shadow measures each tyre's gap with the rally wheel radius.
+    this.feet.forEach((f, i) => {
+      f.position.copy(this.wheels[i].position);
+      f.position.y -= BUGGY_LAYOUT.wheelRadius - WHEEL_R;
+    });
+    this.contact.update(ground, p, q, this.feet);
+  }
+
+  /** The shadow of a buggy standing level at the origin (showroom and garage). */
+  restShadow(y: number): void {
+    const flat: ShadowGround = {
+      heightAt: () => y,
+      normalAt: (_x, _z, out) => {
+        out.x = out.z = 0;
+        out.y = 1;
+      },
+    };
+    this.updateShadow(flat, new THREE.Vector3(), new THREE.Quaternion());
+  }
+
+  set lightsOn(on: boolean) {
+    this.lit = on;
+    this.glowState();
+  }
+
+  get braking(): boolean {
+    return this.stopping;
+  }
+
+  set braking(on: boolean) {
+    this.stopping = on;
+    this.glowState();
+  }
+
+  /** Which bulbs survive: headlamp left/right, tail lamp left/right. */
+  setLamps(headL: boolean, headR: boolean, tailL: boolean, tailR: boolean): void {
+    this.working = [headL, headR, tailL, tailR];
+    this.glowState();
+  }
+
+  private glowState(): void {
+    // The headlamps are the light bar: no bar, no beam to see.
+    const bar = this.parts.wing?.visible ?? false;
+    this.head.forEach((m, i) => (m.visible = this.lit && this.working[i] && bar));
+    // Tail lamps: dim whenever the lights are on, bright under braking.
+    this.tail.forEach((m, i) => {
+      m.visible = (this.stopping || this.lit) && this.working[i + 2];
+      const g = this.stopping ? this.tailBright[i] : this.tailDim[i];
+      if (m.geometry !== g) m.geometry = g;
+    });
+  }
+}
