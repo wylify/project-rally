@@ -70,6 +70,7 @@ import { makeBuggy, makeRallyCar } from './trail/vehicle';
 import type { TrailTrack } from './trail/track';
 import type { TrailView } from './trail/view';
 import type { TrailSpec } from './trail/types';
+import { carryWheels, putWheelsBack } from './trail/wheelPose';
 import { GATE_PENALTY } from './trail/types';
 import * as trail from './trail/mode';
 
@@ -3313,11 +3314,14 @@ function frame(now: number): void {
     renderP.lerpVectors(prevP, car.p, alpha);
     renderQ.slerpQuaternions(prevQ, car.q, alpha);
     delta.subVectors(renderP, car.p);
-    for (const w of car.wheels) w.wheelPos.add(delta);
+    // The buggy's wheels go with the body exactly (see trail/wheelPose.ts).
+    if (endless?.trail) carryWheels(car.wheels, prevP, prevQ, renderP, renderQ);
+    else for (const w of car.wheels) w.wheelPos.add(delta);
     carMesh.update({ p: renderP, q: renderQ }, car.wheels);
     carMesh.updateShadow(stage, renderP, renderQ);
     carMesh.braking = inp.brake > 0.15 && car.forwardSpeed > 0.5;
-    for (const w of car.wheels) w.wheelPos.sub(delta);
+    if (endless?.trail) putWheelsBack(car.wheels);
+    else for (const w of car.wheels) w.wheelPos.sub(delta);
 
     showDamage(dt);
     if (state !== 'paused') flames.update(dt, carMesh, renderP, renderQ, car.v);
