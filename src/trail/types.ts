@@ -20,7 +20,7 @@
 
 import type * as THREE from 'three';
 import type { EraEntrant } from '../biomes';
-import type { Surface } from '../biomes';
+import type { Season, Surface } from '../biomes';
 import type { WheelState } from '../vehicle';
 
 // ---------------------------------------------------------------- seeds and storage
@@ -54,7 +54,12 @@ export interface JumpMix {
 export interface TrailBiome extends EraEntrant {
   /** The rally biome lending palette, sky, trees, weather and grip (biomes.ts id). */
   base: string;
+  /** Season the base biome is dressed for. */
+  season: Season;
   name: string;
+  /** Twistiness and elevation levels (1..5) a trail here is built to; each seed varies them by up to one. */
+  twist: number;
+  hills: number;
   kinds: KindMix;
   jumps: JumpMix;
   /** Smoke colours: left stick, right stick, warning stick. */

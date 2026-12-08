@@ -47,7 +47,7 @@ const HILL: HillGround = { rise: 0, base: 0, w: 0, out: 0 };
 const NEAR_R = 170;
 /** Content is placed in pieces of this many centreline samples. */
 export const PIECE = 250;
-const START = 25;
+export const START = 25;
 /** With mountainsides beside the road: how far it keeps from any of itself more
  *  than MASSIF_AFTER samples old. */
 const MASSIF_APART = 170;
@@ -1221,6 +1221,7 @@ export class EndlessTrack implements Track {
         ys[i] += s <= 0 ? hgt * ((s + 13) / 13) ** 2 : hgt * (1 - smoothstep(0, 26, s));
       }
     }
+    this.shapeProfile(ys, w0);
     if (this.coast) for (let i = 0; i < len; i++) ys[i] = Math.max(ys[i], SEA_LEVEL + 2.2);
     if (f0 === 0) levelStart(ys, START + 10, Math.min(len - 1, START + 150));
     // Where this window disagrees with the road already settled behind it (new
@@ -1240,6 +1241,21 @@ export class EndlessTrack implements Track {
     for (const f of shapes) if (f.at >= f0 && f.at < f1) this.addCall({ index: f.at - 40, dir: 1, severity: 0, length: 20, kind: 'crest', extra: f.call });
     this.computeBank(f0, f1);
     if (f0 === 0) this.planStart();
+  }
+
+  /** Hook (trail mode): reshapes the road profile `ys` of a window starting at
+   *  sample `w0` before it is settled (whoops, kickers, drops). Samples below
+   *  `highWater - LOOKBACK` (see `stableTo`) no longer move. Nothing here. */
+  protected shapeProfile(_ys: number[], _w0: number): void {}
+
+  /** Samples before this one keep their place and heading for good. */
+  protected get stableTo(): number {
+    return this.complete ? this.xs.length : this.highWater - LOOKBACK;
+  }
+
+  /** Hook (trail mode): no forest tree at (x, z), `d` from the road. */
+  protected treeClear(x: number, z: number, d: number): boolean {
+    return d < forestEdgeAt(this.base.seed, x, z);
   }
 
   /** How the road leans through its corners, for samples [f0, f1). */
@@ -2553,7 +2569,7 @@ export class EndlessTrack implements Track {
         const f = this.forestAt(x, z);
         const r = rng();
         if (rng() > f * 0.98 + 0.006) continue;
-        if (this.distanceToRoad(x, z) < forestEdgeAt(b.seed, x, z)) continue;
+        if (this.treeClear(x, z, this.distanceToRoad(x, z))) continue;
         // In a breather the woods stand back and the view opens.
         if (this.inCalm(this.nearestIndex(x, z)) && this.distanceToRoad(x, z) < 55 + rng() * 55) continue;
         this.normalAt(x, z, nrm);

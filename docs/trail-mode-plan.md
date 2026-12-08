@@ -212,7 +212,35 @@ Original brief:
   a `GameMode` seam in `main.ts`.
 - Done when all baselines are identical and the game plays as before (a browser smoke test).
 
-### WP1 · Trail generator, specs and seeds · Opus · L
+### WP1 · Trail generator, specs and seeds · Opus · L · **DONE (branch `trail/wp0`)**
+
+What landed:
+- `src/trail/biomes.ts`: `TRAIL_BIOMES` (desert, moor, alpine, jungle; era 0), `trailBiomeForSeed` via `pickByEra` with `TRAIL_SALT`.
+  How to add a landscape is in its header comment.
+- `src/trail/segments.ts`: `TrailLayout`, 200 m stretches of a kind (never two open in a row), width and clarity eased
+  over ±40 m between stretches, necks down to 1.45 m half width. Depends only on the distance along the route.
+- `src/trail/track.ts`: `TrailTrack extends EndlessTrack`: width/clarity (eased to 1 at gantries), racing line,
+  trail grip (road → ground by clarity; washes sandy), whoops/kickers/big jumps/drops shaped into the profile,
+  washboard and rock gardens as physics bumps, gates (open ground every 80–200 m; a warning gate 45 m before each
+  big jump), co-driver calls for every feature and for each change of trail kind (texts in `CALL` / `INTO`; the HUD's
+  existing kinds, so no `main.ts` change). No tunnels, fords, arches, vistas, switchback ladders or guard rails.
+- `src/trail/specs.ts`: `TRAIL_STAGES` (6), `trailSpecFromSeed`, `trailEndlessSpec`, `trailSpecById`.
+- New endless hooks: `shapeProfile`, `stableTo`, `treeClear` (no-ops for rally; rally baselines identical).
+- Scripts: `trail-stats.ts`, `trail-fingerprint.ts` (also proves a streamed build equals a one-go build),
+  `trail-era-check.ts` (`bad: 0 moved: 0`). Pre-tuning fingerprint: `docs/baselines/trail-fingerprint-wip.txt`.
+
+Measured (`trail-stats.ts 6`), per km: kickers 1.3–2.4, whoops 0.35–1.2, big jumps desert 0.29 (≈ 1 per 3.4 km),
+others 0.10–0.15; gates 0.3–1.3 per km, median spacing ~110 m. Build ≈ 0.3 s per 8 km.
+
+Left for later packages:
+- **WP7:** big jumps outside the desert are rarer than 2.3 asks (twisty trails have few straights; the generator
+  only finds them, it doesn't make them). Whoops below target. Tune the rates or have the planner leave straights.
+- **WP6:** washboard and rock gardens are felt but not seen yet (the shader bump and rock props). The trail still gets
+  the rally's roadside dressing from `placePiece` (marker posts, crowds with tape, boards). Replace it with trail dressing.
+- **Changed from the plan:** no "mixed" stage with a biome change. Trail runs keep one landscape for now (biome changes
+  rely on tunnels, which trails don't have). The 6th fixed stage is a second alpine one, "Rock Garden".
+
+Original brief:
 - Owns: `src/trail/track.ts`, `segments.ts`, `biomes.ts`, `specs.ts` (`TrailSpec`, `trailSpecFromSeed`, `TRAIL_STAGES`),
   `scripts/trail-stats.ts`, `trail-fingerprint.ts`, `trail-era-check.ts`.
 - Done when: the stats for 50 seeds per biome match 2.2 and 2.3 (type mix, width histogram, gate spacing, jumps per km,
