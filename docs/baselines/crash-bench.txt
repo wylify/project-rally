@@ -1,0 +1,35 @@
+
+== guard rail: 90 km/h into a wall at x=4 (heading° from the wall, after 2 s) ==
+ angle | km/h after | heading after | travel after | peak yaw°/s | max jump m
+     10 |    94      |     0         |     0        |    69       |  0.00
+     20 |    87      |    -0         |    -0        |   126       |  0.01
+     35 |    70      |    -0         |    -0        |   141       |  0.00
+     50 |    51      |     0         |     0        |   101       |  0.00
+     70 |     1      |   137         |   137        |   180       |  0.00
+     90 |     9      |  -178         |  -178        |   177       |  0.00
+
+== building: 90 km/h into a wall at x=4 (heading° from the wall, after 2 s) ==
+ angle | km/h after | heading after | travel after | peak yaw°/s | max jump m
+     10 |    94      |     0         |    -0        |    69       |  0.01
+     20 |    87      |     0         |     0        |   124       |  0.01
+     35 |    70      |     0         |     0        |   134       |  0.00
+     50 |    49      |     0         |     0        |    90       |  0.00
+     70 |     3      |   124         |   124        |   157       |  0.00
+     90 |     5      |    45         |    45        |   124       |  0.00
+
+== tree (r 0.4) hit off-centre at 60 km/h (after 1.5 s) ==
+ offset | km/h after | heading after | peak yaw°/s
+   0.00 |     1      |    -0         |     0
+   0.40 |     4      |    16         |   130
+   0.80 |     0      |    41         |   229
+   1.10 |    42      |   -11         |    60
+
+== landing on a rail from a jump (55 km/h, falling 4 m/s) ==
+ case                 | peak km/h | km/h after 1.5 s | max jump m | peak yaw°/s
+ rail along, under car |    55     |    41            |  0.02      |    67
+ rail along, 0.6 off  |    55     |    50            |  0.01      |    18
+ rail across car      |    60     |    60            |  0.01      |     4
+ rail at 30°          |    60     |    60            |  0.02      |     4
+ parapet along        |    55     |    51            |  0.01      |    15
+
+== landing sweep: 1 of 42 end on side/roof · mean lowest up.y 0.50 ==

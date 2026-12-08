@@ -17,8 +17,10 @@ import type { Track as Stage } from './stage';
 import type { Vehicle } from './vehicle';
 
 export type KnockKind = 'marker' | 'chevron' | 'board' | 'sign' | 'lamp' | 'tapePost' | 'umbrella' | 'gate';
+/** A built-in kind, or one added with `registerKnockKind` (trail smoke sticks...). */
+export type AnyKnockKind = KnockKind | (string & {});
 
-interface KindSpec {
+export interface KindSpec {
   /** Reach around its base the car touches (m). */
   r: number;
   /** Height of its top above the ground (the car can fly over it). */
@@ -47,6 +49,21 @@ const KINDS: Record<KnockKind, KindSpec> = {
   gate: { r: 0.3, h: 5.6, mass: 120, fling: 0.3, beam: [4.45, 5.55] },
 };
 
+/** Kinds added from outside this file (trail mode); the built-in ones keep their names. */
+const EXTRA = new Map<string, KindSpec>();
+
+/** Adds a kind of knock-down prop. Names of the built-in kinds are refused. */
+export function registerKnockKind(name: string, spec: KindSpec): void {
+  if (name in KINDS) throw new Error(`knock kind ${name} is built in`);
+  EXTRA.set(name, spec);
+}
+
+function kindSpec(name: AnyKnockKind): KindSpec {
+  const k = KINDS[name as KnockKind] ?? EXTRA.get(name);
+  if (!k) throw new Error(`unknown knock kind ${name}`);
+  return k;
+}
+
 /** One drawn piece of a prop: an instance of an InstancedMesh, or (index -1) a mesh of its own. */
 export interface Part {
   mesh: THREE.Mesh;
@@ -74,7 +91,7 @@ interface Body {
 }
 
 interface Item {
-  name: KnockKind;
+  name: AnyKnockKind;
   kind: KindSpec;
   knocked: boolean;
   x: number;
@@ -155,13 +172,13 @@ export class Knockables {
 
   /** Registers a prop standing at (x, y, z), turned `rot`, scaled `s`; `legs` are
    *  local (x, z) points the car hits instead of its base. `owner` must sit at the origin. */
-  add(owner: THREE.Object3D, kind: KnockKind, at: { x: number; y: number; z: number; rot: number; s: number }, parts: Part[], legs?: { x: number; z: number }[]): void {
+  add(owner: THREE.Object3D, kind: AnyKnockKind, at: { x: number; y: number; z: number; rot: number; s: number }, parts: Part[], legs?: { x: number; z: number }[]): void {
     const ix = Math.floor(at.x / CELL);
     const iz = Math.floor(at.z / CELL);
     const c = Math.cos(at.rot);
     const sn = Math.sin(at.rot);
     const world = (legs ?? [{ x: 0, z: 0 }]).flatMap((l) => [at.x + (l.x * c + l.z * sn) * at.s, at.z + (-l.x * sn + l.z * c) * at.s]);
-    const it: Item = { name: kind, kind: KINDS[kind], knocked: false, x: at.x, y: at.y, z: at.z, rot: at.rot, s: at.s, parts, legs: world, owner, key: cellKey(ix, iz), body: null };
+    const it: Item = { name: kind, kind: kindSpec(kind), knocked: false, x: at.x, y: at.y, z: at.z, rot: at.rot, s: at.s, parts, legs: world, owner, key: cellKey(ix, iz), body: null };
     let cell = this.grid.get(it.key);
     if (!cell) this.grid.set(it.key, (cell = []));
     cell.push(it);

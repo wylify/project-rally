@@ -169,7 +169,18 @@ interface Built {
   precip: Precip | null;
 }
 
-function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
+/** Extra dressing for a scene (trail mode: ruts, smoke sticks...), run after
+ *  the scene's own scenery and before its sky. Adds meshes to `root`; textures
+ *  it makes go in `owned` so they are freed with the scene. */
+export type SceneDresser = (ctx: { spec: SceneSpec; biome: Biome; land: SceneLand; root: THREE.Group; owned: THREE.Texture[]; rnd: () => number; quality: number }) => void;
+
+/** What a dresser may ask of a scene's land. */
+export interface SceneLand {
+  height(x: number, z: number): number;
+  road: { x(z: number): number; heading(z: number): number };
+}
+
+function* buildScene(spec: SceneSpec, quality: number, dress?: SceneDresser): Generator<void, Built> {
   const rnd = mulberry32(spec.seed * 7919 + Math.floor(Math.random() * 1e6));
   const seasoned = applySeason(biomeById(spec.biome), spec.season);
   const time = DAY[Math.floor(rnd() * DAY.length)];
@@ -464,6 +475,10 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
     if (geo) root.add(new THREE.Mesh(geo, retroMaterial()));
   }
   yield;
+  if (dress) {
+    dress({ spec, biome: b, land, root, owned, rnd, quality });
+    yield;
+  }
 
   // ---- sky and weather
   const sky = buildSky(b);
@@ -544,8 +559,33 @@ export class MenuBackdrop {
     this.veil = document.getElementById('veil')!;
     this.tag = document.getElementById('sceneTag')!;
     // A shuffled round of the six, starting anywhere.
-    this.order = MENU_SCENES.map((_, i) => i).sort(() => Math.random() - 0.5);
+    this.order = this.shuffled();
   }
+
+  /** The scenes in turn (rally: MENU_SCENES) and their extra dressing, if any. */
+  private scenes: SceneSpec[] = MENU_SCENES;
+  private dresser: SceneDresser | undefined;
+
+  private shuffled(): number[] {
+    return this.scenes.map((_, i) => i).sort(() => Math.random() - 0.5);
+  }
+
+  /** Shows another set of scenes (the RALLY / TRAIL menus): the current one
+   *  fades out and the first of the new set is built. */
+  setScenes(scenes: SceneSpec[], dress?: SceneDresser): void {
+    if (scenes === this.scenes && dress === this.dresser) return;
+    this.scenes = scenes;
+    this.dresser = dress;
+    this.order = this.shuffled();
+    this.next = 0;
+    // Swapped at the next chance, moving backdrop or still: a scene being
+    // built finishes first (so its textures are owned and freed as usual).
+    this.swapPending = true;
+    this.age = SCENE_TIME;
+  }
+
+  /** The scene shown is from the old set: swap it even on a still backdrop. */
+  private swapPending = false;
 
   /** The car to show parked on the road (already posed at the origin). */
   setCar(model: CarModel | null): void {
@@ -606,7 +646,7 @@ export class MenuBackdrop {
         this.clear();
         return;
       }
-    } else if (f.live && f.mode === 'home') {
+    } else if ((f.live && f.mode === 'home') || (this.swapPending && this.current)) {
       this.age += dt;
       if (this.age > SCENE_TIME && !this.veilOn) this.setVeil(true);
       if (this.age > SCENE_TIME + FADE) {
@@ -704,7 +744,8 @@ export class MenuBackdrop {
   private startBuild(quality: number): void {
     const spec = this.order[this.next % this.order.length];
     this.next++;
-    this.building = { gen: buildScene(MENU_SCENES[spec], Math.max(0.6, quality)), spec };
+    this.swapPending = false;
+    this.building = { gen: buildScene(this.scenes[spec], Math.max(0.6, quality), this.dresser), spec };
     this.setVeil(true, !this.current);
     // Nothing to look at yet: show that the scenery is on its way.
     this.veil.classList.toggle('loading', !this.current);

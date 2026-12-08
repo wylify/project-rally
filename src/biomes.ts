@@ -1108,33 +1108,51 @@ export const ORIGINAL = BIOMES.filter((b) => !b.era);
  *  (the inland ones: beaches have their own roll among them). Never change it. */
 const ORIGINAL_WEIGHT = 12;
 
+/** Salt of the rally landscapes' draw. Never change it. */
+const RALLY_SALT = 0x6a09e667;
+
 /** A stable number in (0, 1] for a seed and a name. */
-function draw(seed: number, name: string): number {
+function draw(seed: number, name: string, salt: number): number {
   let h = 2166136261;
   for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
-  return 1 - mulberry32((seed ^ h ^ 0x6a09e667) >>> 0)();
+  return 1 - mulberry32((seed ^ h ^ salt) >>> 0)();
+}
+
+/** Anything that can enter an era draw: a rally biome, a trail biome... */
+export interface EraEntrant {
+  id: string;
+  /** 0 / unset: one of the originals. */
+  era?: number;
+  /** Share of seeds against the other newer entrants (default 1). */
+  weight?: number;
 }
 
 /**
- * The newer landscape (era 1..`era`) that takes this seed over, if any.
+ * The newer entrant (era 1..`era`) of `list` that takes this seed over, if any.
  *
- * The original landscapes run as one entrant, each newer one on its own, in a
- * weighted draw where every entrant scores the seed by its own name. A new
- * biome only takes the seeds it scores best on, so every other seed keeps
- * the stage it had, and a stage that a biome of era `e` takes is the same
- * with any `era` >= `e`.
+ * The originals (era 0) run as one entrant of weight `originalWeight`, each
+ * newer one on its own, in a weighted draw where every entrant scores the seed
+ * by its own name. A new entrant only takes the seeds it scores best on, so
+ * every other seed keeps what it had, and a seed that an entrant of era `e`
+ * takes is the same with any `era` >= `e`. Each family of lists (rally, trail)
+ * has its own `salt`, so their draws are unrelated.
  */
-export function newerBiome(seed: number, era: number): Biome | undefined {
+export function pickByEra<T extends EraEntrant>(list: readonly T[], seed: number, era: number, originalWeight: number, salt: number): T | undefined {
   if (era <= 0) return undefined;
-  let best: Biome | undefined;
-  let bestScore = -Math.log(draw(seed, 'original')) / ORIGINAL_WEIGHT;
-  for (const b of BIOMES) {
+  let best: T | undefined;
+  let bestScore = -Math.log(draw(seed, 'original', salt)) / originalWeight;
+  for (const b of list) {
     if (!b.era || b.era > era) continue;
-    const score = -Math.log(draw(seed, b.id)) / (b.weight ?? 1);
+    const score = -Math.log(draw(seed, b.id, salt)) / (b.weight ?? 1);
     if (score < bestScore) {
       bestScore = score;
       best = b;
     }
   }
   return best;
+}
+
+/** The newer rally landscape (era 1..`era`) that takes this seed over, if any (see `pickByEra`). */
+export function newerBiome(seed: number, era: number): Biome | undefined {
+  return pickByEra(BIOMES, seed, era, ORIGINAL_WEIGHT, RALLY_SALT);
 }

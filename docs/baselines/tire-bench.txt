@@ -1,0 +1,85 @@
+
+== Driving bench (0-80 s · 80-0 m · turn° in 2.5 s at 60 km/h) ==
+dry tarmac   3.2s 13m 122°          | +0% +8% +9%            | 0% -8% -9%             | -1% -15% -16%         
+wet tarmac   3.2s 15m 101°          | +0% -6% -6%            | 0% -2% -2%             | -1% -10% +6%          
+dry gravel   3.3s 15m 131°          | 0% -10% -9%            | 0% -3% -2%             | 0% -5% -4%            
+wet gravel   3.3s 18m 115°          | -6% -16% -16%          | +1% +18% +15%          | +0% +0% +0%           
+sand road    3.3s 17m 121°          | -5% -16% -16%          | +1% +14% +14%          | -1% -10% -10%         
+mud          3.4s 17m 124°          | -6% -22% -23%          | +1% +22% +20%          | 0% -2% -2%            
+packed snow  4.7s 23m 91°           | -36% -20% -20%         | +35% +8% +9%           | +43% +23% +25%        
+ice          9.0s 35m 62°           | -25% -20% -9%          | -15% -6% +1%           | +126% +59% +49%       
+             ALL-ROUND              | SPORT                  | MUD                    | STUDDED                (others: accel / braking / turning vs all-round, + = better)
+
+== Recommendation across every biome · season · time · weather ==
+dry · clay gravel                        ALL-ROUND 10
+dry · cold tarmac                        ALL-ROUND 8
+dry · coral hardpack                     ALL-ROUND 40
+dry · damp gravel                        MUD 7
+dry · gravel                             ALL-ROUND 120, MUD 50
+dry · hardpack                           ALL-ROUND 40
+dry · leafy tarmac                       ALL-ROUND 10
+dry · muddy gravel                       MUD 54
+dry · packed snow                        STUDDED 15
+dry · red mud                            MUD 40
+dry · sandy hardpack                     ALL-ROUND 40
+dry · slushy gravel                      MUD 7
+dry · soft gravel                        ALL-ROUND 8, MUD 44
+dry · tarmac                             SPORT 20
+dry · wet clay                           MUD 40
+dry · white gravel                       ALL-ROUND 10
+dry+freeze · cold tarmac                 ALL-ROUND 2
+dry+freeze · damp gravel                 MUD 3
+dry+freeze · muddy gravel                MUD 1, STUDDED 5
+dry+freeze · packed snow                 STUDDED 55
+dry+freeze · slushy gravel               STUDDED 3
+dry+freeze · soft gravel                 MUD 4, STUDDED 4
+fog · clay gravel                        ALL-ROUND 5
+fog · cold tarmac                        ALL-ROUND 3
+fog · coral hardpack                     ALL-ROUND 20
+fog · damp gravel                        MUD 3
+fog · gravel                             ALL-ROUND 15, MUD 70
+fog · hardpack                           ALL-ROUND 20
+fog · leafy tarmac                       ALL-ROUND 5
+fog · muddy gravel                       MUD 25
+fog · packed snow                        STUDDED 5
+fog · red mud                            MUD 20
+fog · sandy hardpack                     ALL-ROUND 20
+fog · slushy gravel                      MUD 2
+fog · soft gravel                        MUD 23
+fog · tarmac                             SPORT 10
+fog · wet clay                           MUD 20
+fog · white gravel                       ALL-ROUND 5
+fog+freeze · cold tarmac                 STUDDED 2
+fog+freeze · damp gravel                 MUD 1, STUDDED 1
+fog+freeze · muddy gravel                MUD 1, STUDDED 4
+fog+freeze · packed snow                 STUDDED 30
+fog+freeze · slushy gravel               MUD 1, STUDDED 2
+fog+freeze · soft gravel                 MUD 1, STUDDED 6
+rain · clay gravel                       MUD 5
+rain · cold tarmac                       ALL-ROUND 2
+rain · coral hardpack                    MUD 20
+rain · damp gravel                       MUD 2
+rain · gravel                            MUD 83
+rain · hardpack                          MUD 19
+rain · leafy tarmac                      ALL-ROUND 5
+rain · muddy gravel                      MUD 21
+rain · packed snow                       STUDDED 3
+rain · red mud                           MUD 20
+rain · sandy hardpack                    ALL-ROUND 20
+rain · slushy gravel                     MUD 1
+rain · soft gravel                       MUD 19
+rain · tarmac                            ALL-ROUND 10
+rain · wet clay                          MUD 20
+rain · white gravel                      MUD 5
+snow · cold tarmac                       ALL-ROUND 1
+snow · gravel                            MUD 2
+snow · hardpack                          MUD 1
+snow · muddy gravel                      MUD 2
+snow · slushy gravel                     MUD 1
+snow · soft gravel                       MUD 2
+snow+freeze · cold tarmac                STUDDED 2
+snow+freeze · damp gravel                STUDDED 3
+snow+freeze · muddy gravel               STUDDED 7
+snow+freeze · packed snow                STUDDED 32
+snow+freeze · slushy gravel              STUDDED 3
+snow+freeze · soft gravel                STUDDED 9

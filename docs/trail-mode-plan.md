@@ -1,0 +1,294 @@
+# Trail mode — plan (v2, decisions in, nothing built yet)
+
+An off-road buggy mode inside Project Rally. A generated route that mixes dirt
+roads, two-tracks and open ground, marked by natural signs, earlier cars' tyre
+tracks and pairs of coloured smoke sticks. Width runs from "barely wider than the
+car" to a wide-open wash. Driving is bouncier and jumpier than the rally game.
+
+## Decisions (from the user, 2026-12-08)
+
+| # | Decision |
+| --- | --- |
+| Name | **TRAIL** |
+| Menu | A **RALLY / TRAIL toggle** in the main menu. It switches the menu items **and the menu backdrop** (trail dioramas with the buggy). The choice is remembered. |
+| Content | **Endless trail runs**, **6 fixed trail stages** and **trail stages from seed** (with save and share like rally) |
+| Vehicle | **One buggy** to start. The player can **choose its main body colour** (deferred: see Later). |
+| Biomes | **Desert, moor, alpine, jungle** first. A registry where adding a trail biome is one entry, with the same seed and era guarantees as rally. |
+| Gates | **Missed smoke gate = time penalty** (+10 s; tune in WP7) |
+| Jumps | **A mix:** big Baja-style air now and then, grounded bumpy driving most of the time (see 2.3) |
+| Co-driver | **Full calls** |
+| Damage | **Same as rally** |
+| Phones | Not the top priority, but **performance matters**: budgets and browser measurements are part of done |
+| Agents | **Fewer and slower is fine.** Browser tests are fine for performance and final looks. |
+
+---
+
+## 0. Ground rules (every agent reads this)
+
+1. **Rally stays byte-identical.** Every existing stage, seed, saved stage and endless route must build
+   the same road, and every rally car must drive the same:
+   - `deno run -A --unstable-sloppy-imports scripts/fingerprint.ts 300` → same output as the baseline in `docs/baselines/`
+   - `scripts/era-check.ts` → `bad: 0 moved: 0`
+   - `scripts/tire-bench.ts`, `scripts/crash-bench.ts` → same output as the baseline
+   - `npm run typecheck`, `npm run build` pass
+2. **Trail code lives in `src/trail/`.** Shared files get only **hooks**: small, optional, default-off
+   extension points. No `if (trail)` scattered around.
+3. **Separate random numbers.** Trail generation uses its own RNG streams and its own seed salt, so rally seed 1234
+   and trail seed 1234 are unrelated, and nothing on the rally side moves.
+4. **`main.ts` has one owner at a time** (the Opus lane).
+5. **Trail storage uses its own keys** (`trail:` prefix for records, ghosts and saved stages; settings fields named `trail*`).
+   Rally data is never read or written by trail code. Existing backups import unchanged.
+
+---
+
+## 1. Reuse map
+
+| Area | Reuse | New for trail |
+| --- | --- | --- |
+| Route and streaming | `EndlessTrack`: centreline, 160 m tiles, sectors, conditions, `Track` interface | `TrailTrack extends EndlessTrack`: trail types, width and clarity profile, wider corridor, soft edges |
+| Fixed / seeded stages | The `TrackSpec` → stage idea, `specFromSeed`, ratings UI patterns | `TrailSpec` + `trailSpecFromSeed`. **All trail stages are built by `TrailTrack` with a finite length** (endless already supports a set length), so one generator serves all three content types. `Stage` is not used for trail. |
+| Corner shape | `RoadPlanner` (`roadgen.ts`) | Trail `PlanOptions` (looser, more kinks); no T/E ratings |
+| Ground mesh | `EndlessView`, `ground.ts` drape and adaptive ground | Clarity-blended edge, tyre-track strips, a bump detail function in the shader |
+| Physics ground | `heightAt` / `physicsHeightAt` / `surfaceAt` | Bump fields: whoops, washboard, rocks, kickers, drops |
+| Vehicle | `Vehicle` (params are already one flat object, a bump stop already exists at `vehicle.ts:491`) | Buggy preset, progressive bump stop curve, pitch control in the air |
+| Car model | `CarModel` pipeline: paint, damage, wreck, shadow | `src/trail/buggy.ts`: tube frame, exposed long-travel arms, big tyres; colour picker |
+| Markers | `knock.ts` knock-downs | `smokeStick` kind + billboard smoke column; cairns, flags, broken bushes; tyre-track strips |
+| Timing | sectors, splits, ghosts, results | Gates = smoke-stick pairs → checkpoints + penalty |
+| Co-driver | pace notes | Plus trail calls: "whoops", "narrow", "jump", "big jump", "wash", "rocks", "keep in", "gate" |
+| Menus | `openMainMenu`, builder, saved list, `MenuBackdrop` (`menuScene.ts`) | RALLY/TRAIL toggle, trail menu items, `TRAIL_MENU_SCENES` |
+| Dust, audio, camera | `Dust`, `sound/*`, `ChaseCamera` | More dust, suspension and landing sounds, a trail chase camera |
+
+**Off in trail** (by config, not deleted): T/E ratings, villages, guard rails, spectator tape,
+tunnels, aqueducts, ski runs, hilltop towns.
+
+---
+
+## 2. Design
+
+### 2.1 Main menu toggle and backdrop
+
+- A segmented **RALLY | TRAIL** control at the top of the main menu panel, next to the FULL SCREEN button.
+  It works by tap, with LB/RB on a gamepad and with ←/→ on the keyboard when focused.
+  It is saved as `settings.menuMode`.
+- **TRAIL menu items:** BUGGY (colour) · TRAIL STAGES (6) · TRAIL BUILDER (seed or endless) · SAVED TRAILS ·
+  SETTINGS · DEVICE CHECK · WHAT'S NEW. Shared screens (settings, device check) stay the same.
+- **Backdrop:** `MenuBackdrop` takes a scene list. `TRAIL_MENU_SCENES` holds 4 dioramas, one per trail biome:
+  the buggy parked on a two-track, with a pair of smoke sticks, ruts and dust in the air.
+  When the mode toggles, the backdrop rebuilds a step per frame (as it already does), with a short cross-fade.
+  RALLY keeps today's six scenes untouched.
+- Scenes reuse the diorama builder with an optional "trail dressing" layer (ruts instead of a road ribbon, sticks, cairns).
+
+### 2.2 Trail types (why the route is less clear than rally)
+
+Each 250 m piece gets a **type**, which sets its width, surface, edge sharpness and markings:
+
+| Type | Half width | Look | Marking |
+| --- | --- | --- | --- |
+| `dirtRoad` | 3–4.5 m | gravel road, softened edges | natural edges |
+| `twoTrack` | 1.6–2.4 m | two worn ruts, grass or sand between | tyre tracks |
+| `singleLane` | **1.3–1.7 m** (buggy ≈ 2.1 m wide) | rocky, banked, overgrown | cairns, broken bushes |
+| `open` | no road, a 25–60 m drivable band | plain ground | **smoke-stick pairs** every 80–200 m + earlier cars' tracks |
+| `wash` | 8–20 m | sandy dry riverbed, soft sand | the banks |
+| feature: `whoops` / `rocks` / `washboard` | added over any type | | co-driver call + a warning stick |
+
+- Widths ease over 40–120 m, except at a **neck** (a sudden narrow gap, always called by the co-driver).
+- **Clarity**, 0–1 per metre, is the one number that makes the route hard to read. The mesh uses it to blend road
+  colour into ground and to set rut depth; physics uses it to blend road grip into ground grip.
+  Two `open` pieces never come in a row, and the next gate's smoke is always visible from the last one.
+- **Earlier cars' tracks** follow a racing line (toward the apexes, with noise). Now and then a set cuts a corner
+  outside the gates, as a trap.
+- **Smoke colours mean something:** the left stick is one colour and the right is another, per biome palette,
+  and a warning stick (orange) comes before a hazard.
+
+### 2.3 Jumps and bumps: the mix
+
+Per km, on average, tuned per biome:
+
+| Element | Frequency | Size | Where |
+| --- | --- | --- | --- |
+| Rough ground (bumpiness noise) | always, everywhere off tarmac | 2–8 cm | all |
+| Washboard | 0–1 stretch of 100–200 m | 3–5 cm, 0.8 m wavelength (physics + shading only) | `dirtRoad`, `wash` |
+| Whoops | 1–2 sections of 6–14 bumps | 0.3–0.7 m, 6–10 m apart | `twoTrack`, `wash`, `open` |
+| Small kickers / crests | 2–4 | 0.5–2 s airtime at speed | anywhere straight-ish |
+| **Big jump** | **1 every 1.5–3 km** | 3–5 s airtime, a long, built-up landing slope | `dirtRoad` / `wash` with ≥ 80 m straight after |
+| Rock garden | 0–1 | 0.3–0.6 m rocks to crawl or pick a line through | `singleLane`, `rocks` |
+| Drop-off | 0–1 | 1–2 m step down | `open`, `wash` banks |
+
+- Biomes shift the mix: **desert** = big jumps and whoops, **moor** = two-tracks and washboard, **alpine** = rocks,
+  narrow and drops, **jungle** = mud, ruts and kickers.
+- Big jumps get a co-driver call and a warning-stick pair. The landing is always longer than the jump at the top speed
+  you can reach there (the generator checks this).
+- **"What you see is what you hit":** whoops, kickers and drops are shaped into the 2.5 m height grid. Washboard
+  and small rocks are an **analytic bump function** used the same way in `physicsHeightAt` and in the ground vertex
+  shader, so there's no extra grid memory.
+
+### 2.4 Buggy
+
+- Preset (starting values, tuned in WP7): `restLength 0.62`, `wheelRadius 0.46`, `springK ~26000`, `damper ~4200`,
+  `reboundRatio 1.6`, a progressive bump stop over the last 0.12 m, `airGravity 1.12`, `mass 1500`, 4WD with a 30% front
+  split, lower `turnAssist` and `driftAssist`, and **pitch in the air** with throttle and brake.
+- Model: tube frame, roll cage, long arms that follow `WheelState` compression, big knobbly tyres, a spare tyre on the back,
+  light bar. **Main body colour** comes from a 12-swatch picker (plus "random"), saved in `settings.trailBuggyColor`.
+  Accent colours derive from the body colour so every pick looks designed. The colour also tints the ghost.
+- Damage and wreck reuse the existing systems with the buggy's own part list (panels, light bar, spare tyre).
+
+### 2.5 Seeds and biomes (built to grow)
+
+- `src/trail/biomes.ts`: **`TRAIL_BIOMES`**, an append-only list. Each entry is
+  `{ id, base: '<rally biome id>', trailEra, weight, mix: {types, jumps, features}, palette: {smokeL, smokeR, warn}, surfaces, dressing }`.
+  It **references** a rally biome for palette, sky, trees and weather instead of copying it.
+- **Era rule, the same as rally:** the first 4 biomes are trail era 0. A new biome is appended with `trailEra` one above
+  the newest. Seed → biome uses a weighted per-name draw like `newerBiome` (generalised to take the list, the era and a
+  salt; the rally call keeps exactly its current inputs). **An old trail seed never changes biome or route when a
+  biome is added.**
+- `TrailSpec` stores `trailEra`. Saved trails and share codes carry it, so they always rebuild the same.
+- Fixed stages (`TRAIL_STAGES`, 6): named seeds pinned to an era. 2× desert, then moor, alpine, jungle, and one
+  "mixed" stage with a biome change. They are **frozen at release** by a trail fingerprint, so records stay valid.
+- New scripts: `scripts/trail-fingerprint.ts` and `scripts/trail-era-check.ts`, which mirror the rally ones.
+- **Adding a trail biome later = one `TRAIL_BIOMES` entry + one menu scene + run both trail scripts.**
+  This is written up in a comment at the top of `src/trail/biomes.ts` and in the README.
+
+### 2.6 Rules and HUD
+
+- Gates are checkpoints. A missed gate is **+10 s**, shown at once ("GATE MISSED +10") and listed on the results screen.
+- The HUD has a small arrow to the next gate on `open` pieces, plus the existing minimap.
+- Leaving the trail is allowed. Trail AUTO RESET measures distance **from the corridor** and resets to the
+  **last gate passed**. WRONG WAY works as it does today.
+- Damage is the same as rally (Q7).
+
+### 2.7 Performance budget
+
+- Smoke: one instanced billboard column per stick with a code-made, scrolling texture. Only the ~6 nearest animate.
+- Tyre tracks and ruts: draped strips in the existing ground pass, one draw call per tile.
+- Wider corridor: keep the dense `NEAR_R` band and use coarser adaptive blocks in the open.
+- **Budget:** a trail run stays within +15% of an endless rally run in draw calls and frame time, on HIGH and on
+  ULTRA LOW, measured in the browser pane at desktop size and at the mobile preset.
+
+---
+
+## 3. Work plan (two lanes, plus a checker)
+
+Fewer, longer-lived agents, so there's less re-reading of context:
+
+- **Lane A: Opus**, one agent, serial. The hard parts and `main.ts`.
+- **Lane B: Sonnet**, one agent, serial, in its own worktree. Self-contained visual and audio modules,
+  each against the contract file from WP0.
+- **Checker: Haiku**, after every merge.
+
+```
+Lane A (Opus):    WP0 seams ─► WP1 generator+seeds ─► WP2 buggy physics ─► WP6 integration+menu ─► WP7 tuning
+Lane B (Sonnet):           └► WP3 buggy model+colour ─► WP4 markers+smoke ─► WP5 audio ─► WP8 backdrop scenes ─► WP9 perf
+Checker (Haiku):  after every merge: baselines + typecheck + build + browser smoke test
+```
+
+Lane B starts as soon as WP0's contract (`src/trail/types.ts`) is merged. Lane B never edits shared files: it
+delivers modules plus a demo in `preview.ts` / `garage.html` style. Lane A wires them in.
+
+### WP0 · Seams, contract, baselines · Opus · M · **DONE (branch `trail/wp0`)**
+
+What landed (the list of hooks is at the top of `src/trail/types.ts`):
+- `docs/baselines/`: era-check, tire-bench, crash-bench and fingerprint (120), plus how to re-run them.
+- `biomes.ts`: `pickByEra(list, seed, era, originalWeight, salt)`; `newerBiome` calls it with the rally inputs it always had.
+- `endless.ts`: every `EndlessTrack` member is `protected`; `EndlessConfig.plan` overrides planner options.
+  Features are switched off by overriding their protected methods (`dressSlot`, `dressVistas`, `buildSwitchbacks`,
+  `placeSetPieces`, `placeLandmarks`), not by flags.
+- `endlessMesh.ts`: every `EndlessView` member is `protected`; hooks `tintRoad`, `dressPiece`, `dressTile` (no-ops).
+- `vehicle.ts`: params `bumpStop`, `bumpStopK`, `bumpStopRebound`, `bumpStopProg`, `airPitch` (the defaults are the
+  rally's old fixed values; `airPitch` 0). Throttle in the air lifts the nose (checked).
+- `knock.ts`: `registerKnockKind(name, spec)`.
+- `menuScene.ts`: `MenuBackdrop.setScenes(scenes, dresser)` (also swaps on a still backdrop) and the `SceneDresser` type.
+- `settings.ts`: `menuMode` ('rally'), `trailBuggyColor` (0).
+- `src/trail/types.ts`: the contract.
+- **Changed from the plan:** the `GameMode` seam in `main.ts` is left to WP6, which has a real mode to fit it to.
+  `main.ts` is untouched so far.
+
+Original brief:
+- Owns: hooks in `endless.ts`, `endlessMesh.ts`, `vehicle.ts`, `knock.ts`, `camera.ts`, `menuScene.ts`, `biomes.ts`
+  (generalising the draw only), `main.ts`; new `src/trail/types.ts`, `docs/baselines/`.
+- Do: record baselines; make `EndlessTrack` overridable (`halfAt`, `drySurfaceAt`, `physicsHeightAt`, piece dressing,
+  corridor, planner options, extra features off); `EndlessView` clarity and extra-strips hooks; `Vehicle` preset plus
+  optional bump-stop curve and air pitch; a register-a-kind API in `knock.ts`; `MenuBackdrop` taking a scene list and a
+  dressing callback; `newerBiome` → generic `pickByEra(list, seed, era, salt)` with rally calling it with today's inputs;
+  a `GameMode` seam in `main.ts`.
+- Done when all baselines are identical and the game plays as before (a browser smoke test).
+
+### WP1 · Trail generator, specs and seeds · Opus · L
+- Owns: `src/trail/track.ts`, `segments.ts`, `biomes.ts`, `specs.ts` (`TrailSpec`, `trailSpecFromSeed`, `TRAIL_STAGES`),
+  `scripts/trail-stats.ts`, `trail-fingerprint.ts`, `trail-era-check.ts`.
+- Done when: the stats for 50 seeds per biome match 2.2 and 2.3 (type mix, width histogram, gate spacing, jumps per km,
+  landing checks); the same seed gives the same trail; trail-era-check passes with 2 made-up future biomes.
+
+### WP2 · Buggy physics · Opus · L
+- Owns: `src/trail/vehicle.ts`, `src/trail/bumps.ts`, `scripts/trail-bench.ts`.
+- Done when the bench passes: straight whoops at 60 km/h with no rollover, a big jump landed nose-level with
+  neutral input, the pitch control can save a nose-heavy jump, a rock garden can be crawled, and the rally benches
+  are unchanged.
+
+### WP3 · Buggy model · Sonnet · M
+
+**Colour picker deferred (user, 2026-12-08):** WP3 builds the buggy with one fixed default livery, but keeps the body
+colour as a single input (`BuggyColors`), so the picker can be added later without touching the model. See **Later**.
+
+- Owns: `src/trail/buggy.ts`, `src/trail/buggyPaint.ts`, `src/trail/colors.ts` (the 12 swatches and accent derivation).
+- Done when: the buggy shows in a garage-style preview with animated suspension, in every swatch;
+  it has at most the heaviest rally car's triangle count + 30%; damage parts break off.
+
+### WP4 · Markers, smoke and tyre tracks · Sonnet · M
+- Owns: `src/trail/marks.ts`, `src/trail/smoke.ts`, `src/trail/tracks.ts` (strip builder from a polyline).
+- Done when a demo scene shows sticks in all biome palettes, cairns, flags and a tyre-track strip,
+  with ≤ 2 draw calls per marker type and smoke animating only near the camera.
+
+### WP5 · Off-road audio · Sonnet · S
+- Owns: `src/sound/offroad.ts`. Thumps, bump-stop clunk, landing, rattle, all from `WheelState`, all procedural.
+
+### WP6 · Integration + menu toggle · Opus · L
+- Owns: `src/trail/view.ts`, `src/trail/mode.ts`, `main.ts`, `camera.ts` (trail preset), `settings.ts` (trail fields).
+- Joins WP1–WP5; adds the RALLY/TRAIL toggle and trail menus (stages, builder with seed/endless, saved trails, buggy colour),
+  gates, penalty and HUD arrow, trail reset, co-driver calls, records and ghosts under `trail:`, share codes.
+- Done when: every content type plays start to finish; the toggle persists and switches menus and the backdrop;
+  rally is unchanged (checker).
+
+### WP7 · Tuning · Opus + your playtests · iterative
+Buggy feel, type and jump mix per biome, gate density, penalty size. Then **freeze the 6 stages** (trail fingerprint baseline).
+
+### WP8 · Menu backdrop scenes · Sonnet · S
+- Owns: `src/trail/menuScenes.ts`. Four trail dioramas through WP0's backdrop hook. Done when they're checked in the browser.
+
+### WP9 · Performance and looks pass · Sonnet · S–M
+Measure draw calls and frame time in the browser pane (desktop + mobile preset, HIGH + ULTRA LOW) on a trail run vs an
+endless rally run; screenshot each biome. Report offenders; Opus fixes what needs judgment.
+
+### Checker · Haiku · after every merge
+Baselines (rally fingerprint, era-check, tire-bench, crash-bench), plus trail-fingerprint once frozen, typecheck,
+build, and a browser smoke test: a forest stage, an endless rally run, a trail stage, toggling the menu.
+
+### Release
+Version bump, changelog entry (`version.ts`), README section "Trail mode", including how to add a trail biome.
+
+---
+
+## 4. Cost notes
+
+- Two long-lived lanes instead of many short agents, so each keeps its context and there's little re-reading.
+- The contract first (`types.ts`): Lane B never needs Lane A's code.
+- Briefs give file paths and line ranges; no agent reads `main.ts`, `stage.ts` or `endless.ts` whole.
+- Headless scripts prove generation and physics; the browser is used for looks, the menu and performance (WP6, WP8, WP9, checker).
+- Rough sizes: WP0 M, WP1 L, WP2 L, WP3 M, WP4 M, WP5 S, WP6 L, WP7 iterative, WP8 S, WP9 S–M.
+
+## Later (deferred, return to these)
+
+- **Buggy body colour picker** (deferred 2026-12-08). The 12 swatches, accent derivation, the BUGGY menu item and the ghost tint.
+  `settings.trailBuggyColor` already exists (default 0) and the buggy model takes its colours as one `BuggyColors` input.
+  Do it with or after WP6, when there is a trail menu to put it in.
+
+## 5. Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| Hooks change rally behaviour | Byte-identical baselines in WP0, re-run by the checker after every merge |
+| Generalising `newerBiome` moves rally seeds | Rally keeps its exact inputs and salt; `era-check` + fingerprint prove it |
+| Bumps look flat on the 2.5 m grid | Big shapes in the grid; washboard and small rocks as an analytic function shared by physics and shader |
+| Narrow trail + a 2.1 m buggy is frustrating | Wider-FOV trail camera, "neck" calls, forgiving rock push-out |
+| Open pieces confuse players | Never two in a row; next gate smoke visible; HUD gate arrow |
+| Tuning changes break fixed-stage records | Freeze the 6 stages with the trail fingerprint only after WP7; before that, no trail records are kept as "official" |
+| Smoke columns cost too much on phones | Billboards, nearest 6 animated |

@@ -61,6 +61,12 @@ export const defaultParams = {
   driftAssist: 1, // 0 = pure tyre physics, 1 = full assist
   driftAngle: 0.52, // rad: slide angle with the steering held fully into the corner (~30°)
   driftCarve: 1.25, // how strongly steering bends the car's path while sliding
+  // Long-travel suspension (trail buggy); the defaults are the rally cars' fixed values.
+  bumpStop: 0.04, // m of travel at the top of the stroke where the bump stop works
+  bumpStopK: 250000, // N/m of bump-stop compression while compressing
+  bumpStopRebound: 90000, // N/m while extending (less: absorbs more than it gives back)
+  bumpStopProg: 0, // 0 = linear; >0 stiffens toward full travel: k * (1 + prog * depth / bumpStop)
+  airPitch: 0, // rad/s² of pitch from throttle (nose up) and brake (nose down) while airborne
 };
 export type VehicleParams = typeof defaultParams;
 
@@ -488,7 +494,12 @@ export class Vehicle {
       f += P.antiRoll * (wh.compression - (other.contact ? other.compression : 0));
       // Bump stop.
       // Bump stop: absorbs more than it gives back, so landings don't bounce.
-      if (wh.compression > P.restLength - 0.04) f += (wh.compression - (P.restLength - 0.04)) * (vel < 0 ? 90000 : 250000);
+      if (wh.compression > P.restLength - P.bumpStop) {
+        const depth = wh.compression - (P.restLength - P.bumpStop);
+        let k = vel < 0 ? P.bumpStopRebound : P.bumpStopK;
+        if (P.bumpStopProg > 0) k *= 1 + (P.bumpStopProg * depth) / P.bumpStop;
+        f += depth * k;
+      }
       suspF[i] = Math.max(0, f);
     }
 
@@ -726,6 +737,8 @@ export class Vehicle {
       this.v.y -= 9.81 * (P.airGravity - 1) * dt;
       // A touch of air stability so jumps land nose-first.
       this.w.multiplyScalar(1 - 1.2 * dt);
+      // Throttle lifts the nose, brake drops it (trail buggy; 0 on rally cars).
+      if (P.airPitch > 0) this.w.addScaledVector(this.right, (throttle - brake) * P.airPitch * dt);
     }
     this.p.addScaledVector(this.v, dt);
     const wq = tmp.q.set(this.w.x, this.w.y, this.w.z, 0).multiply(this.q);

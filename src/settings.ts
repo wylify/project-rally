@@ -120,6 +120,10 @@ export interface Settings {
   gfxChecked: boolean;
   /** Menu background: a moving scene or a still picture ('auto': still on ULTRA LOW). */
   menuScene: 'auto' | 'live' | 'static';
+  /** Which game the main menu shows: the rally or trail mode. */
+  menuMode: 'rally' | 'trail';
+  /** Trail buggy body colour (index into the buggy swatches; -1: random each run). */
+  trailBuggyColor: number;
 }
 
 export type NotePos = 'bottom-left' | 'bottom' | 'middle' | 'top-left';
@@ -185,6 +189,8 @@ const defaults: Settings = {
   resolution: 'auto',
   gfxChecked: false,
   menuScene: 'auto',
+  menuMode: 'rally',
+  trailBuggyColor: 0,
 };
 
 function load(): Settings {

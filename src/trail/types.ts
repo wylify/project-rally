@@ -1,0 +1,145 @@
+// Trail mode: the contract every trail module is built against.
+//
+// Trail is an off-road buggy mode beside the rally (docs/trail-mode-plan.md).
+// Its route is a road built by EndlessTrack (endless.ts), extended by
+// TrailTrack, so everything that works on a Track (car, camera, timing,
+// ghosts, pace notes) works on a trail. This file holds only types and fixed
+// constants, so modules on either side can be written apart from each other.
+//
+// Hooks in the shared code that trail plugs into (all do nothing for rally):
+//   endless.ts      EndlessConfig.plan; every EndlessTrack member is protected,
+//                   so TrailTrack overrides halfAt, drySurfaceAt,
+//                   physicsHeightAt, dressSlot, dressVistas, buildSwitchbacks,
+//                   placeSetPieces, placeLandmarks...
+//   endlessMesh.ts  EndlessView.tintRoad / dressPiece / dressTile
+//   vehicle.ts      params bumpStop, bumpStopK, bumpStopRebound, bumpStopProg, airPitch
+//   knock.ts        registerKnockKind (smoke sticks)
+//   menuScene.ts    MenuBackdrop.setScenes(scenes, dresser)
+//   biomes.ts       pickByEra (seed -> biome draw, with TRAIL_SALT)
+//   settings.ts     menuMode, trailBuggyColor
+
+import type * as THREE from 'three';
+import type { EraEntrant } from '../biomes';
+import type { Surface } from '../biomes';
+import type { WheelState } from '../vehicle';
+
+// ---------------------------------------------------------------- seeds and storage
+
+/** Salt of the trail biome draw (`pickByEra`). Never change it: every trail seed would move. */
+export const TRAIL_SALT = 0x3c6ef372;
+/** Salt mixed into a trail seed before anything else is rolled, so trail seed N
+ *  and rally seed N are unrelated. Never change it. */
+export const TRAIL_SEED_SALT = 0x510e527f;
+/** Prefix of every localStorage key trail writes (records, ghosts, saved trails). */
+export const TRAIL_STORE = 'trail:';
+
+// ---------------------------------------------------------------- biomes
+
+/** How often each trail kind comes up (relative weights). */
+export type KindMix = Partial<Record<TrailKind, number>>;
+
+/** Per km, on average (see the plan, 2.3). */
+export interface JumpMix {
+  whoops: number;
+  kickers: number;
+  /** Big jumps per km (1 every 1.5-3 km: 0.33-0.67). */
+  bigJumps: number;
+  washboard: number;
+  rocks: number;
+  drops: number;
+}
+
+/** A trail landscape. Append-only list (trail/biomes.ts): a new one gets `era`
+ *  one above the newest, so every older trail seed keeps its biome and route. */
+export interface TrailBiome extends EraEntrant {
+  /** The rally biome lending palette, sky, trees, weather and grip (biomes.ts id). */
+  base: string;
+  name: string;
+  kinds: KindMix;
+  jumps: JumpMix;
+  /** Smoke colours: left stick, right stick, warning stick. */
+  smoke: [number, number, number];
+  /** Surfaces of the trail kinds, where they differ from the base biome's road. */
+  surfaces?: Partial<Record<TrailKind, Surface>>;
+}
+
+// ---------------------------------------------------------------- the route
+
+/** What a stretch of trail is (the plan, 2.2). */
+export type TrailKind = 'dirtRoad' | 'twoTrack' | 'singleLane' | 'open' | 'wash';
+
+/** Something laid over the trail at a place. */
+export type TrailFeatureKind = 'whoops' | 'washboard' | 'kicker' | 'bigJump' | 'rocks' | 'drop' | 'neck';
+
+export interface TrailFeature {
+  kind: TrailFeatureKind;
+  /** Centreline samples [from, to) it covers (1 m apart). */
+  from: number;
+  to: number;
+  /** Size: bump or jump height, drop depth (m). */
+  size: number;
+  /** Whoops / washboard: distance between bumps (m). */
+  spacing?: number;
+}
+
+/** The trail at one centreline sample. */
+export interface TrailSample {
+  kind: TrailKind;
+  /** Half width of the trail (m): ~1.3 (single lane) .. ~20 (wash). */
+  half: number;
+  /** 0 = invisible (open ground) .. 1 = a clear road. */
+  clarity: number;
+  /** Sideways offset of the racing line earlier cars wore (m, + left). */
+  line: number;
+}
+
+/** A pair of smoke sticks the car must pass between. */
+export interface Gate {
+  /** Centreline sample it stands at. */
+  index: number;
+  /** Half the distance between the sticks (m). */
+  half: number;
+  /** Warning gate before a hazard (orange smoke), else a route gate. */
+  warn: boolean;
+}
+
+// ---------------------------------------------------------------- stages
+
+/** A trail stage: like a rally TrackSpec, much smaller. Any seed is a stage. */
+export interface TrailSpec {
+  id: string;
+  name: string;
+  /** Trail biome id. */
+  biome: string;
+  seed: number;
+  /** Length in km (0 = endless). */
+  lengthKm: number;
+  /** Trail biomes the seed could roll when it was made (see pickByEra). */
+  era: number;
+}
+
+/** Time added for each missed gate (s). */
+export const GATE_PENALTY = 10;
+
+// ---------------------------------------------------------------- vehicles
+
+/** A trail vehicle's body colour choice: index into the swatches. */
+export interface BuggyColors {
+  body: number;
+  /** Derived from the body colour so every pick looks designed. */
+  frame: number;
+  accent: number;
+}
+
+/** What the game needs of a trail vehicle model (CarModel has the same shape). */
+export interface VehicleModel {
+  root: THREE.Group;
+  update(car: { p: THREE.Vector3; q: THREE.Quaternion }, wheels?: WheelState[]): void;
+  updateRigid(p: THREE.Vector3, q: THREE.Quaternion, spin: number): void;
+  setLamps(headL: boolean, headR: boolean, tailL: boolean, tailR: boolean): void;
+}
+
+// ---------------------------------------------------------------- modes
+
+/** The two games behind the main menu. */
+export type GameMode = 'rally' | 'trail';

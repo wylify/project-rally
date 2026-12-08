@@ -358,35 +358,35 @@ interface View {
 export class EndlessView {
   readonly root = new THREE.Group();
   /** Geometry made from here on belongs to this run (see `releaseSceneryAfterUpload`). */
-  private since = nextGeometryId();
-  private kit: Kit;
-  private tileViews = new Map<number, View>();
-  private pieceViews = new Map<number, THREE.Object3D>();
+  protected since = nextGeometryId();
+  protected kit: Kit;
+  protected tileViews = new Map<number, View>();
+  protected pieceViews = new Map<number, THREE.Object3D>();
   /** Piece currently being built step by step. */
-  private pieceJob: { p: number; group: THREE.Group; it: Generator<void, void, void> } | null = null;
-  private tileJob: { t: Tile; group: THREE.Group; it: Generator<number, void, void>; version: number } | null = null;
-  private farViews = new Map<number, View>();
-  private farDirty = new Set<number>();
-  private farVersion = 0;
-  private palCache = new Map<number, Pal>();
-  private water: THREE.Mesh | null = null;
-  private sand = new THREE.Color();
-  private wetSand = new THREE.Color();
+  protected pieceJob: { p: number; group: THREE.Group; it: Generator<void, void, void> } | null = null;
+  protected tileJob: { t: Tile; group: THREE.Group; it: Generator<number, void, void>; version: number } | null = null;
+  protected farViews = new Map<number, View>();
+  protected farDirty = new Set<number>();
+  protected farVersion = 0;
+  protected palCache = new Map<number, Pal>();
+  protected water: THREE.Mesh | null = null;
+  protected sand = new THREE.Color();
+  protected wetSand = new THREE.Color();
   /** Surf and boats, in stretches of coast `SHORE_M` long. */
-  private shores = new Map<number, THREE.Group>();
-  private surfMat = surfMaterial(0.72);
-  private firstPiece = 0;
+  protected shores = new Map<number, THREE.Group>();
+  protected surfMat = surfMaterial(0.72);
+  protected firstPiece = 0;
   ahead = 0;
-  private reach = 1;
-  private farR = 0;
-  private mix = { k0: 0, k1: 0, t: 0 };
-  private lmix = { n0: 0, n1: 0, t: 0 };
+  protected reach = 1;
+  protected farR = 0;
+  protected mix = { k0: 0, k1: 0, t: 0 };
+  protected lmix = { n0: 0, n1: 0, t: 0 };
   /** Biome leg the far ring was last built for, and the water's current colour. */
-  private farLeg = -1;
-  private waterMix = -1;
-  private tmpObs: EObstacle[] = [];
+  protected farLeg = -1;
+  protected waterMix = -1;
+  protected tmpObs: EObstacle[] = [];
   /** Sector whose colours the far ring was last built with. */
-  private farSector = -1;
+  protected farSector = -1;
 
   constructor(
     readonly track: EndlessTrack,
@@ -412,7 +412,7 @@ export class EndlessView {
   }
 
   // ---------------------------------------------------------------- palettes
-  private palK(k0: number, k1: number, step: number, n: number): Pal {
+  protected palK(k0: number, k1: number, step: number, n: number): Pal {
     const key = (k0 * 64 + step) * 65536 + n;
     let p = this.palCache.get(key);
     if (!p) {
@@ -424,8 +424,8 @@ export class EndlessView {
     return p;
   }
 
-  private legPals = new Map<number, Pal>();
-  private palAt(i: number): Pal {
+  protected legPals = new Map<number, Pal>();
+  protected palAt(i: number): Pal {
     const m = this.track.mixAt(i, this.mix);
     const step = m.k0 === m.k1 ? 0 : Math.round(m.t * 16);
     const l = this.track.legMixAt(i, this.lmix);
@@ -440,14 +440,14 @@ export class EndlessView {
   }
 
   /** Builds the shared textures leg n will need (tree cards, grass, road). */
-  private prewarm(n: number): void {
+  protected prewarm(n: number): void {
     const bm = this.track.legBiome(n);
     this.kit.cards(bm.snowCaps, bm);
     this.kit.roadMat(0, bm.roadKind);
   }
 
   /** Lakes take the colour of the biome the car is in. */
-  private tintWater(progress: number): void {
+  protected tintWater(progress: number): void {
     if (!this.water) return;
     const l = this.track.legMixAt(progress, this.lmix);
     const key = l.n0 * 64 + (l.n0 === l.n1 ? 0 : Math.round(l.t * 32));
@@ -463,8 +463,8 @@ export class EndlessView {
   }
 
   // ---------------------------------------------------------------- shading
-  private rockNow = new THREE.Color();
-  private groundAt(p: Pal, x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw: number): [number, number] {
+  protected rockNow = new THREE.Color();
+  protected groundAt(p: Pal, x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw: number): [number, number] {
     const b = this.track.base;
     const water = this.track.waterLevel;
     const n = fbm(x / 30, z / 30, b.seed + 5, 2) * 0.5 + 0.5;
@@ -514,7 +514,7 @@ export class EndlessView {
   }
 
   /** Soft shadow footprint of an obstacle: [centre x, centre z, radius, strength]. */
-  private shadowOf(o: EObstacle, p: Pal, out: number[]): void {
+  protected shadowOf(o: EObstacle, p: Pal, out: number[]): void {
     let r = 1;
     let h = 1.5;
     let k = 0.25;
@@ -533,10 +533,10 @@ export class EndlessView {
     out[2] = r;
     out[3] = Math.min(0.9, k * p.shadow);
   }
-  private sh = [0, 0, 0, 0];
+  protected sh = [0, 0, 0, 0];
 
   /** Shadow factor at a point from nearby obstacles (road ribbon). */
-  private shadeAt(x: number, z: number, p: Pal): number {
+  protected shadeAt(x: number, z: number, p: Pal): number {
     let s = 1;
     for (const o of this.track.obstaclesIn(x - 12, z - 12, x + 12, z + 12, this.tmpObs)) {
       this.shadowOf(o, p, this.sh);
@@ -549,9 +549,9 @@ export class EndlessView {
     return s;
   }
 
-  private rockTints = new Map<number, THREE.Color>();
+  protected rockTints = new Map<number, THREE.Color>();
   /** Tint turning the start biome's rock colour into that of leg n. */
-  private rockTint(n: number): THREE.Color {
+  protected rockTint(n: number): THREE.Color {
     let c = this.rockTints.get(n);
     if (!c) {
       const a = new THREE.Color(this.track.base.rockColor);
@@ -563,7 +563,7 @@ export class EndlessView {
   }
 
   /** The terrain's own colour and mix at any point, as its tiles draw it. */
-  private groundSampler(): (x: number, z: number) => number[] {
+  protected groundSampler(): (x: number, z: number) => number[] {
     const tr = this.track;
     const cache = new Map<string, number[]>();
     const c = new THREE.Color();
@@ -597,7 +597,7 @@ export class EndlessView {
   }
 
   // ---------------------------------------------------------------- tiles
-  private repIndex(t: Tile): number {
+  protected repIndex(t: Tile): number {
     const cx = t.x0 + TILE_M / 2;
     const cz = t.z0 + TILE_M / 2;
     const tr = this.track;
@@ -616,7 +616,7 @@ export class EndlessView {
 
   /** Builds a terrain tile into `group` in steps; the first step yields the
    *  tile's data version the result is based on. */
-  private *buildTile(t: Tile, group: THREE.Group): Generator<number, void, void> {
+  protected *buildTile(t: Tile, group: THREE.Group): Generator<number, void, void> {
     const tr = this.track;
     tr.ensureHeights(t);
     tr.populateTile(t, this.quality);
@@ -758,10 +758,11 @@ export class EndlessView {
     for (const sc of t.scrub) trees.push({ x: sc.x, z: sc.z, y: tr.heightAt(sc.x, sc.z) - 0.1, rot: sc.r * 6.28, s: sc.s, sp: tr.pickSpecies(sc.r, tr.legBiome(sc.leg)), bright: 0.8 + sc.r * 0.3, leg: sc.leg });
     yield t.version;
     this.addTrees(group, trees, repPal);
+    this.dressTile(t, group);
   }
 
   /** Trees from the shared card texture of their biome: one draw call per biome. */
-  private addTrees(group: THREE.Object3D, trees: TreeInst[], pal: Pal): void {
+  protected addTrees(group: THREE.Object3D, trees: TreeInst[], pal: Pal): void {
     const legs = new Map<number, Map<Species, TreeInst[]>>();
     for (const t of trees) {
       let by = legs.get(t.leg);
@@ -787,7 +788,7 @@ export class EndlessView {
   // ---------------------------------------------------------------- road pieces
   /** Builds a road piece into `group` in steps (yields between them), so the
    *  streaming loop can spread one piece over several frames. */
-  private *buildPiece(pc: Piece, group: THREE.Group): Generator<void, void, void> {
+  protected *buildPiece(pc: Piece, group: THREE.Group): Generator<void, void, void> {
     const tr = this.track;
     const kit = this.kit;
     const q = this.quality;
@@ -841,6 +842,7 @@ export class EndlessView {
             if (c === (wear.cut > 0 ? 5 : 1)) tmp.lerp(p.road2, 0.35 * Math.abs(wear.cut)).multiplyScalar(1 + 0.12 * Math.abs(wear.cut));
           }
           if (tr.tunnelIdx(i)) tmp.multiplyScalar(0.45);
+          this.tintRoad(i, c, x, z, tmp);
           tmp.multiplyScalar(this.shadeAt(x, z, p));
           verts.push({ x, z, a: [tmp.r, tmp.g, tmp.b, (cols[c] + half) / (2 * half), i / 18] });
         }
@@ -1075,14 +1077,30 @@ export class EndlessView {
     gantry(tr.startIndex, 0x2a7a3a, 'START');
     for (const m of tr.boundariesIn(pc.a, pc.b)) gantry(m, 0x2a4a9a, `SECTOR ${tr.sectorOf(m) + 1}`);
     if (Number.isFinite(tr.finishIndex)) gantry(tr.finishIndex, 0xb02a2a, 'FINISH');
+    yield* this.dressPiece(pc, group);
   }
 
+  // ---------------------------------------------------------------- hooks
+  // Extension points for a view of a track built on EndlessTrack (trail mode).
+  // Each does nothing here, so the endless rally draws exactly as before.
+
+  /** Last word on a road ribbon vertex colour (before shading): sample `i`,
+   *  column `c` (0 and 6 are the outer verge edges, 3 the centre). */
+  protected tintRoad(_i: number, _c: number, _x: number, _z: number, _col: THREE.Color): void {}
+
+  /** More meshes for a piece, added to its group after everything else
+   *  (yield now and then to spread the work over frames). */
+  protected *dressPiece(_pc: Piece, _group: THREE.Group): Generator<void, void, void> {}
+
+  /** More meshes for a ground tile, added to its group after its trees. */
+  protected dressTile(_t: Tile, _group: THREE.Group): void {}
+
   // ---------------------------------------------------------------- far ring
-  private farKey(fi: number, fj: number): number {
+  protected farKey(fi: number, fj: number): number {
     return (fi + 32768) * 65536 + (fj + 32768);
   }
 
-  private buildFar(fi: number, fj: number, pal: Pal): THREE.Object3D | null {
+  protected buildFar(fi: number, fj: number, pal: Pal): THREE.Object3D | null {
     const tr = this.track;
     // Far away the land is that of the biome where the car is.
     const b = tr.switching ? pal.biome : tr.base;
@@ -1158,7 +1176,7 @@ export class EndlessView {
     return new THREE.Mesh(geo, this.kit.terrainMat);
   }
 
-  private markFarDirty(x0: number, z0: number, x1: number, z1: number): void {
+  protected markFarDirty(x0: number, z0: number, x1: number, z1: number): void {
     for (let fj = Math.floor((z0 - FAR_CELL) / FT_M); fj <= Math.floor((z1 + FAR_CELL) / FT_M); fj++)
       for (let fi = Math.floor((x0 - FAR_CELL) / FT_M); fi <= Math.floor((x1 + FAR_CELL) / FT_M); fi++) {
         const k = this.farKey(fi, fj);
@@ -1167,7 +1185,7 @@ export class EndlessView {
   }
 
   // ---------------------------------------------------------------- disposal
-  private disposeObj(o: THREE.Object3D): void {
+  protected disposeObj(o: THREE.Object3D): void {
     knock.forget(o);
     const shared = this.kit.shared;
     o.traverse((c) => {
@@ -1185,7 +1203,7 @@ export class EndlessView {
   }
 
   // ---------------------------------------------------------------- streaming
-  private tileReady(t: Tile, carX: number, carZ: number): boolean {
+  protected tileReady(t: Tile, carX: number, carZ: number): boolean {
     const tr = this.track;
     const stampedPast = tr.stamped > t.reachMax + 45 || (tr.complete && tr.stamped >= tr.final - 1);
     if (!stampedPast) return false;
@@ -1358,7 +1376,7 @@ export class EndlessView {
   }
 
   /** Surf and boats for the coast near the camera. */
-  private updateShores(camZ: number): void {
+  protected updateShores(camZ: number): void {
     const tr = this.track;
     const coast = tr.coast;
     if (!coast) return;
@@ -1383,7 +1401,7 @@ export class EndlessView {
     }
   }
 
-  private dropShore(g: THREE.Group): void {
+  protected dropShore(g: THREE.Group): void {
     g.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.geometry) return;
