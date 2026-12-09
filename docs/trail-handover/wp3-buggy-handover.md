@@ -1,7 +1,7 @@
 # WP3 trail car: hand-over (Baja Bug rework, branch claude/trail-wp3-bajabug-c6c212)
 
-Files: src/trail/buggy.ts, buggyParts.ts, liveries.ts, buggyPreview.ts, buggy.html (dev page).
-Preview: `?sheet`, `?liveries`, `?livery=<index|id>`, `?damage`, `?low`, `?lights`.
+Files: src/trail/buggy.ts, buggyParts.ts, buggyGlass.ts, liveries.ts, buggyPreview.ts, buggy.html (dev page).
+Preview: `?sheet`, `?liveries`, `?livery=<index|id>`, `?knock`, `?damage`, `?low`, `?lights`.
 
 ## API
 `new BuggyModel(colors = DEFAULT_BUGGY_COLORS)` implements VehicleModel. Members as CarModel: root, body, wheels, parts,
@@ -22,7 +22,13 @@ Past 7 cm of wheel rise the drawn body lifts and pitches (`BUMP_ROOM`, buggy.ts)
 wing = roof light bar · bumperF = bull bar + skid plate · bumperR = cage round the engine ·
 bonnet = nose lid (pops loose only) · mirrorL/mirrorR = front fenders with headlamps · shell, trim, under, lensR dent only.
 glassL/glassR = smoked side windows (crack, then break).
-Losing `wing` still cuts downforce and rear grip (Damage.effects). The windscreen is painted, not a glass part.
+Losing `wing` still cuts downforce and rear grip (Damage.effects).
+
+## Windscreen and rear window (buggyGlass.ts)
+Not in `parts`: both panes are one mesh under the shell that shares its vertex buffers (dents and repair follow) and
+indexes the painted pane quads. `BuggyWreck` (use it instead of `Wreck`) drives them from `Damage.part('windscreen')`
+and `part('rearGlass')`: intact, starburst towards the blow, smashed. One atlas for all bugs. ULTRA LOW: hidden until
+damaged, no shards. A front hit alone only cracks the windscreen (damage.ts thresholds); smashing it takes a roof hit.
 
 ## Gaps
 No `spec` (CarSpec); Wreck is typed on CarModel, so mode.ts casts. ULTRA LOW is read in the constructor.

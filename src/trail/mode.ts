@@ -20,6 +20,7 @@ import { Wreck } from '../cars/wreck';
 import type { BestRun } from '../ghost';
 import { settings, saveSettings } from '../settings';
 import { BUGGY_LAYOUT, BuggyModel } from './buggy';
+import { BuggyWreck } from './buggyGlass';
 import { TRAIL_BIOMES, TRAIL_ERA, trailBiomeById } from './biomes';
 import { TRAIL_STAGES, trailEndlessSpec, trailSpecFromSeed } from './specs';
 import { TrailTrack } from './track';
@@ -270,7 +271,7 @@ let buggy: { model: BuggyModel; wreck: Wreck } | null = null;
 export function buggyKit(): { model: CarModel; wreck: Wreck } {
   if (!buggy) {
     const model = new BuggyModel();
-    buggy = { model, wreck: new Wreck(model as unknown as CarModel) };
+    buggy = { model, wreck: new BuggyWreck(model) };
   }
   return buggy as unknown as { model: CarModel; wreck: Wreck };
 }
