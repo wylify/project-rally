@@ -112,6 +112,8 @@ const DROP_STEP = 6;
 const DROP_BACK = 150;
 /** Fewest metres between two big jumps. */
 const BIG_APART = 1200;
+/** Half widths (m) up to which the road may run as a full shelf, and from which as none. */
+const SHELF_HALF = [4.5, 7];
 /** Room kept clear around the start, sector and finish gantries (m). */
 const GANTRY_CLEAR = 70;
 
@@ -484,4 +486,15 @@ export class TrailTrack extends EndlessTrack {
     return false;
   }
   protected override placeSetPieces(_piece: Piece, _add: (o: Omit<EObstacle, 'owner'>) => void): void {}
+  // Nor chevrons, straw bales, spectators, tape or start boards.
+  protected override get rallyDressing(): boolean {
+    return false;
+  }
+
+  /** A shelf only where the trail is narrow: cut 20 m wide into the land, a
+   *  wash or open ground would stand between a cliff and a drop. */
+  protected override shelfGate(i: number): number {
+    const k = super.shelfGate(i);
+    return k && k * smoothstep(SHELF_HALF[1], SHELF_HALF[0], this.halfAt(i));
+  }
 }

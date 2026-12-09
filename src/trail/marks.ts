@@ -198,7 +198,11 @@ function stone(rng: () => number, r: number, y: number, color: number): THREE.Bu
   return colorGeo(g, color);
 }
 
-/** About 0.9 m of stacked stones with a pale one on top. */
+/** Cairns are drawn this much bigger than their stones are built, so they
+ *  read beside a single track from the car. */
+const CAIRN_SCALE = 1.4;
+
+/** About 1.25 m of stacked stones with a pale one on top. */
 function cairnGeometry(): THREE.BufferGeometry {
   const rng = mulberry32(4177);
   return mergeGeometries([
@@ -208,7 +212,7 @@ function cairnGeometry(): THREE.BufferGeometry {
     stone(rng, 0.17, 0.7, 0xa8a296),
     stone(rng, 0.12, 0.83, 0xd8d2c4),
     stone(rng, 0.13, 0.06, 0x7c776e).translate(0.36, 0, 0.12),
-  ])!;
+  ])!.scale(CAIRN_SCALE, CAIRN_SCALE, CAIRN_SCALE);
 }
 
 /** A thin pole with a small pennant. White cloth: the instance colour paints it. */

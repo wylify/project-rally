@@ -2290,52 +2290,56 @@ export class EndlessTrack implements Track {
       }
     };
 
-    // Corners: chevrons, bales and spectators (by the corner's middle).
-    let crowdToggle = p;
-    for (const note of this.notesIn(a - 400, b)) {
-      if (note.kind) continue;
-      const mid = note.index + Math.floor(note.length / 2);
-      if (mid < a || mid >= b || mid < START + 60 || mid > end - 30 || mid >= n - 1 || this.tunnelIdx(mid, 16)) continue;
-      const outside = -note.dir;
-      if (note.severity <= 3) {
-        for (const k of [-10, 0, 10]) {
-          const i = clamp(mid + k, 0, n - 1);
-          const pt = sideOf(i, outside, this.halfAt(i) + 2.4);
-          if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.8)) continue;
-          const back = clamp(i - 28, 0, n - 1);
-          piece.props.push({ kind: 'chevron', ...pt, rot: headingTo(pt.x, pt.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
+    // Rally dressing: chevrons, bales and crowds by the corners, crowds at the
+    // start and sector boundaries, start boards (none on a trail).
+    if (this.rallyDressing) {
+      // Corners: chevrons, bales and spectators (by the corner's middle).
+      let crowdToggle = p;
+      for (const note of this.notesIn(a - 400, b)) {
+        if (note.kind) continue;
+        const mid = note.index + Math.floor(note.length / 2);
+        if (mid < a || mid >= b || mid < START + 60 || mid > end - 30 || mid >= n - 1 || this.tunnelIdx(mid, 16)) continue;
+        const outside = -note.dir;
+        if (note.severity <= 3) {
+          for (const k of [-10, 0, 10]) {
+            const i = clamp(mid + k, 0, n - 1);
+            const pt = sideOf(i, outside, this.halfAt(i) + 2.4);
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.8)) continue;
+            const back = clamp(i - 28, 0, n - 1);
+            piece.props.push({ kind: 'chevron', ...pt, rot: headingTo(pt.x, pt.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
+          }
         }
+        if (note.severity <= 2) {
+          for (let k = -12; k <= 12; k += 2.4) {
+            const i = clamp(Math.round(mid + k), 0, n - 1);
+            const pt = sideOf(i, outside, this.halfAt(i) + 1.5);
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.0)) continue;
+            piece.props.push({ kind: 'bale', ...pt, rot: Math.atan2(this.dxs[i], this.dzs[i]), seed: i });
+            add({ ...pt, r: 0.6, kind: 'bale', scale: 1 });
+          }
+        }
+        // Fewer crowds than on a fixed stage: it goes on for a long way.
+        if (note.moment || note.shape === 'hairpin' || note.shape === 'acute') {
+          crowd(mid, note.dir, 20 + Math.floor(rng() * 12));
+          crowd(clamp(mid - 25, 0, n - 1), -note.dir, 8 + Math.floor(rng() * 8));
+        } else if (note.severity <= 4 && crowdToggle++ % 3 === 0) crowd(mid, note.dir, 10 + Math.floor(rng() * 10));
       }
-      if (note.severity <= 2) {
-        for (let k = -12; k <= 12; k += 2.4) {
-          const i = clamp(Math.round(mid + k), 0, n - 1);
-          const pt = sideOf(i, outside, this.halfAt(i) + 1.5);
-          if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.0)) continue;
-          piece.props.push({ kind: 'bale', ...pt, rot: Math.atan2(this.dxs[i], this.dzs[i]), seed: i });
-          add({ ...pt, r: 0.6, kind: 'bale', scale: 1 });
-        }
+      // Start area and sector boundaries draw a crowd too.
+      const marks = [START, ...this.boundariesIn(a, b)];
+      if (Number.isFinite(end) && end >= a && end < b) marks.push(end);
+      for (const m of marks) {
+        if (m < a || m >= b || m >= n - 30) continue;
+        crowd(m + 6, 1, m === START ? 18 : 12);
+        crowd(m + 6, -1, m === START ? 18 : 10);
       }
-      // Fewer crowds than on a fixed stage: it goes on for a long way.
-      if (note.moment || note.shape === 'hairpin' || note.shape === 'acute') {
-        crowd(mid, note.dir, 20 + Math.floor(rng() * 12));
-        crowd(clamp(mid - 25, 0, n - 1), -note.dir, 8 + Math.floor(rng() * 8));
-      } else if (note.severity <= 4 && crowdToggle++ % 3 === 0) crowd(mid, note.dir, 10 + Math.floor(rng() * 10));
+      if (START >= a && START < b)
+        for (let i = START + 18; i < START + 70; i += 9)
+          for (const side of [-1, 1]) {
+            const pt = sideOf(i, side, this.halfAt(i) + 3.2);
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 2.5)) continue;
+            piece.props.push({ kind: 'board', ...pt, rot: Math.atan2(this.xs[i] - pt.x, this.zs[i] - pt.z), seed: i });
+          }
     }
-    // Start area and sector boundaries draw a crowd too.
-    const marks = [START, ...this.boundariesIn(a, b)];
-    if (Number.isFinite(end) && end >= a && end < b) marks.push(end);
-    for (const m of marks) {
-      if (m < a || m >= b || m >= n - 30) continue;
-      crowd(m + 6, 1, m === START ? 18 : 12);
-      crowd(m + 6, -1, m === START ? 18 : 10);
-    }
-    if (START >= a && START < b)
-      for (let i = START + 18; i < START + 70; i += 9)
-        for (const side of [-1, 1]) {
-          const pt = sideOf(i, side, this.halfAt(i) + 3.2);
-          if (!clearOf(pt.x, pt.z, this.halfAt(i) + 2.5)) continue;
-          piece.props.push({ kind: 'board', ...pt, rot: Math.atan2(this.xs[i] - pt.x, this.zs[i] - pt.z), seed: i });
-        }
 
     this.placeSetPieces(piece, add);
     this.placeLandmarks(piece, add);
@@ -2373,6 +2377,12 @@ export class EndlessTrack implements Track {
       }
       add({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale, sp, bright: 0.85 + h * 0.3, leg });
     });
+  }
+
+  /** Whether pieces get the rally roadside dressing: chevrons, bales, tape,
+   *  spectators and start boards. A trail track says no. */
+  protected get rallyDressing(): boolean {
+    return true;
   }
 
   /** Tunnel walls, arch feet, trees along the creeks and switchback guard rails within a piece. */
