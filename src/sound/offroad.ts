@@ -226,6 +226,28 @@ function rattleBuffer(ctx: BaseAudioContext, seconds: number): AudioBuffer {
   return buf;
 }
 
+interface OffroadBuffers {
+  deep: AudioBuffer;
+  soft: AudioBuffer;
+  ticks: AudioBuffer;
+}
+
+/**
+ * The noise buffers, built once per AudioContext (about 9 ms) and shared by every
+ * OffroadAudio on it, so switching rally <-> trail is cheap. Sources only read
+ * them, and they go with the context, so dispose has nothing to free.
+ */
+const buffers = new WeakMap<BaseAudioContext, OffroadBuffers>();
+
+function offroadBuffers(ctx: BaseAudioContext): OffroadBuffers {
+  let b = buffers.get(ctx);
+  if (!b) {
+    b = { deep: noiseBuffer(ctx, 'brown', 5), soft: noiseBuffer(ctx, 'pink', 5), ticks: rattleBuffer(ctx, 3.7) };
+    buffers.set(ctx, b);
+  }
+  return b;
+}
+
 interface Loop {
   source: AudioBufferSourceNode;
   filter: BiquadFilterNode;
@@ -258,9 +280,7 @@ export class OffroadAudio {
     this.maxVoices = ctx.sampleRate <= 24000 ? 6 : 10;
     this.bus = ctx.createGain();
     this.bus.connect(out);
-    this.deep = noiseBuffer(ctx, 'brown', 5);
-    this.soft = noiseBuffer(ctx, 'pink', 5);
-    this.ticks = rattleBuffer(ctx, 3.7);
+    ({ deep: this.deep, soft: this.soft, ticks: this.ticks } = offroadBuffers(ctx));
     this.rattle = this.loop(this.ticks, 'bandpass', 1100, 1.4, this.bus);
     this.whoosh = this.loop(this.soft, 'bandpass', 500, 0.6, this.bus);
     // The chatter runs through a second gain that the oscillator swings.

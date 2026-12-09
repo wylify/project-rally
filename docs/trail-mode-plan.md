@@ -417,10 +417,13 @@ Original brief:
      endlessMesh/track; changes obstacles, so check the trail fingerprint. Likely fixes most of the desert excess.
   2. Dune Run ~1.6–2 km: two large hard-edged dark patches on the ground (terrain tiles). High Pasture ~2.8 km: a flat
      grey mountain slab upper right; in rain a dark shape at the top.
-  3. Night: the bug is very dark from behind (jungle worst); give `buggy.ts` a little self-light.
+  3. **Done.** Night: the bug is very dark from behind (jungle worst); give `buggy.ts` a little self-light. Added an opt-in
+     `lift` to `retroMaterial` (a `LIFT` define, so no other shader changes): the bug's paint and metal materials add a cool
+     `base * 0.5` self-light scaled by the shader's sun luminance (0 at noon, full at night). No extra draw calls.
   4. Cairns too small next to the rally red/white posts: scale cairns ~1.4×, remove the posts on trails.
   5. Open ground in alpine and jungle still reads like a wide graded road (WP7).
-  6. `OffroadAudio` rebuilds its noise buffers at each switch to the bug (~9 ms): cache per AudioContext.
+  6. **Done.** `OffroadAudio` rebuilds its noise buffers at each switch to the bug (~9 ms): cache per AudioContext. Now a
+     `WeakMap<BaseAudioContext, …>` in `offroad.ts`: the first construction ~6 ms, later ones ~0.1 ms; dispose is unchanged.
 
 Original brief:
 Measure draw calls and frame time in the browser pane (desktop + mobile preset, HIGH + ULTRA LOW) on a trail run vs an

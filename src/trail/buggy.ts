@@ -28,6 +28,9 @@ import type { ShadowGround } from '../cars/shadow';
 import { WHEEL_R } from '../cars/shape';
 import { glassTexture } from '../cars/paint';
 import { retroMaterial } from '../retro';
+
+/** Self-light on the shell at night, so the bug reads from behind (0 by day). */
+const NIGHT_LIFT = 0.5;
 import { halfTextures } from '../textures';
 import type { WheelState } from '../vehicle';
 import { BuggyGlass } from './buggyGlass';
@@ -140,7 +143,7 @@ export class BuggyModel implements VehicleModel {
     this.paint.paint(this.palette);
     // ULTRA LOW (read once, like CarModel: rebuild the model when it changes).
     const low = halfTextures();
-    const paint = retroMaterial({ map: this.paint.texture, texGain: 1, spec: 0.16, gloss: 28 });
+    const paint = retroMaterial({ map: this.paint.texture, texGain: 1, spec: 0.16, gloss: 28, lift: NIGHT_LIFT });
     paint.addEventListener('dispose', () => this.paint.texture.dispose());
 
     const wheel = buggyWheel(low);
@@ -196,7 +199,7 @@ export class BuggyModel implements VehicleModel {
 
     // Suspension. Instance colours tint a white tube and a white spring.
     const bar = tint(new THREE.CylinderGeometry(1, 1, 1, low ? 4 : 6, 1, false).rotateX(Math.PI / 2).translate(0, 0, 0.5), 0xffffff);
-    const metal = retroMaterial({ spec: 0.18, gloss: 30 });
+    const metal = retroMaterial({ spec: 0.18, gloss: 30, lift: NIGHT_LIFT });
     this.links = new THREE.InstancedMesh(bar, metal, TUBES * 4);
     this.springs = new THREE.InstancedMesh(springGeometry(low), metal, 4);
     for (const m of [this.links, this.springs]) {
