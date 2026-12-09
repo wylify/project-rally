@@ -386,6 +386,79 @@ Notes for later packages:
 ### WP7 · Tuning · Opus + your playtests · iterative
 Buggy feel, type and jump mix per biome, gate density, penalty size. Then **freeze the 6 stages** (trail fingerprint baseline).
 
+#### User playtest notes (2026-12-09), cleaned and grouped
+
+Some of these reverse earlier decisions: the co-driver calls, the minimap, the auto reset and the sector splits.
+Where so, the note wins.
+
+**A. Trail design: the generator. This is the most important group, and it must land before the freeze.**
+1. **Much less road.** A visible road should be the exception. The terrain should guide the player: hills, valleys,
+   tree lines, shapes. Today even the wide `open` band reads as a road. This also covers WP9 offender 5.
+   - Means: lower the share of `dirtRoad`/`twoTrack`, give `open` no flattened band and no road colour, and let
+     clarity reach 0 for long stretches.
+2. **Stages feel flat.** Give them more relief: hills to climb over and crests to drop off. This needs item C1 (climbing).
+3. **Gates do the guiding.** Put a gate wherever the line matters (before a sharp turn, between trees, over a hill),
+   and nowhere else. Cutting from gate to gate is allowed, and there can be several ways between two gates.
+4. **Even gate spacing:** "a couple" per km (about 2–4) and never bunched. Today they are sometimes too close
+   together and sometimes too far apart. Keep the rule that the next gate's smoke is visible from the last one.
+5. **Whoops are too common**, and it is unclear that they are fun. Make them rarer and better shaped, or drop some.
+6. **Remove the route flags** (the small pennants). Cairns, broken bushes and tracks stay.
+7. **No sector splits in trail.** The smoke gates already do that job.
+
+**B. Navigation and HUD**
+1. **Co-driver calls → an arrow to the next gate.** It is always on in trail, not only on `open`. The co-driver
+   is silent in trail.
+2. **Minimap hidden by default in trail.** A setting can turn it back on.
+3. **The gate counter shows the total from the start**, for example `0 / 14`.
+4. **Auto reset.** Proposal: turn it off in trail. R resets to the last gate passed, and a far out-of-bounds
+   limit (about 150 m off the corridor) stays as a safety net.
+
+**C. Bug handling and damage**
+1. **More traction and more engine** to climb and descend steeper hills.
+2. **Gear hunting (a bug, rally too).** At low speed on a climb, the car can't pick up speed, and the gearbox keeps
+   shifting up and down ("can't catch its breath"). This is not intended. It is shared drivetrain code, so fixing
+   it **changes the rally baselines**. **The user approved fixing it in rally too (2026-12-09).** Re-record the rally
+   baselines after the fix, and keep every other rally behaviour the same. It may also be the cause of C1.
+3. **Leaving the trail must not flip the car instantly.**
+4. **A side flip catapults the car away.** This is a physics bug, most likely the rollover/crash impulse.
+5. **Tougher suspension:** landing from a jump must not break it.
+6. **Large bushes (desert):** they slow the car down, but don't stop it dead or do this much damage.
+
+**D. Looks and sound**
+1. **Dirt and wear on the bug**, like the rally cars have.
+2. **Tyre marks:** shorter, sporadic and more natural, sometimes ridged ruts (a texture is enough) instead of
+   long black lines.
+3. **Cairns break apart** into small stones when hit, like the rally poles.
+4. **More sound when jumping and landing.**
+
+**Duplicates merged:**
+- "less road" + "guided by the terrain" + "even the wide route looks like a road" → A1.
+- "gates too close or too far" + "a couple per km, not too close" → A4.
+- "cannot get traction on an incline" + "engine keeps switching gears" → C2, which is linked to C1.
+
+**Suggested order:**
+1. In parallel:
+   - B1–B4, A6, A7 (small, no generator change);
+   - D1–D4 (looks and sound);
+   - C2–C6 (physics, one Opus session; the rally change for C2 is approved).
+2. Then the generator rework, A1–A5 (Opus, big), which changes the stages.
+3. Playtest everything together.
+4. Then C1 and the rear-engine feel, with the live tuning panel.
+5. Then sound by ear, a real phone, and the freeze.
+
+**Status (2026-12-09):**
+- Step 1 is **DONE** and merged: physics `dac2cc8`, HUD and rules `ba35ddf`, looks and sound `c7720c7`. Hand-over
+  notes are in `docs/trail-handover/wp7-*.md`.
+- **Playtest follow-ups, DONE and approved by ear:**
+  - **Jump and landing sounds:** they go through a louder jump bus with a limiter, and the engine ducks on
+    landing (`Audio.duckFor`). They are pitched, short suspension sounds (spring ring, damper knock,
+    bump-stop rubber, a faint creak), with no long noise, because that sounded like deflating. The metal
+    clang is kept low.
+  - **Bushes:** `BRUSH_DRAG` 0.045 → 0.015. A scale-1.2 shrub now takes 63 → 61 km/h and 90 → 82 km/h.
+  - **Bush sound:** `Vehicle.inBush` → `OffroadAudio.bushes()`: branches slapping, a burst of leaves, a
+    leaf-rustle loop while inside, and twig snaps, kept fairly quiet.
+- **Next:** step 2, the generator rework.
+
 ### WP8 · Menu backdrop scenes · Sonnet · S · **DONE (branch `claude/trail-wp8-scenes-e9782b`)**
 
 What landed:

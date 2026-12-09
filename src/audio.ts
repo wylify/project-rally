@@ -243,7 +243,10 @@ export class CarAudio {
   setOffroad(on: boolean): void {
     this.offroadOn = on;
     if (on && !this.offroad && this.ctx && this.worldGain) {
-      this.offroad = new OffroadAudio(this.ctx, this.worldGain);
+      this.offroad = new OffroadAudio(this.ctx, this.worldGain, this.effectsVolume);
+      // A landing pushes the engine back for a moment, like a crash does, so
+      // it is heard through the master limiter (trail only).
+      this.offroad.onJump = (kind, strength) => this.duckFor(kind === 'landing' ? 0.25 + 0.55 * strength : 0.15 * strength, 0.1 + 0.2 * strength);
       this.offroad.setActive(this.active);
     } else if (!on) {
       this.offroad?.dispose();
@@ -381,6 +384,16 @@ export class CarAudio {
     this.duck.gain.cancelScheduledValues(t);
     this.duck.gain.setTargetAtTime(1 - 0.6 * severity, t, 0.008);
     this.duck.gain.setTargetAtTime(1, t + 0.12 + 0.2 * severity, 0.18);
+  }
+
+  /** Pull the engine down by `depth` (0..1) and let it come back after `hold` s. */
+  private duckFor(depth: number, hold: number): void {
+    const ctx = this.ctx;
+    if (!ctx || depth <= 0) return;
+    const t = ctx.currentTime;
+    this.duck.gain.cancelScheduledValues(t);
+    this.duck.gain.setTargetAtTime(1 - Math.min(0.8, depth), t, 0.01);
+    this.duck.gain.setTargetAtTime(1, t + hold, 0.15);
   }
 
   glass(): void {

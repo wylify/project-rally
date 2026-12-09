@@ -181,7 +181,7 @@ function crashFriction(kind: Hit['kind']): number {
 
 /** Bushes (Obstacle.soft): share of the speed lost per metre driven through a
  *  scale-1 bush, and how much of the speed its first touch knocks with. */
-const BRUSH_DRAG = 0.045;
+const BRUSH_DRAG = 0.015; // playtest: 0.045 slowed the bug far too much
 const BRUSH_KNOCK = 0.25;
 
 /** Deepest the body-vs-ground spring counts a contact point as buried (m). */
@@ -987,6 +987,7 @@ export class Vehicle {
     let inBrush: Obstacle | null = null;
     if (!list.length) {
       this.brushed = null;
+      this.inBush = 0;
       return;
     }
     // The body's footprint as a box on the ground plane: the heading flattened,
@@ -1114,8 +1115,12 @@ export class Vehicle {
       this.contact(cp, n, pen, o.kind);
     }
     if (!inBrush) this.brushed = null;
+    this.inBush = inBrush ? inBrush.scale : 0;
   }
 
+  /** Size (scale) of the bush the car is pushing through, 0 when in none.
+   *  Read by the off-road sound. Always 0 on rally stages (no soft obstacles). */
+  inBush = 0;
   /** The bush the car is pushing through (one knock per bush). */
   private brushed: Obstacle | null = null;
 
