@@ -39,6 +39,8 @@ const TV = TILE + 1;
 const FAR_CELL = 25;
 const FT = 24; // far cells per far tile
 const FT_M = FT * FAR_CELL;
+/** Road samples (m apart) the far ring measures its mountains' distance from. */
+const FAR_ROAD_STEP = 20;
 /** Keep content this many samples behind the car. */
 const BEHIND = 600;
 
@@ -892,7 +894,7 @@ export class EndlessView {
     yield;
 
     // ---- marker poles
-    {
+    if (this.markerPoles) {
       const list: Inst[] = [];
       for (let i = Math.ceil((pc.a - 10) / 16) * 16 + 10; i < pc.b; i += 16)
         for (const side of [-1, 1]) {
@@ -940,9 +942,11 @@ export class EndlessView {
       }
       const r0 = rocks.filter((_, i) => i % 2 === 0);
       const r1 = rocks.filter((_, i) => i % 2 === 1);
-      if (r0.length) instanced(group, kit.rockGeos[0], kit.rockMat, r0, 1e6);
-      if (r1.length) instanced(group, kit.rockGeos[1], kit.rockMat, r1, 1e6);
-      if (small.length) instanced(group, kit.rockGeos[2], kit.rockMat, small, 1e6);
+      this.addRocks(group, [
+        [kit.rockGeos[0], r0],
+        [kit.rockGeos[1], r1],
+        [kit.rockGeos[2], small],
+      ]);
 
       // Undergrowth bushes.
       if (mb.species.leafy || mb.species.pine) {
@@ -1095,6 +1099,17 @@ export class EndlessView {
   /** More meshes for a ground tile, added to its group after its trees. */
   protected dressTile(_t: Tile, _group: THREE.Group): void {}
 
+  /** A piece's roadside rocks and pebbles, each set its own rock shape: one
+   *  instanced draw per shape. */
+  protected addRocks(group: THREE.Group, sets: [THREE.BufferGeometry, Inst[]][]): void {
+    for (const [geo, list] of sets) if (list.length) instanced(group, geo, this.kit.rockMat, list, 1e6);
+  }
+
+  /** Whether the road has its red and white marker poles every 16 m. */
+  protected get markerPoles(): boolean {
+    return true;
+  }
+
   // ---------------------------------------------------------------- far ring
   protected farKey(fi: number, fj: number): number {
     return (fi + 32768) * 65536 + (fj + 32768);
@@ -1109,6 +1124,28 @@ export class EndlessView {
     const V = FT + 1;
     const hs = new Float32Array((V + 2) * (V + 2));
     const inside = new Uint8Array(V * V);
+    // The mountains stand as far back from the road itself as from the guide
+    // line: a road that has wandered off the line would otherwise run along
+    // their foot, and where the ground of its tiles (no mountains) meets them
+    // the far ring stands up as a sheer wall hundreds of metres high.
+    const road: number[] = [];
+    {
+      const cx = x0 + FT_M / 2;
+      const cz = z0 + FT_M / 2;
+      const r2 = (FT_M * 0.75 + CORRIDOR + 750) ** 2;
+      for (let i = 0; i < tr.xs.length; i += FAR_ROAD_STEP) if ((tr.xs[i] - cx) ** 2 + (tr.zs[i] - cz) ** 2 < r2) road.push(tr.xs[i], tr.zs[i]);
+    }
+    const near2 = CORRIDOR * CORRIDOR;
+    const outAt = (x: number, z: number): number => {
+      const out = Math.abs(x - tr.guideX(z)) - CORRIDOR;
+      if (out <= 0) return out;
+      let best = Infinity;
+      for (let k = 0; k < road.length; k += 2) {
+        const d2 = (road[k] - x) ** 2 + (road[k + 1] - z) ** 2;
+        if (d2 < best && (best = d2) < near2) return 0;
+      }
+      return Math.min(out, Math.sqrt(best) - CORRIDOR);
+    };
     // Heights with a one-cell border for normals.
     for (let j = -1; j <= V; j++)
       for (let i = -1; i <= V; i++) {
@@ -1119,7 +1156,7 @@ export class EndlessView {
         if (t && this.tileViews.has(t.key)) {
           h = tr.heightAt(x, z) - 3;
           if (i >= 0 && j >= 0 && i < V && j < V) inside[j * V + i] = 1;
-        } else h = farLandFor(b, x, z, Math.abs(x - tr.guideX(z)) - CORRIDOR, tr.country(x, z), tr.coast);
+        } else h = farLandFor(b, x, z, outAt(x, z), tr.country(x, z), tr.coast);
         hs[(j + 1) * (V + 2) + (i + 1)] = h;
       }
     const idx: number[] = [];

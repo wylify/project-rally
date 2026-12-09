@@ -46,6 +46,38 @@ export class TrailView extends EndlessView {
     for (const m of marksShared()) shared.add(m);
   }
 
+  /** No rally marker poles: cairns, flags and smoke sticks mark a trail. */
+  protected override get markerPoles(): boolean {
+    return false;
+  }
+
+  /** A twisting trail has two or three times as many pieces in view as a
+   *  road: each piece's rocks and pebbles are baked into one mesh (one draw
+   *  call, not three). */
+  protected override addRocks(group: THREE.Group, sets: [THREE.BufferGeometry, Inst[]][]): void {
+    const parts: THREE.BufferGeometry[] = [];
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const p = new THREE.Vector3();
+    const sc = new THREE.Vector3();
+    for (const [geo, list] of sets)
+      for (const it of list) {
+        const g = geo.clone().applyMatrix4(m4.compose(p.set(it.x, it.y, it.z), q.setFromAxisAngle(up, it.rot), sc.set(it.s, it.s * (it.sy ?? 1), it.s)));
+        const col = g.getAttribute('color') as THREE.BufferAttribute;
+        const r = it.tint ? it.tint.r : (it.bright ?? 1);
+        const gg = it.tint ? it.tint.g : (it.bright ?? 1);
+        const b = it.tint ? it.tint.b : (it.bright ?? 1);
+        for (let v = 0; v < col.count; v++) col.setXYZ(v, col.getX(v) * r, col.getY(v) * gg, col.getZ(v) * b);
+        parts.push(g);
+      }
+    if (!parts.length) return;
+    const merged = mergeGeometries(parts)!;
+    for (const g of parts) g.dispose();
+    merged.computeBoundingSphere();
+    group.add(new THREE.Mesh(merged, this.kit.rockMat));
+  }
+
   // ---------------------------------------------------------------- road colour
   protected override tintRoad(i: number, c: number, _x: number, _z: number, col: THREE.Color): void {
     const t = this.tintAt;
@@ -97,7 +129,7 @@ export class TrailView extends EndlessView {
         const z = tr.zs[i] + tr.dxs[i] * off;
         return { x, y: ground(x, z), z, rot: rng() * Math.PI * 2, s: 0.8 + rng() * 0.4 };
       };
-      if (kind === 'singleLane') cairns.push(at(side * (tr.halfAt(i) + 0.9 + rng())));
+      if (kind === 'singleLane') cairns.push(at(side * (tr.halfAt(i) + 1.1 + rng())));
       else if (kind === 'open' && tr.clarityAt(i) < 0.5) {
         const f = at(tr.lineAt(i) + side * (3 + rng() * 2));
         f.rot = Math.atan2(tr.dxs[i], tr.dzs[i]) + Math.PI / 2;

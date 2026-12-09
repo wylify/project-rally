@@ -413,12 +413,26 @@ Original brief:
   the +15% budget**: draw calls +22% desktop, +48% mobile preset (frame time +17% / +36%), mostly road pieces
   (115 vs 65) and terrain tiles (73 vs 53), not trail marks. Measured on an M4 in the pane; no real phone.
 - Remaining offenders, proposed:
-  1. Drop the rally roadside dressing (crowds, tape, chevrons, bales, posts, banners) on trails: a hook in
-     endlessMesh/track; changes obstacles, so check the trail fingerprint. Likely fixes most of the desert excess.
-  2. Dune Run ~1.6–2 km: two large hard-edged dark patches on the ground (terrain tiles). High Pasture ~2.8 km: a flat
-     grey mountain slab upper right; in rain a dark shape at the top.
+  1. **DONE** (`claude/trail-wp9-scenery-798975`). Hooks `EndlessTrack.rallyDressing` and `EndlessView.markerPoles`
+     (both true for rally): trails place no chevrons, bales, spectators, tape or start boards, and no red/white marker
+     poles; gantries and the stop board stay. Bales, spectators and marker poles were collidable/knockable, so trail
+     physics changes there (only there). Trail roadside trees moved (the piece RNG draws fewer numbers). Hook
+     `EndlessView.addRocks`: a trail bakes each piece's rocks and pebbles into one mesh (3 calls → 1). Why the rest:
+     the twisting trail has ~8 road pieces in view where the rally road has ~3 (about 8–10 calls each), and more tiles
+     in view. Desert, Dune Run vs endless rally desert, draw calls: desktop HIGH +30% → **+5%**, ULTRA +11% → −12%;
+     mobile preset HIGH +50% → **+19%** (pieces 92 → 55 vs 29, tiles 58 vs 32: still over), ULTRA +15% → −10%.
+     Frame time noise is ±20% between runs; trail ms went down in all four. Left: mobile HIGH tiles.
+  2. **DONE**. Dune Run: the dark bands were shelf-road cut faces and drops (rock-coloured, away from the sun) on a
+     20–24 m wide wash/open ground. `TrailTrack` overrides `shelfGate`: full shelf up to half width 4.5 m, none from
+     7 m. Rally desert shelves are on a 7 m road and read as intended. High Pasture: the trail (and rally endless roads
+     too, e.g. alpine seed 1234 at 2.8 km) drift up to ~2 km off the guide line, past `CORRIDOR`, so the far ring raised
+     its mountains at the edge of the loaded tiles: a sheer wall, in rain a dark shape overhead. `buildFar` now keeps
+     the mountains `CORRIDOR` back from the road itself as well as from the guide line. Shared, view only: rally
+     baselines identical, but rally far scenery changes wherever its road has left the corridor (the wall is gone there).
+     Trail fingerprint: only the ground probe column changed (shelves), 0 streaming mismatches.
   3. Night: the bug is very dark from behind (jungle worst); give `buggy.ts` a little self-light.
-  4. Cairns too small next to the rally red/white posts: scale cairns ~1.4×, remove the posts on trails.
+  4. **DONE**. Cairns are built 1.4× (about 1.25 m; `CAIRN_SCALE` in marks.ts, also in the menu dioramas) and stand
+     0.2 m further out; no marker posts on trails (see 1).
   5. Open ground in alpine and jungle still reads like a wide graded road (WP7).
   6. `OffroadAudio` rebuilds its noise buffers at each switch to the bug (~9 ms): cache per AudioContext.
 
