@@ -27,7 +27,8 @@ import type { Prop, Stage } from './stage';
 import { knock } from './knock';
 import { fleet, surfGeometry, surfMaterial } from './coastMesh';
 import { ROAD_HALF, farLandFor } from './stage';
-import { BAMBOO, TREE_DIM, TREE_WIND, colorGeo, crossCard, placeGantry, instanced, instancedCards, rockGeometry } from './stageMesh';
+import { buildJungleKit, jungleAsCards, type JungleKit } from './jungleTree';
+import { BAMBOO, TREE_DIM, TREE_WIND, colorGeo, crossCard, placeGantry, instanced, instancedCards, instancedJungle, rockGeometry } from './stageMesh';
 import type { CardInst, Inst } from './stageMesh';
 import { retroMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
@@ -263,14 +264,26 @@ class Kit {
     return t;
   }
 
+  private jungleKits = new Map<string, JungleKit>();
+  /** Meshes and materials for the jungle giants of a biome; kept for the whole run. */
+  jungle(bm: Biome = this.b): JungleKit {
+    let k = this.jungleKits.get(bm.id);
+    if (!k) {
+      k = buildJungleKit(bm);
+      for (const g of [...k.trunks, ...k.crowns, ...k.lianas, k.trunkMat, k.crownMat, k.lianaMat, k.crownMat.uniforms.uMap.value, k.trunkMat.uniforms.uMap.value, k.lianaMat.uniforms.uMap.value]) if (g) this.shared.add(g);
+      this.jungleKits.set(bm.id, k);
+    }
+    return k;
+  }
+
   private cardSets = new Map<string, { mat: THREE.ShaderMaterial; rects: Map<Species, [number, number, number, number][]> }>();
   /** Every species' cards of a biome in one shared texture (one per snow state), and where each card is. */
   cards(snow: boolean, bm: Biome = this.b): { mat: THREE.ShaderMaterial; rects: Map<Species, [number, number, number, number][]> } {
-    const key = `${bm.id}:${snow}`;
+    const key = `${bm.id}:${snow}:${jungleAsCards()}`;
     let set = this.cardSets.get(key);
     if (!set) {
       const sp = bm.species;
-      const kinds = (['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm', 'cypress', 'jungle', 'bamboo'] as Species[]).filter((k) => (sp[k] ?? 0) > 0 || k === 'pine');
+      const kinds = (['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm', 'cypress', 'jungle', 'bamboo'] as Species[]).filter((k) => k !== 'jungle' || jungleAsCards()).filter((k) => (sp[k] ?? 0) > 0 || k === 'pine');
       const texs: THREE.Texture[] = [];
       const at = new Map<Species, number[]>();
       for (const k of kinds) {
@@ -776,6 +789,10 @@ export class EndlessView {
       const set = this.kit.cards(leg === pal.leg ? pal.snow : bm.snowCaps, bm);
       const all: CardInst[] = [];
       for (const [sp, list] of by) {
+        if (sp === 'jungle' && !jungleAsCards()) {
+          instancedJungle(group, this.kit.jungle(bm), list, 1e6);
+          continue;
+        }
         const rects = set.rects.get(sp) ?? set.rects.get('pine')!;
         const [w, h] = TREE_DIM[sp];
         list.forEach((it, i) => all.push({ ...it, card: rects[i % rects.length], w, h, wind: TREE_WIND[sp] }));

@@ -843,7 +843,7 @@ function bareCard(seed: number, trunk: number, birch: boolean): THREE.Texture {
 
 /** Like cardTexture, but for thin shapes: each mip level boosts its alpha so
  *  twigs don't drop below the alpha cut and vanish in the distance. */
-function thinCardTexture(c: HTMLCanvasElement): THREE.CanvasTexture {
+export function thinCardTexture(c: HTMLCanvasElement): THREE.CanvasTexture {
   const t = cardTexture(c);
   const base = t.image as HTMLCanvasElement;
   const mips: HTMLCanvasElement[] = [base];
@@ -1165,8 +1165,9 @@ export function cypressCard(seed: number, col: number, col2: number, trunk: numb
   return cardTexture(c);
 }
 
-/** Rainforest giant: a tall pale trunk on buttress roots, a broad layered
- *  crown on top, and creepers hanging down. */
+/** Rainforest giant for weak devices: the 3D tree's look painted on a card.
+ *  Solid, lit clumps with a scalloped rim and no thin strands, so nothing
+ *  shimmers or pops as the mips and angles change. */
 export function jungleCard(seed: number, col: number, col2: number, trunk: number): THREE.Texture {
   const W = 256;
   const H = 384;
@@ -1175,63 +1176,96 @@ export function jungleCard(seed: number, col: number, col2: number, trunk: numbe
   const a = hex(col);
   const b = hex(col2);
   const t = hex(mixHex(trunk, 0xb8b0a0, 0.35));
-  const lean = (rnd() - 0.5) * 16;
-  // Buttresses, then the trunk.
-  ctx.fillStyle = shade(t, 0.75);
-  ctx.beginPath();
-  ctx.moveTo(W / 2 - 30, H);
-  ctx.quadraticCurveTo(W / 2 - 8, H - 20, W / 2 - 7, H - 70);
-  ctx.lineTo(W / 2 + 7, H - 70);
-  ctx.quadraticCurveTo(W / 2 + 8, H - 20, W / 2 + 30, H);
+  const lean = (rnd() - 0.5) * 14;
+  const cx0 = W / 2;
+  const trunkTop = 150;
+  const xAt = (y: number) => cx0 + lean * Math.pow(1 - (y - trunkTop) / (H - trunkTop), 2) * -1;
+  // Trunk: a lit-left, shaded-right cylinder, widening into buttress sails.
+  const trunkPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(xAt(H) - 34, H);
+    ctx.bezierCurveTo(xAt(H) - 14, H - 14, xAt(H - 60) - 8, H - 50, xAt(H - 90) - 6, H - 100);
+    ctx.lineTo(xAt(trunkTop) - 5, trunkTop);
+    ctx.lineTo(xAt(trunkTop) + 5, trunkTop);
+    ctx.lineTo(xAt(H - 90) + 6, H - 100);
+    ctx.bezierCurveTo(xAt(H - 60) + 8, H - 50, xAt(H) + 14, H - 14, xAt(H) + 34, H);
+    ctx.closePath();
+  };
+  trunkPath();
+  const grad = ctx.createLinearGradient(cx0 - 30, 0, cx0 + 30, 0);
+  grad.addColorStop(0, shade(t, 0.9));
+  grad.addColorStop(0.55, shade(t, 0.74));
+  grad.addColorStop(1, shade(t, 0.5));
+  ctx.fillStyle = grad;
   ctx.fill();
-  ctx.fillStyle = shade(t, 0.95);
+  ctx.save();
+  trunkPath();
+  ctx.clip();
+  bark(ctx, rnd, cx0 - 40, trunkTop, 80, H - trunkTop, t);
+  // Earth and moss at the foot.
+  const foot = ctx.createLinearGradient(0, H - 90, 0, H);
+  foot.addColorStop(0, 'rgba(74,90,42,0)');
+  foot.addColorStop(0.5, 'rgba(74,90,42,0.3)');
+  foot.addColorStop(1, 'rgba(70,58,34,0.6)');
+  ctx.fillStyle = foot;
+  ctx.fillRect(0, H - 90, W, 90);
+  ctx.restore();
+  // Limbs out under the crown.
+  ctx.strokeStyle = shade(t, 0.62);
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 6;
   ctx.beginPath();
-  ctx.moveTo(W / 2 - 8, H);
-  ctx.lineTo(W / 2 + 8, H);
-  ctx.lineTo(W / 2 + lean + 5, 120);
-  ctx.lineTo(W / 2 + lean - 5, 120);
-  ctx.fill();
-  bark(ctx, rnd, W / 2 - 6, 130, 12, H - 140, t);
-  // Limbs out to the crown.
-  ctx.strokeStyle = shade(t, 0.8);
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  for (const s of [-1, 1]) {
-    ctx.moveTo(W / 2 + lean, 140);
-    ctx.lineTo(W / 2 + lean + s * (60 + rnd() * 30), 95 + rnd() * 20);
+  for (const sd of [-1, 1]) {
+    ctx.moveTo(xAt(trunkTop), trunkTop + 8);
+    ctx.quadraticCurveTo(xAt(trunkTop) + sd * 30, trunkTop - 8, xAt(trunkTop) + sd * (62 + rnd() * 20), 100 + rnd() * 10);
   }
   ctx.stroke();
-  // A flat-topped, layered crown: wide clumps, darker below.
+  // Crown: a flat umbrella of clumps, drawn back to front, each lit from above.
   const clumps: [number, number, number][] = [];
-  for (let i = 0; i < 16; i++) clumps.push([W / 2 + lean + (rnd() - 0.5) * 210, 40 + rnd() * 80, 18 + rnd() * 20]);
-  for (const [cx, cy, r] of clumps) {
-    ctx.fillStyle = shade(b, 0.38);
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + r * 0.2, r, r * 0.6, 0, 0, Math.PI * 2);
-    ctx.fill();
+  const mid = xAt(trunkTop);
+  for (let k = 0; k < 12; k++) {
+    const u = k / 11;
+    const x = mid + (u - 0.5) * 200 + (rnd() - 0.5) * 20;
+    const y = 84 + Math.abs(u - 0.5) * 40 + (rnd() - 0.5) * 20;
+    clumps.push([x, y, 40 + rnd() * 14 - Math.abs(u - 0.5) * 18]);
   }
-  for (const [cx, cy, r] of clumps)
-    for (let i = 0; i < 260; i++) {
-      const ang = rnd() * Math.PI * 2;
-      const rr = r * Math.sqrt(rnd());
-      const x = cx + Math.cos(ang) * rr;
-      const y = cy + Math.sin(ang) * rr * 0.6;
-      const light = 0.68 + (cy - y) / r * 0.35 + (rnd() - 0.5) * 0.4;
-      ctx.fillStyle = shade(rnd() < 0.5 ? a : b, light);
-      ctx.fillRect(x - 1.5, y - 1, 3 + rnd() * 2, 2 + rnd() * 1.5);
+  for (let k = 0; k < 6; k++) clumps.push([mid + (rnd() - 0.5) * 130, 38 + rnd() * 20, 34 + rnd() * 12]);
+  for (let k = 0; k < 3; k++) clumps.push([mid + (rnd() - 0.5) * 70, 70 + rnd() * 14, 36 + rnd() * 8]);
+  clumps.sort((p, q) => q[1] - p[1]);
+  for (const [x, y, r] of clumps) {
+    const tint = rnd() < 0.5 ? a : b;
+    // Scalloped body: many overlapping lobes keep the rim leafy, never smooth or thin.
+    const lobes = 11;
+    const g = ctx.createLinearGradient(0, y - r * 0.6, 0, y + r * 0.6);
+    g.addColorStop(0, shade(tint, 1.05));
+    g.addColorStop(0.5, shade(tint, 0.68));
+    g.addColorStop(1, shade(tint, 0.3));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    for (let q = 0; q < lobes; q++) {
+      const ang = (q / lobes) * Math.PI * 2;
+      const rr = r * (0.82 + rnd() * 0.22);
+      ctx.moveTo(x + Math.cos(ang) * rr * 0.75 + rr * 0.34, y + Math.sin(ang) * rr * 0.45);
+      ctx.arc(x + Math.cos(ang) * rr * 0.75, y + Math.sin(ang) * rr * 0.45, rr * 0.34, 0, Math.PI * 2);
     }
-  // Creepers.
-  ctx.strokeStyle = shade(b, 0.55);
-  ctx.lineWidth = 1.6;
-  for (let i = 0; i < 9; i++) {
-    const x = W / 2 + lean + (rnd() - 0.5) * 170;
-    const y0 = 90 + rnd() * 30;
-    ctx.beginPath();
-    ctx.moveTo(x, y0);
-    ctx.quadraticCurveTo(x + (rnd() - 0.5) * 12, y0 + 60, x + (rnd() - 0.5) * 8, y0 + 70 + rnd() * 110);
-    ctx.stroke();
+    ctx.moveTo(x + r * 0.7, y);
+    ctx.ellipse(x, y, r * 0.78, r * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Leaf speckle across the lit upper half.
+    ctx.save();
+    ctx.clip();
+    for (let q = 0; q < 110; q++) {
+      const ang = rnd() * Math.PI * 2;
+      const rr = r * 0.85 * Math.sqrt(rnd());
+      const px = x + Math.cos(ang) * rr;
+      const py = y + Math.sin(ang) * rr * 0.55;
+      const lit = 0.55 + ((y - py) / r) * 0.7 + (rnd() - 0.5) * 0.35;
+      ctx.fillStyle = shade(rnd() < 0.5 ? a : b, lit);
+      ctx.fillRect(px - 1.5, py - 1, 3 + rnd() * 2, 2 + rnd());
+    }
+    ctx.restore();
   }
-  return thinCardTexture(c);
+  return cardTexture(c);
 }
 
 /** A clump of bamboo: slender jointed canes fanning up out of one root,

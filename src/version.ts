@@ -15,6 +15,16 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.26.3',
+    date: '2026-12-09',
+    title: 'Better jungle trees',
+    notes: [
+      'Rainforest giants are now real 3D trees: a flared, mossy trunk on buttress roots under a layered, shaded canopy, with some trees hung with creepers. They keep their shape from every side and no longer pop or jump.',
+      'ULTRA LOW keeps the cheaper painted trees, redrawn to look closer to the 3D ones.',
+      'Trees now sway as a whole in the wind instead of shearing, with a gentler leaf flutter on tall ones.',
+    ],
+  },
+  {
     version: '0.26.2',
     date: '2026-12-07',
     title: 'Clearer view on touch screens',

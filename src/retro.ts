@@ -159,15 +159,23 @@ const vertex = /* glsl */ `
         float h = max(position.y, 0.0);
         float sway = uWind;
       #endif
-      float ph = world.x * 0.21 + world.z * 0.17;
+      // The bend follows the plant's root, so a big tree sways as one body
+      // instead of shearing; only the leaf flutter varies per vertex.
+      #ifdef USE_INSTANCING
+        vec3 org = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #else
+        vec3 org = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #endif
+      float ph = org.x * 0.21 + org.z * 0.17;
+      float phv = world.x * 0.21 + world.z * 0.17;
       // Slow, gentle bend of the whole plant, swelling with passing gusts,
       // plus a small quick flutter of the leaves that differs per vertex.
       float gust = 0.55 + 0.45 * sin(uTime * 0.23 + ph * 0.5) * sin(uTime * 0.37 + ph * 0.3);
       float bend = sway * h * h * 0.0016 * gust;
-      world.x += (sin(uTime * 0.9 + ph) + 0.3 * sin(uTime * 2.1 + ph * 1.7)) * bend;
+      world.x += (sin(uTime * 0.8 + ph) + 0.18 * sin(uTime * 1.7 + ph * 1.7)) * bend;
       world.z += cos(uTime * 0.7 + ph * 1.3) * bend * 0.6;
-      float lp = dot(position, vec3(3.1, 2.3, 4.7)) + ph * 5.0;
-      float flutter = sway * min(h, 1.0) * 0.035 * (0.6 + gust);
+      float lp = dot(position, vec3(3.1, 2.3, 4.7)) + phv * 5.0;
+      float flutter = sway * min(h, 1.0) * 0.035 * (0.6 + gust) / (1.0 + h * 0.15);
       world.x += sin(uTime * 5.3 + lp) * flutter;
       world.y += sin(uTime * 6.7 + lp * 1.3) * flutter * 0.5;
       world.z += cos(uTime * 4.9 + lp * 0.8) * flutter;
