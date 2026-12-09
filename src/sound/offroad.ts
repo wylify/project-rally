@@ -1,5 +1,5 @@
-// The trail buggy off road: suspension thumps, bump-stop clunks, landings, a
-// tube-frame rattle, washboard chatter and a little wind in the air. Everything
+// The trail buggy off road: suspension thumps, bump-stop clunks, take-offs and
+// landings, a tube-frame rattle, washboard chatter and wind in the air. Everything
 // comes from what the wheels are doing and everything is made from noise here.
 //
 // Two classes: OffroadEvents turns wheel states into events and levels (no
@@ -19,7 +19,7 @@ export interface OffroadCar {
   v?: { y: number };
 }
 
-export type OffroadEventType = 'thump' | 'clunk' | 'landing' | 'chatter';
+export type OffroadEventType = 'thump' | 'clunk' | 'takeoff' | 'landing' | 'chatter';
 
 export interface OffroadEvent {
   type: OffroadEventType;
@@ -28,6 +28,8 @@ export interface OffroadEvent {
   wheel?: number;
   /** Seconds in the air, for landings. */
   airTime?: number;
+  /** Sink speed at touchdown (m/s), for landings. */
+  sink?: number;
 }
 
 export interface OffroadFrame {
@@ -50,6 +52,10 @@ export const OFFROAD_TUNING = {
   clunkRate: 0.7,
   clunkFull: 2.6,
   landingAir: 0.3, // s with all wheels off
+  /** All wheels off this long: it is a jump, not a skip over a bump (s). */
+  takeoffAir: 0.1,
+  /** Sink speed (m/s) of the hardest landing the sound tells apart. */
+  landingFull: 9,
   washboardWavelength: 0.8, // m
   /** Seconds between two of a kind: on one wheel, and on any wheel. */
   wheelGap: { thump: 0.22, clunk: 0.35 },
@@ -81,6 +87,9 @@ export class OffroadEvents {
   private recent: number[] = [];
   private airTime = 0;
   private fallSpeed = 0;
+  /** How fast it rose as it left the ground, and whether the take-off was heard. */
+  private launch = 0;
+  private launched = false;
   private quietUntil = 0;
   private chatterOn = false;
   private chatterAt = -1;
@@ -96,6 +105,8 @@ export class OffroadEvents {
     this.thumped.fill(false);
     this.airTime = 0;
     this.fallSpeed = 0;
+    this.launch = 0;
+    this.launched = false;
     this.chatterOn = false;
   }
 
@@ -110,17 +121,27 @@ export class OffroadEvents {
     // Jumps first: a landing speaks for all four wheels.
     let landed = false;
     if (car.airborne) {
+      if (this.airTime === 0) this.launch = car.v ? Math.max(0, car.v.y) : 0;
       this.airTime += step;
       if (car.v) this.fallSpeed = Math.max(0, -car.v.y);
+      // Leaving the ground: the springs let go, the air rushes in. Not
+      // rate-limited (one per jump), and not heard leaving a skip.
+      if (this.primed && !this.launched && this.airTime >= T.takeoffAir) {
+        this.launched = true;
+        const strength = clamp01(0.15 + clamp01(car.speed / 30) * 0.55 + clamp01(this.launch / 5) * 0.4);
+        frame.events.push({ type: 'takeoff', strength });
+      }
     } else {
       if (this.primed && this.airTime >= T.landingAir) {
         const sink = car.v ? this.fallSpeed : 4.9 * this.airTime;
-        const strength = clamp01(0.2 + sink / 8 + (this.airTime - T.landingAir) * 0.25);
-        frame.events.push({ type: 'landing', strength, airTime: this.airTime });
+        // Mostly how fast it comes down: a long flat jump lands softer than a drop.
+        const strength = clamp01(0.08 + (0.85 * sink) / T.landingFull + (this.airTime - T.landingAir) * 0.12);
+        frame.events.push({ type: 'landing', strength, airTime: this.airTime, sink });
         this.quietUntil = this.time + 0.3;
         landed = true;
       }
       this.airTime = 0;
+      this.launched = false;
     }
     while (this.recent.length && this.time - this.recent[0] > 1) this.recent.shift();
 
@@ -204,7 +225,7 @@ export class OffroadEvents {
       frame.events.push({ type: 'chatter', strength: frame.chatter });
     } else if (this.chatterOn && frame.chatter < 0.08) this.chatterOn = false;
 
-    frame.whoosh = car.airborne ? clamp01((this.airTime - 0.15) / 0.35) * clamp01(car.speed / 28) : 0;
+    frame.whoosh = car.airborne ? clamp01((this.airTime - 0.08) / 0.3) * clamp01(car.speed / 24) : 0;
     return frame;
   }
 }
@@ -277,7 +298,7 @@ export class OffroadAudio {
     private ctx: AudioContext,
     out: AudioNode,
   ) {
-    this.maxVoices = ctx.sampleRate <= 24000 ? 6 : 10;
+    this.maxVoices = ctx.sampleRate <= 24000 ? 8 : 14;
     this.bus = ctx.createGain();
     this.bus.connect(out);
     ({ deep: this.deep, soft: this.soft, ticks: this.ticks } = offroadBuffers(ctx));
@@ -360,13 +381,44 @@ export class OffroadAudio {
     this.hit(this.soft, 'bandpass', 1500 + Math.random() * 400, 3, 0.1 * s, 0.02, 0, 0.001);
   }
 
-  /** Coming down from a jump: the weight, then the frame and loose things. */
+  /** Leaving the ground: the coilovers top out against their stops with a
+   *  clack and a ringing spring, and a rush of air. */
+  takeoff(strength: number): void {
+    const s = clamp01(strength);
+    // Air first, so a full voice list still keeps the rush.
+    this.hit(this.soft, 'bandpass', 650 + 500 * s, 0.7, 0.1 + 0.22 * s, 0.45 + 0.3 * s, 0, 0.12);
+    this.hit(this.soft, 'bandpass', 760 + Math.random() * 120, 6, 0.22 + 0.3 * s, 0.05, 0, 0.001);
+    this.hit(this.deep, 'lowpass', 170, 1, 0.12 + 0.25 * s, 0.08, 0.008, 0.003);
+    this.hit(this.soft, 'bandpass', 330 + Math.random() * 60, 22, 0.25 + 0.35 * s, 0.28, 0.012, 0.002);
+  }
+
+  /** Coming down from a jump: a heavier hit the faster it sinks. The body's
+   *  weight with a crack on top, the axles reaching their stops one after the
+   *  other, then the frame and everything loose on it, and dirt thrown up. */
   landing(strength: number): void {
     const s = clamp01(strength);
-    this.hit(this.deep, 'lowpass', 110, 0.8, 0.35 + 0.65 * s, 0.22 + 0.2 * s, 0, 0.006);
-    this.hit(this.soft, 'lowpass', 500, 0.7, 0.12 + 0.22 * s, 0.12);
-    this.hit(this.ticks, 'bandpass', 950, 1.2, 0.2 + 0.5 * s, 0.3 + 0.3 * s, 0.025, 0.01);
-    this.hit(this.ticks, 'bandpass', 2300, 2, 0.28 * s, 0.22 + 0.2 * s, 0.07, 0.01);
+    const hard = s * s;
+    // The weight: deeper and longer the harder it lands.
+    this.hit(this.deep, 'lowpass', 120 - 50 * s, 0.9, 0.25 + 0.9 * s, 0.16 + 0.38 * s, 0, 0.004);
+    // The crack of it: barely there on a hop, sharp on a big one.
+    this.hit(this.soft, 'bandpass', 1300 + Math.random() * 300, 1.4, 0.04 + 0.42 * hard, 0.04, 0, 0.001);
+    if (s > 0.35) {
+      // Front axle on its stops, then the rear (the bug pitches through).
+      this.clunkAt(s, 0);
+      this.clunkAt(s * 0.85, 0.05 + 0.04 * (1 - s));
+    }
+    // A boom under it all for the big ones.
+    if (s > 0.55) this.hit(this.deep, 'lowpass', 55, 1.6, (s - 0.45) * 1.3, 0.45, 0.004, 0.01);
+    this.hit(this.ticks, 'bandpass', 950, 1.2, 0.18 + 0.6 * s, 0.25 + 0.45 * s, 0.025, 0.01);
+    this.hit(this.ticks, 'bandpass', 2300, 2, 0.06 + 0.3 * s, 0.2 + 0.3 * s, 0.07, 0.01);
+    // Dirt and stones thrown up, pattering down.
+    if (s > 0.25) this.hit(this.soft, 'highpass', 2400, 0.7, 0.05 + 0.12 * s, 0.3 + 0.3 * s, 0.05, 0.03);
+  }
+
+  /** A bump-stop knock, `delay` seconds from now (part of a landing). */
+  private clunkAt(strength: number, delay: number): void {
+    this.hit(this.deep, 'lowpass', 200, 1.2, 0.3 + 0.4 * strength, 0.07, delay, 0.002);
+    this.hit(this.soft, 'bandpass', 560 + Math.random() * 160, 4, 0.15 + 0.3 * strength, 0.045, delay, 0.001);
   }
 
   /** Where each level is heading: asked for every frame, scheduled only when it changes. */
@@ -389,6 +441,7 @@ export class OffroadAudio {
         const tone = /sand|mud|peat|snow|grass|moss|slush/.test(name) ? 0.75 : /rock|stone|tarmac|concrete/.test(name) ? 1.3 : 1;
         this.thump(e.strength, tone);
       } else if (e.type === 'clunk') this.clunk(e.strength);
+      else if (e.type === 'takeoff') this.takeoff(e.strength);
       else if (e.type === 'landing') this.landing(e.strength);
     }
     this.levels(frame.rattle, frame.chatter, frame.chatterHz, frame.whoosh, car.speed);
@@ -401,7 +454,7 @@ export class OffroadAudio {
     this.set(this.rattle.filter.frequency, 850 + 800 * rattle, 0.2);
     this.set(this.chatter.gain.gain, 0.5 * chatter, 0.07);
     this.set(this.beat.frequency, chatterHz || 20, 0.1);
-    this.set(this.whoosh.gain.gain, 0.16 * whoosh, whoosh > 0 ? 0.15 : 0.05);
+    this.set(this.whoosh.gain.gain, 0.24 * whoosh, whoosh > 0 ? 0.12 : 0.05);
     this.set(this.whoosh.filter.frequency, 300 + Math.min(40, speed) * 14, 0.2);
   }
 

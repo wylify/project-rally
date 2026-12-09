@@ -14,6 +14,8 @@
 //
 // All paint comes from one small palette texture (liveries.ts): one material
 // for the shell and the wheels, and `setColors` repaints without rebuilding.
+// Mud, dust and wear lie over it from a second, livery-free atlas
+// (buggyGrime.ts), the way the rally cars wear theirs.
 //
 // The suspension is drawn as two instanced meshes (every tube, every spring),
 // re-posed from the wheel positions each frame: 2 draw calls for all four
@@ -34,6 +36,7 @@ const NIGHT_LIFT = 0.5;
 import { halfTextures } from '../textures';
 import type { WheelState } from '../vehicle';
 import { BuggyGlass } from './buggyGlass';
+import { addBodyGrime, addWheelGrime, grimeTexture } from './buggyGrime';
 import { BAR, BUGGY_LAYOUT, HEAD, PaintMesher, STINGER, TAIL, buggyWheel, buildBuggyBody } from './buggyParts';
 import { DEFAULT_BUGGY_COLORS, Slot, palette, paletteTexture } from './liveries';
 import type { BuggyColors, VehicleModel } from './types';
@@ -143,7 +146,7 @@ export class BuggyModel implements VehicleModel {
     this.paint.paint(this.palette);
     // ULTRA LOW (read once, like CarModel: rebuild the model when it changes).
     const low = halfTextures();
-    const paint = retroMaterial({ map: this.paint.texture, texGain: 1, spec: 0.16, gloss: 28, lift: NIGHT_LIFT });
+    const paint = retroMaterial({ map: this.paint.texture, texGain: 1, spec: 0.16, gloss: 28, lift: NIGHT_LIFT, grime: grimeTexture(low) });
     paint.addEventListener('dispose', () => this.paint.texture.dispose());
 
     const wheel = buggyWheel(low);
@@ -162,6 +165,7 @@ export class BuggyModel implements VehicleModel {
     const screens = buildBuggyBody(get, glass, low);
     for (const [name, m] of meshers) {
       const { geo, pivot } = m.build(0.75);
+      addBodyGrime(geo, pivot, name === 'interior');
       const mesh = new THREE.Mesh(geo, paint);
       mesh.position.copy(pivot);
       mesh.name = name;
@@ -189,6 +193,7 @@ export class BuggyModel implements VehicleModel {
     g.setAttribute('color', new THREE.Float32BufferAttribute(wheel.col, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(wheel.uv, 2));
     g.computeVertexNormals();
+    addWheelGrime(g);
     const right = g.clone().rotateY(Math.PI);
     for (let i = 0; i < 4; i++) {
       const group = new THREE.Group();
