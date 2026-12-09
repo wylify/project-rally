@@ -42,6 +42,17 @@ export const TILE = 64; // cells per tile side
 export const TILE_M = TILE * CELL;
 const TV = TILE + 1; // vertices per tile side
 const STAMP_RADIUS = 42;
+/** Run-out beside a road that has one (EndlessTrack.runout): its rise per metre,
+ *  and the steepest the land beyond it may rise. */
+const RUNOUT_SLOPE = 0.25;
+const RUNOUT_WALL = 1;
+
+/** Ground `h` at distance `d` from a road of half width `hw` and height `ry`,
+ *  kept below a slope that rises gently for `ro` metres past the edge. */
+function runoutCap(h: number, ry: number, d: number, hw: number, ro: number): number {
+  const e = Math.max(0, d - hw);
+  return Math.min(h, ry + 0.05 + Math.min(e, ro) * RUNOUT_SLOPE + Math.max(0, e - ro) * RUNOUT_WALL);
+}
 const HILL: HillGround = { rise: 0, base: 0, w: 0, out: 0 };
 /** Terrain tiles exist this far from the road. */
 const NEAR_R = 170;
@@ -1986,10 +1997,12 @@ export class EndlessTrack implements Track {
         // As on the stages: no embankment out over the shore.
         if (this.coast) w = Math.max(w, smoothstep(26, 10, this.coast.inland(x, z)) * smoothstep(hw + 3, hw + 12, d));
         const tunnel = this.tunnels.length > 0 && this.tunnelIdx(nn, 20);
-        const ditch = flatten || tunnel ? 0 : -0.55 * Math.exp(-(((d - (hw + 2.6)) / 1.3) ** 2));
+        const ro = this.runout(nn);
+        const ditch = flatten || tunnel || ro > 0 ? 0 : -0.55 * Math.exp(-(((d - (hw + 2.6)) / 1.3) ** 2));
         let h = lerp(ry, raw, w);
         h = openVerge(h, ry, d, hw, this.levels.hills, this.base.seed, nn, ex * this.dzs[nn] - ez * this.dxs[nn] >= 0 ? 1 : -1, STAMP_RADIUS, sk);
         h += ditch * (1 - w);
+        if (ro > 0) h = runoutCap(h, ry, d, hw, ro);
         // The public road at the start and the service park's apron.
         if (nn < 200 && (this.junctions.length || this.pads.length)) h = endsHeight(this.junctions, this.pads, x, z, h, () => nn > 90 && d < hw + 4);
         // Tunnels run under a hill, entered along rock cuttings.
@@ -2377,6 +2390,13 @@ export class EndlessTrack implements Track {
       }
       add({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale, sp, bright: 0.85 + h * 0.3, leg });
     });
+  }
+
+  /** Metres of gentle run-out beside the road at sample i: no ditch, and the
+   *  land rises no steeper than RUNOUT_SLOPE until that far past the edge
+   *  (a car leaving a trail meets a slope, not a ditch and a bank). 0: none. */
+  protected runout(_i: number): number {
+    return 0;
   }
 
   /** Whether pieces get the rally roadside dressing: chevrons, bales, tape,

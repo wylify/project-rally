@@ -145,6 +145,9 @@ export interface Obstacle {
   /** Rectangular footprint (buildings). The car collides with this instead of
    *  the circle; every circle of one building shares the same box. */
   box?: ObstacleBox;
+  /** Soft (a bush): the car pushes through it, slowed and barely scratched,
+   *  instead of stopping against it. Its reach and height, per unit of scale. */
+  soft?: { reach: number; h: number };
 }
 
 /** An oriented rectangle on the ground: centre, unit x axis, half extents along x and z. */

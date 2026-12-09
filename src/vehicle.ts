@@ -33,6 +33,7 @@ export const defaultParams = {
   wheelRadius: 0.33,
   antiRoll: 9000,
   rollover: 1, // 0 = can't roll; 1 = reckless sideways slides can trip the car over
+  springGuard: 0, // 0 = off (rally); 1 = springs fade as the car tips over and never fling a corner out (SPRING_OUT)
   bodyDamping: 12, // extra roll/pitch damping (1/s): settles body rocking without hardening bumps
   gripScale: 1.4,
   loadSensitivity: 0.1,
@@ -69,11 +70,23 @@ export const defaultParams = {
   airPitch: 0, // rad/s² of pitch from throttle (nose up) and brake (nose down) while airborne
   airPitchRate: 1, // rad/s: the pitch speed air pitch builds up to, at most
   landingSpeed: 5, // m/s: landing on the bump stops faster than this counts as a knock (damage)
+  landingSoak: 0, // m/s of such a landing the suspension soaks up: the knock counts as that much slower
 };
 export type VehicleParams = typeof defaultParams;
 
 const GEARS = [-3.6, 0, 3.4, 2.25, 1.65, 1.3, 1.06, 0.88]; // index 0 = reverse, 1 = neutral
 const IDLE = 950;
+/** Spring guard (params.springGuard): fastest a spring pushes its corner out (m/s). */
+const SPRING_OUT = 3;
+/** Gearbox: below these road-speed revs it changes down. */
+const SHIFT_DOWN = 3600;
+/** Revs a shift must leave between the new gear and the other shift point. */
+const SHIFT_GAP = 300;
+/** A fresh gear is held this long (s) before a change down... */
+const SHIFT_HOLD_UP = 1;
+const SHIFT_HOLD_DOWN = 0;
+/** ...unless the engine labours below this. */
+const SHIFT_LUG = 2200;
 
 export interface WheelState {
   local: THREE.Vector3; // mount point (relative to centre of mass)
@@ -166,6 +179,11 @@ function crashFriction(kind: Hit['kind']): number {
   }
 }
 
+/** Bushes (Obstacle.soft): share of the speed lost per metre driven through a
+ *  scale-1 bush, and how much of the speed its first touch knocks with. */
+const BRUSH_DRAG = 0.045;
+const BRUSH_KNOCK = 0.25;
+
 /** Deepest the body-vs-ground spring counts a contact point as buried (m). */
 const BODY_MAX_DEPTH = 0.3;
 
@@ -240,6 +258,9 @@ export class Vehicle {
   gear = 2;
   rpm = IDLE;
   shiftTimer = 0;
+  /** Time in the current gear, and which way the last change went (+1 up, -1 down). */
+  private gearTime = 0;
+  private lastShift = 0;
   stopTimer = 0; // time spent stopped with the brake held (engages reverse)
   // Drift assist state
   drifting = false;
@@ -336,6 +357,7 @@ export class Vehicle {
     this.w.set(0, 0, 0);
     this.gear = 2;
     this.rpm = IDLE;
+    this.gearTime = this.lastShift = 0;
     this.steerAngle = 0;
     this.slipF = this.slipRateF = this.prevSlip = this.desiredYawF = this.driftW = 0;
     this.drifting = false;
@@ -423,14 +445,24 @@ export class Vehicle {
     targetRpm = Math.max(IDLE, targetRpm);
     this.rpm = lerp(this.rpm, targetRpm, 1 - Math.exp(-dt * 25));
 
+    // The gearbox shifts on road speed, as an automatic reads its output
+    // shaft: wheelspin flares the revs but must not trigger an upshift (in the
+    // higher gear the car is too slow for it, drops back, spins again: the
+    // box hunts and every shift cuts the drive). Each shift must also leave
+    // the revs clear of the other shift point, and a fresh gear is held a
+    // moment unless the engine really labours.
+    this.gearTime += dt;
     if (this.shiftTimer > 0) this.shiftTimer -= dt;
     else if (this.gear >= 2) {
-      if (this.rpm > P.redline - 800 && this.gear < GEARS.length - 1) {
-        this.gear++;
-        this.shiftTimer = 0.16;
-      } else if (this.rpm < 3600 && this.gear > 2) {
-        this.gear--;
-        this.shiftTimer = 0.12;
+      const roadRpm = (groundOmega * Math.abs(ratio) * 60) / (2 * Math.PI);
+      const up = P.redline - 800;
+      const upper = this.gear < GEARS.length - 1 ? GEARS[this.gear + 1] / GEARS[this.gear] : 0;
+      const lower = this.gear > 2 ? GEARS[this.gear - 1] / GEARS[this.gear] : 0;
+      const settled = this.gearTime > (this.lastShift > 0 ? SHIFT_HOLD_UP : SHIFT_HOLD_DOWN);
+      if (upper && roadRpm > up && roadRpm * upper > SHIFT_DOWN + SHIFT_GAP) {
+        this.shift(1, 0.16);
+      } else if (lower && roadRpm < SHIFT_DOWN && roadRpm * lower < up - SHIFT_GAP && (settled || roadRpm < SHIFT_LUG)) {
+        this.shift(-1, 0.12);
       }
     }
     const x = clamp(this.rpm / P.redline, 0, 1.1);
@@ -490,7 +522,7 @@ export class Vehicle {
       wh.prevCompression = wh.compression;
       // Slamming onto the bump stops can bend things.
       const sink = -this.v.dot(this.up);
-      if (comp > P.restLength - 0.04 && wh.prevCompression <= P.restLength - 0.04 && sink > P.landingSpeed) this.hit(wh.local, 0, 1, 0, sink, 'landing');
+      if (comp > P.restLength - 0.04 && wh.prevCompression <= P.restLength - 0.04 && sink > P.landingSpeed) this.hit(wh.local, 0, 1, 0, sink - P.landingSoak, 'landing');
       if (comp > 0) {
         wh.contact = true;
         this.airborne = false;
@@ -539,15 +571,27 @@ export class Vehicle {
         wh.spin += wh.spinRate * dt;
         continue;
       }
+      stage.normalAt(wh.contactPoint.x, wh.contactPoint.z, tmp.n);
+      const n = tmp.c.set(tmp.n.x, tmp.n.y, tmp.n.z);
+      // Spring guard: a car tipped far over stands on its body, not on wheels
+      // whose rays lie along the ground (they would shove it sideways); and a
+      // spring never pushes its corner out of the ground faster than
+      // SPRING_OUT. Met by a steep face, a wheel is pressed past full travel
+      // at once, and a stiff bump stop would give back far more than the hit
+      // put in: a landing on a tilt or a roll would fling the car.
+      const guard = P.springGuard;
+      mountW.copy(wh.local).applyQuaternion(this.q).add(this.p);
+      if (guard > 0) {
+        suspF[i] *= lerp(1, smoothstep(0.35, 0.7, this.up.dot(n)), guard);
+        const out = this.pointVelocity(mountW, tmp.w).dot(this.up);
+        suspF[i] = Math.min(suspF[i], Math.max(0, ((SPRING_OUT - out) * m) / 4 / dt) / guard);
+      }
       wh.load = suspF[i];
       // Tyre carcass flex filters high-frequency load spikes.
       wh.tyreLoad += (suspF[i] - wh.tyreLoad) * (1 - Math.exp(-dt * 35));
       const N = wh.tyreLoad;
-      stage.normalAt(wh.contactPoint.x, wh.contactPoint.z, tmp.n);
-      const n = tmp.c.set(tmp.n.x, tmp.n.y, tmp.n.z);
 
       // Suspension force along body up, at the mount.
-      mountW.copy(wh.local).applyQuaternion(this.q).add(this.p);
       this.addForceAt(tmp.d.copy(this.up).multiplyScalar(suspF[i]), mountW);
 
       // Tyre frame on the ground plane.
@@ -777,8 +821,15 @@ export class Vehicle {
     this.q.w += 0.5 * wq.w * dt;
     this.q.normalize();
 
-    this.collideObstacles(stage);
+    this.collideObstacles(stage, dt);
     this.impact *= Math.exp(-dt * 6);
+  }
+
+  private shift(dir: 1 | -1, cut: number): void {
+    this.gear += dir;
+    this.shiftTimer = cut;
+    this.gearTime = 0;
+    this.lastShift = dir;
   }
 
   private hitPoint = new THREE.Vector3();
@@ -931,9 +982,13 @@ export class Vehicle {
     }
   }
 
-  private collideObstacles(stage: Stage): void {
+  private collideObstacles(stage: Stage, dt: number): void {
     const list = stage.obstaclesNear(this.p.x, this.p.z, tmp.obs);
-    if (!list.length) return;
+    let inBrush: Obstacle | null = null;
+    if (!list.length) {
+      this.brushed = null;
+      return;
+    }
     // The body's footprint as a box on the ground plane: the heading flattened,
     // shorter as the nose points up or down (a car on its side keeps its length).
     const f = tmp.a.set(0, 0, 1).applyQuaternion(this.q);
@@ -964,6 +1019,10 @@ export class Vehicle {
       const bottom = this.p.y - under;
       // Lamp and umbrella poles fall over instead (knock.ts).
       if (o.kind === 'post') continue;
+      if (o.soft) {
+        if (this.brush(o, o.soft, fx, fz, hz, hx, bottom, stage, dt)) inBrush = o;
+        continue;
+      }
       // Up on a deck the car passes under.
       if (o.y0 !== undefined && this.p.y + 1.2 < o.y0) continue;
       if (o.box) {
@@ -1054,6 +1113,41 @@ export class Vehicle {
       const cp = tmp.c.set(o.x, this.p.y, o.z).addScaledVector(n, orad);
       this.contact(cp, n, pen, o.kind);
     }
+    if (!inBrush) this.brushed = null;
+  }
+
+  /** The bush the car is pushing through (one knock per bush). */
+  private brushed: Obstacle | null = null;
+
+  /**
+   * Pushing through a bush: brush drag takes a share of the speed for each
+   * metre driven through it (a full-size bush, ~20% at any speed), and the
+   * first touch is a light knock. Returns whether the car is in it.
+   */
+  private brush(o: Obstacle, soft: { reach: number; h: number }, fx: number, fz: number, hz: number, hx: number, bottom: number, stage: Stage, dt: number): boolean {
+    const r = soft.reach * o.scale;
+    const dx = o.x - this.p.x;
+    const dz = o.z - this.p.z;
+    const a = dx * fx + dz * fz;
+    const b = dx * fz - dz * fx;
+    const ea = Math.max(0, Math.abs(a) - hz);
+    const eb = Math.max(0, Math.abs(b) - hx);
+    if (ea * ea + eb * eb >= r * r) return false;
+    if (bottom > stage.heightAt(o.x, o.z) + soft.h * o.scale) return false;
+    const hs = Math.hypot(this.v.x, this.v.z);
+    if (hs > 0.1) {
+      const k = 1 - Math.exp(-BRUSH_DRAG * o.scale * hs * dt);
+      this.v.x -= this.v.x * k;
+      this.v.z -= this.v.z * k;
+    }
+    if (this.brushed !== o) {
+      this.brushed = o;
+      // Where it meets the body, car local (+x left, +z forward).
+      const local = this.hitPoint.set(clamp(-b, -hx, hx), 0, clamp(a, -hz, hz));
+      const push = this.hitDir.set(dx * fz - dz * fx, 0, -(dx * fx + dz * fz)).normalize();
+      this.hit(local, push.x, 0, push.z, hs * BRUSH_KNOCK, 'hedge');
+    }
+    return true;
   }
 
   /** Car footprint (heading fx, fz; half extents hz along it, hx across) against a box. */

@@ -42,7 +42,13 @@ export const BUGGY_PARAMS: Partial<VehicleParams> = {
   airGravity: 1.12,
   airPitch: 1,
   airPitchRate: 1,
-  landingSpeed: 9,
+  // Long travel takes big landings: only a hard slam onto the bump stops
+  // knocks it, and then as if a little slower (WP7 C5; a rally car: 5 and 0).
+  landingSpeed: 12,
+  landingSoak: 6,
+  // Springs fade as the bug tips over and never fling a corner out: a steep
+  // face, a landing on a tilt or a roll can't catapult it (WP7 C3/C4).
+  springGuard: 1,
   // Big wheels: a shorter final drive keeps the pull, a bigger motor the pace.
   peakTorque: 420,
   redline: 6800,
