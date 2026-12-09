@@ -21,6 +21,7 @@ import { SmokeField } from './smoke';
 import { tyreTrackGeometry, tyreTrackMaterial, tyreTrackMesh } from './tyreTracks';
 import type { TrackPoint } from './tyreTracks';
 import type { Gate } from './types';
+import { BUGGY_GEOMETRY } from './vehicle';
 
 THREE.ColorManagement.enabled = false;
 
@@ -272,6 +273,7 @@ function startKnock(): void {
     q: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(dir.x, dir.z)),
     up: new THREE.Vector3(0, 1, 0),
     params: { mass: 1500 },
+    geometry: BUGGY_GEOMETRY,
     impact: 0,
     hits: [],
   } as unknown as Vehicle;

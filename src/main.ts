@@ -28,6 +28,7 @@ import { Life } from './life';
 import { drawPreview } from './preview';
 import { CarModel } from './cars/model';
 import { GhostModel } from './cars/ghostModel';
+import { buggyGhost } from './trail/ghost';
 import { CARS, carById } from './cars/specs';
 import type { CarSpec } from './cars/specs';
 import { Wreck } from './cars/wreck';
@@ -207,7 +208,8 @@ function evictCars(keep: CarModel[], always = false): void {
 let carSpec = carById(settings.car);
 let carMesh = garageCar(carSpec).model;
 let wreck = garageCar(carSpec).wreck;
-const ghostMesh = new GhostModel(); // one shape, whatever car is driven
+const rallyGhost = new GhostModel(); // one shape, whatever rally car is driven
+let ghostMesh = rallyGhost;
 carMesh.root.visible = false;
 scene.add(carMesh.root, ghostMesh.root);
 
@@ -249,7 +251,10 @@ let inBuggy = false;
 function useVehicle(buggy: boolean): void {
   if (buggy === inBuggy) return;
   repairCar();
-  scene.remove(carMesh.root);
+  scene.remove(carMesh.root, ghostMesh.root);
+  ghostMesh.root.visible = false;
+  ghostMesh = buggy ? buggyGhost() : rallyGhost;
+  scene.add(ghostMesh.root);
   inBuggy = buggy;
   if (buggy) {
     ({ model: carMesh, wreck } = trail.buggyKit());
