@@ -6,7 +6,9 @@
 //    of verge between its ruts;
 //  - dressPiece: the smoke-stick gates and their smoke, earlier cars' tyre
 //    tracks along the racing line (one mesh per piece), cairns beside single
-//    tracks and route flags over open ground.
+//    tracks and route flags over open ground;
+//  - buildPiece / update: a piece's small things are not drawn deep in the
+//    haze (draw calls: a twisting trail keeps much of itself in view).
 //
 // One SmokeField and one tyre-track material serve the whole run; they are
 // in the kit's shared set, so piece disposal leaves them alone, and are freed
@@ -15,6 +17,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { EndlessView } from '../endlessMesh';
+import { retroUniforms } from '../retro';
 import type { Piece } from '../endless';
 import type { Inst } from '../stageMesh';
 import { mulberry32 } from '../noise';
@@ -27,6 +30,18 @@ import type { TrailTrack } from './track';
 const TRACKS_BELOW = 0.9;
 /** Points of the racing line (2 m apart) draped in one streaming step. */
 const TRACK_CHUNK = 30;
+/** How deep in the haze (share of the fog distance past its start) a piece's
+ *  small things are dropped: about 84% fogged, and a pixel there is several
+ *  metres across, so nothing visible goes. */
+const DETAIL_FOG = 0.85;
+
+/** A piece's small-things mesh and its ground circle (x, z, radius). */
+interface Detail {
+  mesh: THREE.Object3D;
+  x: number;
+  z: number;
+  r: number;
+}
 
 export class TrailView extends EndlessView {
   readonly smoke = new SmokeField();
@@ -75,7 +90,48 @@ export class TrailView extends EndlessView {
     const merged = mergeGeometries(parts)!;
     for (const g of parts) g.dispose();
     merged.computeBoundingSphere();
-    group.add(new THREE.Mesh(merged, this.kit.rockMat));
+    const mesh = new THREE.Mesh(merged, this.kit.rockMat);
+    mesh.userData.detail = true;
+    group.add(mesh);
+  }
+
+  // ---------------------------------------------------------------- far details
+  /** A twisting trail keeps far more of itself in view than a road, much of it
+   *  deep in the haze: there a piece's small things (grass tufts, bushes,
+   *  rocks and pebbles, tyre tracks, cairns, flags) are under a pixel and
+   *  nearly all fog, so they are not drawn (two to five draw calls a piece).
+   *  The road, verge, trees, gates and smoke stay. */
+  protected override *buildPiece(pc: Piece, group: THREE.Group): Generator<void, void, void> {
+    yield* super.buildPiece(pc, group);
+    const kit = this.kit;
+    const details: Detail[] = [];
+    const sph = new THREE.Sphere();
+    group.updateMatrixWorld(true);
+    for (const o of group.children) {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) continue;
+      if (!(o.userData.detail || mesh.geometry === kit.tuftGeo || mesh.geometry === kit.bushGeo)) continue;
+      const im = o as THREE.InstancedMesh;
+      if (im.isInstancedMesh) {
+        im.computeBoundingSphere();
+        sph.copy(im.boundingSphere!);
+      } else {
+        if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+        sph.copy(mesh.geometry.boundingSphere!);
+      }
+      sph.applyMatrix4(o.matrixWorld);
+      details.push({ mesh: o, x: sph.center.x, z: sph.center.z, r: sph.radius });
+    }
+    group.userData.details = details;
+  }
+
+  override update(progress: number, carX: number, carZ: number, camX: number, camZ: number, deadline: number): boolean {
+    const done = super.update(progress, carX, carZ, camX, camZ, deadline);
+    // (Ground distance: never more than the fog's own, so this errs on the near side.)
+    const far = retroUniforms.uFogNear.value + retroUniforms.uFogFar.value * DETAIL_FOG;
+    for (const g of this.pieceViews.values())
+      for (const d of (g.userData.details as Detail[] | undefined) ?? []) d.mesh.visible = Math.hypot(d.x - camX, d.z - camZ) - d.r < far;
+    return done;
   }
 
   // ---------------------------------------------------------------- road colour
@@ -137,8 +193,10 @@ export class TrailView extends EndlessView {
       }
       side = -side;
     }
+    const before = group.children.length;
     buildCairns(group, cairns);
     buildFlags(group, flags, tr.trailBiome.smoke[2]);
+    for (const o of group.children.slice(before)) o.userData.detail = true;
   }
 
   /** The tyre tracks of a piece: every faint stretch, merged into one mesh
@@ -180,7 +238,9 @@ export class TrailView extends EndlessView {
     const merged = parts.length > 1 ? mergeGeometries(parts)! : parts[0];
     // (Now: the arrays are let go after the upload.)
     merged.computeBoundingSphere();
-    group.add(tyreTrackMesh(merged, this.trackMat));
+    const mesh = tyreTrackMesh(merged, this.trackMat);
+    mesh.userData.detail = true;
+    group.add(mesh);
   }
 
   override dispose(): void {
