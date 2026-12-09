@@ -430,11 +430,14 @@ Original brief:
      the mountains `CORRIDOR` back from the road itself as well as from the guide line. Shared, view only: rally
      baselines identical, but rally far scenery changes wherever its road has left the corridor (the wall is gone there).
      Trail fingerprint: only the ground probe column changed (shelves), 0 streaming mismatches.
-  3. Night: the bug is very dark from behind (jungle worst); give `buggy.ts` a little self-light.
+  3. **Done.** Night: the bug is very dark from behind (jungle worst); give `buggy.ts` a little self-light. Added an opt-in
+     `lift` to `retroMaterial` (a `LIFT` define, so no other shader changes): the bug's paint and metal materials add a cool
+     `base * 0.5` self-light scaled by the shader's sun luminance (0 at noon, full at night). No extra draw calls.
   4. **DONE**. Cairns are built 1.4× (about 1.25 m; `CAIRN_SCALE` in marks.ts, also in the menu dioramas) and stand
      0.2 m further out; no marker posts on trails (see 1).
   5. Open ground in alpine and jungle still reads like a wide graded road (WP7).
-  6. `OffroadAudio` rebuilds its noise buffers at each switch to the bug (~9 ms): cache per AudioContext.
+  6. **Done.** `OffroadAudio` rebuilds its noise buffers at each switch to the bug (~9 ms): cache per AudioContext. Now a
+     `WeakMap<BaseAudioContext, …>` in `offroad.ts`: the first construction ~6 ms, later ones ~0.1 ms; dispose is unchanged.
 
 Original brief:
 Measure draw calls and frame time in the browser pane (desktop + mobile preset, HIGH + ULTRA LOW) on a trail run vs an

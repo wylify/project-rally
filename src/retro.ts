@@ -229,6 +229,7 @@ const fragment = /* glsl */ `
   uniform float uReflect;
   uniform float uSpec;
   uniform float uGloss;
+  uniform float uLift;
   uniform float uTime;
   #ifdef TERRAIN
     varying vec2 vMix;
@@ -418,6 +419,10 @@ const fragment = /* glsl */ `
           light += vec3(1.0, 0.45, 0.12) * (uFlame * (0.5 + 2.6 * dusk) * lit / (1.0 + df * df * 0.22));
         }
         vec3 c = base * light;
+        #ifdef LIFT
+          // A cool self-light that grows as the sun goes: none at noon (sun luminance 0.85), full at night.
+          c += base * uLift * (1.0 - smoothstep(0.3, 0.75, dot(uSunColor, vec3(0.33)))) * vec3(0.55, 0.62, 0.8);
+        #endif
       #endif
       #ifdef REFLECT
         vec3 R = reflect(V, N);
@@ -449,6 +454,8 @@ export interface RetroOptions {
   /** Sun highlight strength and tightness. */
   spec?: number;
   gloss?: number;
+  /** Self-light at dusk and night (0 by day): lifts a dark shape off the dark. */
+  lift?: number;
   alphaTest?: boolean;
   /** Wrap lighting for leaves and grass cards (normals point away from the trunk). */
   foliage?: boolean;
@@ -474,6 +481,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.worldUv) defines.WORLD_UV = '';
   if (opts.fog === false) defines.NOFOG = '';
   if (opts.reflect || opts.spec) defines.REFLECT = '';
+  if (opts.lift) defines.LIFT = '';
   if (opts.alphaTest) defines.ALPHATEST = '';
   if (opts.foliage) defines.FOLIAGE = '';
   if (opts.wind) defines.WIND = '';
@@ -504,6 +512,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
       uReflect: { value: opts.reflect ?? 0 },
       uSpec: { value: opts.spec ?? 0 },
       uGloss: { value: opts.gloss ?? 60 },
+      uLift: { value: opts.lift ?? 0 },
       uWind: { value: opts.wind ?? 0 },
     },
     defines,
