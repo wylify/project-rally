@@ -438,6 +438,19 @@ Original brief:
      Frame time (mean ms) went down or stayed within noise everywhere (Dune Run mobile HIGH 5.09 → 4.91 vs rally
      4.41). Dune Run's remaining excess is terrain tiles (mobile HIGH 57 vs 30 calls): the twisting route keeps about
      twice as many tiles in front of the camera. Next lever if needed: tree cards of far tiles.
+     **After main 0.26.3 (3D jungle trees, new wind; `trail/wp0` f2bedab): still in budget, no fix needed.**
+     Mud and Vines and an endless jungle trail vs endless rally jungle (seed 1234); calls · ktris · ms mean/p95:
+     | | Mud and Vines | jungle endless trail | rally jungle |
+     |---|---|---|---|
+     | mobile HIGH | 190 · 1660 · 14.0/21.1 (was 91) | 196 · 1314 · 12.5/18.5 | 257 · 1663 · 14.2/21.8 |
+     | mobile ULTRA | 70 · 92 · 6.8/9.9 | 67 · 95 · 6.5/9.3 | 85 · 101 · 7.0/9.8 |
+     | desktop HIGH | 238 · 2045 · 16.0/22.6 (was 108) | 233 · 1618 · 15.5/20.9 | 306 · 2092 · 16.7/22.5 |
+     | desktop ULTRA | 76 · 100 · 6.8/9.6 | 73 · 106 · 6.8/9.3 | 91 · 109 · 7.0/9.6 |
+     Dune Run mobile HIGH 164 vs desert 144: +14% (unchanged). The 3D trees about double jungle draw calls and bring
+     ~1.7–2 M triangles on HIGH, the same for rally and trail (trail 22–26% fewer calls, equal frame time). ms here are
+     not comparable with the tables above: the pane was occluded, frames paced by a timer. Wind: every trail foliage
+     mesh (tufts, bushes, cards, 3D trees, broken bushes, menu tufts) is instanced, so the per-instance phase holds:
+     trees bend as one body, neighbouring tufts differ in phase. Screenshots: notes `wp9-jungle-shots/`.
   2. **DONE**. Dune Run: the dark bands were shelf-road cut faces and drops (rock-coloured, away from the sun) on a
      20–24 m wide wash/open ground. `TrailTrack` overrides `shelfGate`: full shelf up to half width 4.5 m, none from
      7 m. Rally desert shelves are on a 7 m road and read as intended. High Pasture: the trail (and rally endless roads
