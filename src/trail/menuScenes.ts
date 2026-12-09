@@ -2,12 +2,16 @@
 // the rally scene builder (menuScene.ts) with its road turned off, and dressed
 // here as a place a trail goes through:
 //
-//  - the tracks the parked buggy stands in, and an older pair that leaves them;
+//  - the trail's tracks, the parked buggy's own pair curving in to where it
+//    stands, and an older pair that leaves them;
+//  - a small camp round the buggy (campProps.ts);
 //  - smoke-stick gates, one ahead and one already passed, with their smoke;
 //  - cairns, flags and broken bushes;
 //  - the landscape's own things: boulders, scrub, pools, logs, tufts.
 //
-// The buggy itself is parked by the game (main.ts syncParkedCar).
+// The buggy itself is parked by the game (main.ts syncParkedCar). It is turned
+// here: the menu camera circles it, so each scene parks it three-quarter on to
+// wherever the camera is when the scene is built.
 //
 // Everything made for a scene is let go again when the backdrop throws it away
 // (root.userData.onDispose); the shared materials and the mark geometries stay.
@@ -24,7 +28,9 @@ import { colorGeo, crossCard, instanced, rockGeometry } from '../stageMesh';
 import type { Inst } from '../stageMesh';
 import * as T from '../textures';
 import { TRAIL_BIOMES } from './biomes';
+import { CAMP, campGeometry, campPoint } from './campProps';
 import { buildBrokenBushes, buildCairns, buildFlags, buildGateSticks } from './marks';
+import { buggyKit } from './mode';
 import { SmokeField } from './smoke';
 import { tyreTrackGeometry, tyreTrackMaterial, tyreTrackMesh } from './tyreTracks';
 
@@ -49,8 +55,19 @@ const PRINT: Record<string, number> = { desert: 0.9, moor: 0.6, alpine: 0.65, ju
 let smoke: SmokeField | null = null;
 let trackMat: THREE.ShaderMaterial | null = null;
 
+/** The menu camera's bearing from the buggy, as last seen (it starts at this one). */
+let bearing = 0.95;
+/** The buggy shows its right front corner: this much nose-right of the camera (rad). */
+const THREE_QUARTER = 0.75;
+
+function seeCamera(camera: THREE.Vector3): void {
+  // (Before the first frame is drawn the camera still sits at the middle.)
+  if (camera.x || camera.z) bearing = Math.atan2(camera.x, camera.z);
+}
+
 /** Keeps the menu scene's smoke moving. */
 export function menuSmokeUpdate(camera: THREE.Vector3, dt: number): void {
+  seeCamera(camera);
   smoke?.update(camera, dt);
 }
 
@@ -67,7 +84,17 @@ interface Ctx {
   owned: THREE.Texture[];
   /** Geometries and materials made for this scene alone. */
   mine: Set<{ dispose(): void }>;
+  /** Where the camp's things stand, `[x, z, room]`: nothing else goes there. */
+  camp: [number, number, number][];
 }
+
+/** Whether something `r` metres round at this point would be in the camp's way. */
+function inCamp(c: Ctx, x: number, z: number, r: number): boolean {
+  return c.camp.some(([cx, cz, room]) => Math.hypot(x - cx, z - cz) < room + r);
+}
+
+/** The same for a place given as `z` along the trail and `off` beside it. */
+const clear = (c: Ctx, z: number, off: number, r: number) => !inCamp(c, c.land.road.x(z) + off, z, r);
 
 function keep<M extends { dispose(): void }>(c: Ctx, x: M): M {
   c.mine.add(x);
@@ -95,7 +122,7 @@ function scatter(c: Ctx, n: number, along: number, near: number, far: number, si
     const s = size();
     // Nothing big where the camera circles (a tall screen's goes out to 25 m).
     const r = Math.hypot(p.x, p.z);
-    if (r < 3.5 || (s > 1 && r < 27)) continue;
+    if (r < 3.5 || (s > 1 && r < 27) || inCamp(c, p.x, p.z, s * 0.8)) continue;
     out.push({ x: p.x, y: p.y - sink * s, z: p.z, rot: c.rnd() * Math.PI * 2, s, bright: 0.8 + c.rnd() * 0.35 });
   }
   return out;
@@ -133,7 +160,7 @@ function middleStrip(c: Ctx, n: number): Inst[] {
 
 /** Shallow puddles in an irregular outline, `[z, off, radius]` each. */
 function pools(c: Ctx, color: number, at: [number, number, number][]): void {
-  const parts = at.map(([z, off, r]) => {
+  const parts = at.filter(([z, off, r]) => clear(c, z, off, r)).map(([z, off, r]) => {
     const g = new THREE.CircleGeometry(1, 11).rotateX(-Math.PI / 2);
     const p = g.getAttribute('position');
     const wobble = Array.from({ length: 11 }, () => 0.65 + c.rnd() * 0.5);
@@ -142,6 +169,7 @@ function pools(c: Ctx, color: number, at: [number, number, number][]): void {
     const at = beside(c, z, off);
     return colorGeo(g.scale(r * 0.75, 1, r).rotateY(c.land.road.heading(z)), color).translate(at.x, at.y + 0.012, at.z);
   });
+  if (!parts.length) return;
   const geo = mergeGeometries(parts);
   if (!geo) return;
   const mesh = new THREE.Mesh(keep(c, geo), keep(c, onGround(retroMaterial({ reflect: 0.22, spec: 0.35, gloss: 40 }), 2)));
@@ -150,7 +178,7 @@ function pools(c: Ctx, color: number, at: [number, number, number][]): void {
 
 /** Fallen trunks beside the trail, `[z, off, turn, length]` each. */
 function logs(c: Ctx, at: [number, number, number, number][]): void {
-  const parts = at.map(([z, off, turn, len]) => {
+  const parts = at.filter(([z, off, , len]) => clear(c, z, off, len / 2)).map(([z, off, turn, len]) => {
     const p = beside(c, z, off);
     const r = 0.24 + c.rnd() * 0.1;
     const trunk = colorGeo(new THREE.CylinderGeometry(r * 0.85, r, len, 7, 1, true).rotateZ(Math.PI / 2), 0x5a4432);
@@ -158,6 +186,7 @@ function logs(c: Ctx, at: [number, number, number, number][]): void {
     const moss = colorGeo(new THREE.BoxGeometry(len * 0.45, 0.06, r * 1.1).translate(len * 0.1, r * 0.93, 0), 0x4a6a2a);
     return mergeGeometries([trunk, ...ends, moss])!.rotateY(turn).translate(p.x, p.y + r * 0.8, p.z);
   });
+  if (!parts.length) return;
   const geo = mergeGeometries(parts);
   if (geo) c.group.add(new THREE.Mesh(keep(c, geo), keep(c, retroMaterial())));
 }
@@ -166,7 +195,7 @@ function logs(c: Ctx, at: [number, number, number, number][]): void {
 function cairns(c: Ctx, at: [number, number, number][]): void {
   buildCairns(
     c.group,
-    at.map(([z, off, s]) => ({ ...beside(c, z, off), rot: c.rnd() * Math.PI * 2, s })),
+    at.filter(([z, off]) => clear(c, z, off, 0.6)).map(([z, off, s]) => ({ ...beside(c, z, off), rot: c.rnd() * Math.PI * 2, s })),
   );
 }
 
@@ -174,7 +203,7 @@ function cairns(c: Ctx, at: [number, number, number][]): void {
 function flags(c: Ctx, color: number, at: [number, number][]): void {
   buildFlags(
     c.group,
-    at.map(([z, off]) => ({ ...beside(c, z, off), rot: c.land.road.heading(z) + (off > 0 ? Math.PI : 0), s: 1.1 })),
+    at.filter(([z, off]) => clear(c, z, off, 0.3)).map(([z, off]) => ({ ...beside(c, z, off), rot: c.land.road.heading(z) + (off > 0 ? Math.PI : 0), s: 1.1 })),
     color,
   );
 }
@@ -183,8 +212,63 @@ function flags(c: Ctx, color: number, at: [number, number][]): void {
 function broken(c: Ctx, at: [number, number, number][]): void {
   buildBrokenBushes(
     c.group,
-    at.map(([z, off, s]) => ({ ...beside(c, z, off), rot: c.land.road.heading(z) + (c.rnd() - 0.5) * 0.6, s })),
+    at.filter(([z, off]) => clear(c, z, off, 0.9)).map(([z, off, s]) => ({ ...beside(c, z, off), rot: c.land.road.heading(z) + (c.rnd() - 0.5) * 0.6, s })),
   );
+}
+
+/**
+ * The buggy's own tracks: off the trail behind it and round into the way it is
+ * parked, ending under its front wheels.
+ */
+function arrival(land: SceneLand, yaw: number): { x: number; z: number }[] {
+  const fx = Math.sin(yaw);
+  const fz = Math.cos(yaw);
+  // Come along the trail from whichever end is behind the buggy.
+  const h0 = land.road.heading(0);
+  const way = fx * Math.sin(h0) + fz * Math.cos(h0) < 0 ? -1 : 1;
+  const z0 = -way * 17;
+  const h = land.road.heading(z0);
+  const x0 = land.road.x(z0) + trackWander(z0);
+  const p = [
+    [x0, z0],
+    [x0 + way * Math.sin(h) * 8, z0 + way * Math.cos(h) * 8],
+    [-fx * 7, -fz * 7],
+    [fx * 1.4, fz * 1.4],
+  ];
+  return Array.from({ length: 25 }, (_, i) => {
+    const t = i / 24;
+    const w = [(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3];
+    return { x: w.reduce((a, k, j) => a + k * p[j][0], 0), z: w.reduce((a, k, j) => a + k * p[j][1], 0) };
+  });
+}
+
+/**
+ * The camp, as one mesh. Drawing it also turns the parked buggy to `yaw` (the
+ * game parks it facing along z, and may swap the model while a scene is up).
+ * Returns what turns the buggy back, for runs.
+ */
+function pitchCamp(c: Ctx, biome: string, yaw: number): () => void {
+  let turned: THREE.Object3D | null = null;
+  const geo = campGeometry(biome, yaw, (x, z) => c.land.height(x, z));
+  if (geo) {
+    const mesh = new THREE.Mesh(keep(c, geo), keep(c, retroMaterial()));
+    // Always drawn, and before the car.
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -1;
+    mesh.onBeforeRender = (_renderer, scene, camera) => {
+      seeCamera(camera.position);
+      const car = buggyKit().model.root;
+      // (Not while the rally car is parked and this scene is fading out.)
+      if (car.parent !== scene || car.rotation.y === yaw) return;
+      car.rotation.y = yaw;
+      car.updateMatrixWorld(true);
+      turned = car;
+    };
+    c.group.add(mesh);
+  }
+  return () => {
+    if (turned) turned.rotation.y = 0;
+  };
 }
 
 /** Each landscape's own dressing. `warn` is its warning colour (flags). */
@@ -257,6 +341,7 @@ export const trailSceneDresser: SceneDresser = ({ spec, biome, land, root, owned
   const tb = TRAIL_BIOMES.find((b) => b.base === spec.biome) ?? TRAIL_BIOMES[0];
   const group = new THREE.Group();
   root.add(group);
+  const yaw = bearing + THREE_QUARTER;
   const c: Ctx = {
     group,
     land,
@@ -268,6 +353,7 @@ export const trailSceneDresser: SceneDresser = ({ spec, biome, land, root, owned
     rockColor: biome.rockColor,
     owned,
     mine: new Set(),
+    camp: (Object.keys(CAMP) as (keyof typeof CAMP)[]).map((name) => [...campPoint(name, yaw), CAMP[name].r]),
   };
 
   // Earlier cars' tracks. (The strips lie a road's lift above what they are
@@ -285,6 +371,8 @@ export const trailSceneDresser: SceneDresser = ({ spec, biome, land, root, owned
   // An older pair that wanders out of the gate: not the way to go.
   const stray = (z: number) => trackWander(z) - Math.min(5, Math.max(0, z - 4) ** 2 / 55);
   track(-30, 34, stray, { seed: spec.seed + 7, strength: strength * 0.7, gaps: 0.2 });
+  const own = tyreTrackGeometry(arrival(land, yaw), under, { seed: spec.seed + 13, strength, gauge: 1.9, step: 1, wander: 0.04, gaps: 0, fadeStart: 6, fadeEnd: 0.8 });
+  if (own) group.add(tyreTrackMesh(keep(c, own), trackMat));
 
   // Smoke gates.
   const sticks = GATES.flatMap((g) => {
@@ -297,7 +385,10 @@ export const trailSceneDresser: SceneDresser = ({ spec, biome, land, root, owned
 
   (DRESS[spec.biome] ?? DRESS.desert)(c, tb.smoke[2]);
 
+  const strikeCamp = pitchCamp(c, spec.biome, yaw);
+
   root.userData.onDispose = () => {
+    strikeCamp();
     knock.forget(group);
     root.remove(group);
     // Frees the instance buffers, and takes the columns out of the smoke field.
