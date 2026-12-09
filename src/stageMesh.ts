@@ -27,6 +27,7 @@ import { addLandmarks } from './landmarkMesh';
 import { addDecor } from './asianMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footing, paletteFor } from './structures';
 import { surfaceAtlas } from './atlas';
+import { buildJungleKit, jungleAsCards, type JungleKit } from './jungleTree';
 
 const CHUNK = 96; // cells per terrain chunk side (a multiple of BLOCK): big, as each chunk is a draw call
 const CELL = 2.5;
@@ -370,6 +371,18 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), top);
     mesh.computeBoundingSphere();
     root.add(mesh);
+  }
+}
+
+/** Jungle giants are real meshes: three shape variants, trunk and crown drawn instanced per cell. */
+export function instancedJungle(root: THREE.Object3D, kit: JungleKit, list: Inst[], cell: number): void {
+  for (let v = 0; v < kit.trunks.length; v++) {
+    const part = list.filter((_, i) => i % kit.trunks.length === v);
+    if (!part.length) continue;
+    instanced(root, kit.trunks[v], kit.trunkMat, part, cell);
+    instanced(root, kit.crowns[v], kit.crownMat, part, cell);
+    const lia = kit.lianas[v];
+    if (lia) instanced(root, lia, kit.lianaMat, part, cell);
   }
 }
 
@@ -1380,6 +1393,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const texs: THREE.Texture[] = [];
     const cardsOf = new Map<Species, number[]>();
     for (const sp of CARD_ORDER) {
+      if (sp === 'jungle' && !jungleAsCards()) continue;
       if (!trees.some((t) => t.sp === sp)) continue;
       const own = treeCardTextures(b, sp);
       cardsOf.set(sp, own.map((_, k) => texs.length + k));
@@ -1392,7 +1406,12 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const cardMat = retroMaterial({ map: atlas.tex, cards: true, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1 });
     const all: CardInst[] = [];
     const seen = new Map<Species, number>();
+    const giants: Inst[] = [];
     for (const t of trees) {
+      if (t.sp === 'jungle' && !jungleAsCards()) {
+        giants.push(t);
+        continue;
+      }
       const own = cardsOf.get(t.sp)!;
       // Alternate the variants, as each used to be drawn from its own list.
       const n = seen.get(t.sp) ?? 0;
@@ -1425,6 +1444,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     }
     // Big cells: a tree is a handful of triangles, a draw call is what costs.
     instancedCards(root, cardMat, all, TREE_CELL);
+    if (giants.length) instancedJungle(root, buildJungleKit(b), giants, TREE_CELL);
   }
 
   // ---------------------------------------------------------------- grass & flowers

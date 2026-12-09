@@ -14,7 +14,8 @@ import { biomeById } from './tracks';
 import { applySeason, SEASON_LABEL } from './seasons';
 import { applyConditions, conditionsFor, randomWeather, TIME_LABEL, WEATHER_LABEL } from './weather';
 import type { TimeOfDay } from './weather';
-import { buildSky, colorGeo, crossCard, instanced, instancedCards, placeMerged, rockGeometry, treeCardTextures, TREE_DIM, TREE_WIND } from './stageMesh';
+import { buildJungleKit, jungleAsCards } from './jungleTree';
+import { buildSky, colorGeo, crossCard, instanced, instancedCards, instancedJungle, placeMerged, rockGeometry, treeCardTextures, TREE_DIM, TREE_WIND } from './stageMesh';
 import type { CardInst, Inst, Species } from './stageMesh';
 import { retroMaterial } from './retro';
 import type { RetroPipeline } from './retro';
@@ -391,6 +392,7 @@ function* buildScene(spec: SceneSpec, quality: number, dress?: SceneDresser): Ge
     const texs: THREE.Texture[] = [];
     const cardsOf = new Map<Species, number[]>();
     for (const [sp] of weights) {
+      if (sp === 'jungle' && !jungleAsCards()) continue;
       if (!trees.some((t) => t.sp === sp)) continue;
       const own = treeCardTextures(b, sp);
       cardsOf.set(sp, own.map((_, k) => texs.length + k));
@@ -404,7 +406,12 @@ function* buildScene(spec: SceneSpec, quality: number, dress?: SceneDresser): Ge
     owned.push(atlas.tex);
     const all: CardInst[] = [];
     const seen = new Map<Species, number>();
+    const giants: Inst[] = [];
     for (const t of trees) {
+      if (t.sp === 'jungle' && !jungleAsCards()) {
+        giants.push(t);
+        continue;
+      }
       const own = cardsOf.get(t.sp)!;
       const n = seen.get(t.sp) ?? 0;
       seen.set(t.sp, n + 1);
@@ -424,6 +431,11 @@ function* buildScene(spec: SceneSpec, quality: number, dress?: SceneDresser): Ge
         if (!dryAt(y)) continue;
         all.push({ x, y: y - 0.1, z, rot: rnd() * 6.28, s: 0.6 + rnd() * 0.7, bright: 0.75 + rnd() * 0.35, card: atlas.rects[bushCard], w: 2.4, h: 1.6, wind: 0.6 });
       }
+    }
+    if (giants.length) {
+      const kit = buildJungleKit(b);
+      owned.push(kit.crownMat.uniforms.uMap.value as THREE.Texture, kit.trunkMat.uniforms.uMap.value as THREE.Texture, kit.lianaMat.uniforms.uMap.value as THREE.Texture);
+      instancedJungle(root, kit, giants, 500);
     }
     if (all.length) {
       const mat = retroMaterial({ map: atlas.tex, cards: true, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1 });
