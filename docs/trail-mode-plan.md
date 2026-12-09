@@ -311,22 +311,24 @@ same public members, so `mode.ts`, `menuScenes.ts` and `main.ts` are unchanged.
   camera and collisions are unaffected).
 - `camera.ts`: trail bonnet eye at (0, 1.0, 0.8).
 
-**Still to update after this change (proposed, not done):**
-- **Words:** "buggy" is still in the TRAIL STAGES hint and list text (`mode.ts`), the GAME row hint (`main.ts`) and
-  comments; use "Baja Bug" or "bug" in what the player reads, and name it in the changelog and README at release.
+**Follow-ups after the rework (user decisions 2026-12-09):**
+- **Words:** keep "buggy" in what the player reads for now (user).
 - **Colour picker** (see Later): the model side is ready.
-- **Ghost:** trail ghosts use the rally ghost shape (`cars/ghostModel.ts`); give them a bug outline, tinted by livery.
-- **`knock.ts`:** still sizes knock-downs by the rally body (0.88 × 2.05); use the vehicle's geometry (about 1.0 × 2.1).
-- **WP7 tuning:** a rear-engined bug suggests a centre of mass further back, a little more mass on the rear, rear-biased
-  drive (`frontDrive` 0.35 → ~0.2), a livelier tail and air pitch that feels the heavy rear. Each needs the bench and a
-  playtest. The roof lamps and rack reach about y 1.27, just above the body box top of 1.25.
-- **WP5 audio:** an air-cooled flat-four voice for trail: lumpy idle, fan whine, a raspy, hollow exhaust and pops from
-  the stingers.
-- **WP8 dioramas:** the bug is parked side-on and reads well; try a three-quarter angle to show the nose and headlamps,
-  and a few camp props (jerry cans, a tool roll).
-- **WP9 checks:** frame time and draw calls in a run (HIGH and ULTRA LOW), the mobile preset, how the bug reads at
-  night and in rain in all four landscapes, and how the tyres meet fenders and ground on hard landings.
-- **Maybe later:** glass that cracks and breaks (side windows break; the windscreen and rear window are painted).
+- **Ghost: DONE** (`claude/trail-ghost-knock-b01b0c`, merged): trail runs show a see-through Baja Bug ghost; rally keeps its ghost.
+- **`knock.ts`: DONE** (same branch): knock-downs are sized by the driven car's geometry; rally values unchanged.
+- **WP7 tuning: still to do** (needs playtests): a rear-engined bug suggests a centre of mass further back, a little
+  more mass on the rear, rear-biased drive (`frontDrive` 0.35 → ~0.2), a livelier tail and air pitch that feels the
+  heavy rear. The roof lamps and rack reach about y 1.27, just above the body box top of 1.25.
+- **Engine voice: DONE** (`claude/trail-bug-engine-018cc5`, merged): four flat-four options on `bug-engine.html`;
+  the user picked **B · Baja race** (open stingers, raspy, pops on lift-off), now the bug's voice in trail runs.
+- **WP8 dioramas: DONE** (`claude/trail-menu-props-d1756a`, merged): the bug parks three-quarter on to the menu camera
+  with its own tracks curving in, plus a camp (`campProps.ts`: jerry cans, leaning spare, tool roll or box, folding
+  chair, tarp), +2 draw calls and ~1.4k triangles per scene. The camera still orbits, so three-quarter is the opening
+  view. At 1024×768 the menu panel covers the car (focus logic in main.ts).
+- **WP9 checks: DONE**, see WP9 below.
+- **Glass: DONE** (`claude/trail-bug-glass-84cd62`, merged): windscreen and rear window go intact → cracked (starburst
+  from the hit side) → smashed, with pooled shards; repair resets. +22 triangles, +1 mesh (9838 tris on HIGH).
+  Checked with injected hits, not a driven crash.
 
 ### WP4 · Markers, smoke and tyre tracks · Sonnet · M · **DONE (merged; see docs/trail-handover/)**
 - Owns: `src/trail/marks.ts`, `src/trail/smoke.ts`, `src/trail/tracks.ts` (strip builder from a polyline).
@@ -403,7 +405,24 @@ What landed:
 Original brief:
 - Owns: `src/trail/menuScenes.ts`. Four trail dioramas through WP0's backdrop hook. Done when they're checked in the browser.
 
-### WP9 · Performance and looks pass · Sonnet · S–M
+### WP9 · Performance and looks pass · Sonnet · S–M · **DONE (`claude/trail-wp9-perf-812f78`, merged)**
+
+- Fixed: tyre tracks are at most one mesh per piece, built in 60 m chunks (worst streaming step 4.4 → ~0.4 ms);
+  off-road audio levels are only scheduled when they change. No leaks (8 km endless, 8 restarts, 40 menu toggles).
+- Budget (trail vs endless rally, same landscape): moor, alpine and jungle at or below rally. **Desert on HIGH is over
+  the +15% budget**: draw calls +22% desktop, +48% mobile preset (frame time +17% / +36%), mostly road pieces
+  (115 vs 65) and terrain tiles (73 vs 53), not trail marks. Measured on an M4 in the pane; no real phone.
+- Remaining offenders, proposed:
+  1. Drop the rally roadside dressing (crowds, tape, chevrons, bales, posts, banners) on trails: a hook in
+     endlessMesh/track; changes obstacles, so check the trail fingerprint. Likely fixes most of the desert excess.
+  2. Dune Run ~1.6–2 km: two large hard-edged dark patches on the ground (terrain tiles). High Pasture ~2.8 km: a flat
+     grey mountain slab upper right; in rain a dark shape at the top.
+  3. Night: the bug is very dark from behind (jungle worst); give `buggy.ts` a little self-light.
+  4. Cairns too small next to the rally red/white posts: scale cairns ~1.4×, remove the posts on trails.
+  5. Open ground in alpine and jungle still reads like a wide graded road (WP7).
+  6. `OffroadAudio` rebuilds its noise buffers at each switch to the bug (~9 ms): cache per AudioContext.
+
+Original brief:
 Measure draw calls and frame time in the browser pane (desktop + mobile preset, HIGH + ULTRA LOW) on a trail run vs an
 endless rally run; screenshot each biome. Report offenders; Opus fixes what needs judgment.
 
