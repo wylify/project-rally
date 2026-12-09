@@ -32,6 +32,10 @@ export interface KindSpec {
   fling: number;
   /** A beam between the first two legs: its underside and top above the base. */
   beam?: [number, number];
+  /** Comes apart instead of falling over as one piece (trail cairns): told
+   *  where it stood and by which car, it draws the pieces itself. Nothing is
+   *  left to tumble here. */
+  breaks?: (at: { x: number; y: number; z: number; rot: number; s: number }, car: Vehicle) => void;
 }
 
 /** How far the car's roof stands above its centre (m). */
@@ -415,6 +419,10 @@ export class Knockables {
 
   /** Knocks `it` over, struck at (hx, hz). */
   private knock(it: Item, car: Vehicle, sp: number, across: number, fx: number, fz: number, hx: number, hz: number, hy: number): void {
+    if (it.kind.breaks) {
+      this.shatter(it, car);
+      return;
+    }
     const m = it.kind.mass;
     const M = car.params.mass;
     const share = it.kind.fling;
@@ -452,6 +460,20 @@ export class Knockables {
     this.down.push(it);
     if (it.name === 'tapePost') this.dropTape(it.x, it.z);
     this.trim();
+  }
+
+  /** A prop that breaks up: the car feels it and the prop draws its own pieces. */
+  private shatter(it: Item, car: Vehicle): void {
+    it.kind.breaks!(it, car);
+    const m = it.kind.mass;
+    const loss = Math.min(0.5, (m / (car.params.mass + m)) * 1.3);
+    car.v.x -= car.v.x * loss;
+    car.v.z -= car.v.z * loss;
+    car.impact = Math.max(car.impact, m < 5 ? 2.6 : 3.6);
+    this.show(it, false);
+    it.knocked = true;
+    // (Listed as down, so a restart stands it up again.)
+    this.down.push(it);
   }
 
   /** Lets go of the tape tied to the post at (x, z). */

@@ -21,13 +21,18 @@ import { retroUniforms } from '../retro';
 import type { Piece } from '../endless';
 import type { Inst } from '../stageMesh';
 import { mulberry32 } from '../noise';
+import { knock } from '../knock';
 import { buildCairns, buildFlags, buildGateSticks, marksShared } from './marks';
+import { rubble } from './rubble';
 import { SmokeField } from './smoke';
 import { tyreTrackGeometry, tyreTrackMaterial, tyreTrackMesh } from './tyreTracks';
 import type { TrailTrack } from './track';
 
 /** Clarity below which earlier cars' tracks are drawn (a clear road has its own ruts). */
 const TRACKS_BELOW = 0.9;
+/** How much of the earlier cars' tracks is pressed in as ruts, per landscape
+ *  (soft, wet ground most); anything else takes the default. */
+const RUTS: Record<string, number> = { desert: 0.25, alpine: 0.4, moor: 0.7, jungle: 0.85 };
 /** Points of the racing line (2 m apart) draped in one streaming step. */
 const TRACK_CHUNK = 30;
 /** How deep in the haze (share of the fog distance past its start) a piece's
@@ -59,6 +64,8 @@ export class TrailView extends EndlessView {
     shared.add(this.trackMat);
     for (const m of this.smoke.shared) shared.add(m);
     for (const m of marksShared()) shared.add(m);
+    // Cairns knocked down break into loose stones (one pooled mesh for the run).
+    rubble.attach(this.root, (x, z) => track.heightAt(x, z));
   }
 
   /** No rally marker poles: cairns, flags and smoke sticks mark a trail. */
@@ -127,6 +134,7 @@ export class TrailView extends EndlessView {
 
   override update(progress: number, carX: number, carZ: number, camX: number, camZ: number, deadline: number): boolean {
     const done = super.update(progress, carX, carZ, camX, camZ, deadline);
+    rubble.update();
     // (Ground distance: never more than the fog's own, so this errs on the near side.)
     const far = retroUniforms.uFogNear.value + retroUniforms.uFogFar.value * DETAIL_FOG;
     for (const g of this.pieceViews.values())
@@ -194,7 +202,8 @@ export class TrailView extends EndlessView {
       side = -side;
     }
     const before = group.children.length;
-    buildCairns(group, cairns);
+    const stacks = buildCairns(group, cairns);
+    cairns.forEach((it, i) => knock.add(group, 'cairn', it, [stacks[i]]));
     buildFlags(group, flags, tr.trailBiome.smoke[2]);
     for (const o of group.children.slice(before)) o.userData.detail = true;
   }
@@ -217,6 +226,10 @@ export class TrailView extends EndlessView {
         const last = b === pts.length - 1;
         const g = tyreTrackGeometry(pts.slice(a, b + 1), tr, {
           seed: tr.spec.seed,
+          // Short patches here and there, not a line all the way.
+          gaps: 0.58,
+          patch: 8,
+          ruts: RUTS[tr.trailBiome.id] ?? 0.4,
           s0: pts[a].i,
           s1: last ? to : pts[b].i,
           fadeStart: first && pts[0].i !== pc.a ? 6 : 0,
@@ -244,6 +257,8 @@ export class TrailView extends EndlessView {
   }
 
   override dispose(): void {
+    // (First: the stones are kept for the next run, not freed with the world.)
+    rubble.detach();
     super.dispose();
     this.smoke.dispose();
     this.trackMat.dispose();

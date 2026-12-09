@@ -4,7 +4,7 @@
 //
 // Pass marks (docs/trail-mode-plan.md, WP5):
 //  - never more than 12 events in any one second
-//  - smooth road: next to nothing; whoops: thumps; big jump: one landing;
+//  - smooth road: next to nothing; whoops: thumps, no take-offs; big jump: one take-off and one landing;
 //    washboard: chatter; rock garden: thumps, quietly
 import * as THREE from 'three';
 import { Vehicle } from '../src/vehicle.ts';
@@ -87,7 +87,7 @@ function run(h: Ground, kmh: number, to: number, fps: number, rough = DIRT.bumpi
   for (let t = 0; t < 30 && car.p.z < -2; t += DT) car.step(DT, cruise(), st);
 
   const ev = new OffroadEvents();
-  const tally: Tally = { secs: 0, counts: { thump: 0, clunk: 0, landing: 0, chatter: 0 }, peakPerSec: 0, rattle: 0, chatter: 0, air: 0, log: [] };
+  const tally: Tally = { secs: 0, counts: { thump: 0, clunk: 0, takeoff: 0, landing: 0, chatter: 0 }, peakPerSec: 0, rattle: 0, chatter: 0, air: 0, log: [] };
   const times: number[] = [];
   const steps = Math.round(1 / DT / fps);
   let frames = 0;
@@ -118,9 +118,9 @@ interface Case {
 }
 
 const CASES: Case[] = [
-  { name: 'smooth road 60 km/h', go: (fps) => run(flat, 60, 120, fps), ok: (t) => t.counts.thump + t.counts.clunk + t.counts.landing + t.counts.chatter === 0 && t.rattle < 0.1 },
+  { name: 'smooth road 60 km/h', go: (fps) => run(flat, 60, 120, fps), ok: (t) => t.counts.thump + t.counts.clunk + t.counts.takeoff + t.counts.landing + t.counts.chatter === 0 && t.rattle < 0.1 },
   { name: 'whoops 12 x 0.5 m, 60 km/h', go: (fps) => run(whoops(12, 0.5, 8), 60, 110, fps), ok: (t) => t.counts.thump + t.counts.clunk >= 6 && t.counts.chatter === 0 },
-  { name: 'big jump 2.6 m, 90 km/h', go: (fps) => run(jump(2.6, 24, 90), 90, 150, fps), ok: (t) => t.counts.landing === 1 && t.counts.chatter === 0 },
+  { name: 'big jump 2.6 m, 90 km/h', go: (fps) => run(jump(2.6, 24, 90), 90, 150, fps), ok: (t) => t.counts.takeoff === 1 && t.counts.landing === 1 && t.counts.chatter === 0 },
   { name: 'washboard 4.5 cm, 40 km/h', go: (fps) => run(washboard(0.045, 0, 140), 40, 140, fps), ok: (t) => t.counts.chatter >= 1 && t.chatter > 0.25 },
   { name: 'washboard 4.5 cm, 60 km/h', go: (fps) => run(washboard(0.045, 0, 140), 60, 140, fps), ok: (t) => t.counts.chatter >= 1 && t.chatter > 0.2 },
   { name: 'rock garden 0.4 m, 12 km/h', go: (fps) => run(rocks(0.4, 0, 40), 12, 42, fps), ok: (t) => t.counts.thump + t.counts.clunk >= 1 && t.counts.landing === 0 && t.chatter < 0.1 },
@@ -129,14 +129,14 @@ const CASES: Case[] = [
 let fails = 0;
 for (const fps of [60, 30]) {
   console.log(`\n== ${fps} frames a second ==`);
-  console.log('case                        |  secs | thump clunk landing chatter | peak/s | rattle chatter | air');
+  console.log('case                        |  secs | thump clunk takeoff landing chatter | peak/s | rattle chatter | air');
   for (const c of CASES) {
     const t = c.go(fps);
     const pass = t.peakPerSec <= 12 && c.ok(t);
     if (!pass) fails++;
     const n = (v: number, w: number) => String(v).padStart(w);
     console.log(
-      `${c.name.padEnd(27)} | ${t.secs.toFixed(1).padStart(5)} | ${n(t.counts.thump, 5)} ${n(t.counts.clunk, 5)} ${n(t.counts.landing, 7)} ${n(t.counts.chatter, 7)} | ${n(t.peakPerSec, 6)} | ${t.rattle.toFixed(2).padStart(6)} ${t.chatter.toFixed(2).padStart(7)} | ${t.air ? t.air.toFixed(1) + ' s' : '-'}${pass ? '' : '  <-- FAIL'}`,
+      `${c.name.padEnd(27)} | ${t.secs.toFixed(1).padStart(5)} | ${n(t.counts.thump, 5)} ${n(t.counts.clunk, 5)} ${n(t.counts.takeoff, 7)} ${n(t.counts.landing, 7)} ${n(t.counts.chatter, 7)} | ${n(t.peakPerSec, 6)} | ${t.rattle.toFixed(2).padStart(6)} ${t.chatter.toFixed(2).padStart(7)} | ${t.air ? t.air.toFixed(1) + ' s' : '-'}${pass ? '' : '  <-- FAIL'}`,
     );
     for (const l of t.log) console.log(l);
   }

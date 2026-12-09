@@ -126,6 +126,10 @@ const vertex = /* glsl */ `
     attribute float aCell;
     varying float vCell;
   #endif
+  #ifdef GRIME
+    attribute vec2 aGrime;
+    varying vec2 vGrime;
+  #endif
   #ifdef CARDS
     // Per tree: its picture's rectangle in the shared card texture, and its
     // width, height and how much it sways.
@@ -139,6 +143,9 @@ const vertex = /* glsl */ `
   void main() {
     #ifdef ATLAS
       vCell = aCell;
+    #endif
+    #ifdef GRIME
+      vGrime = aGrime;
     #endif
     vec4 local = vec4(position, 1.0);
     #ifdef CARDS
@@ -251,6 +258,10 @@ const fragment = /* glsl */ `
   #ifdef ATLAS
     varying float vCell;
   #endif
+  #ifdef GRIME
+    uniform sampler2D uGrime;
+    varying vec2 vGrime;
+  #endif
   varying vec3 vColor;
   varying vec3 vNormal;
   varying vec3 vWorld;
@@ -307,6 +318,11 @@ const fragment = /* glsl */ `
         if (t.a < 0.3) discard;
       #endif
       base *= t.rgb * uTexGain;
+    #endif
+    #ifdef GRIME
+      // Dirt over the paint (its own atlas); scuffs in the vertex colour stay.
+      vec4 grime = texture2D(uGrime, vGrime);
+      base = mix(base, vColor * grime.rgb, grime.a);
     #endif
     #ifdef ROAD_EDGE
       // Loose, shadowed stones along the broken edge.
@@ -435,8 +451,14 @@ const fragment = /* glsl */ `
       #ifdef REFLECT
         vec3 R = reflect(V, N);
         float fres = 0.06 + 0.94 * pow(1.0 - max(dot(-V, N), 0.0), 4.0);
-        c = mix(c, skyColor(R) * 0.95, fres * uReflect);
-        c += uSunColor * pow(max(dot(R, uSunDir), 0.0), uGloss) * uSpec;
+        #ifdef GRIME
+          // Mud and dust are matt.
+          float shine = 1.0 - grime.a * 0.85;
+        #else
+          float shine = 1.0;
+        #endif
+        c = mix(c, skyColor(R) * 0.95, fres * uReflect * shine);
+        c += uSunColor * pow(max(dot(R, uSunDir), 0.0), uGloss) * uSpec * shine;
       #endif
     #endif
 
@@ -480,6 +502,9 @@ export interface RetroOptions {
   atlas?: THREE.Texture;
   /** Tree cards from one shared texture: instances carry `aCard` and `aDim` (sway is wind × aDim.z). */
   cards?: boolean;
+  /** Dirt laid over the colour (the trail bug): geometry carries `aGrime`, the
+   *  texture's alpha is how much dirt. */
+  grime?: THREE.Texture;
 }
 
 export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
@@ -498,6 +523,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.water) defines.WATER = '';
   if (opts.roadEdge) defines.ROAD_EDGE = '';
   if (opts.cards) defines.CARDS = '';
+  if (opts.grime) defines.GRIME = '';
   if (opts.atlas) {
     defines.ATLAS = '';
     defines.ATLAS_N = ATLAS_CELLS.toFixed(1);
@@ -522,6 +548,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
       uGloss: { value: opts.gloss ?? 60 },
       uLift: { value: opts.lift ?? 0 },
       uWind: { value: opts.wind ?? 0 },
+      ...(opts.grime ? { uGrime: { value: opts.grime } } : {}),
     },
     defines,
     vertexShader: retroCommon + vertex,
