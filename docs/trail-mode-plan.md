@@ -422,6 +422,22 @@ Original brief:
      in view. Desert, Dune Run vs endless rally desert, draw calls: desktop HIGH +30% → **+5%**, ULTRA +11% → −12%;
      mobile preset HIGH +50% → **+19%** (pieces 92 → 55 vs 29, tiles 58 vs 32: still over), ULTRA +15% → −10%.
      Frame time noise is ±20% between runs; trail ms went down in all four. Left: mobile HIGH tiles.
+     **Mobile HIGH now in budget** (same branch, on top of `trail/wp0` 1a35b67): `TrailView` drops a piece's small
+     things (grass tufts, bushes, rocks and pebbles, tyre tracks, cairns, flags) once their nearest point is
+     `fogNear + 0.85 · fogFar` off (about 84% fogged, several metres a pixel; 1145 m in the desert on HIGH, follows
+     weather and ULTRA's short fog). Road, verge, trees, gates and smoke stay. Per frame, from `update`; trail only,
+     view only (no rally code touched, physics and knock-downs unchanged). Pixel check on the mobile desert view: the
+     image change is smaller than two frames of the same scene (grass wind), no popping or holes. Draw calls, trail
+     before → after vs endless rally of the same landscape (seed 1234), mean over 1 km:
+     | | Dune Run (desert) | Heather Tracks (moor) | High Pasture (alpine) | Mud and Vines (jungle) |
+     |---|---|---|---|---|
+     | mobile HIGH | 171 → **164** vs 144: +19% → **+14%** | 90 → 90 vs 128 | 96 → 96 vs 133 | 91 → 91 vs 128 |
+     | mobile ULTRA | 77 → 74 vs 86 | 70 → 69 vs 86 | 74 → 73 vs 88 | 71 → 71 vs 85 |
+     | desktop HIGH | 187 → 179 vs 178: +5% → +0% | 104 → 104 vs 150 | 108 → 108 vs 157 | 109 → 108 vs 145 |
+     | desktop ULTRA | 83 → 80 vs 95 | 75 → 74 vs 96 | 81 → 80 vs 99 | 78 → 77 vs 91 |
+     Frame time (mean ms) went down or stayed within noise everywhere (Dune Run mobile HIGH 5.09 → 4.91 vs rally
+     4.41). Dune Run's remaining excess is terrain tiles (mobile HIGH 57 vs 30 calls): the twisting route keeps about
+     twice as many tiles in front of the camera. Next lever if needed: tree cards of far tiles.
   2. **DONE**. Dune Run: the dark bands were shelf-road cut faces and drops (rock-coloured, away from the sun) on a
      20–24 m wide wash/open ground. `TrailTrack` overrides `shelfGate`: full shelf up to half width 4.5 m, none from
      7 m. Rally desert shelves are on a 7 m road and read as intended. High Pasture: the trail (and rally endless roads
