@@ -45,7 +45,7 @@ const FAR_ROAD_STEP = 20;
 /** Keep content this many samples behind the car. */
 const BEHIND = 600;
 
-interface Pal {
+export interface Pal {
   ca: THREE.Color;
   cb: THREE.Color;
   c3: THREE.Color;
@@ -871,9 +871,12 @@ export class EndlessView {
       const after = Number.isFinite(cut) ? new Drape(tr, 0.03, [3, 2], 0.018) : drape;
       for (let r = 0; r < rows.length - 1; r++) {
         if (r % 16 === 0) yield;
+        if (!this.drawRoadAt(rows[r]) && !this.drawRoadAt(rows[r + 1])) continue;
         strip(rows[r] < cut ? drape : after, verts.slice(r * C, (r + 1) * C), verts.slice((r + 1) * C, (r + 2) * C));
       }
-      if (after === drape) group.add(new THREE.Mesh(drape.geometry(['color', 'uv']), kit.roadMat(midPal.sheen, mb.roadKind)));
+      if (after === drape) {
+        if (drape.attr[0].length) group.add(new THREE.Mesh(drape.geometry(['color', 'uv']), kit.roadMat(midPal.sheen, mb.roadKind)));
+      }
       else
         for (const [d, at] of [
           [drape, cut - 1],
@@ -902,11 +905,11 @@ export class EndlessView {
         for (let i = pc.a; i < pc.b; i += 2) {
           if ((i - pc.a) % 24 === 0) yield;
           const next = section(Math.min(pc.b, i + 2), side);
-          if (!tr.tunnelIdx(i)) strip(drape, prev, next);
+          if (!tr.tunnelIdx(i) && (this.drawRoadAt(i) || this.drawRoadAt(Math.min(pc.b, i + 2)))) strip(drape, prev, next);
           prev = next;
         }
       }
-      group.add(new THREE.Mesh(drape.geometry(tr.switching ? ['color', 'aMix', 'aKind'] : ['color', 'aMix']), kit.vergeMat));
+      if (drape.attr[0].length) group.add(new THREE.Mesh(drape.geometry(tr.switching ? ['color', 'aMix', 'aKind'] : ['color', 'aMix']), kit.vergeMat));
     }
     yield;
 
@@ -1104,6 +1107,12 @@ export class EndlessView {
   // ---------------------------------------------------------------- hooks
   // Extension points for a view of a track built on EndlessTrack (trail mode).
   // Each does nothing here, so the endless rally draws exactly as before.
+
+  /** Hook (trail mode): is the road ribbon (and its verge strip) drawn at
+   *  sample i? Where it is not, the ground shows through. Always, for rally. */
+  protected drawRoadAt(_i: number): boolean {
+    return true;
+  }
 
   /** Last word on a road ribbon vertex colour (before shading): sample `i`,
    *  column `c` (0 and 6 are the outer verge edges, 3 the centre). */

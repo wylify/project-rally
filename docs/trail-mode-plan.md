@@ -457,7 +457,13 @@ Where so, the note wins.
   - **Bushes:** `BRUSH_DRAG` 0.045 → 0.015. A scale-1.2 shrub now takes 63 → 61 km/h and 90 → 82 km/h.
   - **Bush sound:** `Vehicle.inBush` → `OffroadAudio.bushes()`: branches slapping, a burst of leaves, a
     leaf-rustle loop while inside, and twig snaps, kept fairly quiet.
-- **Next:** step 2, the generator rework.
+- **Step 2, the generator rework (A1–A5), DONE** on `claude/trail-wp7-generator-44ffbf` (not merged yet). Open
+  ground has no road band (no ribbon, verge or levelled strip) and is most of a trail; road share 51–70% → 15–23%.
+  The trail follows the land (climb 41–86 → 79–128 m/km, grades up to ~30%), gates are ~3 per km where the line
+  matters, 150–560 m apart and in sight of the last (fallback down to 80 m), whoops rare and even, big jumps
+  1 per 2.5–4 km in every landscape. Rally byte-identical, autopilot 0 resets on all 6 stages, Dune Run phone
+  HIGH +13% draw calls vs rally. Numbers, screenshots and what to playtest: `docs/trail-handover/wp7-generator-handover.md`.
+- **Next:** step 3, playtest everything together.
 
 ### WP8 · Menu backdrop scenes · Sonnet · S · **DONE (branch `claude/trail-wp8-scenes-e9782b`)**
 
@@ -537,7 +543,7 @@ Original brief:
      `base * 0.5` self-light scaled by the shader's sun luminance (0 at noon, full at night). No extra draw calls.
   4. **DONE**. Cairns are built 1.4× (about 1.25 m; `CAIRN_SCALE` in marks.ts, also in the menu dioramas) and stand
      0.2 m further out; no marker posts on trails (see 1).
-  5. Open ground in alpine and jungle still reads like a wide graded road (WP7).
+  5. **DONE** in the WP7 generator rework: open ground has no road band any more.
   6. **Done.** `OffroadAudio` rebuilds its noise buffers at each switch to the bug (~9 ms): cache per AudioContext. Now a
      `WeakMap<BaseAudioContext, …>` in `offroad.ts`: the first construction ~6 ms, later ones ~0.1 ms; dispose is unchanged.
 

@@ -1,0 +1,150 @@
+# WP7 hand-over: trail generator rework (playtest notes A1–A5)
+
+Branch `claude/trail-wp7-generator-44ffbf`, on top of `trail/wp0` f5835c7. Not pushed or merged.
+Trail generation changes on purpose (the stages are not frozen yet). Rally is unchanged.
+
+## What changed
+
+**A1 · Much less road** (`segments.ts`, `biomes.ts`, `view.ts`, `track.ts`)
+- New kind mix in every landscape: `open` is now the most common kind, and `dirtRoad`/`twoTrack` are rare.
+  The "never two open stretches in a row" rule is gone: open ground carries on with odds 0.45, so it runs for
+  kilometres. Only the first 200 m (the start gantry) are always dirt road.
+- `open` no longer has a 25–60 m flattened band. Its half width is now only the strip earlier cars wore
+  (2.2–3 m), with clarity exactly 0. On open ground no road ribbon and no verge strip is drawn (new view hook
+  `drawRoadAt`), and the ground has no verge-coloured band (`TrailView.groundAt`). Only tyre tracks cross it.
+- The land beside a trail is no longer levelled or held low for the view (new hook `openVergeAt`: 1 for rally;
+  for trail it follows the kind), and the trail leans with the hillside (up to 20% across; never off-camber in
+  a sharp corner). Open ground and washes get no shelf cuts.
+- Clarity: two-track 0.7 → 0.5, single track 0.55 → 0.32, wash 0.3 → 0.18, open 0.08 → 0. Faint trails fade
+  toward the colour of the ground they lie on, not toward the verge colour.
+- Off the trail, the land within 28 m is driven as trail ground (`onRoad`, the ground grip). Before, it was the
+  landscape's rough verge, so cutting between gates was penalised.
+- Boulders over open ground and in the washes (`placeSetPieces`), kept clear of the racing line and of every
+  gate's sticks. With trees and slopes they shape the line between gates.
+
+**A2 · More relief** (`track.ts`, `types.ts`, `biomes.ts`)
+- Each landscape has `relief: { climb, grade }`: desert 80 m/km and 25%, moor 100 and 27%, alpine 135 and 30%,
+  jungle 105 and 28%. `TrailTrack.fitRelief` fits the land's long swells (up to 200, rally endless 120) so a trail
+  over it climbs that much.
+- Away from the roads, the trail's profile follows the land itself (`landProfile`: lightly smoothed, held to
+  the grade), blended by kind (`KindLook.follow`: dirt road 0.3, two-track 0.75, others 1). Then a grade cap
+  of grade + 2% over the whole profile, then jumps, drops and whoops on top.
+
+**A3, A4 · Gates do the guiding, evenly** (`track.ts`)
+- The old gates (every 80–200 m, open ground only) are gone. Route gates are picked one after another, once the
+  road's heights are settled (`decideGates`, after each `finalizeChunk`). The next gate is 150–560 m past the
+  last. It goes where the line matters: the apex of a sharp corner (severity ≤ 3), the top of a crest (more for
+  a bigger drop beyond), a neck, the way into open ground. These count less on a clear road. Spacing near
+  330 m is preferred.
+- **The next smoke must be in sight from the last gate** (eye 1.6 m, 10 m up the plume, over the land and the
+  trail between). If nothing in 150–560 m is in sight, the gate goes at the farthest visible spot down to 80 m.
+  If nothing is visible at all (the trail rounds a hill), the best hidden spot is used: about 7% of gates.
+- Never on a jump, a drop or whoops, nor within 90 m of a warning gate. Width: 5 m half on open ground, the
+  trail's half + 1.2 m elsewhere (washes + 0.6, at most 8 m). Cutting from gate to gate is fine.
+- Pieces are only placed after their gates are decided (checked: 0 late of 586 pieces, streamed like a drive).
+
+**A5 · Whoops rarer and better shaped; big jumps outside the desert** (`track.ts`, `biomes.ts`)
+- Whoops: at least 1800 m apart, only on a straight run (heading within 0.3 rad, no corner of severity ≤ 3
+  near), 7–11 bumps at one even spacing of 8–10 m, 0.35–0.5 m high. Before: 6–14 bumps, 6–10 m, 0.3–0.7 m,
+  anywhere.
+- Big jumps: straight test 0.24 → 0.28 rad, no minimum half width (it blocked open ground), higher rates
+  outside the desert. Kickers unchanged.
+
+**Sector leftovers:** the trail no longer eases its width or raises clarity at the old sector boundaries
+(`gantryNear`, `nearGantry`, `halfAt`). Only start and finish keep that. The rally crowds at sector boundaries
+were already gone on trails (`rallyDressing` false). Sectors still drive weather changes in a run.
+
+## Hooks added to shared code (rally default = today's behaviour)
+- `EndlessTrack.openVergeAt(i)` → 1 (`src/endless.ts`, in `ensureHeights`: 1 takes the exact old code path).
+- `EndlessView.drawRoadAt(i)` → true (`src/endlessMesh.ts`: ribbon and verge strips). Also: a piece whose
+  ribbon or verge is empty adds no mesh (never the case for rally). `Pal` is exported (type only).
+- Overrides in `TrailTrack` only: `fitRelief`, `computeBank`, `finalizeChunk`, `shelfGate`, `placeSetPieces`.
+
+## Numbers, before (f5835c7) → after
+
+`deno run -A --unstable-sloppy-imports scripts/trail-stats.ts 12` (12 seeds × 8 km per landscape). The script now
+also reports road share, the clarity spread, gate gaps (including start and finish) and grades.
+
+| | desert | moor | alpine | jungle | 6 fixed stages |
+|---|---|---|---|---|---|
+| road (dirtRoad + twoTrack) | 56% → **17%** | 70% → **23%** | 51% → **15%** | 62% → **22%** | 60% → **21%** |
+| open ground | 18% → 59% | 10% → 61% | 5% → 54% | 4% → 42% | 10% → 54% |
+| clarity < 0.1 | 9% → 57% | 5% → 59% | 2% → 52% | 2% → 41% | 5% → 53% |
+| clarity ≥ 0.7 | 45% → 9% | 52% → 9% | 44% → 9% | 48% → 10% | 48% → 12% |
+| longest run at clarity < 0.1 | 165 → 2957 m | 155 → 2566 m | 150 → 2380 m | 154 → 2765 m | 145 → 2393 m |
+| route gates per km | 1.30 → **2.96** | 0.73 → **2.95** | 0.36 → **3.13** | 0.24 → **3.05** | 0.76 → **3.19** |
+| gate gap min / median / max (m) | 80 / 574 / 3877 → 90 / 330 / 550 | 81 / 696 / 5418 → 80 / 330 / 560 | 81 / 1197 / 8000 → 80 / 315 / 560 | 81 / 2390 / 8000 → 80 / 315 / 560 | 89 / 693 / 5166 → 85 / 295 / 550 |
+| gate gap 10th percentile | 106 → 185 | 107 → 155 | 102 → 165 | 114 → 170 | 103 → 155 |
+| whoops per km | 1.21 → **0.24** | 0.66 → 0.15 | 0.36 → 0.06 | 0.67 → 0.06 | 0.76 → 0.14 |
+| big jumps per km | 0.24 → 0.38 | 0.15 → **0.33** | 0.10 → **0.25** | 0.07 → **0.29** | 0.10 → 0.17 |
+| kickers per km | 2.33 → 2.42 | 1.84 → 2.00 | 1.15 → 1.26 | 1.74 → 1.88 | 1.90 → 1.93 |
+| climb + fall (m/km) | 41 → **79** | 65 → **100** | 86 → **128** | 60 → **94** | 53 → **104** |
+| grade over 10 m, p90 | 9% → 17% | 14% → 23% | 18% → 28% | 13% → 22% | 12% → 24% |
+| steepest grade, off jumps/drops/whoops | 27% | 29% | 32% | 31% | 32% |
+| steepest grade incl. features (max) | 30% → 33% | 36% → 40% | 38% → 44% | 38% → 39% | 28% → 47% (a drop's step) |
+
+Gaps under 150 m (about 2%) are the in-sight fallback above. Build time is about the same (≈ 0.3 s per 8 km).
+
+Per fixed stage (route gates, gaps from start to finish, open share, climb, features):
+
+| stage | before | after |
+|---|---|---|
+| Dune Run, 6 km | 11 gates, gaps 97–1627; open 20%, road 63%; 44 m/km; whoops 8, big 2 | **18** gates, 170–530; open 67%, road 6%; 89 m/km; whoops 1, big 1 |
+| Dry Wash, 9 km | 10 gates, 103–2818; open 16%, road 49%; 45 m/km; whoops 9, big 0 | **30**, 130–550; 62%, 24%; 84 m/km; whoops 2, big 2 |
+| Heather Tracks, 7 km | 3 gates, 103–5166; open 6%, road 63%; 28 m/km; whoops 3, big 0 | **20**, 100–550; 75%, 20%; 75 m/km; whoops 1, big 1 |
+| High Pasture, 7 km | 2 gates, 127–4039; open 3%, road 57%; 73 m/km; whoops 2, big 1 | **26**, 85–430; 40%, 29%; 144 m/km; whoops 1, big 1 |
+| Rock Garden, 5 km | 2 gates, 130–3673; open 4%, road 52%; 105 m/km; whoops 1, big 0 | **15**, 95–550; 60%, 16%; 133 m/km; whoops 1, big 1 |
+| Mud and Vines, 8 km | 4 gates, 89–3894; open 8%, road 78%; 41 m/km; whoops 9, big 1 | **25**, 95–545; 28%, 27%; 107 m/km; whoops 0, big 1 |
+
+## Checks
+- Typecheck clean.
+- **Rally: byte-identical.** era-check, tire-bench, crash-bench and the 120-seed fingerprint (run with the
+  hooks in place; shared code was not touched after that run).
+- Trail fingerprint: `streaming mismatches: 0`. `docs/baselines/trail-fingerprint-wip.txt` re-recorded (every
+  trail changed, as expected). A first version had 2 mismatches in the ground probe: the hillside lean read
+  the far mountains, which settle as the road streams. It now reads only the land.
+- `trail-era-check`: bad 0, moved 0.
+- `trail-bench.ts`: strip tests pass, and **the autopilot drives all 6 stages with 0 resets** (the bug, and the
+  rally car too). Bug times: Dune Run 5:05, Dry Wash 6:34, Heather Tracks 5:52, High Pasture 6:44, Rock Garden
+  5:07, Mud and Vines 8:07 (before: 4:02, 6:15, 5:52, 6:19, 5:05, 6:59; the routes are the same, the climbs and the crests slow it). Two bugs that the bench found on the way:
+  - the shelf-road cut (a cliff and a drop) fired on open ground because it is now narrow. Where a trail
+    crossed a lake on a causeway, the sides fell 17 m within 6 m. Open ground and washes get no shelf now;
+  - off-camber lean in hairpins rolled the cars. In a sharp corner the trail no longer leans out of the turn.
+- **Performance** (browser pane, M4, phone preset 375×812, HIGH; draw calls of every render pass of a frame,
+  16 steady spots over 1 km, the same harness for all): endless rally desert (seed 1234) **144** (the same as
+  WP9). Dune Run before **158** (+10%), after **163 (+13%)**: inside the +15% budget. The extra calls are
+  boulders and the few more gates; the ribbon and verge meshes dropped on open ground save some.
+
+## Screenshots
+`docs/trail-handover/wp7-generator-shots/` (also in the shared notes folder `wp7-generator-shots/`), desktop pane
+800×600, chase camera, a few dozen metres before an open-ground gate:
+- `desert-dune-run-open.jpg`: no road band; the land, a boulder and the smoke over the crest show the way.
+- `moor-heather-tracks-open-climb.jpg`: climbing a grassy hill to a gate on its crest.
+- `alpine-high-pasture-open.jpg`: open meadow, the gate between two tree lines (WP9 offender 5 is gone).
+- `jungle-mud-and-vines-open.jpg`: the gate in a gap between jungle trees (rain, sunset).
+- `jungle-single-track-into-open.jpg`: a faint single track that fades out into open ground ahead.
+
+## What to playtest
+1. **Finding the way.** On open ground, can you read the next gate from the smoke, the land and the arrow? Is
+   ~3 gates per km right, or should it be fewer (`GATE_AIM`, `GATE_MIN`, `GATE_MAX` in `track.ts`)?
+   About 7% of gates can't be seen from the last one, where the trail goes round a hill. Is the arrow enough there?
+2. **Gate width.** Open-ground gates are 10 m wide (`OPEN_GATE` 5). Gates at hairpin apexes should stop you
+   cutting across the hill. Too tight, or too loose?
+3. **Hills.** Climbs up to ~30% and grades with p90 17–28%. With the current grip/engine (C1 not done yet), does
+   the bug get up them from a slow corner, or do some need a run-up? `relief.grade` per landscape is the knob.
+4. **Hillside lean** (up to 20% across). Does it feel natural, or tippy? `TILT` in `track.ts`.
+5. **Whoops.** Now rare (about 1 per 4–16 km) and even. Are they fun at speed now? If yes, they can be a bit
+   more common in the desert (`jumps.whoops`).
+6. **Big jumps** now about 1 per 2.5–4 km everywhere. Check one outside the desert.
+7. **Boulders** on open ground (desert and alpine most): do they shape the line or just get in the way?
+8. **Look.** Does any open ground still read as a road? Faint single tracks and two-tracks still show
+   (the exception, as asked). Lakes: a trail can still cross one on a low causeway.
+
+## Left / notes for later
+- Grass is still not drawn within the trail's half width + 0.6 m (shared code), so open ground shows a faint
+  6 m strip of shorter grass along the line earlier cars took. It reads as a worn line, not a road, so I left it.
+- `RESET_BACK_MAX` (300 m, `mode.ts`) now nearly never applies: gates are ≤ 560 m apart.
+- The fixed stages' gate totals changed (`GATES 0 / n` and stored records are invalid for these stages; they
+  are not frozen yet).
+- `.claude/launch.json` got local `rally-gen` (5197) and `rally-gen-old` (5198) entries during the session; not
+  committed.

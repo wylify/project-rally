@@ -4,9 +4,15 @@
 // so it can be asked for any sample at any time and always answers the same.
 //
 // The route is cut into SLOT-long stretches. Each takes a kind, drawn by the
-// landscape's mix (never two open stretches in a row). Width and clarity ease
-// from one stretch's kind into the next over BLEND metres either side of the
-// join, and wander a little within a stretch. Some stretches pinch to a neck.
+// landscape's mix; open ground often runs on for several stretches. Width and
+// clarity ease from one stretch's kind into the next over BLEND metres either
+// side of the join, and wander a little within a stretch (not on open ground,
+// which stays invisible). Some stretches pinch to a neck.
+//
+// A visible road is the exception (playtest A1): most of a trail is open
+// ground or a faint track, and the land, the trees and the smoke gates show
+// the way. On open ground the "trail" is only the line earlier cars took: no
+// band is levelled or coloured for it (track.ts, view.ts).
 
 import { clamp, fbm, lerp, mulberry32, smoothstep } from '../noise';
 import type { TrailBiome, TrailKind } from './types';
@@ -16,21 +22,28 @@ export const SLOT = 200;
 /** Half the length of the ease between two stretches' kinds (m). */
 const BLEND = 40;
 /** Stretches at the start that are always dirt road (the start gantry, the run-up). */
-const START_SLOTS = 2;
+const START_SLOTS = 1;
+/** Odds that a stretch carries on as the one before (open ground: more). */
+const CARRY = 0.25;
+const CARRY_OPEN = 0.45;
 
 export interface KindLook {
-  /** Range of half widths (m). */
+  /** Range of half widths (m). On open ground: only the strip earlier cars
+   *  wore, which nothing marks; the whole land around is driven. */
   half: [number, number];
   /** How clearly it reads: 0 invisible .. 1 a clear road. */
   clarity: number;
+  /** How closely the trail's rise and fall follows the land under it:
+   *  0 a graded road (the rally profile), 1 the land itself (track.ts). */
+  follow: number;
 }
 
 export const KIND_LOOK: Record<TrailKind, KindLook> = {
-  dirtRoad: { half: [3, 4.5], clarity: 1 },
-  twoTrack: { half: [1.6, 2.4], clarity: 0.7 },
-  singleLane: { half: [1.3, 1.7], clarity: 0.55 },
-  open: { half: [9, 13], clarity: 0.08 },
-  wash: { half: [8, 15], clarity: 0.3 },
+  dirtRoad: { half: [3, 4.2], clarity: 0.95, follow: 0.3 },
+  twoTrack: { half: [1.6, 2.4], clarity: 0.5, follow: 0.75 },
+  singleLane: { half: [1.3, 1.7], clarity: 0.32, follow: 1 },
+  open: { half: [2.2, 3], clarity: 0, follow: 1 },
+  wash: { half: [6, 10], clarity: 0.18, follow: 0.85 },
 };
 
 const KINDS: TrailKind[] = ['dirtRoad', 'twoTrack', 'singleLane', 'open', 'wash'];
@@ -68,11 +81,11 @@ export class TrailLayout {
     let kind: TrailKind = 'dirtRoad';
     if (k >= START_SLOTS) {
       const prev = this.kinds[k - 1];
-      // A stretch often carries on as the one before (open never does).
-      if (prev !== 'open' && r() < 0.3) kind = prev;
+      // A stretch often carries on as the one before (open ground most).
+      if (r() < (prev === 'open' ? CARRY_OPEN : CARRY)) kind = prev;
       else {
         const mix = this.biome.kinds;
-        const allowed = KINDS.filter((x) => !(x === 'open' && prev === 'open'));
+        const allowed = KINDS;
         const total = allowed.reduce((s, x) => s + (mix[x] ?? 0), 0);
         let pick = r() * total;
         kind = allowed[allowed.length - 1];
@@ -132,10 +145,20 @@ export class TrailLayout {
 
   /** How clearly the trail reads at sample i (before the gantries' easing). */
   clarityAt(i: number): number {
+    const c = this.eased(i, 'clarity');
+    // It fades in and out a little within a stretch (open ground stays at 0).
+    return c <= 0 ? 0 : clamp(c + fbm(i / 70, 7.7, this.seed + 67, 2) * 0.12 * smoothstep(0, 0.3, c), 0, 1);
+  }
+
+  /** How closely the trail follows the land at sample i (KindLook.follow). */
+  followAt(i: number): number {
+    return this.eased(i, 'follow');
+  }
+
+  /** A kind's value at sample i, eased between stretches. */
+  private eased(i: number, key: 'clarity' | 'follow'): number {
     const { k, t } = this.join(i);
-    const now = KIND_LOOK[this.slotKind(k)].clarity;
-    const c = t >= 1 ? now : lerp(KIND_LOOK[this.slotKind(k - 1)].clarity, now, t);
-    // It fades in and out a little within a stretch.
-    return clamp(c + fbm(i / 70, 7.7, this.seed + 67, 2) * 0.12, 0, 1);
+    const now = KIND_LOOK[this.slotKind(k)][key];
+    return t >= 1 ? now : lerp(KIND_LOOK[this.slotKind(k - 1)][key], now, t);
   }
 }

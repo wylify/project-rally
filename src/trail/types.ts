@@ -62,6 +62,10 @@ export interface TrailBiome extends EraEntrant {
   hills: number;
   kinds: KindMix;
   jumps: JumpMix;
+  /** The land a trail here crosses: its climbing plus falling (metres per km,
+   *  what the land's long swells are fitted to) and the steepest grade the
+   *  trail takes over it (the buggy climbs loose 40%). */
+  relief: { climb: number; grade: number };
   /** Smoke colours: left stick, right stick, warning stick. */
   smoke: [number, number, number];
   /** Surfaces of the trail kinds, where they differ from the base biome's road. */
