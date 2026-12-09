@@ -1096,7 +1096,7 @@ export class EndlessView {
       placeGantry(group, tr, i, color, label).userData.owned = true;
     };
     gantry(tr.startIndex, 0x2a7a3a, 'START');
-    for (const m of tr.boundariesIn(pc.a, pc.b)) gantry(m, 0x2a4a9a, `SECTOR ${tr.sectorOf(m) + 1}`);
+    if (this.sectorGantries) for (const m of tr.boundariesIn(pc.a, pc.b)) gantry(m, 0x2a4a9a, `SECTOR ${tr.sectorOf(m) + 1}`);
     if (Number.isFinite(tr.finishIndex)) gantry(tr.finishIndex, 0xb02a2a, 'FINISH');
     yield* this.dressPiece(pc, group);
   }
@@ -1124,6 +1124,11 @@ export class EndlessView {
 
   /** Whether the road has its red and white marker poles every 16 m. */
   protected get markerPoles(): boolean {
+    return true;
+  }
+
+  /** Whether a gantry stands at each sector boundary. */
+  protected get sectorGantries(): boolean {
     return true;
   }
 
