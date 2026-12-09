@@ -114,6 +114,10 @@ const DROP_BACK = 150;
 const BIG_APART = 1200;
 /** Half widths (m) up to which the road may run as a full shelf, and from which as none. */
 const SHELF_HALF = [4.5, 7];
+/** A shrub's soft reach and height per unit of scale (its card is 2.6 x 1.7 m). */
+const SHRUB = { reach: 1, h: 1.7 };
+/** Metres of gentle run-out beside the trail (EndlessTrack.runout). */
+const RUNOUT = 6;
 /** Room kept clear around the start, sector and finish gantries (m). */
 const GANTRY_CLEAR = 70;
 
@@ -487,6 +491,18 @@ export class TrailTrack extends EndlessTrack {
   }
   protected override placeSetPieces(_piece: Piece, _add: (o: Omit<EObstacle, 'owner'>) => void): void {}
   // Nor chevrons, straw bales, spectators, tape or start boards.
+  /** Bushes are soft: the buggy pushes through them (Obstacle.soft). */
+  override addObstacle(o: EObstacle): void {
+    if (o.kind === 'tree' && o.sp === 'shrub') o.soft = SHRUB;
+    super.addObstacle(o);
+  }
+
+  /** Off the trail the land runs out gently: no ditch, and no bank right at
+   *  the edge to trip a car that leaves the trail. */
+  protected override runout(_i: number): number {
+    return RUNOUT;
+  }
+
   protected override get rallyDressing(): boolean {
     return false;
   }
