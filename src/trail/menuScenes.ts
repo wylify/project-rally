@@ -6,7 +6,7 @@
 //    stands, and an older pair that leaves them;
 //  - a small camp round the buggy (campProps.ts);
 //  - smoke-stick gates, one ahead and one already passed, with their smoke;
-//  - cairns, flags and broken bushes;
+//  - cairns and broken bushes (no route flags: the playtest took them out);
 //  - the landscape's own things: boulders, scrub, pools, logs, tufts.
 //
 // The buggy itself is parked by the game (main.ts syncParkedCar). It is turned
@@ -29,7 +29,7 @@ import type { Inst } from '../stageMesh';
 import * as T from '../textures';
 import { TRAIL_BIOMES } from './biomes';
 import { CAMP, campGeometry, campPoint } from './campProps';
-import { buildBrokenBushes, buildCairns, buildFlags, buildGateSticks } from './marks';
+import { buildBrokenBushes, buildCairns, buildGateSticks } from './marks';
 import { buggyKit } from './mode';
 import { SmokeField } from './smoke';
 import { tyreTrackGeometry, tyreTrackMaterial, tyreTrackMesh } from './tyreTracks';
@@ -199,15 +199,6 @@ function cairns(c: Ctx, at: [number, number, number][]): void {
   );
 }
 
-/** Route flags at `[z, off]`, their pennants flying across the trail. */
-function flags(c: Ctx, color: number, at: [number, number][]): void {
-  buildFlags(
-    c.group,
-    at.filter(([z, off]) => clear(c, z, off, 0.3)).map(([z, off]) => ({ ...beside(c, z, off), rot: c.land.road.heading(z) + (off > 0 ? Math.PI : 0), s: 1.1 })),
-    color,
-  );
-}
-
 /** Bushes something drove through, lying the way the cars went. */
 function broken(c: Ctx, at: [number, number, number][]): void {
   buildBrokenBushes(
@@ -271,11 +262,10 @@ function pitchCamp(c: Ctx, biome: string, yaw: number): () => void {
   };
 }
 
-/** Each landscape's own dressing. `warn` is its warning colour (flags). */
-const DRESS: Record<string, (c: Ctx, warn: number) => void> = {
-  desert(c, warn) {
+/** Each landscape's own dressing. */
+const DRESS: Record<string, (c: Ctx) => void> = {
+  desert(c) {
     const h = c.half;
-    flags(c, warn, [[6, -h - 1.6], [24, h + 2.2], [38, -h - 2.6], [-12, h + 1.8], [-40, -h - 2]]);
     cairns(c, [[-6, -h - 2.2, 0.9], [19, -h - 1.4, 1.1]]);
     broken(c, [[3, h + 1.6, 1.1], [10, -h - 2.4, 0.9], [-9, -h - 1.3, 1], [17, h + 0.9, 1.2], [31, -h - 0.8, 1]]);
     rocks(c, c.rockColor, [
@@ -286,10 +276,9 @@ const DRESS: Record<string, (c: Ctx, warn: number) => void> = {
     ]);
     tufts(c, 0xb89a58, scatter(c, 100, 45, 0.5, 15, () => 0.5 + c.rnd() * 0.7, 0.05));
   },
-  moor(c, warn) {
+  moor(c) {
     const h = c.half;
     cairns(c, [[5.5, -h - 1.3, 1.25], [-11, h + 1.7, 1], [26, h + 1.2, 0.9], [41, -h - 1.4, 1.1]]);
-    flags(c, warn, [[20, -h - 1.8], [-33, -h - 1.6]]);
     broken(c, [[8, h + 0.9, 0.8], [-15, -h - 0.9, 0.9]]);
     // Peat pools beside the trail, one across a rut.
     pools(c, 0x26333a, [[3, h + 3.4, 2.1], [-7, -h - 3, 1.7], [18, -h - 3.8, 2.6], [8.5, 0.85, 0.8], [-18, h + 2.8, 2]]);
@@ -302,10 +291,9 @@ const DRESS: Record<string, (c: Ctx, warn: number) => void> = {
     // Heather in flower.
     tufts(c, 0x6a5a40, scatter(c, 260, 40, 0.4, 13, () => 0.6 + c.rnd() * 0.6, 0.05), [0x9a4a9a, 0xb06ab0, 0x7a3a7a]);
   },
-  alpine(c, warn) {
+  alpine(c) {
     const h = c.half;
     cairns(c, [[4.5, h + 1.2, 1.3], [-8, -h - 1.4, 1.1], [18, -h - 1.1, 1], [30, h + 1.3, 1.2], [-34, h + 1.2, 1]]);
-    flags(c, warn, [[44, -h - 1.2], [-15, h + 1.5]]);
     rocks(c, 0x8c8a8e, [
       // Scree up to the very edge of the lane, and boulders to thread between.
       scatter(c, 320, 45, 0.1, 10, () => 0.05 + c.rnd() * 0.16, 0.25),
@@ -317,10 +305,9 @@ const DRESS: Record<string, (c: Ctx, warn: number) => void> = {
     tufts(c, c.grassColor, middleStrip(c, 70));
     tufts(c, c.grassColor, scatter(c, 120, 38, 0.5, 12, () => 0.5 + c.rnd() * 0.5, 0.05), [0xf2f2f2, 0xf2d23a]);
   },
-  jungle(c, warn) {
+  jungle(c) {
     const h = c.half;
     broken(c, [[4, h + 0.8, 1.3], [8, -h - 0.9, 1.1], [-5, -h - 0.8, 1.2], [-12, h + 1, 1.4], [17, h + 0.7, 1.2], [23, -h - 1, 1.3]]);
-    flags(c, warn, [[6.5, h + 1.5], [30, -h - 1.3], [-31, h + 1.4]]);
     cairns(c, [[-7.5, h + 1.9, 0.9]]);
     // Mud water standing in the ruts and beside them.
     pools(c, 0x5a4630, [[6.5, 0.85, 1.1], [10.5, -0.9, 0.8], [-8, -0.85, 1.3], [20, 0.5, 1.5], [1, h + 2.4, 1.4]]);
@@ -383,7 +370,7 @@ export const trailSceneDresser: SceneDresser = ({ spec, biome, land, root, owned
   smoke ??= new SmokeField();
   smoke.build(group, sticks);
 
-  (DRESS[spec.biome] ?? DRESS.desert)(c, tb.smoke[2]);
+  (DRESS[spec.biome] ?? DRESS.desert)(c);
 
   const strikeCamp = pitchCamp(c, spec.biome, yaw);
 

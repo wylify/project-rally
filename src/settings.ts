@@ -133,6 +133,8 @@ export interface Settings {
   /** TRAIL BUILDER endless run: landscape and length (0: forever). */
   trailEndlessBiome: string;
   trailEndlessKm: number;
+  /** The minimap on trail runs (off: the smoke gates and the HUD arrow guide). */
+  trailMinimap: boolean;
 }
 
 export type NotePos = 'bottom-left' | 'bottom' | 'middle' | 'top-left';
@@ -206,6 +208,7 @@ const defaults: Settings = {
   trailKm: 0,
   trailEndlessBiome: 'desert',
   trailEndlessKm: 10,
+  trailMinimap: false,
 };
 
 function load(): Settings {

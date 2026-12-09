@@ -5,8 +5,8 @@
 //    unclear (open ground, faint two-tracks), and a two-track keeps a strip
 //    of verge between its ruts;
 //  - dressPiece: the smoke-stick gates and their smoke, earlier cars' tyre
-//    tracks along the racing line (one mesh per piece), cairns beside single
-//    tracks and route flags over open ground;
+//    tracks along the racing line (one mesh per piece) and cairns beside
+//    single tracks (no route flags: the playtest took them out);
 //  - buildPiece / update: a piece's small things are not drawn deep in the
 //    haze (draw calls: a twisting trail keeps much of itself in view).
 //
@@ -21,7 +21,7 @@ import { retroUniforms } from '../retro';
 import type { Piece } from '../endless';
 import type { Inst } from '../stageMesh';
 import { mulberry32 } from '../noise';
-import { buildCairns, buildFlags, buildGateSticks, marksShared } from './marks';
+import { buildCairns, buildGateSticks, marksShared } from './marks';
 import { SmokeField } from './smoke';
 import { tyreTrackGeometry, tyreTrackMaterial, tyreTrackMesh } from './tyreTracks';
 import type { TrailTrack } from './track';
@@ -61,8 +61,13 @@ export class TrailView extends EndlessView {
     for (const m of marksShared()) shared.add(m);
   }
 
-  /** No rally marker poles: cairns, flags and smoke sticks mark a trail. */
+  /** No rally marker poles: cairns, tracks and smoke sticks mark a trail. */
   protected override get markerPoles(): boolean {
+    return false;
+  }
+
+  /** No sector gantries: a trail has no splits (its smoke gates do that job). */
+  protected override get sectorGantries(): boolean {
     return false;
   }
 
@@ -98,7 +103,7 @@ export class TrailView extends EndlessView {
   // ---------------------------------------------------------------- far details
   /** A twisting trail keeps far more of itself in view than a road, much of it
    *  deep in the haze: there a piece's small things (grass tufts, bushes,
-   *  rocks and pebbles, tyre tracks, cairns, flags) are under a pixel and
+   *  rocks and pebbles, tyre tracks, cairns) are under a pixel and
    *  nearly all fog, so they are not drawn (two to five draw calls a piece).
    *  The road, verge, trees, gates and smoke stay. */
   protected override *buildPiece(pc: Piece, group: THREE.Group): Generator<void, void, void> {
@@ -173,29 +178,24 @@ export class TrailView extends EndlessView {
     // Earlier cars' tracks along the racing line, where the trail is faint.
     yield* this.dressTracks(pc, group);
 
-    // Natural marks: cairns by single tracks, flags over open ground.
+    // Natural marks: cairns by single tracks. (Open ground had route flags
+    // too; the playtest took them out. The draws they took are still made, so
+    // every cairn stays where it was.)
     const rng = mulberry32((tr.spec.seed * 31 + pc.index * 7919) >>> 0);
     const cairns: Inst[] = [];
-    const flags: Inst[] = [];
     let side = pc.index % 2 ? 1 : -1;
     for (let i = pc.a + 10; i < pc.b; i += 30 + Math.floor(rng() * 20)) {
       const kind = tr.kindAt(i);
-      const at = (off: number): Inst => {
+      if (kind === 'singleLane') {
+        const off = side * (tr.halfAt(i) + 1.1 + rng());
         const x = tr.xs[i] - tr.dzs[i] * off;
         const z = tr.zs[i] + tr.dxs[i] * off;
-        return { x, y: ground(x, z), z, rot: rng() * Math.PI * 2, s: 0.8 + rng() * 0.4 };
-      };
-      if (kind === 'singleLane') cairns.push(at(side * (tr.halfAt(i) + 1.1 + rng())));
-      else if (kind === 'open' && tr.clarityAt(i) < 0.5) {
-        const f = at(tr.lineAt(i) + side * (3 + rng() * 2));
-        f.rot = Math.atan2(tr.dxs[i], tr.dzs[i]) + Math.PI / 2;
-        flags.push(f);
-      }
+        cairns.push({ x, y: ground(x, z), z, rot: rng() * Math.PI * 2, s: 0.8 + rng() * 0.4 });
+      } else if (kind === 'open' && tr.clarityAt(i) < 0.5) for (let k = 0; k < 3; k++) rng();
       side = -side;
     }
     const before = group.children.length;
     buildCairns(group, cairns);
-    buildFlags(group, flags, tr.trailBiome.smoke[2]);
     for (const o of group.children.slice(before)) o.userData.detail = true;
   }
 

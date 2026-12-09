@@ -699,7 +699,8 @@ function loadEndless(src: EndlessConfig | TrailSpec): void {
   lastLeg = -1;
   updateEndlessLabel();
   const tr = track;
-  if (Number.isFinite(tr.finishIndex)) setProgressMarks(tr.checkpoints.map((c) => (c - tr.startIndex) / (tr.finishIndex - tr.startIndex)));
+  // (A trail has no sectors: its gates are marked once known, trailGatesWork.)
+  if (Number.isFinite(tr.finishIndex) && !spec) setProgressMarks(tr.checkpoints.map((c) => (c - tr.startIndex) / (tr.finishIndex - tr.startIndex)));
   else setProgressMarks([]);
   // Compile every shader now rather than mid-run.
   warmShaders(renderer, scene, chase.camera, [carMesh.root, ghostMesh.root, flames.root]);
@@ -721,10 +722,13 @@ function updateEndlessLabel(): void {
   const name = (endless.trail?.name ?? tr.legBiome(leg).name).toUpperCase();
   const total = Number.isFinite(tr.finishIndex) ? `${endless.cfg.lengthKm} KM` : 'ENDLESS';
   const of = Number.isFinite(tr.sectorCount) ? `/${tr.sectorCount}` : '';
-  $('stageName').innerHTML = `${name} · ${total} · SECTOR ${k + 1}${of} · <span id="km"></span><br><span class="cond">${c.label} · ${c.grip} · ${TIRE_SPECS[tire].name} TYRES</span>`;
+  // (Trails have no sectors: the smoke gates split them.)
+  const sector = endless.trail ? '' : `SECTOR ${k + 1}${of} · `;
+  const tyres = endless.trail ? 'BUGGY' : `${TIRE_SPECS[tire].name} TYRES`;
+  $('stageName').innerHTML = `${name} · ${total} · ${sector}<span id="km"></span><br><span class="cond">${c.label} · ${c.grip} · ${tyres}</span>`;
   lastKm = -1;
   if (newBiome) dust.color = new THREE.Color(tr.dressedAt(k, leg).roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
-  if (announce && state === 'running') toast(newBiome ? `${name} · ${c.label} · ${c.grip}` : `SECTOR ${k + 1}${of} · ${c.label} · ${c.grip}`);
+  if (announce && state === 'running' && !endless.trail) toast(newBiome ? `${name} · ${c.label} · ${c.grip}` : `SECTOR ${k + 1}${of} · ${c.label} · ${c.grip}`);
 }
 
 /** iOS only grants motion access from a tap, and again after each reload. */
@@ -812,8 +816,14 @@ function startRun(): void {
   // (The buggy runs on its own all-round knobblies.)
   car.tire = endless?.trail ? 'allround' : tire;
   trailRun = endless?.trail ? new trail.TrailRun(endless.track as TrailTrack) : null;
-  if (trailRun) trailHud ??= new trail.TrailHud();
+  if (trailRun && !trailHud) {
+    trailHud = new trail.TrailHud();
+    trailHud.setSize(settings.noteSize);
+  }
   trailHud?.show(!!trailRun);
+  // (Behind the loading cover: most trails have their gate total by the start.)
+  trailGatesWork(800);
+  applyMinimap();
   knock.reset();
   car.reset(stage, stage.startIndex);
   prevP.copy(car.p);
@@ -2332,7 +2342,13 @@ function applyMinimap(): void {
   c.style.setProperty('--mm-scale', String(settings.minimapSize));
   c.style.opacity = String(settings.minimapOpacity);
   c.dataset.pos = settings.minimapPos;
+  // Trail runs: hidden unless turned on (MINIMAP → IN TRAIL).
+  c.classList.toggle('hidden', !minimapShown());
   hudLayout.schedule();
+}
+/** Whether the minimap is drawn: always on rally runs, by its setting on trails. */
+function minimapShown(): boolean {
+  return !trailRun || settings.trailMinimap;
 }
 applyMinimap();
 
@@ -2355,6 +2371,8 @@ const notePosLabel = () => NOTE_POS.find(([v]) => v === settings.notePos)?.[1] ?
 function applyNoteStyle(): void {
   $('noteBox').dataset.pos = settings.notePos;
   $('note').style.setProperty('--ns', String(settings.noteSize));
+  // (Trail: the arrow to the next gate stands in the call's place, at its size.)
+  trailHud?.setSize(settings.noteSize);
   hudLayout.schedule();
 }
 applyNoteStyle();
@@ -2401,7 +2419,20 @@ function openMinimapSettings(back: () => void, sel: number | string = 0): void {
     saveSettings();
     applyMinimap();
   };
-  const items: MenuItem[] = [
+  const items: MenuItem[] = [];
+  // Trail only: rally players never see this row.
+  if (settings.menuMode === 'trail' || trailRun)
+    items.push({
+      label: 'IN TRAIL',
+      sub: settings.trailMinimap ? 'ON' : 'OFF · THE ARROW POINTS TO THE NEXT GATE',
+      action: () => {
+        settings.trailMinimap = !settings.trailMinimap;
+        saveSettings();
+        applyMinimap();
+        reopen('IN TRAIL')();
+      },
+    });
+  items.push(
     {
       label: 'SIZE',
       sub: sizeLabel(),
@@ -2433,7 +2464,7 @@ function openMinimapSettings(back: () => void, sel: number | string = 0): void {
       },
     },
     { label: 'BACK', action: toSettings },
-  ];
+  );
   setMenu($('settingsList'), items, typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel);
 }
 
@@ -2447,7 +2478,7 @@ function openSettings(back: () => void, sel: number | string = 0): void {
     { label: 'SOUND', sub: settings.volume ? `${Math.round(settings.volume * 100)}%` : 'OFF', action: () => openSound(back) },
     {
       label: 'MINIMAP',
-      sub: `${sizeLabel()} · ${posLabel()} · ${Math.round(settings.minimapOpacity * 100)}%`,
+      sub: `${(settings.menuMode === 'trail' || trailRun) && !settings.trailMinimap ? 'OFF IN TRAIL · ' : ''}${sizeLabel()} · ${posLabel()} · ${Math.round(settings.minimapOpacity * 100)}%`,
       action: () => openMinimapSettings(back),
     },
     {
@@ -2812,7 +2843,7 @@ function finishRun(): void {
 /** End of a trail run: the record (with the gate penalty) and the trail results. */
 function finishTrail(spec: TrailSpec, run: trail.TrailRun): void {
   state = 'finished';
-  const result: trail.TrailResult = { spec, run, time: raceTime, dist: Math.max(0, progress - (stage?.startIndex ?? 0)), splits: [...splits], frames: recorder.frames, resets, damage: damage.any ? damage.total : 0 };
+  const result: trail.TrailResult = { spec, run, time: raceTime, dist: Math.max(0, progress - (stage?.startIndex ?? 0)), frames: recorder.frames, resets, damage: damage.any ? damage.total : 0 };
   const { best: prev, record } = trail.bankTrailResult(result);
   setTimeout(() => {
     if (state !== 'finished') return;
@@ -3161,10 +3192,13 @@ function simStep(inp: DriveInput): void {
   }
   if (state === 'running') checkWrongWay();
   if (state === 'running' && trailRun) {
-    const missed = trailRun.step(car.p, progress);
+    const judged = trailRun.judged;
+    const missed = trailRun.step(car.p, progress, raceTime);
     if (missed) toast(`GATE MISSED +${missed.length * GATE_PENALTY} S`);
-  }
-  if (state === 'running') {
+    else if (trailRun.judged > judged) showGateTime(trailRun);
+    // No sector splits on a trail: the smoke gates are its checkpoints.
+    if (progress >= stage.finishIndex) finishRun();
+  } else if (state === 'running') {
     while (splitIdx < stage.checkpoints.length && progress >= stage.checkpoints[splitIdx] && progress - stage.checkpoints[splitIdx] < 40) {
       splits.push(raceTime);
       const el = $('split');
@@ -3184,11 +3218,36 @@ function simStep(inp: DriveInput): void {
   }
 }
 
+/** A trail gate driven through: the time against the record's at the same gate. */
+function showGateTime(run: trail.TrailRun): void {
+  const k = run.judged - 1;
+  const prev = (best as trail.TrailBest | null)?.gates?.[k];
+  if (prev === undefined) return;
+  const d = run.times[k] - prev;
+  const el = $('split');
+  el.textContent = `GATE ${k + 1}  ${fmtDelta(d)}`;
+  el.className = 'split ' + (d < 0 ? 'good' : 'bad');
+  splitMsgTimer = 4;
+}
+
+/** Trail: works on the gate total for up to `budgetMs` until it is known
+ *  (trail.trailGateList), then marks the gates on the progress bar. */
+function trailGatesWork(budgetMs: number): void {
+  if (!trailRun || trailRun.total !== null || !endless?.trail) return;
+  const list = trail.trailGateList(endless.trail, budgetMs);
+  if (!list) return;
+  trailRun.total = list.length;
+  const tr = endless.track;
+  setProgressMarks(list.map((i) => (i - tr.startIndex) / (tr.finishIndex - tr.startIndex)));
+}
+
 function resetToRoad(): void {
   if (!stage) return;
   offTrackTimer = 0;
   stuckTimer = 0;
-  if (trailRun) trailRun.reset(car, lastGood - 4);
+  // Trail: back at the last gate gone by (the route between gates is free).
+  // (Progress follows: the gate may be further back than it looks for the car.)
+  if (trailRun) progress = lastGood = trailRun.reset(car, Math.max(progress, lastGood));
   else car.reset(stage, Math.max(stage.startIndex, lastGood - 4));
   audio.resetOffroad();
   prevP.copy(car.p);
@@ -3426,7 +3485,8 @@ function frame(now: number): void {
     const offBy = trailRun ? trailRun.offBy(car.p.x, car.p.z, progress) : stage.distanceToRoad(car.p.x, car.p.z);
     const stuck = car.up.y < 0.3 || (state === 'running' && car.speed < 1 && offBy > 8);
     stuckTimer = stuck ? stuckTimer + dt : 0;
-    $('hint').textContent = stuckTimer > 1.5 ? resetHint() : offTrackTimer > 0.8 ? 'TOO FAR FROM THE ROAD' : '';
+    const farOff = trailRun ? offBy > trail.TRAIL_OUT_OF_BOUNDS - 30 : offTrackTimer > 0.8;
+    $('hint').textContent = stuckTimer > 1.5 ? resetHint() : farOff ? (trailRun ? 'TURN BACK · FAR OFF THE TRAIL' : 'TOO FAR FROM THE ROAD') : '';
     if (state === 'running') autoReset(dt, offBy);
 
     updateHud(dt);
@@ -3512,7 +3572,10 @@ function checkWrongWay(): void {
   const vz = car.v.z;
   const sp = Math.hypot(vx, vz);
   // Moving at least ~11 km/h, more than ~120° away from the road's heading.
-  const against = sp > 3 && (vx * stage.dxs[i] + vz * stage.dzs[i]) / (sp * Math.hypot(stage.dxs[i], stage.dzs[i]) || 1) < -0.5;
+  // Trail: a car cutting across between gates may cross the route against
+  // its heading, so it is the wrong way only when also heading away from the
+  // next gate.
+  const against = sp > 3 && (vx * stage.dxs[i] + vz * stage.dzs[i]) / (sp * Math.hypot(stage.dxs[i], stage.dzs[i]) || 1) < -0.5 && (!trailRun || trailRun.awayFromGate(car));
   wrongWayTime = against ? wrongWayTime + DT : Math.max(0, wrongWayTime - DT * 3);
   if (wrongWayTime > 1.2) {
     if (!wrongWayShown) {
@@ -3531,7 +3594,12 @@ function autoReset(dt: number, offBy: number): void {
   if (!stage) return;
   let why = '';
   if (endless && progress < maxProgress - 350) why = 'WRONG WAY';
-  if (settings.autoReset) {
+  if (trailRun) {
+    // Trail: no auto reset (any route between gates is allowed, and R goes
+    // back to the last gate); only far out of bounds is a safety net.
+    offTrackTimer = offBy > trail.TRAIL_OUT_OF_BOUNDS ? offTrackTimer + dt : 0;
+    if (offTrackTimer > 1.5) why = 'OUT OF BOUNDS';
+  } else if (settings.autoReset) {
     // Beyond ~40 m (out of the carved corridor) it counts three times as fast.
     offTrackTimer = offBy > 28 ? offTrackTimer + dt * (offBy > 60 ? 3 : 1) : Math.max(0, offTrackTimer - dt * 2);
     if (offTrackTimer > 2.5) why = 'TOO FAR FROM THE ROAD';
@@ -3541,12 +3609,13 @@ function autoReset(dt: number, offBy: number): void {
   if (why === 'WRONG WAY') lastGood = maxProgress;
   resets++;
   resetToRoad();
-  toast(`${why} · BACK ON THE ROAD`);
+  toast(`${why} · BACK ON THE ${trailRun ? 'TRAIL' : 'ROAD'}`);
 }
 
 /** The next corner call ahead of the car. */
 function upcomingNote(): PaceNote | undefined {
-  if (!stage) return undefined;
+  // (No co-driver on a trail: the arrow to the next gate instead.)
+  if (!stage || trailRun) return undefined;
   const n = endless ? endless.track.nextNote(progress) : stage.notes.find((x) => x.index + 10 > progress);
   return n && n.index < progress + 150 ? n : undefined;
 }
@@ -3556,7 +3625,7 @@ const minimap = new Minimap($('minimap') as HTMLCanvasElement);
 const MINIMAP_HZ_ULTRA = 15;
 let minimapDrawn = 0;
 function drawMinimap(): void {
-  if (!stage) return;
+  if (!stage || !minimapShown()) return;
   if (settings.graphics === 'ultra') {
     const now = performance.now();
     // (Slack of a few ms, so a 30 fps cap gives every other frame.)
@@ -3587,7 +3656,10 @@ let lastKm = -1;
 function updateHud(dt: number): void {
   if (!stage) return;
   setText($('time'), fmt(raceTime + (trailRun?.penalty ?? 0)));
-  if (trailRun) trailHud?.update(trailRun, car, progress, state === 'running');
+  if (trailRun) {
+    trailGatesWork(3);
+    trailHud?.update(trailRun, car, state === 'running' || state === 'countdown');
+  }
   drawMinimap();
   setText($('speed'), String(Math.round(car.kmh)));
   setText($('gear'), car.gearLabel);

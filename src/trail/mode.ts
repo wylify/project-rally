@@ -4,10 +4,11 @@
 //  - the buggy (model and wreck), parked in the menus and driven in a run;
 //  - building a trail run (TrailTrack + TrailView);
 //  - the run's rules: smoke gates judged as the car passes them, a time
-//    penalty for each one missed, a reset onto the racing line, the distance
-//    off the trail's corridor for the auto reset;
-//  - the HUD: gates and penalty, and an arrow to the next gate where the trail
-//    is hard to read;
+//    penalty for each one missed, a reset back at the last gate, and the
+//    distance off the trail's corridor (only a far one resets on its own:
+//    the player may take any route between gates);
+//  - the HUD: gates passed out of the trail's total, the penalty, and an
+//    arrow to the next gate (trail runs have no co-driver and no splits);
 //  - records, ghosts and saved trails, all under the `trail:` storage prefix;
 //  - share codes ("TRAIL-4101-DESERT-6"), which never parse as rally codes;
 //  - the trail menus (stages, builder, saved trails, results) and the menu
@@ -34,8 +35,8 @@ import type { TimeOfDay, Weather } from '../weather';
 export const TRAIL_SECTOR_KM = 2;
 /** Room either side of a gate's sticks still counted as through it (m). */
 const GATE_SLACK = 0.5;
-/** Below this clarity the HUD points to the next gate. */
-const ARROW_BELOW = 0.55;
+/** Metres outside the trail's corridor at which the car is put back on its own. */
+export const TRAIL_OUT_OF_BOUNDS = 150;
 
 // ------------------------------------------------------------------ storage
 const BEST = `${TRAIL_STORE}best:`;
@@ -47,16 +48,22 @@ export function trailKey(spec: TrailSpec): string {
   return spec.id.startsWith('trail-seed:') ? `${spec.id}:${spec.biome}:${spec.lengthKm}` : spec.id;
 }
 
-export function loadTrailBest(spec: TrailSpec): BestRun | null {
+/** A trail record. `splits` stay empty (trails have no sectors): `gates`
+ *  holds the time at each route gate instead, in order. */
+export interface TrailBest extends BestRun {
+  gates?: number[];
+}
+
+export function loadTrailBest(spec: TrailSpec): TrailBest | null {
   try {
     const s = localStorage.getItem(BEST + trailKey(spec));
-    return s ? (JSON.parse(s) as BestRun) : null;
+    return s ? (JSON.parse(s) as TrailBest) : null;
   } catch {
     return null;
   }
 }
 
-export function saveTrailBest(spec: TrailSpec, run: BestRun): void {
+export function saveTrailBest(spec: TrailSpec, run: TrailBest): void {
   try {
     localStorage.setItem(BEST + trailKey(spec), JSON.stringify(run));
   } catch {
@@ -140,6 +147,12 @@ export function parseTrailCode(text: string): TrailSpec | null {
 }
 
 // ------------------------------------------------------------------ the run
+/** Furthest back (m) a reset takes the car to the last gate; beyond that it
+ *  goes back onto the trail where the car is (a trail with few gates). */
+const RESET_BACK_MAX = 300;
+/** Samples either side of the car's progress searched for the route, far off it. */
+const OFF_SCAN = 600;
+
 /** One drive along a trail: which gates are passed or missed, and the penalty. */
 export class TrailRun {
   /** Next gate to judge (index into track.gates). */
@@ -147,8 +160,12 @@ export class TrailRun {
   passed = 0;
   missed = 0;
   penalty = 0;
-  /** Sample of the last gate driven through (resets go back no further). */
+  /** Sample of the last route gate the car went by, through it or not (resets go back to it). */
   lastGate = -1;
+  /** Driving time at each route gate, in order (the record keeps them). */
+  readonly times: number[] = [];
+  /** Route gates on the whole trail, once worked out (never for a forever run). */
+  total: number | null = null;
   /** Route gates judged so far (warning gates only warn). */
   get judged(): number {
     return this.passed + this.missed;
@@ -156,20 +173,21 @@ export class TrailRun {
 
   constructor(readonly track: TrailTrack) {}
 
-  /** Judges the gates the car has come level with. Returns the gates missed this step. */
-  step(p: THREE.Vector3, progress: number): Gate[] | null {
+  /** Judges the gates the car has come level with, at driving time `time`.
+   *  Returns the gates missed this step. */
+  step(p: THREE.Vector3, progress: number, time: number): Gate[] | null {
     const tr = this.track;
     let missed: Gate[] | null = null;
     while (this.next < tr.gates.length && progress >= tr.gates[this.next].index) {
       const g = tr.gates[this.next++];
       if (g.warn) continue;
       const i = g.index;
+      this.lastGate = i;
+      this.times.push(time);
       // Sideways from the gate's middle, along (-dz, dx).
       const side = (p.x - tr.xs[i]) * -tr.dzs[i] + (p.z - tr.zs[i]) * tr.dxs[i];
-      if (Math.abs(side) <= g.half + GATE_SLACK) {
-        this.passed++;
-        this.lastGate = i;
-      } else {
+      if (Math.abs(side) <= g.half + GATE_SLACK) this.passed++;
+      else {
         this.missed++;
         this.penalty += GATE_PENALTY;
         (missed ??= []).push(g);
@@ -185,70 +203,180 @@ export class TrailRun {
     return null;
   }
 
-  /** Puts the car back at sample `index`, on the racing line (where earlier
-   *  cars drove), but never behind the last gate driven through. */
-  reset(car: Vehicle, index: number): void {
+  /** Puts the car back at the last gate it went by (the start before the
+   *  first), on the racing line and facing along the trail. If that gate is
+   *  far behind, back onto the trail level with the car (`progress`) instead.
+   *  Returns the sample it was put at. */
+  reset(car: Vehicle, progress: number): number {
     const tr = this.track;
-    const i = Math.max(index, this.lastGate + 2, tr.startIndex);
+    const back = this.lastGate >= 0 ? this.lastGate + 2 : tr.startIndex;
+    const i = Math.max(tr.startIndex, progress - back > RESET_BACK_MAX ? progress - 4 : back);
     car.reset(tr, i);
     const o = tr.lineAt(i) * 0.8;
     car.p.x += -tr.dzs[i] * o;
     car.p.z += tr.dxs[i] * o;
     car.p.y = tr.heightAt(car.p.x, car.p.z) + car.geometry.resetLift;
+    return i;
   }
 
-  /** How far outside the trail's corridor (m): 0 on it. The auto reset goes by this. */
+  /** How far outside the trail's corridor (m): 0 on it. Only far out
+   *  (TRAIL_OUT_OF_BOUNDS) puts the car back on its own. */
   offBy(x: number, z: number, progress: number): number {
     const tr = this.track;
-    return Math.max(0, tr.distanceToRoad(x, z) - tr.halfAt(progress));
+    const d = tr.distanceToRoad(x, z);
+    if (d < 1e8) return Math.max(0, d - tr.halfAt(progress));
+    // The road's distance field reaches ~90 m out: further, the nearest of
+    // the route's samples within OFF_SCAN of the car's progress.
+    let best = Infinity;
+    let at = progress;
+    const n = Math.min(tr.xs.length, tr.final);
+    for (let i = Math.max(0, progress - OFF_SCAN); i < Math.min(n, progress + OFF_SCAN); i += 3) {
+      const q = (tr.xs[i] - x) ** 2 + (tr.zs[i] - z) ** 2;
+      if (q < best) {
+        best = q;
+        at = i;
+      }
+    }
+    return best === Infinity ? 0 : Math.max(0, Math.sqrt(best) - tr.halfAt(at));
+  }
+
+  /** Whether the car is heading away from the next gate (or the finish):
+   *  more than ~120 degrees off the way to it. With no gate ahead, true. */
+  awayFromGate(car: Vehicle): boolean {
+    const at = gateTarget(this);
+    if (!at) return true;
+    const dx = at.x - car.p.x;
+    const dz = at.z - car.p.z;
+    const d = Math.hypot(dx, dz);
+    const sp = Math.hypot(car.v.x, car.v.z);
+    if (d < 15 || sp < 0.1) return false;
+    return (car.v.x * dx + car.v.z * dz) / (d * sp) < -0.5;
   }
 }
 
+/** Where the HUD arrow points: the next route gate, or the finish when no
+ *  gate is left. Null when neither is known yet. */
+function gateTarget(run: TrailRun): { x: number; z: number; finish: boolean } | null {
+  const tr = run.track;
+  const g = run.nextGate();
+  if (g) return { x: tr.xs[g.index], z: tr.zs[g.index], finish: false };
+  const f = tr.finishIndex;
+  if (Number.isFinite(f) && f < tr.xs.length) return { x: tr.xs[f], z: tr.zs[f], finish: true };
+  return null;
+}
+
+// ------------------------------------------------------------------ gate total
+// A trail's gates are decided as its road is built, a stretch at a time, while
+// the car drives. The HUD shows the total from the start ("0 / 14"), so a
+// second copy of the trail is built ahead of the drive (in the loading cover,
+// then a little each frame) only to count them. Kept per trail, so a retry
+// knows at once.
+const gateLists = new Map<string, number[]>();
+let counting: { key: string; track: TrailTrack } | null = null;
+
+/** Sample indices of a trail's route gates, or null while they are still
+ *  being worked out (and always for a forever run). Works on them for up to
+ *  `budgetMs`. The trail is built as the run's own (`trailTrack`), so the
+ *  gates are the same ones. */
+export function trailGateList(spec: TrailSpec, budgetMs: number): number[] | null {
+  if (spec.lengthKm === 0) return null;
+  const key = trailShareCode(spec);
+  const done = gateLists.get(key);
+  if (done) return done;
+  if (counting?.key !== key) counting = { key, track: trailTrack(spec) };
+  const t = counting.track;
+  const deadline = performance.now() + budgetMs;
+  for (let k = 0; k < 4000 && !(t.complete && t.final >= t.length); k++) {
+    t.advance(t.length, 6000, deadline);
+    if (performance.now() > deadline) return null;
+  }
+  const list = t.gates.filter((g) => !g.warn).map((g) => g.index);
+  gateLists.set(key, list);
+  counting = null;
+  return list;
+}
+
 // ------------------------------------------------------------------ the HUD
+// The arrow takes the co-driver call's place (a trail has no co-driver): it
+// lives in the call's box, so it follows the CO-DRIVER CALLS size and
+// position settings and src/hudLayout.ts keeps it clear of the rest of the HUD.
+const HUD_STYLE = `
+.gate-arrow { --ns: 1; display: flex; align-items: center; gap: calc(10px * var(--ns)); font-size: calc(30px * var(--ns)); line-height: 1; pointer-events: none; }
+.gate-arrow svg { width: 1.9em; height: 1.9em; flex: none; overflow: visible; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.8)); }
+.gate-arrow path { fill: #ffb03a; stroke: #1b1206; stroke-width: 6; stroke-linejoin: round; }
+.gate-arrow.finish path { fill: #fff; }
+.gate-arrow span { font-weight: 700; letter-spacing: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
+.gate-arrow small { display: block; font-size: 0.5em; opacity: 0.85; margin-bottom: 0.15em; }
+body.touch .gate-arrow { font-size: calc(26px * var(--ns)); }
+body.touch .gate-arrow svg { width: 2em; height: 2em; }
+#trailGates { font-size: 16px; margin-top: 4px; letter-spacing: 1px; text-shadow: 0 1px 2px #000; }
+#trailGates b { font-size: 1.15em; }
+/* Upright phones stack the stage name under the clock: the count goes beside the clock. */
+@media (orientation: portrait) {
+  body.touch #trailGates { position: absolute; left: 100%; top: 10px; margin: 0 0 0 14px; white-space: nowrap; }
+}
+`;
+
 /** Gates and penalty under the clock, and the arrow to the next gate. */
 export class TrailHud {
   private gates: HTMLElement;
   private arrow: HTMLElement;
+  private svg: SVGElement;
+  private what: HTMLElement;
+  private dist: HTMLElement;
   private shownGates = '';
   private shownAngle = NaN;
+  private shownDist = '';
+  private shownFinish: boolean | null = null;
 
   constructor() {
+    const style = document.createElement('style');
+    style.textContent = HUD_STYLE;
+    document.head.appendChild(style);
     this.gates = document.createElement('div');
     this.gates.id = 'trailGates';
-    this.gates.style.cssText = 'font-size:13px;margin-top:4px;letter-spacing:1px;opacity:.9;text-shadow:0 1px 2px #000';
     document.getElementById('split')?.after(this.gates);
     this.arrow = document.createElement('div');
     this.arrow.id = 'gateArrow';
-    this.arrow.textContent = '▲';
-    this.arrow.style.cssText =
-      'position:absolute;left:50%;top:25%;z-index:2;width:44px;height:44px;margin-left:-22px;font-size:38px;line-height:44px;text-align:center;' +
-      'color:#ffb03a;text-shadow:0 0 4px #000,0 2px 3px #000;pointer-events:none;display:none';
-    document.getElementById('hud')?.appendChild(this.arrow);
+    this.arrow.className = 'gate-arrow';
+    this.arrow.style.display = 'none';
+    // An arrowhead pointing up, turned toward the gate.
+    this.arrow.innerHTML = '<svg viewBox="-50 -50 100 100" aria-hidden="true"><path d="M0,-47 L40,38 L0,19 L-40,38 Z"/></svg><span><small>NEXT GATE</small><b></b></span>';
+    this.svg = this.arrow.querySelector('svg')!;
+    this.what = this.arrow.querySelector('small')!;
+    this.dist = this.arrow.querySelector('b')!;
+    document.getElementById('noteBox')?.appendChild(this.arrow);
   }
 
   show(on: boolean): void {
     this.gates.style.display = on ? '' : 'none';
-    if (!on) this.arrow.style.display = 'none';
+    if (!on) this.hideArrow();
   }
 
-  update(run: TrailRun, car: Vehicle, progress: number, running: boolean): void {
+  /** Size, as the co-driver calls' TEXT SIZE (1: medium). */
+  setSize(ns: number): void {
+    this.arrow.style.setProperty('--ns', String(ns));
+  }
+
+  private hideArrow(): void {
+    if (this.shownAngle === this.shownAngle) this.arrow.style.display = 'none';
+    this.shownAngle = NaN;
+  }
+
+  /** `driving`: the countdown or the run (the arrow is hidden otherwise). */
+  update(run: TrailRun, car: Vehicle, driving: boolean): void {
     const pen = run.penalty ? ` · <b style="color:#ff6a4a">+${run.penalty} S</b>` : '';
-    const text = run.judged ? `GATES ${run.passed}/${run.judged}${pen}` : '';
+    const of = run.track.spec.lengthKm === 0 ? '' : ` / ${run.total ?? '…'}`;
+    const text = `GATES <b>${run.passed}</b>${of}${pen}`;
     if (text !== this.shownGates) {
       this.shownGates = text;
       this.gates.innerHTML = text;
     }
-    // The arrow: only where the trail is hard to read, toward the next gate.
-    const tr = run.track;
-    const g = run.nextGate();
-    const unclear = tr.clarityAt(progress) < ARROW_BELOW || (g && tr.clarityAt(g.index) < ARROW_BELOW);
-    if (!running || !g || !unclear || g.index - progress > 260) {
-      if (this.shownAngle === this.shownAngle) this.arrow.style.display = 'none';
-      this.shownAngle = NaN;
-      return;
-    }
-    const dx = tr.xs[g.index] - car.p.x;
-    const dz = tr.zs[g.index] - car.p.z;
+    // The arrow: always, toward the next gate (the finish after the last).
+    const at = driving ? gateTarget(run) : null;
+    if (!at) return this.hideArrow();
+    const dx = at.x - car.p.x;
+    const dz = at.z - car.p.z;
     // Car heading; (+x is the car's left when it heads +z).
     const fx = 2 * (car.q.x * car.q.z + car.q.w * car.q.y);
     const fz = 1 - 2 * (car.q.x * car.q.x + car.q.y * car.q.y);
@@ -257,9 +385,22 @@ export class TrailHud {
     // Screen: clockwise is to the right, which is world -x of the heading.
     const deg = Math.round((-rel * 180) / Math.PI / 3) * 3;
     if (deg !== this.shownAngle) {
-      this.arrow.style.transform = `rotate(${deg}deg)`;
-      this.arrow.style.display = '';
+      if (this.shownAngle !== this.shownAngle) this.arrow.style.display = '';
+      this.svg.style.transform = `rotate(${deg}deg)`;
       this.shownAngle = deg;
+    }
+    const d = Math.hypot(dx, dz);
+    // 5 m steps close in, 10 m further out: fewer redraws, easier to read.
+    const m = d < 100 ? Math.round(d / 5) * 5 : Math.round(d / 10) * 10;
+    const label = `${m} M`;
+    if (label !== this.shownDist) {
+      this.shownDist = label;
+      this.dist.textContent = label;
+    }
+    if (at.finish !== this.shownFinish) {
+      this.shownFinish = at.finish;
+      this.arrow.classList.toggle('finish', at.finish);
+      this.what.textContent = at.finish ? 'FINISH' : 'NEXT GATE';
     }
   }
 }
@@ -475,21 +616,21 @@ export interface TrailResult {
   time: number;
   /** Distance driven (m), for endless runs. */
   dist: number;
-  splits: number[];
   frames: number[];
   resets: number;
   damage: number;
 }
 
 /** Banks the record. Returns the old best and whether this run beat it. */
-export function bankTrailResult(r: TrailResult): { best: BestRun | null; record: boolean; total: number } {
+export function bankTrailResult(r: TrailResult): { best: TrailBest | null; record: boolean; total: number } {
   const forever = r.spec.lengthKm === 0;
   const total = r.time + r.run.penalty;
   const best = loadTrailBest(r.spec);
   const record = forever ? !best || r.dist > best.time : !best || total < best.time;
   // Ghosts only where the route is always the same (not endless runs).
   const ghost = !r.spec.id.startsWith('trail-endless:');
-  if (record) saveTrailBest(r.spec, forever ? { time: r.dist, splits: [], frames: [] } : { time: total, splits: r.splits, frames: ghost ? r.frames : [] });
+  // (No sector splits on a trail: the gate times stand in for them.)
+  if (record) saveTrailBest(r.spec, forever ? { time: r.dist, splits: [], frames: [] } : { time: total, splits: [], gates: ghost ? [...r.run.times] : undefined, frames: ghost ? r.frames : [] });
   return { best, record, total };
 }
 
@@ -503,7 +644,7 @@ export function trailResultRows(r: TrailResult, best: BestRun | null, fmt: (t: n
     if (best) rows.push(`<div><span>PREVIOUS BEST</span><span>${(best.time / 1000).toFixed(2)} KM</span></div>`);
   } else {
     rows.push(`<div><span>DRIVING</span><span>${fmt(r.time)}</span></div>`);
-    rows.push(`<div><span>GATES</span><span>${r.run.passed}/${r.run.judged}</span></div>`);
+    rows.push(`<div><span>GATES</span><span>${r.run.passed} / ${r.run.total ?? r.run.judged}</span></div>`);
     if (r.run.missed) rows.push(`<div><span>PENALTY</span><span>${r.run.missed} MISSED · +${r.run.penalty} S</span></div>`);
     rows.push(`<div><span>FINAL</span><span>${fmt(total)}</span></div>`);
     if (best) rows.push(`<div><span>PREVIOUS BEST</span><span>${fmt(best.time)}</span></div>`);
