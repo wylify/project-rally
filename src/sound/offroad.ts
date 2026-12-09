@@ -349,7 +349,12 @@ export class OffroadAudio {
     this.hit(this.ticks, 'bandpass', 2300, 2, 0.28 * s, 0.22 + 0.2 * s, 0.07, 0.01);
   }
 
+  /** Where each level is heading: asked for every frame, scheduled only when it changes. */
+  private targets = new Map<AudioParam, number>();
+
   private set(param: AudioParam, value: number, tau: number): void {
+    if (this.targets.get(param) === value) return;
+    this.targets.set(param, value);
     param.setTargetAtTime(value, this.ctx.currentTime, tau);
   }
 
