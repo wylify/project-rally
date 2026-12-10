@@ -2000,7 +2000,11 @@ export class EndlessTrack implements Track {
         const ro = this.runout(nn);
         const ditch = flatten || tunnel || ro > 0 ? 0 : -0.55 * Math.exp(-(((d - (hw + 2.6)) / 1.3) ** 2));
         let h = lerp(ry, raw, w);
-        h = openVerge(h, ry, d, hw, this.levels.hills, this.base.seed, nn, ex * this.dzs[nn] - ez * this.dxs[nn] >= 0 ? 1 : -1, STAMP_RADIUS, sk);
+        const ov = this.openVergeAt(nn);
+        if (ov > 0) {
+          const held = openVerge(h, ry, d, hw, this.levels.hills, this.base.seed, nn, ex * this.dzs[nn] - ez * this.dxs[nn] >= 0 ? 1 : -1, STAMP_RADIUS, sk);
+          h = ov === 1 ? held : lerp(h, held, ov);
+        }
         h += ditch * (1 - w);
         if (ro > 0) h = runoutCap(h, ry, d, hw, ro);
         // The public road at the start and the service park's apron.
@@ -2390,6 +2394,12 @@ export class EndlessTrack implements Track {
       }
       add({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale, sp, bright: 0.85 + h * 0.3, leg });
     });
+  }
+
+  /** Hook (trail mode): how much the ground beside sample i is held low for
+   *  the view (relief.ts openVerge), 0..1. 1: always, as on a rally road. */
+  protected openVergeAt(_i: number): number {
+    return 1;
   }
 
   /** Metres of gentle run-out beside the road at sample i: no ditch, and the

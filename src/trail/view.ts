@@ -1,9 +1,11 @@
 // How a trail looks: the endless road's view (endlessMesh.ts) with the trail
 // drawn on through its hooks.
 //
-//  - tintRoad: the road ribbon fades into the ground where the trail is
-//    unclear (open ground, faint two-tracks), and a two-track keeps a strip
-//    of verge between its ruts;
+//  - tintRoad / groundAt / drawRoadAt: the road ribbon fades into the ground
+//    around it where the trail is unclear (faint two-tracks, single tracks),
+//    and a two-track keeps a strip of verge between its ruts. On open ground
+//    no ribbon or verge is drawn at all, and the ground has no road-coloured
+//    band: only earlier cars' tracks cross it (playtest A1);
 //  - dressPiece: the smoke-stick gates and their smoke, earlier cars' tyre
 //    tracks along the racing line (one mesh per piece) and cairns beside
 //    single tracks (no route flags: the playtest took them out);
@@ -17,10 +19,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { EndlessView } from '../endlessMesh';
+import type { Pal } from '../endlessMesh';
 import { retroUniforms } from '../retro';
 import type { Piece } from '../endless';
 import type { Inst } from '../stageMesh';
-import { mulberry32 } from '../noise';
+import { mulberry32, smoothstep } from '../noise';
 import { knock } from '../knock';
 import { buildCairns, buildGateSticks, marksShared } from './marks';
 import { rubble } from './rubble';
@@ -28,6 +31,8 @@ import { SmokeField } from './smoke';
 import { tyreTrackGeometry, tyreTrackMaterial, tyreTrackMesh } from './tyreTracks';
 import type { TrailTrack } from './track';
 
+/** Clarity below which no ribbon or verge is drawn (open ground). */
+const NO_ROAD = 0.04;
 /** Clarity below which earlier cars' tracks are drawn (a clear road has its own ruts). */
 const TRACKS_BELOW = 0.9;
 /** How much of the earlier cars' tracks is pressed in as ruts, per landscape
@@ -55,7 +60,8 @@ export class TrailView extends EndlessView {
   /** tintRoad is asked per vertex: the sample's values, worked out once. */
   protected tintAt = { i: -1, clarity: 1, two: false, wash: false };
   protected verge = new THREE.Color();
-  protected ground = new THREE.Color();
+  protected land = new THREE.Color();
+  protected nrm = { x: 0, y: 1, z: 0 };
 
   constructor(track: TrailTrack, quality: number, reach = 1) {
     super(track, quality, reach);
@@ -148,24 +154,48 @@ export class TrailView extends EndlessView {
   }
 
   // ---------------------------------------------------------------- road colour
-  protected override tintRoad(i: number, c: number, _x: number, _z: number, col: THREE.Color): void {
+  /** Open ground: no ribbon and no verge strip, the land shows through. */
+  protected override drawRoadAt(i: number): boolean {
+    return this.tt.clarityAt(i) >= NO_ROAD;
+  }
+
+  /** The ground's colour, with its light verge band beside the trail only as
+   *  far as the trail can be seen. */
+  protected override groundAt(p: Pal, x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw: number): [number, number] {
+    const i = this.tt.nearestIndex(x, z);
+    const c = i < 0 ? 1 : this.tt.clarityAt(i);
+    if (c >= 0.999) return super.groundAt(p, x, z, y, ny, d, out, hw);
+    // (A road half width far below zero: no verge band.)
+    const r = super.groundAt(p, x, z, y, ny, d, out, -1e3);
+    if (c > 0 && d < hw + 4) {
+      const v = smoothstep(hw + 4, hw + 1, d) * c;
+      out.lerp(p.verge, v);
+      r[1] = Math.max(r[1], v * 0.95);
+    }
+    return r;
+  }
+
+  protected override tintRoad(i: number, c: number, x: number, z: number, col: THREE.Color): void {
     const t = this.tintAt;
+    const tr = this.tt;
     if (t.i !== i) {
       t.i = i;
-      t.clarity = this.tt.clarityAt(i);
-      const kind = this.tt.kindAt(i);
+      t.clarity = tr.clarityAt(i);
+      const kind = tr.kindAt(i);
       t.two = kind === 'twoTrack';
       t.wash = kind === 'wash';
-      const p = this.palAt(i);
-      this.verge.copy(p.verge);
-      this.ground.copy(p.ca).lerp(p.verge, 0.5);
+      this.verge.copy(this.palAt(i).verge);
     }
     // Grass (or sand) between the two ruts of a two-track.
     if (t.two && c === 3) col.lerp(this.verge, 0.6);
     // The wash's sandy floor runs out to its banks.
     if (t.wash && c !== 0 && c !== 6) col.lerp(this.verge, 0.25);
     const fade = 1 - t.clarity;
-    if (fade > 0) col.lerp(c === 0 || c === 6 ? this.ground : this.verge, Math.min(1, fade * 1.1));
+    if (fade <= 0) return;
+    // Toward the very ground it lies on, as the trail fades out.
+    tr.normalAt(x, z, this.nrm);
+    this.groundAt(this.palAt(i), x, z, tr.heightAt(x, z), this.nrm.y, 1e3, this.land, 0);
+    col.lerp(this.land, Math.min(1, fade * (c === 0 || c === 6 ? 1.3 : 1.1)));
   }
 
   // ---------------------------------------------------------------- markings
