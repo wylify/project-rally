@@ -1019,7 +1019,7 @@ export class Vehicle {
     for (const o of list) {
       const bottom = this.p.y - under;
       // Lamp and umbrella poles fall over instead (knock.ts).
-      if (o.kind === 'post') continue;
+      if (o.kind === 'post' || o.knock) continue;
       if (o.soft) {
         if (this.brush(o, o.soft, fx, fz, hz, hx, bottom, stage, dt)) inBrush = o;
         continue;

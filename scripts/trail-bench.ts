@@ -21,6 +21,8 @@ import { makeBuggy } from '../src/trail/vehicle.ts';
 import { TrailTrack } from '../src/trail/track.ts';
 import { TRAIL_STAGES } from '../src/trail/specs.ts';
 import { TrailRun } from '../src/trail/mode.ts';
+import { Knockables } from '../src/knock.ts';
+import { cacti } from '../src/trail/cactus.ts';
 
 const DT = 1 / 120;
 const DIRT: Surface = { name: 'hardpack', grip: 0.86, rolling: 0.016, slipPeak: 0.17, falloff: 0.83, bumpiness: 0.02 };
@@ -177,6 +179,12 @@ function drive(kind: Car, t: TrailTrack): { secs: number; kmh: number; resets: n
   const end = t.finishIndex;
   let i = t.startIndex, secs = 0, resets = 0, upside = 0, slow = 0, air = 0, longest = 0;
   const hits0 = car.hits.length;
+  // Cacti fall over, as in the game (TrailView hands them to knock.ts as they are drawn).
+  const kn = new Knockables();
+  const owner = new THREE.Group();
+  const known = new Set<Obstacle>();
+  const near: Obstacle[] = [];
+  let cactusHits = 0;
   while (i < end - 5 && secs < 3600) {
     const n = t.nearestIndex(car.p.x, car.p.z);
     if (n >= 0) i = Math.max(i, Math.min(n, i + 30));
@@ -212,6 +220,14 @@ function drive(kind: Car, t: TrailTrack): { secs: number; kmh: number; resets: n
     // Off the throttle in the air, as a driver would (it would pitch the nose up).
     was.copy(car.p);
     car.step(DT, { steer, throttle: car.airborne ? 0 : clamp(err * 0.4, 0, 1), brake: car.airborne ? 0 : clamp(-err * 0.15, 0, 1), handbrake: 0 }, t as never);
+    for (const o of t.obstaclesNear(car.p.x, car.p.z, near))
+      if (o.knock && !known.has(o)) {
+        known.add(o);
+        kn.add(owner, 'cactus', { x: o.x, y: t.heightAt(o.x, o.z) - 0.15, z: o.z, rot: 0, s: o.scale }, []);
+      }
+    cacti.lastHit = null;
+    kn.update(DT, car, t as never);
+    if (cacti.lastHit) cactusHits++;
     secs += DT;
     run.step(was, car.p, secs);
     if (car.airborne) air += DT;
@@ -231,6 +247,7 @@ function drive(kind: Car, t: TrailTrack): { secs: number; kmh: number; resets: n
   }
   const total = t.gates.length; // (every gate, the orange warning gates too)
   const missed = run.nextGate();
+  if (cactusHits) log.push(`  ${kind} knocked over ${cactusHits} cact${cactusHits > 1 ? 'i' : 'us'}`);
   if (missed) log.push(`  ${kind} first gate not driven through: ${missed.index} (half ${missed.half.toFixed(1)}, ${where(t, missed.index)})`);
   return { secs, kmh: ((end - t.startIndex) / secs) * 3.6, resets, air: longest, hits: car.hits.slice(hits0).filter((x) => x.kind === 'landing').length, done: i >= end - 5, gates: `${run.passed}/${total}`, allGates: run.passed === total, log };
 }

@@ -1167,6 +1167,8 @@ export class TrailTrack extends EndlessTrack {
   /** Bushes are soft: the buggy pushes through them (Obstacle.soft). */
   override addObstacle(o: EObstacle): void {
     if (o.kind === 'tree' && o.sp === 'shrub') o.soft = SHRUB;
+    // Cacti fall over when the buggy hits them (cactus.ts, through knock.ts).
+    if (o.kind === 'tree' && o.sp === 'cactus') o.knock = true;
     super.addObstacle(o);
   }
 
