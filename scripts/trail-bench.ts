@@ -1,7 +1,8 @@
 // Trail bench: the real vehicle model, set up as the trail buggy (and as a
 // rally car to compare), over trail features on a test strip, then driven
 // on autopilot down the fixed trail stages.
-//   deno run -A --unstable-sloppy-imports scripts/trail-bench.ts [strip|drive]
+//   deno run -A --unstable-sloppy-imports scripts/trail-bench.ts [strip|drive|builder]
+//   (builder: TRAIL BUILDER trails at the extreme settings, buggy only; not in 'all')
 //
 // Pass marks (docs/trail-mode-plan.md, WP2):
 //  - whoops at 60 km/h: no rollover
@@ -19,7 +20,10 @@ import type { Obstacle } from '../src/stage.ts';
 import { valueNoise, smoothstep, clamp } from '../src/noise.ts';
 import { makeBuggy } from '../src/trail/vehicle.ts';
 import { TrailTrack } from '../src/trail/track.ts';
-import { TRAIL_STAGES } from '../src/trail/specs.ts';
+import { TRAIL_STAGES, trailSpecFromSeed } from '../src/trail/specs.ts';
+import { TRAIL_BIOMES } from '../src/trail/biomes.ts';
+import { parseOptsCode, withTrailBuild } from '../src/trail/build.ts';
+import type { TrailSpec } from '../src/trail/types.ts';
 import { TrailRun } from '../src/trail/mode.ts';
 import { Knockables } from '../src/knock.ts';
 import { cacti } from '../src/trail/cactus.ts';
@@ -278,7 +282,44 @@ function driveTests(): number {
   return fails;
 }
 
+/** TRAIL BUILDER extremes (options codes, trail/build.ts), in every landscape. */
+const EXTREMES: [string, string][] = [
+  ['S1A0G2H2', 'terrain, tight, more gates, steep'],
+  ['S2J2', 'speed, more jumps'],
+  ['S2J2H2A0', 'speed, more jumps, steep, tight'],
+  ['X1G2A0J2H2', 'changing every km, all extremes'],
+  ['R0H2', 'less road, steep'],
+  ['R2J2G0A2H0', 'more road, more jumps, fewer wide gates, gentle'],
+];
+
+function builderTests(): number {
+  let fails = 0;
+  console.log('\n== TRAIL BUILDER extremes on autopilot (buggy) ==');
+  console.log('trail                                   | time    | avg km/h | resets | longest air | gates');
+  // (Codes after 'builder' replace the list; BIOMES=alpine,jungle picks landscapes.)
+  const list: [string, string][] = Deno.args.length > 1 ? Deno.args.slice(1).map((c) => [c, c]) : EXTREMES;
+  const only = Deno.env.get('BIOMES')?.split(',');
+  for (const [code, what] of list)
+    for (const b of TRAIL_BIOMES.filter((x) => !only || only.includes(x.id)))
+      for (const seed of (Deno.env.get("SEEDS")?.split(",").map(Number) ?? [31337, 90210])) {
+        const o = parseOptsCode(code)!;
+        const spec: TrailSpec = withTrailBuild(trailSpecFromSeed(seed, 0, { biome: b.id, lengthKm: 6 }), o.style, o.build);
+        const t = new TrailTrack(spec, OPTS);
+        for (let k = 0; k < 2000 && !(t.complete && t.final >= t.length); k++) t.advance(t.length, 6000, performance.now() + 1e6);
+        const r = drive('buggy', t);
+        const pass = r.done && r.resets === 0 && r.allGates;
+        if (!pass) fails++;
+        const mm = Math.floor(r.secs / 60), ss = (r.secs % 60).toFixed(1).padStart(4, '0');
+        console.log(`${`${code} ${b.id} ${seed}`.padEnd(39)} | ${mm}:${ss} | ${f1(r.kmh)}    | ${String(r.resets).padStart(6)} | ${f1(r.air)} s     | ${r.gates}${pass ? '' : `  <-- FAIL (${what})`}`);
+        for (const l of r.log) console.log(l);
+      }
+  return fails;
+}
+
 let fails = 0;
-if (mode !== 'drive') fails += stripTests();
-if (mode !== 'strip') fails += driveTests();
+if (mode === 'builder') fails += builderTests();
+else {
+  if (mode !== 'drive') fails += stripTests();
+  if (mode !== 'strip') fails += driveTests();
+}
 console.log(`\nfails: ${fails}`);

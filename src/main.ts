@@ -2923,7 +2923,7 @@ function finishTrail(spec: TrailSpec, run: trail.TrailRun): void {
 /** What the trail menus (src/trail/mode.ts) use of the game's menus. */
 const trailHost: trail.TrailMenuHost<MenuItem> = {
   item: (label, action, sub, extra) => ({ label, action, sub, ...extra }),
-  stepper: (label, value, step, action, hint) => ({ label, sub: value, step, action: action ?? (() => step(1)), hint }),
+  stepper: (label, value, step, action, hint, extra) => ({ label, sub: value, step, action: action ?? (() => step(1)), hint, ...extra }),
   openList,
   openMain: (sel) => openMainMenu(sel ?? 0),
   start: (spec, back) => startTrail(spec, back),
