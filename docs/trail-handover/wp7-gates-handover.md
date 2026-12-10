@@ -14,7 +14,7 @@ Branch `claude/trail-wp7-gates`, from `trail/wp0` at aaebf56. Not pushed or merg
   `GO BACK · GATE 7`.
 - **Finish.** It only counts once every route gate is passed (`TrailRun.canFinish`). Until then the hint says
   `PASS ALL GATES TO FINISH · 2 LEFT` and the arrow says `GO BACK`.
-- **Warning gates** are never judged and never needed. Endless runs follow the same rule for each gate.
+- **Warning gates** (orange): mandatory too, since the follow-up below. Endless runs follow the same rule for each gate.
   Forever runs end with END RUN, as before, and their results now show the gates passed.
 - **Quitting** with gates missing banks nothing, as before. A trail run only reaches its results with every gate
   passed (or by END RUN on a forever run).
@@ -72,3 +72,31 @@ shows the gate time against the record, as before.
   plus moving `car.p`) can leave it behind. Normal driving can't.
 - The stage files (`track.ts` etc.) are untouched. `scripts/trail-bench.ts` changed only in its drive section (gate
   judging and a gates column).
+
+## Follow-up: the orange warning gates count too
+
+Branch `claude/trail-wp7-warn-gates`, from `trail/wp0` at 3de18c8. The user's words were "all the smoke gates should be
+counted in the totals".
+
+- **Every gate is mandatory and in order, the orange warning gates before a hazard included.** They use the same
+  crossing test (`gate.half` + `GATE_REACH`) and are counted the same everywhere: in `GATES n / total` and the counting
+  copy (`trailGateList`), the gate times against the record, the go-back hint, the blocked finish and reset-to-last-gate.
+  I haven't changed their width; the generator session sets it (now ≥ `GATE_FLOOR`).
+- **The HUD keeps the warning.** When the next gate is orange, the arrow turns orange and names the hazard after it:
+  "NEXT GATE · BIG JUMP". `hazardAfter` looks for the first feature within 150 m. Missed, it reads
+  "GO BACK · GATE 2 · BIG JUMP", in red.
+- **The next gate is found by position, not by list place.** `TrailRun` no longer keeps an index into `track.gates`:
+  the next gate is the first one past `lastGate` (a sample). Gates are decided while the road streams in and inserted
+  in order, so a gate added before the old pointer can no longer shift it. One step can pass two gates if they stand
+  that close.
+- **Old records** kept times for route gates only. `showGateTime` now compares only with a record that has the same
+  number of gates, so it never shows wrong deltas.
+- **Checks:**
+  - `trail-gates-test.ts` passes 46/46: the orange gate is next, going round it or skipping to the gate after it doesn't
+    count, a reset with it missed goes to the last gate passed, two gates in one step both count, and every real gate on
+    the 6 stages counts, 14 of them orange.
+  - The autopilot passes every gate on all 6 stages, buggy and rally car (21, 33, 21, 25, 18, 24).
+  - Rally era, tire, crash and fingerprint-120 are byte-identical. The trail fingerprint has 0 streaming mismatches.
+    The typecheck is clean.
+  - In the browser, on Dune Run: `GATES 0 / 21` (5 orange), the orange arrow "NEXT GATE · BIG JUMP" before the first
+    one, going past it gave "GATE 2 MISSED · GO BACK", R went back to gate 1, and driving through gave `2 / 21`.

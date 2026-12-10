@@ -160,7 +160,9 @@ Per km, on average, tuned per biome:
 - A missed gate stays the next one: the arrow keeps pointing back to it. About 60 m past it, the HUD says
   "GATE 7 MISSED · GO BACK".
 - The finish only counts once every gate is passed; until then it says "PASS ALL GATES TO FINISH · 2 LEFT".
-  Warning gates (before a big jump) only warn. Endless and forever runs follow the same rule for each gate.
+  The orange warning gates before a hazard count too: they are in the order, in `GATES n / total` and the gate times
+  like any other. The arrow turns orange and names the hazard ("NEXT GATE · BIG JUMP"). Endless and forever runs
+  follow the same rule for each gate.
 - The HUD shows `GATES n / total` under the clock, and the time at each gate against the record. It has an
   arrow to the next gate, always on, in the co-driver call's place; trail runs have no co-driver. The minimap is
   off on trails unless Settings → MINIMAP → IN TRAIL turns it on.

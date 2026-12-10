@@ -8,7 +8,8 @@
 //    one long frame (yes), and a teleport across a gate (no);
 //  - in order only: a gate driven through out of turn does not count, and a
 //    missed gate stays the next one until the car comes back for it;
-//  - warning gates are never needed; the finish waits for every gate;
+//  - orange warning gates count like any other (in order, in the totals),
+//    and two gates within one step both count; the finish waits for every gate;
 //  - a reset goes back to the last gate passed, never past a missed one.
 // Then on every fixed trail stage: a line through each real gate, square and
 // at 60°, and one just outside it.
@@ -79,8 +80,9 @@ function drive(run: TrailRun, a: { x: number; z: number }, b: { x: number; z: nu
 function through(gate: Gate, side: number, deg: number, step = 0.25, len = 30): boolean {
   const { road, track, gates } = testRoad();
   const run = new TrailRun(track);
-  run.next = gates.findIndex((x) => x.index === gate.index);
-  const g = gates[run.next];
+  const k = gates.findIndex((x) => x.index === gate.index);
+  run.lastGate = k > 0 ? gates[k - 1].index : -1;
+  const g = gates[k];
   const r = (deg * Math.PI) / 180;
   // Along the line: cos(r) along the trail, sin(r) to the right.
   const a = at(road, g, -Math.cos(r) * len, side - Math.sin(r) * len);
@@ -126,20 +128,34 @@ console.log('\n== In order, mandatory ==');
   check('reset with none passed stops before gate 1', i0 <= g1.index - 20 + 1e-9 && i0 >= track.startIndex, `at ${i0}`);
   check('coming back: gate 1 counts', drive(run, at(road, g1, -10, 2), at(road, g1, 10, 2)) && run.passed === 1);
   check('then gate 2', drive(run, at(road, g2, -10, 0), at(road, g2, 10, 0)) && run.passed === 2);
-  check('the warning gate is skipped', run.nextGate() === g3);
-  check('driving round the warning gate is fine', !drive(run, at(road, warn, -10, warn.half + 10), at(road, warn, 10, warn.half + 10)));
-  check('gate 3', drive(run, at(road, g3, -10, -3), at(road, g3, 10, -3)) && run.passed === 3);
+  check('the orange warning gate is next', run.nextGate() === warn);
+  check('driving round the warning gate does not count', !drive(run, at(road, warn, -10, warn.half + 10), at(road, warn, 10, warn.half + 10)) && run.passed === 2);
+  check('gate 3 before the warning gate does not count', !drive(run, at(road, g3, -10, -3), at(road, g3, 10, -3)) && run.passed === 2);
+  const iw = run.reset(car as never, g3.index + 30);
+  check('reset with the warning gate missed goes to the last gate passed', iw === g2.index + 2, `at ${iw}`);
+  check('the warning gate', drive(run, at(road, warn, -10, 1), at(road, warn, 10, 1)) && run.passed === 3);
+  check('gate 3 (fourth gate)', drive(run, at(road, g3, -10, -3), at(road, g3, 10, -3)) && run.passed === 4);
   const i1 = run.reset(car as never, g3.index + 40);
   check('reset goes to the last gate passed', i1 === g3.index + 2, `at ${i1}`);
-  check('gate 4 (bend)', drive(run, at(road, g4, -10, 0), at(road, g4, 10, 0)) && run.passed === 4);
+  check('gate 4 (bend)', drive(run, at(road, g4, -10, 0), at(road, g4, 10, 0)) && run.passed === 5);
   // At the finish with gate 5 still to pass.
   const fin = track.finishIndex;
   check('finish waits for gate 5', !run.canFinish() && run.status(fin + 2, road.xs[fin], road.zs[fin]) === 'PASS ALL GATES TO FINISH · 1 LEFT', run.status(fin + 2, road.xs[fin], road.zs[fin]));
   const i2 = run.reset(car as never, fin + 2);
   check('reset far past gate 5 stops just before it', i2 === g5.index - 20, `at ${i2}`);
-  check('gate 5', drive(run, at(road, g5, -10, 1), at(road, g5, 10, 1)) && run.passed === 5);
+  check('gate 5', drive(run, at(road, g5, -10, 1), at(road, g5, 10, 1)) && run.passed === 6);
   check('now the finish counts', run.canFinish() && run.status(fin + 2, road.xs[fin], road.zs[fin]) === '');
-  check('a time for each gate', run.times.length === 5);
+  check('a time for each gate, the orange one too', run.times.length === 6 && run.times.length === gates.length);
+}
+
+console.log('\n== Two gates within one step ==');
+{
+  const { road, track, gates } = testRoad();
+  gates.splice(1, 0, { index: 101, half: 4, warn: true });
+  const run = new TrailRun(track);
+  const g = gates[0];
+  run.step(at(road, g, -0.4, 0), at(road, g, 1.6, 0), 1);
+  check('both counted in one 2 m step', run.passed === 2 && run.lastGate === 101, `passed ${run.passed}`);
 }
 
 function fakeCar() {
@@ -155,7 +171,7 @@ const OPTS = { time: 'noon', weather: 'clear', sectorKm: 2, changing: false } as
 for (const spec of TRAIL_STAGES) {
   const t = new TrailTrack(spec, OPTS);
   for (let k = 0; k < 2000 && !(t.complete && t.final >= t.length); k++) t.advance(t.length, 6000, performance.now() + 1e6);
-  const route = t.gates.filter((g) => !g.warn);
+  const route = t.gates; // (all of them, the orange warning gates too)
   let square = 0, angled = 0, outside = 0;
   for (const g of route) {
     const line = (side: number, deg: number) => {
@@ -169,7 +185,7 @@ for (const spec of TRAIL_STAGES) {
     if (!line(g.half + GATE_REACH + 0.5, 0)) outside++;
   }
   const ok = square === route.length && angled === route.length && outside === route.length;
-  check(`${spec.name}: ${route.length} gates`, ok, `square ${square}, at 60° ${angled}, outside missed ${outside}`);
+  check(`${spec.name}: ${route.length} gates (${route.filter((g) => g.warn).length} orange)`, ok, `square ${square}, at 60° ${angled}, outside missed ${outside}`);
 }
 
 /** The same line in 0.3 m steps. */

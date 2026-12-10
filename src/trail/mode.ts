@@ -30,7 +30,7 @@ import { TrailTrack } from './track';
 import { TrailView } from './view';
 import { TRAIL_STORE } from './types';
 import { pastGate, throughGate } from './gates';
-import type { Gate, TrailSpec } from './types';
+import type { Gate, TrailFeatureKind, TrailSpec } from './types';
 import type { TimeOfDay, Weather } from '../weather';
 
 /** Sectors (splits) of a trail. Part of how a trail is built (gantries ease
@@ -50,7 +50,7 @@ export function trailKey(spec: TrailSpec): string {
 }
 
 /** A trail record. `splits` stay empty (trails have no sectors): `gates`
- *  holds the time at each route gate instead, in order. */
+ *  holds the time at each gate instead, in order. */
 export interface TrailBest extends BestRun {
   gates?: number[];
 }
@@ -158,49 +158,47 @@ const OFF_SCAN = 600;
  *  the HUD says to go back for it. */
 export const GATE_MISSED_PAST = 60;
 
-/** One drive along a trail: the gates passed. Every route gate must be
- *  driven through, in order; a gate missed stays the next one until the car
- *  comes back for it, and the finish only counts once all are passed.
- *  Warning gates only warn: they are never judged. */
+/** One drive along a trail: the gates passed. Every smoke gate must be
+ *  driven through, in order, the orange warning gates before a hazard too
+ *  (they count like any other; the HUD names the hazard). A gate missed
+ *  stays the next one until the car comes back for it, and the finish only
+ *  counts once all are passed. */
 export class TrailRun {
-  /** Index into track.gates from which the next route gate is looked for. */
-  next = 0;
   passed = 0;
-  /** Sample of the last route gate passed (resets go back to it). */
+  /** Sample of the last gate passed (resets go back to it; the next gate is
+   *  the first one after it). Gates are decided as the road streams in, so
+   *  this goes by position along the trail, not by place in the list. */
   lastGate = -1;
-  /** Driving time at each route gate, in order (the record keeps them). */
+  /** Driving time at each gate, in order (the record keeps them). */
   readonly times: number[] = [];
-  /** Route gates on the whole trail, once worked out (never for a forever run). */
+  /** Gates on the whole trail, once worked out (never for a forever run). */
   total: number | null = null;
 
   constructor(readonly track: TrailTrack) {}
 
   /** Judges the car's move from `from` to `to` (one physics step) at driving
-   *  time `time`: true if it went through the next route gate. */
+   *  time `time`: true if it went through the next gate (or the next few,
+   *  should two stand within one step of each other). */
   step(from: { x: number; z: number }, to: { x: number; z: number }, time: number): boolean {
-    const gs = this.track.gates;
-    let k = this.next;
-    while (k < gs.length && gs[k].warn) k++;
-    if (k >= gs.length || !throughGate(this.track, gs[k], from.x, from.z, to.x, to.z)) return false;
-    this.next = k + 1;
-    this.passed++;
-    this.lastGate = gs[k].index;
-    this.times.push(time);
-    return true;
+    const before = this.passed;
+    for (let g = this.nextGate(); g && throughGate(this.track, g, from.x, from.z, to.x, to.z); g = this.nextGate()) {
+      this.passed++;
+      this.lastGate = g.index;
+      this.times.push(time);
+    }
+    return this.passed > before;
   }
 
-  /** The next route gate to drive through, if decided yet. */
+  /** The next gate to drive through, if decided yet. */
   nextGate(): Gate | null {
-    const gs = this.track.gates;
-    for (let k = this.next; k < gs.length; k++) if (!gs[k].warn) return gs[k];
+    for (const g of this.track.gates) if (g.index > this.lastGate) return g;
     return null;
   }
 
-  /** Route gates still to pass among those decided (all of them by the finish). */
+  /** Gates still to pass among those decided (all of them by the finish). */
   get left(): number {
     let n = 0;
-    const gs = this.track.gates;
-    for (let k = this.next; k < gs.length; k++) if (!gs[k].warn) n++;
+    for (const g of this.track.gates) if (g.index > this.lastGate) n++;
     return n;
   }
 
@@ -290,7 +288,28 @@ export class TrailRun {
   }
 }
 
-/** Where the HUD arrow points: the next route gate, or the finish when no
+/** What an orange warning gate warns of: the hazard just after it. */
+const HAZARD: Record<TrailFeatureKind, string> = {
+  bigJump: 'BIG JUMP',
+  kicker: 'JUMP',
+  drop: 'DROP',
+  whoops: 'WHOOPS',
+  washboard: 'WASHBOARD',
+  rocks: 'ROCKS',
+  neck: 'NARROW',
+};
+const hazards = new WeakMap<Gate, string>();
+function hazardAfter(tr: TrailTrack, g: Gate): string {
+  let h = hazards.get(g);
+  if (h === undefined) {
+    const f = tr.features.find((f) => f.from > g.index && f.from - g.index < 150);
+    h = f ? HAZARD[f.kind] : 'HAZARD';
+    hazards.set(g, h);
+  }
+  return h;
+}
+
+/** Where the HUD arrow points: the next gate, or the finish when no
  *  gate is left. Null when neither is known yet. */
 function gateTarget(run: TrailRun): { x: number; z: number; finish: boolean } | null {
   const tr = run.track;
@@ -310,7 +329,7 @@ function gateTarget(run: TrailRun): { x: number; z: number; finish: boolean } | 
 const gateLists = new Map<string, number[]>();
 let counting: { key: string; track: TrailTrack } | null = null;
 
-/** Sample indices of a trail's route gates, or null while they are still
+/** Sample indices of a trail's gates (all of them), or null while they are still
  *  being worked out (and always for a forever run). Works on them for up to
  *  `budgetMs`. The trail is built as the run's own (`trailTrack`), so the
  *  gates are the same ones. */
@@ -326,7 +345,8 @@ export function trailGateList(spec: TrailSpec, budgetMs: number): number[] | nul
     t.advance(t.length, 6000, deadline);
     if (performance.now() > deadline) return null;
   }
-  const list = t.gates.filter((g) => !g.warn).map((g) => g.index);
+  // (Every gate counts, the orange warning gates too.)
+  const list = t.gates.map((g) => g.index);
   gateLists.set(key, list);
   counting = null;
   return list;
@@ -343,6 +363,8 @@ const HUD_STYLE = `
 .gate-arrow.finish path { fill: #fff; }
 .gate-arrow.back path { fill: #ff5a3a; }
 .gate-arrow.back small { color: #ff8a6a; opacity: 1; }
+.gate-arrow.warn path { fill: #ff7a12; }
+.gate-arrow.warn small { color: #ff9a3a; opacity: 1; }
 .gate-arrow span { font-weight: 700; letter-spacing: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
 .gate-arrow small { display: block; font-size: 0.5em; opacity: 0.85; margin-bottom: 0.15em; }
 body.touch .gate-arrow { font-size: calc(26px * var(--ns)); }
@@ -436,11 +458,16 @@ export class TrailHud {
     }
     // Next gate, a missed one to go back for, or the finish.
     // (status: a gate missed, or the finish waiting on gates behind.)
-    const what = at.finish ? 'FINISH' : run.status(progress, car.p.x, car.p.z) ? `GO BACK · GATE ${run.passed + 1}` : 'NEXT GATE';
+    // An orange warning gate keeps its meaning: the hazard after it is named.
+    const g = at.finish ? null : run.nextGate();
+    const hazard = g?.warn ? hazardAfter(run.track, g) : '';
+    const back = !at.finish && !!run.status(progress, car.p.x, car.p.z);
+    const what = at.finish ? 'FINISH' : (back ? `GO BACK · GATE ${run.passed + 1}` : 'NEXT GATE') + (hazard ? ` · ${hazard}` : '');
     if (what !== this.shownWhat) {
       this.shownWhat = what;
       this.arrow.classList.toggle('finish', at.finish);
-      this.arrow.classList.toggle('back', what.startsWith('GO BACK'));
+      this.arrow.classList.toggle('back', back);
+      this.arrow.classList.toggle('warn', !!hazard && !back);
       this.what.textContent = what;
     }
   }

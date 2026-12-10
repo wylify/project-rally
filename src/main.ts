@@ -3219,7 +3219,9 @@ function simStep(inp: DriveInput): void {
 /** A trail gate driven through: the time against the record's at the same gate. */
 function showGateTime(run: trail.TrailRun): void {
   const k = run.passed - 1;
-  const prev = (best as trail.TrailBest | null)?.gates?.[k];
+  const gates = (best as trail.TrailBest | null)?.gates;
+  // (Only against a record with the same gates: older ones left the orange gates out.)
+  const prev = gates && run.total !== null && gates.length === run.total ? gates[k] : undefined;
   if (prev === undefined) return;
   const d = run.times[k] - prev;
   const el = $('split');
