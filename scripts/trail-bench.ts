@@ -9,7 +9,8 @@
 //    it a little: rear wheels first), no rollover
 //  - air pitch: brake / throttle in the air moves the nose by 10°+ either way
 //  - rock garden: crawled through
-//  - fixed stages on autopilot: no rollovers
+//  - fixed stages on autopilot: no rollovers, every route gate driven through
+//    (judged by TrailRun, as in the game)
 import * as THREE from 'three';
 import { Vehicle, RALLY_GEOMETRY, defaultParams } from '../src/vehicle.ts';
 import type { DriveInput } from '../src/vehicle.ts';
@@ -19,6 +20,7 @@ import { valueNoise, smoothstep, clamp } from '../src/noise.ts';
 import { makeBuggy } from '../src/trail/vehicle.ts';
 import { TrailTrack } from '../src/trail/track.ts';
 import { TRAIL_STAGES } from '../src/trail/specs.ts';
+import { TrailRun } from '../src/trail/mode.ts';
 
 const DT = 1 / 120;
 const DIRT: Surface = { name: 'hardpack', grip: 0.86, rolling: 0.016, slipPeak: 0.17, falloff: 0.83, bumpiness: 0.02 };
@@ -166,10 +168,12 @@ function stripTests(): number {
 // ---------------------------------------------------------------- autopilot down the fixed stages
 const OPTS = { time: 'noon', weather: 'clear', sectorKm: 2, changing: false } as const;
 
-function drive(kind: Car, t: TrailTrack): { secs: number; kmh: number; resets: number; air: number; hits: number; done: boolean; log: string[] } {
+function drive(kind: Car, t: TrailTrack): { secs: number; kmh: number; resets: number; air: number; hits: number; done: boolean; gates: string; allGates: boolean; log: string[] } {
   const log: string[] = [];
   const car = vehicle(kind);
   car.reset(t as never, t.startIndex);
+  const run = new TrailRun(t);
+  const was = new THREE.Vector3().copy(car.p);
   const end = t.finishIndex;
   let i = t.startIndex, secs = 0, resets = 0, upside = 0, slow = 0, air = 0, longest = 0;
   const hits0 = car.hits.length;
@@ -206,8 +210,10 @@ function drive(kind: Car, t: TrailTrack): { secs: number; kmh: number; resets: n
     }
     const err = vmax - car.forwardSpeed;
     // Off the throttle in the air, as a driver would (it would pitch the nose up).
+    was.copy(car.p);
     car.step(DT, { steer, throttle: car.airborne ? 0 : clamp(err * 0.4, 0, 1), brake: car.airborne ? 0 : clamp(-err * 0.15, 0, 1), handbrake: 0 }, t as never);
     secs += DT;
+    run.step(was, car.p, secs);
     if (car.airborne) air += DT;
     else {
       if (air > 1.6) log.push(`  ${kind} ${air.toFixed(1)} s in the air, landing at ${i} (${where(t, i)})`);
@@ -223,7 +229,10 @@ function drive(kind: Car, t: TrailTrack): { secs: number; kmh: number; resets: n
       upside = slow = 0;
     }
   }
-  return { secs, kmh: ((end - t.startIndex) / secs) * 3.6, resets, air: longest, hits: car.hits.slice(hits0).filter((x) => x.kind === 'landing').length, done: i >= end - 5, log };
+  const total = t.gates.filter((g) => !g.warn).length;
+  const missed = run.nextGate();
+  if (missed) log.push(`  ${kind} first gate not driven through: ${missed.index} (half ${missed.half.toFixed(1)}, ${where(t, missed.index)})`);
+  return { secs, kmh: ((end - t.startIndex) / secs) * 3.6, resets, air: longest, hits: car.hits.slice(hits0).filter((x) => x.kind === 'landing').length, done: i >= end - 5, gates: `${run.passed}/${total}`, allGates: run.passed === total, log };
 }
 
 /** What the trail is like at sample i: its kind, half width and any feature there. */
@@ -236,16 +245,16 @@ function where(t: TrailTrack, i: number): string {
 function driveTests(): number {
   let fails = 0;
   console.log('\n== Fixed trail stages on autopilot ==');
-  console.log('stage                  car   | time    | avg km/h | resets | longest air | landing knocks');
+  console.log('stage                  car   | time    | avg km/h | resets | longest air | landing knocks | gates');
   for (const spec of TRAIL_STAGES) {
     const t = new TrailTrack(spec, OPTS);
     for (let k = 0; k < 2000 && !(t.complete && t.final >= t.length); k++) t.advance(t.length, 6000, performance.now() + 1e6);
     for (const kind of ['buggy', 'rally'] as Car[]) {
       const r = drive(kind, t);
-      const pass = kind !== 'buggy' || (r.done && r.resets === 0);
+      const pass = kind !== 'buggy' || (r.done && r.resets === 0 && r.allGates);
       if (!pass) fails++;
       const mm = Math.floor(r.secs / 60), ss = (r.secs % 60).toFixed(1).padStart(4, '0');
-      console.log(`${spec.name.padEnd(22)} ${kind.padEnd(5)} | ${mm}:${ss} | ${f1(r.kmh)}    | ${String(r.resets).padStart(6)} | ${f1(r.air)} s     | ${r.hits}${pass ? '' : '  <-- FAIL'}`);
+      console.log(`${spec.name.padEnd(22)} ${kind.padEnd(5)} | ${mm}:${ss} | ${f1(r.kmh)}    | ${String(r.resets).padStart(6)} | ${f1(r.air)} s     | ${String(r.hits).padStart(14)} | ${r.gates}${pass ? '' : '  <-- FAIL'}`);
       for (const l of r.log) console.log(l);
     }
   }

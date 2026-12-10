@@ -127,9 +127,6 @@ export interface TrailSpec {
   era: number;
 }
 
-/** Time added for each missed gate (s). */
-export const GATE_PENALTY = 10;
-
 // ---------------------------------------------------------------- vehicles
 
 /** A trail vehicle's paint: the one colour input of its model, which derives the
