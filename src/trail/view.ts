@@ -20,10 +20,12 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { EndlessView } from '../endlessMesh';
 import type { Pal } from '../endlessMesh';
+import { strip } from '../ground';
+import type { DV, Drape } from '../ground';
 import { retroUniforms } from '../retro';
 import type { Piece } from '../endless';
 import type { Inst } from '../stageMesh';
-import { fbm, lerp, mulberry32, smoothstep } from '../noise';
+import { fbm, lerp, mulberry32, smoothstep, valueNoise } from '../noise';
 import { knock } from '../knock';
 import { buildCairns, buildGateSticks, marksShared } from './marks';
 import { rubble } from './rubble';
@@ -33,14 +35,20 @@ import type { TrailTrack } from './track';
 
 /** Clarity below which no ribbon or verge is drawn (open ground). */
 const NO_ROAD = 0.04;
+/** Clarity from which a road's ribbon and verges are drawn whole. */
+const WHOLE = 0.7;
 /** Over open ground: the extra sets of earlier cars' tracks, each on its own
  *  line, and the share of their length left bare. */
 const OPEN_LINES = 2;
 /** Over open ground, grass, undergrowth and pebbles spread evenly this far either side (m). */
 const SPREAD = 38;
 const OPEN_GAPS = 0.72;
-/** Clarity below which earlier cars' tracks are drawn (a clear road has its own ruts). */
-const TRACKS_BELOW = 0.9;
+/** Clarity over which no earlier cars' tracks are drawn (a clear road has its
+ *  own ruts); they fade in below it, full by TRACKS_FULL. */
+const TRACKS_BELOW = 0.92;
+const TRACKS_FULL = 0.78;
+/** Length scale of the patches a fading road breaks into (m). */
+const PATCH = 9;
 /** How much of the earlier cars' tracks is pressed in as ruts, per landscape
  *  (soft, wet ground most); anything else takes the default. */
 const RUTS: Record<string, number> = { desert: 0.25, alpine: 0.4, moor: 0.7, jungle: 0.85 };
@@ -163,18 +171,40 @@ export class TrailView extends EndlessView {
   /** Open ground: grass, undergrowth and pebbles grow right across the line
    *  (no bare strip gives the route away). */
   protected override growFrom(i: number): number {
-    const open = 1 - Math.min(1, this.tt.clarityAt(i) / 0.25);
-    return lerp(this.tt.halfAt(i), -3, open);
+    // (As a road fades they creep in from its edges, then onto its middle.)
+    return lerp(this.tt.halfAt(i), -3, this.tt.openShare(i));
   }
 
   /** Open ground: they are spread evenly over a wide band, not bunched by the
    *  line as by a road (that would draw the route). The same draws, remapped. */
   protected override growOut(i: number, off: number): number {
-    const open = 1 - Math.min(1, this.tt.clarityAt(i) / 0.25);
+    const open = this.tt.openShare(i);
     if (open <= 0) return off;
     // (A uniform spread from the fraction of the drawn offset.)
     const u = (((off * 7.31 + i * 0.6180339) % 1) + 1) % 1;
     return lerp(off, -1 + u * SPREAD, open);
+  }
+
+  /** Where a road fades (round 3) it breaks up: cells of the ribbon and its
+   *  verges are left out in patches, its edges and verges first and its
+   *  middle last, so the road peters out into the ground (and picks up from
+   *  it) over the whole fade, never as a clean edge across. */
+  protected override stripAt(drape: Drape, prev: DV[], next: DV[], i: number, what: 'road' | 'verge'): void {
+    const c = this.tt.clarityAt(i);
+    if (c >= WHOLE) return strip(drape, prev, next);
+    const there = smoothstep(NO_ROAD, WHOLE, c);
+    const seed = this.tt.spec.seed;
+    const n = prev.length - 1;
+    for (let k = 0; k < n; k++) {
+      const x = (prev[k].x + prev[k + 1].x + next[k].x + next[k + 1].x) / 4;
+      const z = (prev[k].z + prev[k + 1].z + next[k].z + next[k + 1].z) / 4;
+      // 0 in the middle of the road .. 1 at its edges and on the verges.
+      const edge = what === 'verge' ? 1 : Math.abs(k + 0.5 - n / 2) / (n / 2);
+      const worn = fbm(x / PATCH, z / PATCH, seed + 43, 2) * 0.5 + 0.5 + valueNoise(x / 2.3, z / 2.3, seed + 47) * 0.12;
+      if (worn + edge * 0.3 > there * 1.3) continue;
+      drape.tri(prev[k], prev[k + 1], next[k]);
+      drape.tri(prev[k + 1], next[k + 1], next[k]);
+    }
   }
 
   /** Open ground: no ribbon and no verge strip, the land shows through. */
@@ -215,10 +245,14 @@ export class TrailView extends EndlessView {
     if (t.wash && c !== 0 && c !== 6) col.lerp(this.verge, 0.25);
     const fade = 1 - t.clarity;
     if (fade <= 0) return;
-    // Toward the very ground it lies on, as the trail fades out.
+    // Toward the very ground it lies on, as the trail fades out: its edges
+    // first, its middle last, and in patches (round 3: a road breaks up as it
+    // peters out, rather than thinning evenly).
     tr.normalAt(x, z, this.nrm);
     this.groundAt(this.palAt(i), x, z, tr.heightAt(x, z), this.nrm.y, 1e3, this.land, 0);
-    col.lerp(this.land, Math.min(1, fade * (c === 0 || c === 6 ? 1.3 : 1.1)));
+    const where = c === 0 || c === 6 ? 1.3 : c === 1 || c === 5 ? 1.18 : c === 3 ? 1 : 1.08;
+    const patch = fbm(x / PATCH, z / PATCH, tr.spec.seed + 41, 2) * 2.2 * fade * (1 - fade);
+    col.lerp(this.land, Math.min(1, Math.max(0, fade * where + patch)));
   }
 
   // ---------------------------------------------------------------- markings
@@ -247,7 +281,8 @@ export class TrailView extends EndlessView {
     let side = pc.index % 2 ? 1 : -1;
     for (let i = pc.a + 10; i < pc.b; i += 30 + Math.floor(rng() * 20)) {
       const kind = tr.kindAt(i);
-      if (kind === 'singleLane') {
+      // (Not where the track has all but faded out.)
+      if (kind === 'singleLane' && tr.clarityAt(i) > 0.15) {
         const off = side * (tr.halfAt(i) + 1.1 + rng());
         const x = tr.xs[i] - tr.dzs[i] * off;
         const z = tr.zs[i] + tr.dxs[i] * off;
@@ -272,7 +307,7 @@ export class TrailView extends EndlessView {
     // over open ground more sets, each its own way (round 2: several lines
     // between gates, none of them the whole route), and sparser.
     for (let set = 0; set < 1 + OPEN_LINES; set++) {
-      let run: { x: number; z: number; i: number }[] = [];
+      let run: { x: number; z: number; i: number; w: number }[] = [];
       function* flush(to: number): Generator<void, void, void> {
         const pts = run;
         run = [];
@@ -282,11 +317,11 @@ export class TrailView extends EndlessView {
           const b = a + TRACK_CHUNK * 1.5 >= pts.length - 1 ? pts.length - 1 : a + TRACK_CHUNK;
           const first = a === 0;
           const last = b === pts.length - 1;
-          const open = tr.clarityAt(pts[a].i) < 0.12;
           const g = tyreTrackGeometry(pts.slice(a, b + 1), tr, {
             seed: seed + set * 101,
-            // Short patches here and there, not a line all the way.
-            gaps: open ? OPEN_GAPS : 0.58,
+            // Short patches here and there, not a line all the way (sparser
+            // over open ground).
+            gaps: lerp(0.58, OPEN_GAPS, tr.openShare(pts[a].i)),
             patch: 8,
             ruts: RUTS[tr.trailBiome.id] ?? 0.4,
             strength: set ? 0.75 : 1,
@@ -301,11 +336,14 @@ export class TrailView extends EndlessView {
         }
       }
       for (let i = pc.a; i <= pc.b; i = i === pc.b ? pc.b + 1 : Math.min(i + 2, pc.b)) {
-        const c = tr.clarityAt(i);
-        if (set === 0 ? c < TRACKS_BELOW : c < 0.12) {
-          // (Each other set wanders off the racing line by up to ~9 m.)
-          const o = set === 0 ? tr.lineAt(i) : tr.lineAt(i) * 0.4 + 9 * fbm(i / 110, set * 5.3, seed + 71, 2);
-          run.push({ x: tr.xs[i] - tr.dzs[i] * o, z: tr.zs[i] + tr.dxs[i] * o, i });
+        // The racing line's set fades in as the road's own ruts fade; the
+        // others fade in and fan out (each wandering up to ~9 m off the line)
+        // as the trail opens out, and close in again where it picks up a road.
+        const open = tr.openShare(i);
+        const w = set === 0 ? smoothstep(TRACKS_BELOW, TRACKS_FULL, tr.clarityAt(i)) : smoothstep(0.03, 0.6, open);
+        if (w > 0.01) {
+          const o = set === 0 ? tr.lineAt(i) : tr.lineAt(i) * lerp(1, 0.4, open) + 9 * open * fbm(i / 110, set * 5.3, seed + 71, 2);
+          run.push({ x: tr.xs[i] - tr.dzs[i] * o, z: tr.zs[i] + tr.dxs[i] * o, i, w });
         } else if (run.length) yield* flush(i);
       }
       yield* flush(pc.b);

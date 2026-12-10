@@ -872,7 +872,7 @@ export class EndlessView {
       for (let r = 0; r < rows.length - 1; r++) {
         if (r % 16 === 0) yield;
         if (!this.drawRoadAt(rows[r]) && !this.drawRoadAt(rows[r + 1])) continue;
-        strip(rows[r] < cut ? drape : after, verts.slice(r * C, (r + 1) * C), verts.slice((r + 1) * C, (r + 2) * C));
+        this.stripAt(rows[r] < cut ? drape : after, verts.slice(r * C, (r + 1) * C), verts.slice((r + 1) * C, (r + 2) * C), rows[r], 'road');
       }
       if (after === drape) {
         if (drape.attr[0].length) group.add(new THREE.Mesh(drape.geometry(['color', 'uv']), kit.roadMat(midPal.sheen, mb.roadKind)));
@@ -905,7 +905,7 @@ export class EndlessView {
         for (let i = pc.a; i < pc.b; i += 2) {
           if ((i - pc.a) % 24 === 0) yield;
           const next = section(Math.min(pc.b, i + 2), side);
-          if (!tr.tunnelIdx(i) && (this.drawRoadAt(i) || this.drawRoadAt(Math.min(pc.b, i + 2)))) strip(drape, prev, next);
+          if (!tr.tunnelIdx(i) && (this.drawRoadAt(i) || this.drawRoadAt(Math.min(pc.b, i + 2)))) this.stripAt(drape, prev, next, i, 'verge');
           prev = next;
         }
       }
@@ -1107,6 +1107,12 @@ export class EndlessView {
   // ---------------------------------------------------------------- hooks
   // Extension points for a view of a track built on EndlessTrack (trail mode).
   // Each does nothing here, so the endless rally draws exactly as before.
+
+  /** Hook (trail mode): lay one row of the road ribbon or of a verge, from
+   *  road sample i to the next row. All of it, for rally. */
+  protected stripAt(drape: Drape, prev: DV[], next: DV[], _i: number, _what: 'road' | 'verge'): void {
+    strip(drape, prev, next);
+  }
 
   /** Hook (trail mode): where pebbles, undergrowth and grass start beside road
    *  sample i (they keep this far plus a little from the centreline). The

@@ -28,6 +28,9 @@ const BEND = 0.018;
 export interface TrackPoint {
   x: number;
   z: number;
+  /** Strength here, 0..1, times the whole track's (default 1): a track can
+   *  fade in and out along its length. */
+  w?: number;
 }
 
 export interface TyreTrackOptions {
@@ -72,7 +75,7 @@ export function flatSource(y: (x: number, z: number) => number): HeightSource {
 }
 
 /** Points every `step` metres along the polyline, with the unit heading there. */
-function resample(line: readonly TrackPoint[], step: number): { x: number; z: number; dx: number; dz: number; s: number }[] {
+function resample(line: readonly TrackPoint[], step: number): { x: number; z: number; dx: number; dz: number; s: number; w: number }[] {
   const along = [0];
   for (let i = 1; i < line.length; i++) along.push(along[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z));
   const length = along[along.length - 1];
@@ -83,7 +86,8 @@ function resample(line: readonly TrackPoint[], step: number): { x: number; z: nu
     while (k < line.length - 2 && along[k + 1] < s) k++;
     while (k > 0 && along[k] > s) k--;
     const t = (s - along[k]) / Math.max(1e-6, along[k + 1] - along[k]);
-    return { x: line[k].x + (line[k + 1].x - line[k].x) * t, z: line[k].z + (line[k + 1].z - line[k].z) * t };
+    const w0 = line[k].w ?? 1;
+    return { x: line[k].x + (line[k + 1].x - line[k].x) * t, z: line[k].z + (line[k + 1].z - line[k].z) * t, w: w0 + ((line[k + 1].w ?? 1) - w0) * t };
   };
   const out = [];
   for (let i = 0; i <= n; i++) {
@@ -92,7 +96,7 @@ function resample(line: readonly TrackPoint[], step: number): { x: number; z: nu
     const a = at(Math.max(0, s - step / 2));
     const b = at(Math.min(length, s + step / 2));
     const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-    out.push({ x: p.x, z: p.z, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, s });
+    out.push({ x: p.x, z: p.z, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, s, w: p.w ?? 1 });
   }
   return out;
 }
@@ -139,7 +143,7 @@ export function tyreTrackGeometry(line: readonly TrackPoint[], ground: HeightSou
       // Each wheel also comes and goes a little on its own: harder ground takes less of a print.
       const n = pair * 0.72 + noise01(s / (patch * 0.45), 57 + w * 5) * 0.28;
       const keep = gaps > 0 ? smoothstep(cut - 0.07, cut + 0.07, n) : 1;
-      const dark = strength * ends * keep * (0.6 + 0.4 * noise01(s / 3.1, 91 + w));
+      const dark = strength * p.w * ends * keep * (0.6 + 0.4 * noise01(s / 3.1, 91 + w));
       const row: DV[] = ACROSS.map((u) => ({
         x: p.x - p.dz * (off + u * half),
         z: p.z + p.dx * (off + u * half),

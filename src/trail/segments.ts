@@ -4,10 +4,13 @@
 // so it can be asked for any sample at any time and always answers the same.
 //
 // The route is cut into SLOT-long stretches. Each takes a kind, drawn by the
-// landscape's mix; open ground often runs on for several stretches. Width and
-// clarity ease from one stretch's kind into the next over BLEND metres either
-// side of the join, and wander a little within a stretch (not on open ground,
-// which stays invisible). Some stretches pinch to a neck.
+// landscape's mix; open ground often runs on for several stretches. Every
+// look of the trail (width, clarity, how open it is, how it follows the land)
+// eases from one stretch's kind into the next over a long join, 200-400 m and
+// different at every join (round 3: a road peters out, or picks up, slowly).
+// Joins can overlap, so a short stretch between two others may never show
+// its own kind in full. Clarity wanders a little within a stretch (not on
+// open ground, which stays invisible). Some stretches pinch to a neck.
 //
 // A visible road is the exception (playtest A1): most of a trail is open
 // ground or a faint track, and the land, the trees and the smoke gates show
@@ -19,8 +22,9 @@ import type { TrailBiome, TrailKind } from './types';
 
 /** Length of a stretch (m, = samples). */
 export const SLOT = 200;
-/** Half the length of the ease between two stretches' kinds (m). */
-const BLEND = 40;
+/** Half the length of the ease between two stretches' kinds (m), drawn per
+ *  join (never more than SLOT: a sample feels at most two joins). */
+const BLEND: [number, number] = [100, 200];
 /** Stretches at the start that are always dirt road (the start gantry, the run-up). */
 const START_SLOTS = 1;
 /** Odds that a stretch carries on as the one before (open ground: more). */
@@ -36,14 +40,17 @@ export interface KindLook {
   /** How closely the trail's rise and fall follows the land under it:
    *  0 a graded road (the rally profile), 1 the land itself (track.ts). */
   follow: number;
+  /** How much it is open ground: no levelled band, plants over the line,
+   *  no cleared corridor, several sets of tracks (track.ts, view.ts). */
+  open: number;
 }
 
 export const KIND_LOOK: Record<TrailKind, KindLook> = {
-  dirtRoad: { half: [3, 4.2], clarity: 0.95, follow: 0.3 },
-  twoTrack: { half: [1.6, 2.4], clarity: 0.5, follow: 0.75 },
-  singleLane: { half: [1.3, 1.7], clarity: 0.32, follow: 1 },
-  open: { half: [2.2, 3], clarity: 0, follow: 1 },
-  wash: { half: [6, 10], clarity: 0.18, follow: 0.85 },
+  dirtRoad: { half: [3, 4.2], clarity: 0.95, follow: 0.3, open: 0 },
+  twoTrack: { half: [1.6, 2.4], clarity: 0.5, follow: 0.75, open: 0 },
+  singleLane: { half: [1.3, 1.7], clarity: 0.32, follow: 1, open: 0 },
+  open: { half: [2.2, 3], clarity: 0, follow: 1, open: 1 },
+  wash: { half: [6, 10], clarity: 0.18, follow: 0.85, open: 0.28 },
 };
 
 const KINDS: TrailKind[] = ['dirtRoad', 'twoTrack', 'singleLane', 'open', 'wash'];
@@ -60,6 +67,7 @@ const NECK_HALF = 1.45;
 export class TrailLayout {
   private kinds: TrailKind[] = [];
   private necks: (Neck | null)[] = [];
+  private blends: number[] = [];
   private rng: () => number;
 
   constructor(
@@ -120,21 +128,32 @@ export class TrailLayout {
     return lerp(lo, hi, t);
   }
 
-  /** Blend of stretch k-1 into stretch k at sample i (0: all k-1, 1: all k), and k. */
-  private join(i: number): { k: number; t: number } {
-    const k = Math.floor(Math.max(0, i) / SLOT);
-    const into = i - k * SLOT; // metres into stretch k
-    // Near the start of stretch k: ease from k-1. Near its end: ease into k+1.
-    if (into < BLEND && k > 0) return { k, t: smoothstep(-BLEND, BLEND, into) };
-    if (into > SLOT - BLEND) return { k: k + 1, t: smoothstep(-BLEND, BLEND, into - SLOT) };
-    return { k, t: 1 };
+  /** Half length of the ease at the join into stretch k (m). */
+  private blendOf(k: number): number {
+    let b = this.blends[k];
+    if (b === undefined) {
+      const r = mulberry32((Math.imul(this.seed, 0x9e3779b1) ^ Math.imul(k + 1, 0x85ebca6b) ^ 0x51ed27) >>> 0)();
+      b = this.blends[k] = lerp(BLEND[0], BLEND[1], r);
+    }
+    return b;
+  }
+
+  /** How much of stretch k-1, k and k+1 makes up sample i (k = i's stretch);
+   *  the three add up to 1. */
+  weightsAt(i: number): { k: number; w: [number, number, number] } {
+    i = Math.max(0, i);
+    const k = Math.floor(i / SLOT);
+    // (How far each join into k and into k+1 has gone at i.)
+    const into = k > 0 ? smoothstep(-1, 1, (i - k * SLOT) / this.blendOf(k)) : 1;
+    const next = smoothstep(-1, 1, (i - (k + 1) * SLOT) / this.blendOf(k + 1));
+    return { k, w: [1 - into, into - next, next] };
   }
 
   /** Half width at sample i (before the gantries' easing). */
   halfAt(i: number): number {
-    const { k, t } = this.join(i);
-    const now = this.ownHalf(this.slotKind(k), i);
-    let h = t >= 1 ? now : lerp(this.ownHalf(this.slotKind(k - 1), i), now, t);
+    const { k, w } = this.weightsAt(i);
+    let h = 0;
+    for (let q = 0; q < 3; q++) if (w[q] > 0) h += w[q] * this.ownHalf(this.slotKind(k - 1 + q), i);
     for (const n of [this.neckOf(k - 1), this.neckOf(k)]) {
       if (!n) continue;
       const d = Math.abs(i - n.at);
@@ -155,10 +174,16 @@ export class TrailLayout {
     return this.eased(i, 'follow');
   }
 
+  /** How much sample i is open ground (KindLook.open). */
+  openAt(i: number): number {
+    return this.eased(i, 'open');
+  }
+
   /** A kind's value at sample i, eased between stretches. */
-  private eased(i: number, key: 'clarity' | 'follow'): number {
-    const { k, t } = this.join(i);
-    const now = KIND_LOOK[this.slotKind(k)][key];
-    return t >= 1 ? now : lerp(KIND_LOOK[this.slotKind(k - 1)][key], now, t);
+  private eased(i: number, key: 'clarity' | 'follow' | 'open'): number {
+    const { k, w } = this.weightsAt(i);
+    let v = 0;
+    for (let q = 0; q < 3; q++) if (w[q] > 0) v += w[q] * KIND_LOOK[this.slotKind(k - 1 + q)][key];
+    return v;
   }
 }

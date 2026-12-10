@@ -469,6 +469,11 @@ Where so, the note wins.
   sparse and split over up to three lines. Islands (rocks, tree clumps, bushes) between gates give two or more ways
   through, and "on trail" grip reaches 45 m. `land()` gets small rolls, bumps and gullies. Rally byte-identical,
   autopilot 0 resets. Details: round-2 section of `docs/trail-handover/wp7-generator-handover.md`.
+- **Step 2c, round 3 (gradual transitions, less road), DONE** on the same branch (not merged yet). Every join
+  between kinds now eases over 200-400 m (different at each). Width, clarity, ribbon (broken into patches, edges
+  first, hook `stripAt`), growth over the line, tree corridor, levelling, lean, tyre tracks and gate width all
+  follow one blended "open" value. Road (dirt road + two-track) 17-23% → 8-14% per landscape (fixed stages 8%).
+  Rally byte-identical, autopilot 0 resets, Dune Run +9.7% draw calls. Details: round-3 section of the hand-over.
 - **Next:** step 3, playtest everything together.
 
 ### WP8 · Menu backdrop scenes · Sonnet · S · **DONE (branch `claude/trail-wp8-scenes-e9782b`)**
