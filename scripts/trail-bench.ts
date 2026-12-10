@@ -9,7 +9,7 @@
 //    it a little: rear wheels first), no rollover
 //  - air pitch: brake / throttle in the air moves the nose by 10°+ either way
 //  - rock garden: crawled through
-//  - fixed stages on autopilot: no rollovers, every route gate driven through
+//  - fixed stages on autopilot: no rollovers, every gate driven through (orange too)
 //    (judged by TrailRun, as in the game)
 import * as THREE from 'three';
 import { Vehicle, RALLY_GEOMETRY, defaultParams } from '../src/vehicle.ts';
@@ -229,7 +229,7 @@ function drive(kind: Car, t: TrailTrack): { secs: number; kmh: number; resets: n
       upside = slow = 0;
     }
   }
-  const total = t.gates.filter((g) => !g.warn).length;
+  const total = t.gates.length; // (every gate, the orange warning gates too)
   const missed = run.nextGate();
   if (missed) log.push(`  ${kind} first gate not driven through: ${missed.index} (half ${missed.half.toFixed(1)}, ${where(t, missed.index)})`);
   return { secs, kmh: ((end - t.startIndex) / secs) * 3.6, resets, air: longest, hits: car.hits.slice(hits0).filter((x) => x.kind === 'landing').length, done: i >= end - 5, gates: `${run.passed}/${total}`, allGates: run.passed === total, log };
