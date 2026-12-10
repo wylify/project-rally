@@ -122,7 +122,7 @@ console.log('\n== In order, mandatory ==');
   const past = at(road, g1, GATE_MISSED_PAST + 20, 0);
   check('missed gate 1 says go back', run.status(g1.index + GATE_MISSED_PAST + 20, past.x, past.z) === 'GATE 1 MISSED · GO BACK', run.status(g1.index + GATE_MISSED_PAST + 20, past.x, past.z));
   check('not missed just after it', run.status(g1.index + 20, at(road, g1, 20, 0).x, at(road, g1, 20, 0).z) === '');
-  // Reset: no gate passed yet, so back toward the start, never past gate 1.
+  // Reset: onto the trail where the car is, but never past the next gate (gate 1 here).
   const car = fakeCar();
   const i0 = run.reset(car as never, g2.index + 50);
   check('reset with none passed stops before gate 1', i0 <= g1.index - 20 + 1e-9 && i0 >= track.startIndex, `at ${i0}`);
@@ -132,11 +132,13 @@ console.log('\n== In order, mandatory ==');
   check('driving round the warning gate does not count', !drive(run, at(road, warn, -10, warn.half + 10), at(road, warn, 10, warn.half + 10)) && run.passed === 2);
   check('gate 3 before the warning gate does not count', !drive(run, at(road, g3, -10, -3), at(road, g3, 10, -3)) && run.passed === 2);
   const iw = run.reset(car as never, g3.index + 30);
-  check('reset with the warning gate missed goes to the last gate passed', iw === g2.index + 2, `at ${iw}`);
+  check('reset with the warning gate missed stops just before it', iw === warn.index - 20, `at ${iw}`);
+  const ih = run.reset(car as never, g2.index + 10);
+  check('reset between gates stays where the car is', ih === g2.index + 10, `at ${ih}`);
   check('the warning gate', drive(run, at(road, warn, -10, 1), at(road, warn, 10, 1)) && run.passed === 3);
   check('gate 3 (fourth gate)', drive(run, at(road, g3, -10, -3), at(road, g3, 10, -3)) && run.passed === 4);
   const i1 = run.reset(car as never, g3.index + 40);
-  check('reset goes to the last gate passed', i1 === g3.index + 2, `at ${i1}`);
+  check('reset after a gate stays where the car is (no going back to the gate)', i1 === Math.min(g3.index + 40, g4.index - 20), `at ${i1}`);
   check('gate 4 (bend)', drive(run, at(road, g4, -10, 0), at(road, g4, 10, 0)) && run.passed === 5);
   // At the finish with gate 5 still to pass.
   const fin = track.finishIndex;

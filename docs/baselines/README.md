@@ -19,3 +19,11 @@ the car was then too slow for that gear and changed down again, over and over, c
 On snow and ice the rally cars did that too: 0-80 km/h on packed snow 4.7 → 3.7 s, on ice 9.0 → 5.4 s
 (the tyre comparisons shift with it). The crash bench moves by 1-2 km/h where the car is set off at speed
 in first gear and climbs through the box. Era check and the 120-seed fingerprint are unchanged.
+
+**Re-recorded in WP7 resets (spring guard on for rally; the user approved this rally change):** `crash-bench.txt`
+only. `springGuard` is now 1 in `defaultParams` (`src/vehicle.ts`), as the buggy already had. Rally cars no longer
+get flung by their springs after rolling onto their side (`scripts/rally-roll-bench.ts`: sliding on its side at
+70 km/h it went 213 m, now 27 m; at 100 km/h 262 m → 55 m; energy added 148-201 J/kg → ~0). In the crash bench
+the rail-landing rows move by a few km/h, and the landing sweep now ends on the side/roof 15 of 42 times instead
+of 1: the rail knocks the car fully onto its side and the old springs used to throw it back upright (the same
+bug). Tyre bench, era check and the 120-seed fingerprint are unchanged.

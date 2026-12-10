@@ -4,9 +4,9 @@
 //  - the buggy (model and wreck), parked in the menus and driven in a run;
 //  - building a trail run (TrailTrack + TrailView);
 //  - the run's rules: every smoke gate must be driven through, in order (a
-//    missed one waits for the car to come back), a reset back at the last
-//    gate passed, and the
-//    distance off the trail's corridor (only a far one resets on its own:
+//    missed one waits for the car to come back), resets onto the nearest
+//    point of the trail short of the next gate (recover.ts rights a car on
+//    its side where it lies), and the distance off the trail's corridor (only a far one resets on its own:
 //    the player may take any route between gates);
 //  - the HUD: gates passed out of the trail's total, what to do about a
 //    missed gate, and an
@@ -142,10 +142,6 @@ export function parseTrailCode(text: string): TrailSpec | null {
 }
 
 // ------------------------------------------------------------------ the run
-/** Furthest back (m) a reset takes the car to the last gate; beyond that it
- *  goes back onto the trail where the car is. Gates stand up to 560 m apart,
- *  so this still applies late in a long gap. */
-const RESET_BACK_MAX = 300;
 /** Samples either side of the car's progress searched for the route, far off it. */
 const OFF_SCAN = 600;
 
@@ -160,8 +156,7 @@ export const GATE_MISSED_PAST = 60;
  *  counts once all are passed. */
 export class TrailRun {
   passed = 0;
-  /** Sample of the last gate passed (resets go back to it; the next gate is
-   *  the first one after it). Gates are decided as the road streams in, so
+  /** Sample of the last gate passed (the next gate is the first one after it). Gates are decided as the road streams in, so
    *  this goes by position along the trail, not by place in the list. */
   lastGate = -1;
   /** Driving time at each gate, in order (the record keeps them). */
@@ -220,24 +215,40 @@ export class TrailRun {
     return '';
   }
 
-  /** Puts the car back at the last gate passed (the start before the first),
-   *  on the racing line and facing along the trail. If that gate is far
-   *  behind `at` (the car's progress), back onto the trail there instead,
-   *  but never past the next gate still to pass: a missed gate is waiting
-   *  just ahead after a reset. Returns the sample it was put at. */
+  /** Puts the car back on the trail at sample `at` (the nearest to the car,
+   *  see `nearest`), on the racing line and facing along the trail, but never
+   *  past the next gate still to pass: a missed gate is waiting just ahead
+   *  after a reset. Returns the sample it was put at. */
   reset(car: Vehicle, at: number): number {
     const tr = this.track;
-    const back = Math.max(tr.startIndex, this.lastGate >= 0 ? this.lastGate + 2 : tr.startIndex);
-    let i = at - back > RESET_BACK_MAX ? at - 4 : back;
     const g = this.nextGate();
-    if (g) i = Math.min(i, Math.max(back, g.index - 20));
-    i = Math.max(tr.startIndex, i);
+    // Short of the next gate (20 samples, or just past the last one when the two stand close).
+    const cap = g ? Math.max(g.index - 20, Math.min(g.index - 2, this.lastGate + 2)) : Infinity;
+    const i = Math.max(tr.startIndex, Math.min(at, cap));
     car.reset(tr, i);
     const o = tr.lineAt(i) * 0.8;
     car.p.x += -tr.dzs[i] * o;
     car.p.z += tr.dxs[i] * o;
     car.p.y = tr.heightAt(car.p.x, car.p.z) + car.geometry.resetLift;
     return i;
+  }
+
+  /** The trail sample nearest (x, z): searched within OFF_SCAN of `progress`
+   *  (the car's place along the trail), so a stretch of trail looping back
+   *  close by never counts. */
+  nearest(x: number, z: number, progress: number): number {
+    const tr = this.track;
+    let best = Infinity;
+    let at = progress;
+    const n = Math.min(tr.xs.length, tr.final);
+    for (let k = Math.max(0, progress - OFF_SCAN); k < Math.min(n, progress + OFF_SCAN); k++) {
+      const q = (tr.xs[k] - x) ** 2 + (tr.zs[k] - z) ** 2;
+      if (q < best) {
+        best = q;
+        at = k;
+      }
+    }
+    return at;
   }
 
   /** Where the endless "driven back too far" reset measures from: the
