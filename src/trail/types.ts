@@ -125,7 +125,13 @@ export interface TrailSpec {
   lengthKm: number;
   /** Trail biomes the seed could roll when it was made (see pickByEra). */
   era: number;
+  /** What the trail is about (trail/style.ts); absent: rolled from the seed. */
+  style?: TrailStyle;
 }
+
+/** What a trail is about: a slow, technical terrain challenge, a fast run
+ *  over bumps and jumps, or some of both. */
+export type TrailStyle = 'terrain' | 'speed' | 'mixed';
 
 /** Time added for each missed gate (s). */
 export const GATE_PENALTY = 10;

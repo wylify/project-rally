@@ -298,3 +298,110 @@ km, 80–560 m apart. The ground grades are unchanged (p90 19–29%).
 2. Is there too little road now for finding the way? The kind mixes per landscape are in `biomes.ts`.
 3. Single tracks are always slightly broken now (clarity 0.32 < `WHOLE`). If they should read as an unbroken
    path, set `WHOLE` to ~0.3.
+
+---
+
+# Round 4: a readable line over open ground, and stage characters
+
+The playtest note: make the trails a little more obvious (in colour or other ways), and let some trails be
+about the terrain challenge and others about speed, bumps and jumps.
+
+## 1. A little more obvious (still no road)
+Over open ground, and wherever the trail is faint (clarity < 0.6, fading to none by 0.25), the line earlier
+cars took now shows (`view.ts`):
+- **Worn ground** (`WORN`): about 6 m wide about the racing line (`lineAt`), soft at the edges (2.5 m ground
+  grid), in patches. Per landscape:
+  - desert: the sand churned darker;
+  - moor: the grass trampled brown;
+  - alpine: scuffed earth;
+  - jungle: mud.
+
+  In each, the ground's bare-dirt texture shows through a little. It is drawn into the ground's own colours,
+  so it costs no draw call.
+- **Main-line tyre tracks** in longer, steadier runs: gaps 0.72 → 0.36 (`MAIN_GAPS`), patch length 8 → 13 m.
+  The two wandering sets are fainter (strength 0.75 → 0.6), so the main line stands out.
+- **Fewer plants on the line**, never none. About 55% of the grass, stones and undergrowth that would fall
+  within 3.5 m of the centreline is moved off it (`LINE_THIN`), and so are 60% of the line bushes that would
+  fall within 3.5 m of the racing line.
+- **Natural marks** over open ground, all hidden in the far haze like the rest of the small things:
+  - a cairn 3.5–6.5 m off the line now and then (`OPEN_CAIRN`);
+  - bushes the cars broke, pushed over the way they went (desert, moor, jungle; `OPEN_BROKEN`);
+  - at about 40% of open-ground gates, an old faded flag from an earlier event, off the way in (`OLD_FLAG`).
+- **A little more single track and two-track** in each mix (`biomes.ts`). Road share (dirt road + two-track)
+  per landscape: desert 8 → 10%, moor 12 → 15%, alpine 10 → 11%, jungle 14 → 16%.
+
+Before and after, the same spot from the chase camera's height:
+- `round4-before-desert-dune-run.jpg` → `round4-after-desert-dune-run.jpg`;
+- `round4-before-moor-heather.jpg` → `round4-after-moor-heather.jpg`;
+- `round4-after-desert-from-above.jpg`: the worn line with its tracks, leading to the smoke.
+- `round4-terrain-rock-garden-gate-in-trees.jpg`: a terrain stage, a tight gate between the trees (rain).
+
+The "after" shots use a camera set where the chase camera sits (9 m back, 3.2 m up), along the racing line,
+because the car warped in did not face along the line. The routes changed (Dune Run is now a speed stage), so
+before and after are the same gate but not the same ground. The hint is meant to be gentle: it reads mostly as
+the tracks and the thinner plants leading to the smoke, with the darker band under them. If it is still too
+faint at speed, raise `WORN[*].amount`, or `MAIN_GAPS` for less gap.
+
+## 2. Stage characters: `style: 'terrain' | 'speed' | 'mixed'`
+- `TrailSpec.style?` (`types.ts`, additive) and `TrailStyle`. The new `trail/style.ts` has `STYLE_LOOK`, the
+  multipliers; `styledBiome` applies them to the landscape's relief, jumps and twist; and `trailStyleOf(spec)`
+  gives the spec's own style, or rolls one from its seed (34% terrain, 33% speed, 33% mixed).
+- **What it scales** (terrain / speed):
+  - relief: climb ×1.35 / ×0.75, grade +0.05 / −0.03;
+  - small rolls and bumps ×1.35 / ×0.6, gullies ×1.6 / ×0.4 (a deeper gully is as much wider, so its walls are
+    no steeper);
+  - boulders ×2 / ×0.35, line bushes ×1.2 / ×0.6;
+  - twist level +1 / −1;
+  - feature rates: whoops ×0.3 / ×3.5, kickers ×0.5 / ×1.8, big jumps ×0.35 / ×2.8, rocks ×2.4 / ×0.25,
+    drops ×1.6 / ×0.6;
+  - spacing of whoops and big jumps ×1.5 / ×0.55;
+  - gates: gap (min and aim) ×0.85 / ×1.15, never over 560 m in any style; width ×0.8 / ×1.2;
+  - room the trees leave on open ground ×0.75 / ×1.25.
+
+  Mixed is the landscape as it is.
+- **Fixed stages:** Dune Run and Dry Wash are speed; High Pasture and Rock Garden are terrain; Heather Tracks
+  and Mud and Vines are mixed.
+- **Seeded and endless trails** take the style their seed rolls, through `trailStyleOf`. The builder has no
+  style chooser yet: that would be a stepper in `mode.ts`, which another session is changing now.
+- **Stage list subtitle: not done here** (it is in `mode.ts`). `specs.ts` exports `trailStyleName(spec)`
+  ("SPEED", "TERRAIN" or "MIXED"). The one-line change, in `trailSub` (`mode.ts`, ~line 476):
+  `` return `${trailBiomeById(spec.biome).name} · ${kmText(spec.lengthKm)} · ${trailStyleName(spec)}${rec}`; ``
+
+### Per style (`trail-stats.ts 6`: the same 12 seeds over the 4 landscapes, each style forced)
+| | terrain | mixed | speed |
+|---|---|---|---|
+| climb + fall (m/km) | 132 | 96 | 82 |
+| route grade p90 / p99 | 30% / 35% | 22% / 30% | 18% / 26% |
+| ground grade p90 / max off features | 31% / 61% | 23% / 48% | 19% / 37% |
+| turning (deg/km) | 493 | 353 | 260 |
+| whoops / kickers / big jumps per km | 0 / 1.0 / 0.13 | 0.14 / 1.8 / 0.39 | 0.28 / 3.5 / 0.74 |
+| rocks / drops per km | 0.97 / 0.28 | 0.30 / 0.18 | 0.10 / 0.09 |
+| gates per km, median gap | 3.66, 278 m | 3.07, 325 m | 2.82, 378 m |
+
+Whoops stay rare even on speed trails, because they need a straight, even run (`straight` 0.3, no corner
+under severity 3). Speed doubles them.
+
+Autopilot average speed (`trail-bench.ts`, the bug):
+- speed: Dune Run 81.1 and Dry Wash 81.0 km/h (round 3: 73.4 and 73.3);
+- mixed: Heather Tracks 68.8 and Mud and Vines 59.3 km/h;
+- terrain: High Pasture 54.2 and Rock Garden 56.5 km/h (round 3: 58.4 and 59.3).
+
+## Checks (round 4)
+- Typecheck clean.
+- **Rally byte-identical:** era-check, tire-bench, crash-bench and fingerprint-120 all diff clean.
+- Trail fingerprint: `streaming mismatches: 0`, re-recorded (every trail moved: the styles and mixes).
+  `trail-era-check`: bad 0, moved 0.
+- `trail-bench.ts`: fails 0; **the buggy drives all 6 stages with 0 resets**. A first version rolled it on High
+  Pasture, where a terrain gully twice as deep but no wider ran along the line: its wall was 85–90% across the
+  trail. Gullies now widen as they deepen. The rally car, for comparison only, got stuck once on a single-track
+  rock garden on High Pasture (1303); the low car is not built for terrain trails.
+- Performance (phone 375×812 HIGH, same harness): endless rally desert **144**, Dune Run **163 (+13.2%)**
+  (round 3: 158). The broken bushes and old flags add a mesh in some pieces; all are dropped in the far haze.
+
+## What to playtest (round 4)
+1. Can you read the way over open ground at speed now, 100–200 m ahead, without it looking like a road?
+   Knobs: `WORN`, `MAIN_GAPS`, `LINE_THIN`, `OPEN_CAIRN`/`OPEN_BROKEN`/`OLD_FLAG` in `view.ts`.
+2. Do the speed stages (Dune Run, Dry Wash) feel fast and jumpy, and the terrain ones (High Pasture, Rock
+   Garden) slow and technical? `STYLE_LOOK` in `style.ts` holds every multiplier.
+3. Terrain ground has short pitches up to ~60% (gully walls, rolls) off the features. Is that a fun challenge,
+   or too much for the buggy?

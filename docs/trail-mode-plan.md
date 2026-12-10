@@ -474,6 +474,13 @@ Where so, the note wins.
   first, hook `stripAt`), growth over the line, tree corridor, levelling, lean, tyre tracks and gate width all
   follow one blended "open" value. Road (dirt road + two-track) 17-23% → 8-14% per landscape (fixed stages 8%).
   Rally byte-identical, autopilot 0 resets, Dune Run +9.7% draw calls. Details: round-3 section of the hand-over.
+- **Step 2d, round 4 (a readable line, stage characters), DONE** on `claude/trail-wp7-generator-44ffbf`. Over open
+  ground the line earlier cars took shows gently: worn ground per landscape, steadier main-line tracks, fewer
+  plants on it, cairns, broken bushes and old flags. `TrailSpec.style` ('terrain' | 'speed' | 'mixed', rolled
+  from the seed if absent; `trail/style.ts`) scales relief, micro relief, boulders, feature rates, twist and gates.
+  Fixed stages: Dune Run and Dry Wash speed, High Pasture and Rock Garden terrain, the others mixed. The stage
+  list subtitle needs a one-line change in `mode.ts` (`trailStyleName`). Rally byte-identical, buggy 0 resets,
+  Dune Run +13.2% draw calls. Details: round-4 section of the hand-over.
 - **Next:** step 3, playtest everything together.
 
 ### WP8 · Menu backdrop scenes · Sonnet · S · **DONE (branch `claude/trail-wp8-scenes-e9782b`)**

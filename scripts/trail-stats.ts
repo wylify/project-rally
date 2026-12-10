@@ -36,6 +36,8 @@ function report(label: string, specs: TrailSpec[]) {
   let groundMax = 0;
   // Fades between a road (open share < 0.05) and open ground (> 0.95): length (m).
   const fades: number[] = [];
+  // Turning along the route (degrees per km): how twisty.
+  let turn = 0;
   for (const spec of specs) {
     const { t, ms: m } = build(spec);
     ms += m;
@@ -64,6 +66,9 @@ function report(label: string, specs: TrailSpec[]) {
       longest0 = Math.max(longest0, run0);
       samples++;
       if (i % 10 === 0 && i + 10 < end) {
+        const h0 = Math.atan2(t.dxs[i], t.dzs[i]);
+        const h1 = Math.atan2(t.dxs[i + 10], t.dzs[i + 10]);
+        turn += Math.abs(Math.atan2(Math.sin(h1 - h0), Math.cos(h1 - h0)));
         const g = Math.abs(t.ys[i + 10] - t.ys[i]) / 10;
         const gy = (k: number) => t.heightAt(t.xs[k], t.zs[k]);
         const gg = Math.abs(gy(i + 10) - gy(i)) / 10;
@@ -100,10 +105,14 @@ function report(label: string, specs: TrailSpec[]) {
   console.log(`gates    ${f1(gates / km)} per km (per trail ${f1(perTrailGates[0] ?? 0)}..${f1(perTrailGates[perTrailGates.length - 1] ?? 0)}), ${warns} warning  | gap (start/gates/finish) min ${gaps[0] ?? '-'} p10 ${q(gaps, 0.1)} median ${q(gaps, 0.5)} p90 ${q(gaps, 0.9)} max ${gaps[gaps.length - 1] ?? '-'}`);
   console.log(`relief   climb+fall ${(climb / km).toFixed(0)} m/km  | grade over 10 m: p50 ${pct(q(grades, 0.5))} p90 ${pct(q(grades, 0.9))} p99 ${pct(q(grades, 0.99))} max ${pct(maxGrade)} (off jumps, drops and whoops: ${pct(climbMax)})`);
   console.log(`fades    road <-> open ground: ${f1(fades.length / km)} per km, length min ${fades[0] ?? '-'} p10 ${q(fades, 0.1)} median ${q(fades, 0.5)} p90 ${q(fades, 0.9)} max ${fades[fades.length - 1] ?? '-'} m  | clear road (clarity >= 0.4) ${pct((clar[2] + clar[3]) / samples)}`);
+  console.log(`turning  ${((turn * 180) / Math.PI / km).toFixed(0)} deg/km`);
   console.log(`ground   grade over 10 m on the ground along the centreline: p90 ${pct(q(groundGrades, 0.9))} p99 ${pct(q(groundGrades, 0.99))} max off features ${pct(groundMax)}`);
 }
 
 if (import.meta.main) {
   for (const b of TRAIL_BIOMES) report(b.name, Array.from({ length: count }, (_, k) => trailSpecFromSeed(1000 + k * 7919, 0, { biome: b.id, lengthKm: 8 })));
+  // Per style (round 4): the same seeds in every landscape, each style forced.
+  for (const style of ['terrain', 'mixed', 'speed'] as const)
+    report(`STYLE ${style.toUpperCase()}`, TRAIL_BIOMES.flatMap((b) => Array.from({ length: Math.max(2, count >> 1) }, (_, k) => trailSpecFromSeed(1000 + k * 7919, 0, { biome: b.id, lengthKm: 8, style }))));
   report('FIXED STAGES', TRAIL_STAGES);
 }
