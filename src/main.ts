@@ -1196,6 +1196,13 @@ function openMainMenu(sel: number | string = 0): void {
 
 /** RALLY / TRAIL: the main menu's items, its backdrop and the vehicle all follow (remembered). */
 function setMenuMode(mode: 'rally' | 'trail'): void {
+  switchMenuMode(mode);
+  openMainMenu('GAME');
+}
+
+/** Switches the game (remembered) without opening a menu: setMenuMode, and a
+ *  share code of the other game typed into a builder. */
+function switchMenuMode(mode: 'rally' | 'trail'): void {
   if (settings.menuMode !== mode) {
     settings.menuMode = mode;
     saveSettings();
@@ -1205,7 +1212,6 @@ function setMenuMode(mode: 'rally' | 'trail'): void {
     useVehicle(false);
   }
   applyBackdropScenes();
-  openMainMenu('GAME');
 }
 
 function applyBackdropScenes(): void {
@@ -1692,8 +1698,12 @@ function renderBuilder(sel: number | string = 0): void {
       if (padMode()) return toast('◀ ▶ steps through seeds · typing a code needs a keyboard');
       const v = prompt('Seed or stage code (e.g. 1234 or 1234+L65J4):', code);
       if (v === null) return;
-      if (!enterCode(v)) return toast('Not a seed or a stage code');
-      reopen('START');
+      if (enterCode(v)) return reopen('START');
+      // (A TRAIL- code: the game switches to TRAIL and opens it there.)
+      if (!trail.parseTrailCode(v)) return toast('Not a seed or a stage code');
+      switchMenuMode('trail');
+      trail.openTrailCode(trailHost, v);
+      toast('A trail code: switched to TRAIL');
     } },
     {
       label: 'SURPRISE ME',
@@ -2932,6 +2942,13 @@ const trailHost: trail.TrailMenuHost<MenuItem> = {
   copy: copyText,
   confirm: confirmAction,
   fmt,
+  rallyCode: (text) => {
+    if (!enterCode(text)) return false;
+    switchMenuMode('rally');
+    openBuilder('START');
+    toast('A rally code: switched to RALLY');
+    return true;
+  },
 };
 
 /** A trail run: built behind the loading cover, then straight to the start. */

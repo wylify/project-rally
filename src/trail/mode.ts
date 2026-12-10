@@ -558,6 +558,9 @@ export interface TrailMenuHost<Item> {
   fmt(t: number): string;
   /** Stepper rows: an item with ◀ ▶. */
   stepper(label: string, value: string, step: (dir: -1 | 1) => void, action?: () => void, hint?: string, extra?: RowExtra): Item;
+  /** A rally stage code typed into the trail builder: switch the game to
+   *  RALLY and open it in the rally builder. False if it isn't one. */
+  rallyCode(text: string): boolean;
 }
 
 const kmText = (km: number) => (km === 0 ? 'FOREVER' : `${km} KM`);
@@ -719,10 +722,11 @@ export function openTrailBuilder<Item>(h: TrailMenuHost<Item>, sel: number | str
         const v = prompt('Seed (or a TRAIL- share code):', String(settings.trailSeed));
         if (v === null) return;
         const c = parseTrailCode(v);
-        if (c) applyCode(c);
+        if (c) applyTrailCode(c);
         else if (/^\d+$/.test(v.trim())) settings.trailSeed = Number(v.trim()) % 2 ** 31;
         else {
-          h.toast(/^\d/.test(v.trim()) ? 'That is a rally code: switch the menu to RALLY' : 'Not a seed or trail code');
+          // (A rally code: the game switches to RALLY and opens it there.)
+          if (!h.rallyCode(v)) h.toast('Not a seed or trail code');
           return;
         }
         saveSettings();
@@ -759,20 +763,33 @@ export function openTrailBuilder<Item>(h: TrailMenuHost<Item>, sel: number | str
   }
   items.push(h.item('BACK', back));
   h.openList('TRAIL BUILDER', 'Make a trail of your own.', body, items, back, sel);
+}
 
-  function applyCode(c: TrailSpec): void {
-    // (A fixed stage's code brings its style along: the trail is the stage's.)
-    settings.trailOpts = trailOptsCode(c);
-    if (c.lengthKm === 0) {
-      settings.trailBuilder = 'endless';
-      settings.trailEndlessBiome = c.biome;
-      settings.trailEndlessKm = 0;
-    } else {
-      settings.trailBuilder = 'seed';
-      settings.trailSeed = c.seed;
-      settings.trailBiome = c.biome;
-      settings.trailKm = c.lengthKm;
-    }
+/** A TRAIL- code typed into the rally builder: sets the trail builder to it
+ *  and opens it (the host has switched the game to TRAIL). False if it
+ *  isn't a trail code. */
+export function openTrailCode<Item>(h: TrailMenuHost<Item>, text: string): boolean {
+  const c = parseTrailCode(text);
+  if (!c) return false;
+  applyTrailCode(c);
+  saveSettings();
+  openTrailBuilder(h, 'START');
+  return true;
+}
+
+/** Sets the trail builder to a trail code's trail. */
+function applyTrailCode(c: TrailSpec): void {
+  // (A fixed stage's code brings its style along: the trail is the stage's.)
+  settings.trailOpts = trailOptsCode(c);
+  if (c.lengthKm === 0) {
+    settings.trailBuilder = 'endless';
+    settings.trailEndlessBiome = c.biome;
+    settings.trailEndlessKm = 0;
+  } else {
+    settings.trailBuilder = 'seed';
+    settings.trailSeed = c.seed;
+    settings.trailBiome = c.biome;
+    settings.trailKm = c.lengthKm;
   }
 }
 
