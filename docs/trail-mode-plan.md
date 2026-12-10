@@ -1,4 +1,4 @@
-# Trail mode — plan (v2, decisions in, nothing built yet)
+# Trail mode — plan (v3: built; in WP7 tuning, not released)
 
 An off-road buggy mode inside Project Rally. A generated route that mixes dirt
 roads, two-tracks and open ground, marked by natural signs, earlier cars' tyre
@@ -16,7 +16,7 @@ car" to a wide-open wash. Driving is bouncier and jumpier than the rally game.
 | Biomes | **Desert, moor, alpine, jungle** first. A registry where adding a trail biome is one entry, with the same seed and era guarantees as rally. |
 | Gates | **Every smoke gate must be passed, in order; no time penalty** (changed in WP7 after the playtest; was +10 s a missed gate) |
 | Jumps | **A mix:** big Baja-style air now and then, grounded bumpy driving most of the time (see 2.3) |
-| Co-driver | **Full calls** |
+| Co-driver | **None on trails**: an arrow to the next gate instead (changed in WP7 after the playtest; was full calls) |
 | Damage | **Same as rally** |
 | Phones | Not the top priority, but **performance matters**: budgets and browser measurements are part of done |
 | Agents | **Fewer and slower is fine.** Browser tests are fine for performance and final looks. |
@@ -26,7 +26,8 @@ car" to a wide-open wash. Driving is bouncier and jumpier than the rally game.
 ## 0. Ground rules (every agent reads this)
 
 1. **Rally stays byte-identical.** Every existing stage, seed, saved stage and endless route must build
-   the same road, and every rally car must drive the same:
+   the same road, and every rally car must drive the same (one exception, approved: the WP7 gear-hunting fix,
+   see `docs/baselines/README.md`):
    - `deno run -A --unstable-sloppy-imports scripts/fingerprint.ts 300` → same output as the baseline in `docs/baselines/`
    - `scripts/era-check.ts` → `bad: 0 moved: 0`
    - `scripts/tire-bench.ts`, `scripts/crash-bench.ts` → same output as the baseline
@@ -54,7 +55,7 @@ car" to a wide-open wash. Driving is bouncier and jumpier than the rally game.
 | Car model | `CarModel` pipeline: paint, damage, wreck, shadow | `src/trail/buggy.ts`: tube frame, exposed long-travel arms, big tyres; colour picker |
 | Markers | `knock.ts` knock-downs | `smokeStick` kind + billboard smoke column; cairns, flags, broken bushes; tyre-track strips |
 | Timing | sectors, splits, ghosts, results | Gates = smoke-stick pairs → mandatory checkpoints |
-| Co-driver | pace notes | Plus trail calls: "whoops", "narrow", "jump", "big jump", "wash", "rocks", "keep in", "gate" |
+| Co-driver | (rally only) | Silent on trails: an arrow to the next gate, which names the hazard at an orange gate |
 | Menus | `openMainMenu`, builder, saved list, `MenuBackdrop` (`menuScene.ts`) | RALLY/TRAIL toggle, trail menu items, `TRAIL_MENU_SCENES` |
 | Dust, audio, camera | `Dust`, `sound/*`, `ChaseCamera` | More dust, suspension and landing sounds, a trail chase camera |
 
@@ -80,25 +81,34 @@ tunnels, aqueducts, ski runs, hilltop towns.
 
 ### 2.2 Trail types (why the route is less clear than rally)
 
-Each 250 m piece gets a **type**, which sets its width, surface, edge sharpness and markings:
+The route is made of stretches of 200 m, each with a **kind** (its width, surface, edge sharpness and markings).
+A kind often carries on, open ground most (odds 0.45), so open ground can run for kilometres. Open ground is most
+of a trail; a visible road is the exception (dirt road + two-track about 10–16% per landscape, 8% on the fixed
+stages). The first 200 m are always dirt road.
 
-| Type | Half width | Look | Marking |
+| Kind | Half width | Look | Marking |
 | --- | --- | --- | --- |
-| `dirtRoad` | 3–4.5 m | gravel road, softened edges | natural edges |
+| `dirtRoad` | 3–4.2 m | gravel road, softened edges | natural edges |
 | `twoTrack` | 1.6–2.4 m | two worn ruts, grass or sand between | tyre tracks |
-| `singleLane` | **1.3–1.7 m** (buggy ≈ 2.1 m wide) | rocky, banked, overgrown | cairns, broken bushes |
-| `open` | no road, a 25–60 m drivable band | plain ground | **smoke-stick pairs** every 80–200 m + earlier cars' tracks |
-| `wash` | 8–20 m | sandy dry riverbed, soft sand | the banks |
-| feature: `whoops` / `rocks` / `washboard` | added over any type | | co-driver call + a warning stick |
+| `singleLane` | **1.3–1.7 m** (buggy ≈ 2.1 m wide) | rocky, overgrown, always a little broken | cairns |
+| `open` | no road: only the 2.2–3 m strip earlier cars wore | the land as it lies, plants over the line | gates, a gently worn line, tracks, cairns, broken bushes, old flags |
+| `wash` | 6–10 m | sandy dry riverbed, soft sand | the banks |
+| feature: `whoops` / `rocks` / `washboard` | added over any kind | | |
 
-- Widths ease over 40–120 m, except at a **neck** (a sudden narrow gap, always called by the co-driver).
+- **Fades are gradual:** every join between kinds eases over 200–400 m, a different length at each. Width, clarity,
+  the ribbon (which breaks into patches, edges first), plants, tree corridor, levelling, tracks and gate width all
+  follow the same fade. **Necks** (sudden narrow gaps) are the exception.
 - **Clarity**, 0–1 per metre, is the one number that makes the route hard to read. The mesh uses it to blend road
   colour into ground and to set rut depth; physics uses it to blend road grip into ground grip.
-  Two `open` pieces never come in a row, and the next gate's smoke is always visible from the last one.
-- **Earlier cars' tracks** follow a racing line (toward the apexes, with noise). Now and then a set cuts a corner
-  outside the gates, as a trap.
+- **The terrain and the gates guide the way:** the trail follows the land (relief per landscape, hillside lean),
+  and islands (rocks, tree clumps, bushes) between gates give two or more ways through.
+- **Gates** stand where the line matters (corner apex, crest, gully mouth, neck), 150–560 m apart (about 3 per km),
+  in sight of the last one where the land allows, at least 8 m wide (12 m over open ground), turned to read the
+  right way through, with boards on the sticks and low limed stones leading in.
+- **Earlier cars' tracks** follow a racing line (toward the apexes, with noise), split over up to three lines on
+  open ground.
 - **Smoke colours mean something:** the left stick is one colour and the right is another, per biome palette,
-  and a warning stick (orange) comes before a hazard.
+  and a warning gate (orange) comes before a big jump.
 
 ### 2.3 Jumps and bumps: the mix
 
@@ -108,19 +118,22 @@ Per km, on average, tuned per biome:
 | --- | --- | --- | --- |
 | Rough ground (bumpiness noise) | always, everywhere off tarmac | 2–8 cm | all |
 | Washboard | 0–1 stretch of 100–200 m | 3–5 cm, 0.8 m wavelength (physics + shading only) | `dirtRoad`, `wash` |
-| Whoops | 1–2 sections of 6–14 bumps | 0.3–0.7 m, 6–10 m apart | `twoTrack`, `wash`, `open` |
-| Small kickers / crests | 2–4 | 0.5–2 s airtime at speed | anywhere straight-ish |
-| **Big jump** | **1 every 1.5–3 km** | 3–5 s airtime, a long, built-up landing slope | `dirtRoad` / `wash` with ≥ 80 m straight after |
+| Whoops | rare: about 1 section per 4–16 km | 7–11 bumps, 0.35–0.5 m, one even spacing of 8–10 m | straight runs only, ≥ 1.8 km apart |
+| Small kickers / crests | about 2 | short air | anywhere straight-ish |
+| **Big jump** | **1 every 2.5–4 km, in every landscape** | about 1 s of air, a long, built-up landing slope | a straight run |
 | Rock garden | 0–1 | 0.3–0.6 m rocks to crawl or pick a line through | `singleLane`, `rocks` |
 | Drop-off | 0–1 | 1–2 m step down | `open`, `wash` banks |
 
 - Biomes shift the mix: **desert** = big jumps and whoops, **moor** = two-tracks and washboard, **alpine** = rocks,
   narrow and drops, **jungle** = mud, ruts and kickers.
-- Big jumps get a co-driver call and a warning-stick pair. The landing is always longer than the jump at the top speed
-  you can reach there (the generator checks this).
+- **Stage styles** (`trail/style.ts`): `terrain` (more climb, gullies, boulders, rocks and drops; twistier; tighter,
+  closer gates), `speed` (more kickers, big jumps and whoops; flatter, straighter, wider gates) or `mixed` (the
+  landscape as it is). Fixed stages: Dune Run and Dry Wash speed, High Pasture and Rock Garden terrain, Heather
+  Tracks and Mud and Vines mixed. Seeded and endless trails roll theirs from the seed; the stage list shows it.
+- Big jumps get a warning gate 45 m before the run-up; the arrow turns orange and names the hazard. The landing is
+  always longer than the jump at the top speed you can reach there (the generator checks this).
 - **"What you see is what you hit":** whoops, kickers and drops are shaped into the 2.5 m height grid. Washboard
-  and small rocks are an **analytic bump function** used the same way in `physicsHeightAt` and in the ground vertex
-  shader, so there's no extra grid memory.
+  and small rocks are an **analytic bump function** in `physicsHeightAt`; they are felt but not drawn yet.
 
 ### 2.4 Buggy
 
@@ -164,13 +177,16 @@ Per km, on average, tuned per biome:
   like any other. The arrow turns orange and names the hazard ("NEXT GATE · BIG JUMP"). Endless and forever runs
   follow the same rule for each gate.
 - The HUD shows `GATES n / total` under the clock, and the time at each gate against the record. It has an
-  arrow to the next gate, always on, in the co-driver call's place; trail runs have no co-driver. The minimap is
-  off on trails unless Settings → MINIMAP → IN TRAIL turns it on.
+  arrow to the next gate, always on, in the co-driver call's place; trail runs have no co-driver and no sector
+  splits. The minimap is off on trails unless Settings → MINIMAP → IN TRAIL turns it on.
 - Leaving the trail is allowed, and so is any line between gates. There is no auto reset on trails except far
   out of bounds (150 m off the corridor). R goes back to the **last gate passed**. If that gate is more than 300 m
   back, R goes back to the trail where the car is instead, but never past a gate still to pass.
   WRONG WAY only fires when the car is also heading away from the next gate.
-- Damage is the same as rally (Q7).
+- Damage is the same as rally (Q7). Cairns break into stones and cacti fall over (some speed and damage); bushes
+  slow the car a little.
+- **Backups** (BACK UP / RESTORE) hold the trail records, ghosts, saved trails and trail settings, never tuning
+  overrides.
 
 ### 2.7 Performance budget
 
@@ -240,7 +256,7 @@ What landed:
   washboard and rock gardens as physics bumps, gates (open ground every 80–200 m; a warning gate 45 m before each
   big jump), co-driver calls for every feature and for each change of trail kind (texts in `CALL` / `INTO`; the HUD's
   existing kinds, so no `main.ts` change). No tunnels, fords, arches, vistas, switchback ladders or guard rails.
-- `src/trail/specs.ts`: `TRAIL_STAGES` (6), `trailSpecFromSeed`, `trailEndlessSpec`, `trailSpecById`.
+- `src/trail/specs.ts`: `TRAIL_STAGES` (6), `trailSpecFromSeed`, `trailEndlessSpec`.
 - New endless hooks: `shapeProfile`, `stableTo`, `treeClear` (no-ops for rally; rally baselines identical).
 - Scripts: `trail-stats.ts`, `trail-fingerprint.ts` (also proves a streamed build equals a one-go build),
   `trail-era-check.ts` (`bad: 0 moved: 0`). Pre-tuning fingerprint: `docs/baselines/trail-fingerprint-wip.txt`.
@@ -389,7 +405,7 @@ Notes for later packages:
   SmokeField keeps a stale entry per scene built.
 - **WP9:** not measured yet. Per piece: ≤ 1 stick mesh + 1 smoke mesh + tyre-track meshes (one per faint run) +
   cairns + flags. `tintRoad` calls `palAt` once per sample. Backups (`save.ts`) only export `project-rally:` keys, so
-  trail records and saved trails are not in BACK UP / RESTORE yet.
+  trail records and saved trails are not in BACK UP / RESTORE yet (done since, in the WP7 tidy).
 - **Later:** the buggy colour picker (no BUGGY menu row yet).
 - Owns: `src/trail/view.ts`, `src/trail/mode.ts`, `main.ts`, `camera.ts` (trail preset), `settings.ts` (trail fields).
 - Joins WP1–WP5; adds the RALLY/TRAIL toggle and trail menus (stages, builder with seed/endless, saved trails, buggy colour),
@@ -460,42 +476,34 @@ Where so, the note wins.
 4. Then C1 and the rear-engine feel, with the live tuning panel.
 5. Then sound by ear, a real phone, and the freeze.
 
-**Status (2026-12-09):**
-- Step 1 is **DONE** and merged: physics `dac2cc8`, HUD and rules `ba35ddf`, looks and sound `c7720c7`. Hand-over
-  notes are in `docs/trail-handover/wp7-*.md`.
-- **Playtest follow-ups, DONE and approved by ear:**
-  - **Jump and landing sounds:** they go through a louder jump bus with a limiter, and the engine ducks on
-    landing (`Audio.duckFor`). They are pitched, short suspension sounds (spring ring, damper knock,
-    bump-stop rubber, a faint creak), with no long noise, because that sounded like deflating. The metal
-    clang is kept low.
-  - **Bushes:** `BRUSH_DRAG` 0.045 → 0.015. A scale-1.2 shrub now takes 63 → 61 km/h and 90 → 82 km/h.
-  - **Bush sound:** `Vehicle.inBush` → `OffroadAudio.bushes()`: branches slapping, a burst of leaves, a
-    leaf-rustle loop while inside, and twig snaps, kept fairly quiet.
-- **Step 2, the generator rework (A1–A5), DONE** on `claude/trail-wp7-generator-44ffbf` (not merged yet). Open
-  ground has no road band (no ribbon, verge or levelled strip) and is most of a trail; road share 51–70% → 15–23%.
-  The trail follows the land (climb 41–86 → 79–128 m/km, grades up to ~30%), gates are ~3 per km where the line
-  matters, 150–560 m apart and in sight of the last (fallback down to 80 m), whoops rare and even, big jumps
-  1 per 2.5–4 km in every landscape. Rally byte-identical, autopilot 0 resets on all 6 stages, Dune Run phone
-  HIGH +13% draw calls vs rally. Numbers, screenshots and what to playtest: `docs/trail-handover/wp7-generator-handover.md`.
-- **Step 2b, round 2 ("still too scripted"), DONE** on the same branch (not merged yet). Open ground keeps no trace
-  of the route: the land is laid back over the levelled band (hook `groundNear`), the tree corridor is narrow and
-  noisy, grass, stones and soft shrubs grow over the line (hooks `growFrom`/`growOut`), and the tyre tracks are
-  sparse and split over up to three lines. Islands (rocks, tree clumps, bushes) between gates give two or more ways
-  through, and "on trail" grip reaches 45 m. `land()` gets small rolls, bumps and gullies. Rally byte-identical,
-  autopilot 0 resets. Details: round-2 section of `docs/trail-handover/wp7-generator-handover.md`.
-- **Step 2c, round 3 (gradual transitions, less road), DONE** on the same branch (not merged yet). Every join
-  between kinds now eases over 200-400 m (different at each). Width, clarity, ribbon (broken into patches, edges
-  first, hook `stripAt`), growth over the line, tree corridor, levelling, lean, tyre tracks and gate width all
-  follow one blended "open" value. Road (dirt road + two-track) 17-23% → 8-14% per landscape (fixed stages 8%).
-  Rally byte-identical, autopilot 0 resets, Dune Run +9.7% draw calls. Details: round-3 section of the hand-over.
-- **Step 2d, round 4 (a readable line, stage characters), DONE** on `claude/trail-wp7-generator-44ffbf`. Over open
-  ground the line earlier cars took shows gently: worn ground per landscape, steadier main-line tracks, fewer
-  plants on it, cairns, broken bushes and old flags. `TrailSpec.style` ('terrain' | 'speed' | 'mixed', rolled
-  from the seed if absent; `trail/style.ts`) scales relief, micro relief, boulders, feature rates, twist and gates.
-  Fixed stages: Dune Run and Dry Wash speed, High Pasture and Rock Garden terrain, the others mixed. The stage
-  list subtitle needs a one-line change in `mode.ts` (`trailStyleName`). Rally byte-identical, buggy 0 resets,
-  Dune Run +13.2% draw calls. Details: round-4 section of the hand-over.
-- **Next:** step 3, playtest everything together.
+**Status (2026-12-10): DONE and merged into `trail/wp0`** (hand-over notes in `docs/trail-handover/wp7-*.md`):
+
+| Work | Merge / commit |
+| --- | --- |
+| Physics C2–C6: gear hunting (rally too, baselines re-recorded), leaving the trail, roll catapult, landings, soft bushes | `dac2cc8` |
+| HUD and rules B1–B4, A6, A7 | `ba35ddf` |
+| Looks and sound D1–D4 | `c7720c7` |
+| Follow-ups, approved by ear: louder, short jump and landing sounds; lighter bushes with their own sound | `f5835c7` |
+| Generator round 1 (A1–A5): little road, relief, gates guide the way, rare whoops | `04dc670` |
+| Rounds 2 and 3: route hidden on open ground, several ways between gates, gradual fades, less road | `aaebf56` |
+| Every gate mandatory, judged by a real crossing test (`gates.ts`, `scripts/trail-gates-test.ts`) | `f3f58ca` |
+| Round 4: a readable line over open ground, stage styles, gate widths (floor 8 m, open ground 12 m) | `32a3aed`, style in the stage list `3de18c8` |
+| Round 5: gates that read the right way through, boards and lead-in stones | `e8eb4df` |
+| Orange warning gates count like any other | `a9e7be4` |
+| Cacti fall over | `7ba0d5e` |
+| Tidy: trail data in backups (`src/saveData.ts`, `scripts/save-test.ts`), dead code, this plan | branch `claude/trail-wp7-tidy-5e670c` |
+
+**Remaining:**
+- **Phone performance** (in progress in another session). Dune Run on phone HIGH was +21% draw calls over rally
+  after round 5, over the +15% budget.
+- **Live tuning panel** for the bug (in progress in another session).
+- **C1** grip and engine, and the rear-engine feel: playtest rounds with the user.
+- **Sound by ear:** cactus, off-road, engine.
+- **A real phone.**
+- **Freeze the 6 stages** (trail fingerprint baseline) and clear the old trail records, which are invalid since
+  the routes changed.
+- **Release:** version 0.27.0, What's New, README "Trail mode" section including how to add a landscape.
+- **Merge to `main` and push** (the user's call).
 
 ### WP8 · Menu backdrop scenes · Sonnet · S · **DONE (branch `claude/trail-wp8-scenes-e9782b`)**
 
@@ -607,6 +615,12 @@ Version bump, changelog entry (`version.ts`), README section "Trail mode", inclu
   ready: call `setColors()` on `trail.buggyKit().model` with `BUGGY_LIVERIES[settings.trailBuggyColor].colors`, and pass
   the same to `new BuggyModel()` (also on the ULTRA LOW rebuild). Decide between the five liveries and the 12 body
   swatches of the old plan (swatches need accent and stripe derived from the body colour).
+- **A style chooser** in the Trail Builder (terrain / speed / mixed; today the seed rolls it).
+- **Rally roll catapult:** `springGuard` for rally too. It changes rally crashes, so it needs the user's approval
+  and a baseline re-record.
+- Washboard and rock gardens are felt but not seen.
+- The trail still generates co-driver calls (`CALL` / `INTO` in `track.ts`) that are never shown; remove them if
+  trails stay silent.
 
 ## 5. Risks
 
@@ -614,8 +628,8 @@ Version bump, changelog entry (`version.ts`), README section "Trail mode", inclu
 | --- | --- |
 | Hooks change rally behaviour | Byte-identical baselines in WP0, re-run by the checker after every merge |
 | Generalising `newerBiome` moves rally seeds | Rally keeps its exact inputs and salt; `era-check` + fingerprint prove it |
-| Bumps look flat on the 2.5 m grid | Big shapes in the grid; washboard and small rocks as an analytic function shared by physics and shader |
-| Narrow trail + a 2.1 m buggy is frustrating | Wider-FOV trail camera, "neck" calls, forgiving rock push-out |
-| Open pieces confuse players | Never two in a row; next gate smoke visible; HUD gate arrow |
-| Tuning changes break fixed-stage records | Freeze the 6 stages with the trail fingerprint only after WP7; before that, no trail records are kept as "official" |
+| Bumps look flat on the 2.5 m grid | Big shapes in the grid; washboard and small rocks only as physics bumps (not drawn yet) |
+| Narrow trail + a 2.1 m buggy is frustrating | Further-back trail camera, forgiving rock push-out, any line between gates counts |
+| Open ground confuses players (it is most of a trail) | Gate smoke mostly in sight from the last gate, HUD arrow, worn line, tracks and cairns, gates turned the right way; playtest |
+| Tuning changes break fixed-stage records | Freeze the 6 stages with the trail fingerprint only after WP7; clear older trail records then |
 | Smoke columns cost too much on phones | Billboards, nearest 6 animated |
