@@ -491,19 +491,44 @@ Where so, the note wins.
 | Round 5: gates that read the right way through, boards and lead-in stones | `e8eb4df` |
 | Orange warning gates count like any other | `a9e7be4` |
 | Cacti fall over | `7ba0d5e` |
-| Tidy: trail data in backups (`src/saveData.ts`, `scripts/save-test.ts`), dead code, this plan | branch `claude/trail-wp7-tidy-5e670c` |
+| Phone performance: Dune Run +4% draw calls over rally desert at phone size, others under rally | `102ba26` |
+| Live tuning panel for the bug (T), TUNED badge, tuned runs not saved | `f036dd6` |
+| Tidy: trail data in backups (`src/saveData.ts`, `scripts/save-test.ts`), dead code, this plan | `cfd3213` (backup and restore checked in the browser) |
 
 **Remaining:**
-- **Phone performance** (in progress in another session). Dune Run on phone HIGH was +21% draw calls over rally
-  after round 5, over the +15% budget.
-- **Live tuning panel** for the bug (in progress in another session).
-- **C1** grip and engine, and the rear-engine feel: playtest rounds with the user.
+- **In progress, own sessions (2026-12-10):**
+  - Bug colour picker: rally-style turntable, 8–10 colourways each with its own styling, same model.
+  - Flips and resets. Rally cars no longer flung after a side roll (user approved; re-records crash baselines).
+    Trail: on its side or roof for ~3 s → righted where it lies; R rights it in place, or if upright and stuck puts
+    it on the nearest trail point (never past the next gate); no more reset to the last gate. Rally keeps its rule
+    (auto only with Auto reset on). Both: a sturdier "can't get back" check.
+  - Full Trail Builder: style, time/weather/season, gates and road, jumps and hills, sections that change along
+    longer trails; in share codes, old codes unchanged.
+- **C1** grip and engine, and the rear-engine feel: playtest rounds with the user, using the T panel.
 - **Sound by ear:** cactus, off-road, engine.
 - **A real phone.**
 - **Freeze the 6 stages** (trail fingerprint baseline) and clear the old trail records, which are invalid since
   the routes changed.
-- **Release:** version 0.27.0, What's New, README "Trail mode" section including how to add a landscape.
+- **Release:** version 0.27.0; README "Trail mode" section is written (add the builder, colours and resets once
+  merged); What's New draft below.
 - **Merge to `main` and push** (the user's call).
+
+**What's New draft** (for `CHANGELOG` in `src/version.ts` at release; update once the open sessions land):
+
+```ts
+{
+  version: '0.27.0',
+  date: '<release date>',
+  title: 'Trail mode',
+  notes: [
+    'A second game: switch the main menu from RALLY to TRAIL for off-road racing in a Baja Bug across desert, moorland, alpine meadows and jungle.',
+    'No road to follow: find your own line across open ground through every smoke gate, in order. An arrow points to the next one.',
+    'Six trail stages, each built for speed, terrain or a mix, plus a Trail Builder for seeded, shared, saved and endless trails.',
+    'Knock over cacti, push through bushes and land big jumps; press T during a trail run to tune the bug.',
+    'Rally: the gearbox no longer hunts between gears on slow climbs.',
+  ],
+},
+```
 
 ### WP8 · Menu backdrop scenes · Sonnet · S · **DONE (branch `claude/trail-wp8-scenes-e9782b`)**
 
