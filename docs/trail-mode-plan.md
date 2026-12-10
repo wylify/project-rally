@@ -179,9 +179,13 @@ Per km, on average, tuned per biome:
 - The HUD shows `GATES n / total` under the clock, and the time at each gate against the record. It has an
   arrow to the next gate, always on, in the co-driver call's place; trail runs have no co-driver and no sector
   splits. The minimap is off on trails unless Settings → MINIMAP → IN TRAIL turns it on.
-- Leaving the trail is allowed, and so is any line between gates. There is no auto reset on trails except far
-  out of bounds (150 m off the corridor). R goes back to the **last gate passed**. If that gate is more than 300 m
-  back, R goes back to the trail where the car is instead, but never past a gate still to pass.
+- Leaving the trail is allowed, and so is any line between gates. Resets (WP7, user's decision; see
+  `docs/trail-handover/wp7-resets-handover.md`): a car on its side or roof for 3 s is set back on its wheels
+  **where it lies**, facing the same way, nudged clear of rocks, trees, cacti, water and steep ground (onto the
+  trail if there's nowhere clear within 10 m). R does the same for a car on its side or roof; for a car stuck on
+  its wheels R puts it on the **nearest point of the trail**, facing along it. Far out of bounds (150 m off the
+  corridor) and water reset on their own, onto the nearest point of the trail. No reset ever goes past a gate
+  still to pass, and none goes back to the last gate.
   WRONG WAY only fires when the car is also heading away from the next gate.
 - Damage is the same as rally (Q7). Cairns break into stones and cacti fall over (some speed and damage); bushes
   slow the car a little.

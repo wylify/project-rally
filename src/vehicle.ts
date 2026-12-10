@@ -33,7 +33,7 @@ export const defaultParams = {
   wheelRadius: 0.33,
   antiRoll: 9000,
   rollover: 1, // 0 = can't roll; 1 = reckless sideways slides can trip the car over
-  springGuard: 0, // 0 = off (rally); 1 = springs fade as the car tips over and never fling a corner out (SPRING_OUT)
+  springGuard: 1, // 1 = springs fade as the car tips over and never fling a corner out (SPRING_OUT); 0 = the old rally springs (launched a car lying on its side)
   bodyDamping: 12, // extra roll/pitch damping (1/s): settles body rocking without hardening bumps
   gripScale: 1.4,
   loadSensitivity: 0.1,
@@ -292,6 +292,8 @@ export class Vehicle {
   airborne = false;
   impact = 0; // magnitude of last collision impulse (decays)
   bodyScrape = 0;
+  /** Wheels standing on the ground after the last step (wheelsDown). */
+  private standing = 4;
 
   private readonly bodyPoints: THREE.Vector3[] = [];
   /** Knocks since the last time someone read (and emptied) this. */
@@ -570,6 +572,7 @@ export class Vehicle {
     }
 
     const down2 = 0.5 * P.downforce * this.effects.downforce * this.speed * this.speed;
+    let standing = 0;
     for (let i = 0; i < 4; i++) {
       const wh = this.wheels[i];
       if (!wh.contact) {
@@ -596,6 +599,8 @@ export class Vehicle {
         suspF[i] = Math.min(suspF[i], Math.max(0, ((SPRING_OUT - out) * m) / 4 / dt) / guard);
       }
       wh.load = suspF[i];
+      // (Read only: wheelsDown().)
+      if (suspF[i] > 0.15 * staticLoad && this.up.dot(n) > 0.5) standing++;
       // Tyre carcass flex filters high-frequency load spikes.
       wh.tyreLoad += (suspF[i] - wh.tyreLoad) * (1 - Math.exp(-dt * 35));
       const N = wh.tyreLoad;
@@ -699,6 +704,7 @@ export class Vehicle {
       const latSlide = smoothstep(0.6, 2.2, xn);
       wh.slide = Math.max(latSlide, locked ? 1 : 0, spinning ? 0.8 : 0) * smoothstep(1, 5, this.speed + (spinning ? 5 : 0));
     }
+    this.standing = standing;
 
     // ------------------------------------------------------------ body vs ground
     this.bodyScrape = 0;
@@ -1301,6 +1307,12 @@ export class Vehicle {
   private crashAngular(r: THREE.Vector3, d: THREE.Vector3): number {
     const rxd = tmp.f.crossVectors(r, d);
     return this.crashInvInertia(rxd, tmp.g).cross(r).dot(d);
+  }
+
+  /** Wheels the car stands on: touching the ground under the body (not lying
+   *  along it) and carrying real weight. Under two, it's on its side or roof. */
+  wheelsDown(): number {
+    return this.standing;
   }
 
   get kmh(): number {

@@ -71,6 +71,7 @@ import { MENU_SCENES } from './menuScene';
 import { makeBuggy, makeRallyCar } from './trail/vehicle';
 import { TrailTuning, TUNE_GROUPS, REAR_ENGINE_PRESET } from './trail/tuning';
 import type { TrailTrack } from './trail/track';
+import { tipped, onSideOrRoof, rightInPlace } from './trail/recover';
 import type { TrailView } from './trail/view';
 import type { TrailSpec } from './trail/types';
 import { carryWheels, putWheelsBack } from './wheelPose';
@@ -313,6 +314,8 @@ let splits: number[] = [];
 let splitMsgTimer = 0;
 let best: BestRun | null = null;
 let stuckTimer = 0;
+/** How long the car has lain on its side or roof (recover.ts `tipped`). */
+let tippedTimer = 0;
 let waterTimer = 0;
 let lastCalled = -1;
 const recorder = new GhostRecorder();
@@ -859,7 +862,7 @@ function startRun(): void {
   splits = [];
   splitMsgTimer = 0;
   lastCalled = -1;
-  stuckTimer = 0;
+  stuckTimer = tippedTimer = 0;
   best = endless?.trail ? trail.loadTrailBest(endless.trail) : endless ? loadBest(endlessKey(endless.cfg)) : loadBest(currentSpec.id);
   recorder.reset();
   chase.recentre();
@@ -3334,14 +3337,32 @@ function trailGatesWork(budgetMs: number): void {
   setProgressMarks(list.map((i) => (i - tr.startIndex) / (tr.finishIndex - tr.startIndex)));
 }
 
-function resetToRoad(): void {
+/** Puts the car back on the road. Rally: where it last drove on the road.
+ *  Trail: onto the nearest point of the trail (or sample `at`), facing along
+ *  it, never past the next gate still to pass. */
+function resetToRoad(at?: number): void {
   if (!stage) return;
   offTrackTimer = 0;
-  stuckTimer = 0;
-  // Trail: back at the last gate gone by (the route between gates is free).
-  // (Progress follows: the gate may be further back than it looks for the car.)
-  if (trailRun) progress = lastGood = trailRun.reset(car, Math.max(progress, lastGood));
+  stuckTimer = tippedTimer = 0;
+  if (trailRun) progress = lastGood = trailRun.reset(car, at ?? trailRun.nearest(car.p.x, car.p.z, progress));
   else car.reset(stage, Math.max(stage.startIndex, lastGood - 4));
+  afterTeleport();
+}
+
+/** Trail: a car on its side or roof set back on its wheels where it lies,
+ *  facing the same way, nudged clear of rocks, trees, water and steep ground
+ *  (trail/recover.ts); onto the trail when there's nowhere clear near it. */
+function rightCar(): void {
+  if (!stage || !trailRun) return;
+  // (Never set down further past the next gate than it lay.)
+  if (!rightInPlace(trailRun.track, car, trailRun.nextGate())) return resetToRoad();
+  offTrackTimer = 0;
+  stuckTimer = tippedTimer = 0;
+  afterTeleport();
+}
+
+/** After the car is moved: no false landing, gate crossing or camera swoop. */
+function afterTeleport(): void {
   audio.resetOffroad();
   prevP.copy(car.p);
   prevQ.copy(car.q);
@@ -3424,7 +3445,11 @@ function frame(now: number): void {
     openPause();
   }
   // (Not on the frame a menu press resumed the game.)
-  if (driving && (state === 'running' || state === 'countdown') && input.consume('KeyR', 'act:reset', 'touch:reset')) resetToRoad();
+  if (driving && (state === 'running' || state === 'countdown') && input.consume('KeyR', 'act:reset', 'touch:reset')) {
+    // Trail: a car on its side or roof is righted where it lies; otherwise back onto the trail.
+    if (trailRun && onSideOrRoof(car)) rightCar();
+    else resetToRoad();
+  }
   if (controllerOpen()) controllerMenu.update(dt);
   updateTouchVisibility();
   checkTilt();
@@ -3580,7 +3605,10 @@ function frame(now: number): void {
     } else waterTimer = 0;
     // (Trail: measured from the edge of the trail's corridor.)
     const offBy = trailRun ? trailRun.offBy(car.p.x, car.p.z, progress) : stage.distanceToRoad(car.p.x, car.p.z);
-    const stuck = car.up.y < 0.3 || (state === 'running' && car.speed < 1 && offBy > 8);
+    // On its side or roof (also propped up on a bank or a rock), or stuck off the road.
+    const flipped = tipped(car);
+    tippedTimer = flipped ? tippedTimer + dt : 0;
+    const stuck = flipped || (state === 'running' && car.speed < 1 && offBy > 8);
     stuckTimer = stuck ? stuckTimer + dt : 0;
     const farOff = trailRun ? offBy > trail.TRAIL_OUT_OF_BOUNDS - 30 : offTrackTimer > 0.8;
     // (Trail: a gate to go back for, or the finish waiting on gates.)
@@ -3687,8 +3715,11 @@ function checkWrongWay(): void {
   } else if (wrongWayTime < 0.3) wrongWayShown = false;
 }
 
-/** Puts the car back when it is far off the road, on its roof, stuck, or
- *  (endless) heading back the wrong way. */
+/** Trail: seconds on its side or roof before the car is righted where it lies. */
+const TRAIL_RIGHT_AFTER = 3;
+/** Puts the car back when it is far off the road, on its roof or side, stuck,
+ *  or (endless) heading back the wrong way. Trail: rights a car on its side
+ *  or roof where it lies. */
 function autoReset(dt: number, offBy: number): void {
   if (!stage) return;
   let why = '';
@@ -3696,20 +3727,27 @@ function autoReset(dt: number, offBy: number): void {
   const ahead = trailRun ? trailRun.backLimit(maxProgress) : maxProgress;
   if (endless && progress < ahead - 350) why = 'WRONG WAY';
   if (trailRun) {
-    // Trail: no auto reset (any route between gates is allowed, and R goes
-    // back to the last gate); only far out of bounds is a safety net.
+    // Trail: any route between gates is allowed, so no reset for being off
+    // the trail or stuck (R puts it back on the trail); far out of bounds is
+    // a safety net. A car on its side or roof is righted where it lies.
     offTrackTimer = offBy > trail.TRAIL_OUT_OF_BOUNDS ? offTrackTimer + dt : 0;
     if (offTrackTimer > 1.5) why = 'OUT OF BOUNDS';
+    else if (tippedTimer > TRAIL_RIGHT_AFTER) {
+      resets++;
+      rightCar();
+      toast('BACK ON YOUR WHEELS');
+      return;
+    }
   } else if (settings.autoReset) {
     // Beyond ~40 m (out of the carved corridor) it counts three times as fast.
     offTrackTimer = offBy > 28 ? offTrackTimer + dt * (offBy > 60 ? 3 : 1) : Math.max(0, offTrackTimer - dt * 2);
     if (offTrackTimer > 2.5) why = 'TOO FAR FROM THE ROAD';
-    else if (stuckTimer > 4) why = car.up.y < 0.3 ? 'ON THE ROOF' : 'STUCK';
+    else if (stuckTimer > 4) why = car.up.y < -0.5 ? 'ON THE ROOF' : tippedTimer > 0 ? 'ON ITS SIDE' : 'STUCK';
   } else offTrackTimer = 0;
   if (!why) return;
   if (why === 'WRONG WAY') lastGood = ahead;
   resets++;
-  resetToRoad();
+  resetToRoad(why === 'WRONG WAY' && trailRun ? ahead : undefined);
   toast(`${why} · BACK ON THE ${trailRun ? 'TRAIL' : 'ROAD'}`);
 }
 
@@ -3833,7 +3871,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
+(window as unknown as { game: unknown }).game = { car, input, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(i + 4); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {
