@@ -28,7 +28,8 @@ export const TRAIL_STAGES: TrailSpec[] = [
 /** "SPEED", "TERRAIN" or "MIXED": what a trail is about, for the stage lists
  *  (its own style, or the one its seed rolls: style.ts). */
 export function trailStyleName(spec: TrailSpec): string {
-  return STYLE_NAME[trailStyleOf(spec)];
+  const km = spec.build?.sectionKm;
+  return km ? `CHANGING EVERY ${km} KM` : STYLE_NAME[trailStyleOf(spec)];
 }
 
 /** A trail stage from any seed (the same seed and era always give the same stage). */

@@ -22,6 +22,7 @@ import type * as THREE from 'three';
 import type { EraEntrant } from '../biomes';
 import type { Season, Surface } from '../biomes';
 import type { WheelState } from '../vehicle';
+import type { TimeOfDay, Weather } from '../weather';
 
 // ---------------------------------------------------------------- seeds and storage
 
@@ -132,6 +133,37 @@ export interface TrailSpec {
   era: number;
   /** What the trail is about (trail/style.ts); absent: rolled from the seed. */
   style?: TrailStyle;
+  /** The TRAIL BUILDER's choices (trail/build.ts); absent: all AUTO / NORMAL,
+   *  which builds exactly the trail the seed gives without them. */
+  build?: TrailBuild;
+}
+
+/** A step either way from normal (absent: normal). */
+export type TrailStep = -1 | 1;
+
+/** What the TRAIL BUILDER can choose beyond seed, landscape and length. Every
+ *  field is optional: absent is AUTO (or NORMAL), so an old spec, saved trail
+ *  or share code builds the same trail as before (trail/build.ts). */
+export interface TrailBuild {
+  /** The style changes every this many km, turn by turn (terrain, speed,
+   *  mixed) from the one the seed rolls (no `style` then). */
+  sectionKm?: number;
+  /** Fewer (-1) or more (1) route gates. */
+  gates?: TrailStep;
+  /** Tighter (-1) or wider (1) gates. */
+  width?: TrailStep;
+  /** Less (-1) or more (1) of the trail is a road or track (else open ground). */
+  road?: TrailStep;
+  /** Fewer (-1) or more (1) jumps, kickers and whoops. */
+  jumps?: TrailStep;
+  /** Gentler (-1) or steeper (1) ground. */
+  hills?: TrailStep;
+  /** Conditions; absent: as the game's TIME OF DAY / WEATHER, and the landscape's season. */
+  time?: TimeOfDay;
+  weather?: Weather;
+  season?: Season;
+  /** The weather moves on along the trail (every 2 km). */
+  changing?: boolean;
 }
 
 /** What a trail is about: a slow, technical terrain challenge, a fast run

@@ -30,8 +30,13 @@ import { TrailTrack } from './track';
 import { TrailView } from './view';
 import { TRAIL_STORE } from './types';
 import { pastGate, throughGate } from './gates';
-import type { Gate, TrailFeatureKind, TrailSpec } from './types';
+import type { Gate, TrailBuild, TrailFeatureKind, TrailSpec, TrailStep, TrailStyle } from './types';
+import { TIMES, TIME_LABEL, WEATHERS, WEATHER_LABEL } from '../weather';
 import type { TimeOfDay, Weather } from '../weather';
+import { SEASONS, SEASON_LABEL } from '../seasons';
+import type { Season } from '../biomes';
+import { SECTION_KMS, STEP_LABEL, buildText, parseOptsCode, sectionsText, trailOptsCode, withTrailBuild } from './build';
+import { STYLE_NAME, trailStyleOf } from './style';
 
 /** Sector length of a trail. Trails show no splits, gantries or weather
  *  changes, but generation shared with the rally road still steps round the
@@ -121,24 +126,31 @@ export function removeSavedTrail(key: string): void {
 }
 
 // ------------------------------------------------------------------ share codes
-/** "TRAIL-<seed>-<LANDSCAPE>-<km>[-E<era>]" (km 0: an endless run). Rally codes
- *  start with a digit, so the two can never be mistaken for each other. */
+/** "TRAIL-<seed>-<LANDSCAPE>-<km>[-E<era>][-<options>]" (km 0: an endless
+ *  run; options: the TRAIL BUILDER's choices, trail/build.ts). Rally codes
+ *  start with a digit, so the two can never be mistaken for each other. A
+ *  fixed stage's code is its seed's (it parses back to the stage). */
 export function trailShareCode(spec: TrailSpec): string {
-  return `TRAIL-${spec.seed}-${spec.biome.toUpperCase()}-${spec.lengthKm}${spec.era ? `-E${spec.era}` : ''}`;
+  const fixed = !spec.id.startsWith('trail-seed:') && !spec.id.startsWith('trail-endless:');
+  const opts = fixed ? '' : trailOptsCode(spec);
+  return `TRAIL-${spec.seed}-${spec.biome.toUpperCase()}-${spec.lengthKm}${spec.era ? `-E${spec.era}` : ''}${opts ? `-${opts}` : ''}`;
 }
 
 /** The trail a share code stands for, or null if it is not a trail code. */
 export function parseTrailCode(text: string): TrailSpec | null {
-  const m = /^TRAIL-(\d+)-([A-Z]+)-(\d+)(?:-E(\d+))?$/i.exec(text.trim().replace(/\s+/g, ''));
+  const m = /^TRAIL-(\d+)-([A-Z]+)-(\d+)(?:-E(\d+))?(?:-((?:[A-Z]\d+)+))?$/i.exec(text.trim().replace(/\s+/g, ''));
   if (!m) return null;
   const biome = m[2].toLowerCase();
   if (!TRAIL_BIOMES.some((b) => b.id === biome)) return null;
   const seed = Number(m[1]) % 2 ** 31;
   const km = Math.min(50, Number(m[3]));
   const era = Number(m[4] ?? 0);
-  const fixed = TRAIL_STAGES.find((s) => s.seed === seed && s.biome === biome && s.lengthKm === km && s.era === era);
+  const opts = m[5] ? parseOptsCode(m[5]) : { build: {} };
+  if (!opts) return null;
+  const fixed = !m[5] && TRAIL_STAGES.find((s) => s.seed === seed && s.biome === biome && s.lengthKm === km && s.era === era);
   if (fixed) return fixed;
-  return km === 0 ? { ...trailEndlessSpec(biome, seed, 0), era } : trailSpecFromSeed(seed, era, { biome, lengthKm: km });
+  const spec = km === 0 ? { ...trailEndlessSpec(biome, seed, 0), era } : trailSpecFromSeed(seed, era, { biome, lengthKm: km });
+  return withTrailBuild(spec, opts.style, opts.build);
 }
 
 // ------------------------------------------------------------------ the run
@@ -496,12 +508,13 @@ export function buggyLift(groundY: number): number {
 }
 
 // ------------------------------------------------------------------ building a run
+/** (Conditions not chosen in the TRAIL BUILDER: the game's TIME OF DAY and WEATHER.) */
 export function trailTrack(spec: TrailSpec): TrailTrack {
   return new TrailTrack(spec, {
-    time: settings.stageTime as TimeOfDay | 'random',
-    weather: settings.stageWeather as Weather | 'random',
+    time: spec.build?.time ?? (settings.stageTime as TimeOfDay | 'random'),
+    weather: spec.build?.weather ?? (settings.stageWeather as Weather | 'random'),
     sectorKm: TRAIL_SECTOR_KM,
-    changing: false,
+    changing: !!spec.build?.changing,
   });
 }
 
@@ -513,9 +526,17 @@ export function trailView(track: TrailTrack, quality: number, reach: number): Tr
 export { TRAIL_MENU_SCENES, menuSmokeCount, menuSmokeUpdate, trailSceneDresser } from './menuScenes';
 
 // ------------------------------------------------------------------ menus
+/** A row's place in the menu: its group heading, and whether its value was
+ *  chosen (with a ✕ to put it back to AUTO). */
+export interface RowExtra {
+  group?: string;
+  chosen?: boolean;
+  reset?: () => void;
+}
+
 /** What the trail menus need of the game. */
 export interface TrailMenuHost<Item> {
-  item(label: string, action: () => void, sub?: string, extra?: Partial<Item>): Item;
+  item(label: string, action: () => void, sub?: string, extra?: Partial<Item> | RowExtra): Item;
   openList(title: string, sub: string, body: string, items: Item[], back: () => void, sel?: number | string): void;
   openMain(sel?: string): void;
   start(spec: TrailSpec, back: () => void): void;
@@ -525,7 +546,7 @@ export interface TrailMenuHost<Item> {
   confirm(key: string, question: string): boolean;
   fmt(t: number): string;
   /** Stepper rows: an item with ◀ ▶. */
-  stepper(label: string, value: string, step: (dir: -1 | 1) => void, action?: () => void, hint?: string): Item;
+  stepper(label: string, value: string, step: (dir: -1 | 1) => void, action?: () => void, hint?: string, extra?: RowExtra): Item;
 }
 
 const kmText = (km: number) => (km === 0 ? 'FOREVER' : `${km} KM`);
@@ -554,17 +575,110 @@ export function openTrailStages<Item>(h: TrailMenuHost<Item>, sel: number | stri
   h.openList('TRAIL STAGES', 'Drive the buggy through every smoke gate, in order, any way you like between them.', '', items, () => h.openMain('TRAIL STAGES'), sel);
 }
 
+/** The TRAIL BUILDER's choices beyond seed, landscape and length (both modes). */
+function builderOpts(): { style?: TrailStyle; build: TrailBuild } {
+  return parseOptsCode(settings.trailOpts) ?? { build: {} };
+}
+
+function storeOpts(style: TrailStyle | undefined, build: TrailBuild): void {
+  settings.trailOpts = trailOptsCode({ style, build });
+}
+
 /** The spec the TRAIL BUILDER's seed page stands for. */
 export function builderSpec(): TrailSpec {
   const force: { biome?: string; lengthKm?: number } = {};
   if (settings.trailBiome !== 'auto') force.biome = settings.trailBiome;
   if (settings.trailKm > 0) force.lengthKm = settings.trailKm;
-  return trailSpecFromSeed(settings.trailSeed, TRAIL_ERA, force);
+  const o = builderOpts();
+  // (A style the seed rolls by itself is left out: the trail keeps its own id and code.)
+  const style = o.style === trailStyleOf({ seed: settings.trailSeed }) ? undefined : o.style;
+  return withTrailBuild(trailSpecFromSeed(settings.trailSeed, TRAIL_ERA, force), style, o.build);
 }
 
 function stepIn<T>(list: readonly T[], cur: T, dir: -1 | 1): T {
   const i = list.indexOf(cur);
   return list[(Math.max(0, i) + dir + list.length) % list.length];
+}
+
+type StyleChoice = TrailStyle | 'auto' | 'changing';
+const STYLE_CHOICES: StyleChoice[] = ['auto', 'terrain', 'speed', 'mixed', 'changing'];
+const STEPS: (TrailStep | 0)[] = [-1, 0, 1];
+type StepKey = 'gates' | 'width' | 'road' | 'jumps' | 'hills';
+/** Section length a changing trail starts with (km). */
+const SECTION_DEFAULT = 2;
+
+/** The builder's rows for the choices both modes share. `seed`: the trail's
+ *  seed, or null on an endless run (a new one each start). */
+function choiceRows<Item>(h: TrailMenuHost<Item>, set: (f: () => void, label: string) => void, seed: number | null, biome: string | null): Item[] {
+  const o = builderOpts();
+  const b = o.build;
+  const change = (label: string, f: (style: TrailStyle | undefined, b: TrailBuild) => TrailStyle | undefined) =>
+    set(() => {
+      const nb = { ...b };
+      storeOpts(f(o.style, nb), nb);
+    }, label);
+  const row = (label: string, group: string, value: string, chosen: boolean, step: (d: -1 | 1) => void, reset: () => void) => h.stepper(label, value, step, undefined, undefined, { group, chosen, reset });
+
+  // ---- what the trail is about
+  const style: StyleChoice = b.sectionKm ? 'changing' : (o.style ?? 'auto');
+  const seedStyle = seed === null ? 'NEW EACH RUN' : STYLE_NAME[trailStyleOf({ seed })];
+  const styleText = (c: StyleChoice) => (c === 'auto' ? `AUTO · ${seedStyle}` : c === 'changing' ? 'CHANGING · SECTIONS' : STYLE_NAME[c]);
+  const setStyle = (c: StyleChoice) =>
+    change('STYLE', (_s, nb) => {
+      if (c === 'changing') nb.sectionKm = nb.sectionKm || SECTION_DEFAULT;
+      else delete nb.sectionKm;
+      return c === 'auto' || c === 'changing' ? undefined : c;
+    });
+  const rows: Item[] = [row('STYLE', 'TRAIL', styleText(style), style !== 'auto', (d) => setStyle(stepIn(STYLE_CHOICES, style, d)), () => setStyle('auto'))];
+  if (b.sectionKm) {
+    const km = b.sectionKm;
+    rows.push(row('SECTIONS', 'TRAIL', seed === null ? `EVERY ${km} KM · TERRAIN, SPEED, MIXED IN TURN` : sectionsText(seed, km), km !== SECTION_DEFAULT, (d) => change('SECTIONS', (st, nb) => ((nb.sectionKm = stepIn(SECTION_KMS, km, d)), st)), () => change('SECTIONS', (st, nb) => ((nb.sectionKm = SECTION_DEFAULT), st))));
+  }
+
+  // ---- gates and road, jumps and hills: NORMAL or a step either way
+  const stepRow = (label: string, group: string, key: StepKey) => {
+    const v = b[key] ?? 0;
+    const put = (x: TrailStep | 0) => change(label, (st, nb) => {
+      if (x) nb[key] = x;
+      else delete nb[key];
+      return st;
+    });
+    return row(label, group, STEP_LABEL[key][v + 1], v !== 0, (d) => put(stepIn(STEPS, v, d)), () => put(0));
+  };
+  rows.push(
+    stepRow('GATES', 'GATES AND ROAD', 'gates'),
+    stepRow('GATE WIDTH', 'GATES AND ROAD', 'width'),
+    stepRow('ROAD', 'GATES AND ROAD', 'road'),
+    stepRow('JUMPS', 'JUMPS AND HILLS', 'jumps'),
+    stepRow('HILLS', 'JUMPS AND HILLS', 'hills'),
+  );
+
+  // ---- conditions: AUTO or one of each
+  const cond = <K extends 'time' | 'weather' | 'season', V extends NonNullable<TrailBuild[K]>>(label: string, key: K, list: readonly V[], names: Record<V, string>, auto: string) => {
+    const v = b[key] as V | undefined;
+    const put = (x: V | undefined) => change(label, (st, nb) => {
+      if (x) (nb as Record<string, unknown>)[key] = x;
+      else delete nb[key];
+      return st;
+    });
+    const all: (V | undefined)[] = [undefined, ...list];
+    return row(label, 'CONDITIONS', v ? names[v] : `AUTO · ${auto}`, !!v, (d) => put(stepIn(all, v, d)), () => put(undefined));
+  };
+  const gameTime = settings.stageTime === 'random' ? 'SUITS THE PLACE' : TIME_LABEL[settings.stageTime as TimeOfDay];
+  const gameWeather = settings.stageWeather === 'random' ? 'SUITS THE PLACE' : WEATHER_LABEL[settings.stageWeather as Weather];
+  rows.push(
+    cond('TIME OF DAY', 'time', TIMES, TIME_LABEL, gameTime),
+    cond('WEATHER', 'weather', WEATHERS, WEATHER_LABEL, gameWeather),
+    cond('SEASON', 'season', SEASONS as Season[], SEASON_LABEL, biome ? SEASON_LABEL[trailBiomeById(biome).season] : 'THE LANDSCAPE\'S OWN'),
+    row('WEATHER CHANGES', 'CONDITIONS', b.changing ? 'ON · EVERY 2 KM' : 'OFF', !!b.changing, () => change('WEATHER CHANGES', (st, nb) => ((nb.changing = !nb.changing || undefined), st)), () => change('WEATHER CHANGES', (st, nb) => (delete nb.changing, st))),
+  );
+  return rows;
+}
+
+/** How many of the builder's choices are made. */
+function choicesMade(): number {
+  const o = builderOpts();
+  return (o.style ? 1 : 0) + Object.keys(o.build).length;
 }
 
 export function openTrailBuilder<Item>(h: TrailMenuHost<Item>, sel: number | string = 0): void {
@@ -576,15 +690,20 @@ export function openTrailBuilder<Item>(h: TrailMenuHost<Item>, sel: number | str
     reopen(label);
   };
   const biomeIds = TRAIL_BIOMES.map((b) => b.id);
-  const items: Item[] = [
-    h.stepper('MODE', settings.trailBuilder === 'seed' ? 'TRAIL FROM A SEED' : 'ENDLESS RUN', () => set(() => (settings.trailBuilder = settings.trailBuilder === 'seed' ? 'endless' : 'seed'), 'MODE')),
-  ];
+  const seedMode = settings.trailBuilder === 'seed';
+  const modeRow = h.stepper('MODE', seedMode ? 'TRAIL FROM A SEED' : 'ENDLESS RUN', () => set(() => (settings.trailBuilder = seedMode ? 'endless' : 'seed'), 'MODE'));
+  const made = choicesMade();
+  const items: Item[] = [];
   let body = '';
-  if (settings.trailBuilder === 'seed') {
+  if (seedMode) {
     const spec = builderSpec();
     const code = trailShareCode(spec);
-    body = `<p>${spec.name.toUpperCase()} · ${kmText(spec.lengthKm)}</p><p>Share code: <b>${code}</b></p>`;
+    const what = buildText(spec.build);
+    body = `<p>${spec.name.toUpperCase()} · ${kmText(spec.lengthKm)} · ${trailStyleName(spec)}${what ? ` · ${what}` : ''}</p><p>Share code: <b>${code}</b></p>`;
+    const chosen = made + (settings.trailBiome !== 'auto' ? 1 : 0) + (settings.trailKm ? 1 : 0);
     items.push(
+      h.item('START', () => h.start(builderSpec(), () => openTrailBuilder(h, 'START')), trailSub(spec, h.fmt)),
+      modeRow,
       h.stepper('SEED', String(settings.trailSeed), (d) => set(() => (settings.trailSeed = (settings.trailSeed + d + 2 ** 31) % 2 ** 31), 'SEED'), () => {
         const v = prompt('Seed (or a TRAIL- share code):', String(settings.trailSeed));
         if (v === null) return;
@@ -598,30 +717,41 @@ export function openTrailBuilder<Item>(h: TrailMenuHost<Item>, sel: number | str
         saveSettings();
         reopen('SEED');
       }, 'press to type a seed or a code'),
-      h.stepper('LANDSCAPE', settings.trailBiome === 'auto' ? `AUTO · ${trailBiomeById(spec.biome).name}` : trailBiomeById(settings.trailBiome).name, (d) => set(() => (settings.trailBiome = stepIn(['auto', ...biomeIds], settings.trailBiome, d)), 'LANDSCAPE')),
-      h.stepper('LENGTH', settings.trailKm ? `${settings.trailKm} KM` : `AUTO · ${spec.lengthKm} KM`, (d) => set(() => (settings.trailKm = stepIn(SEED_KM, settings.trailKm, d)), 'LENGTH')),
-      h.item('START', () => h.start(builderSpec(), () => openTrailBuilder(h, 'START')), trailSub(spec, h.fmt)),
-      h.item('RANDOM SEED', () => set(() => (settings.trailSeed = (Math.random() * 2 ** 31) | 0), 'RANDOM SEED')),
-      h.item('COPY CODE', () => void h.copy(code).then((ok) => h.toast(ok ? `Copied ${code}` : code)), code),
+      h.item('RANDOM SEED', () => set(() => (settings.trailSeed = (Math.random() * 2 ** 31) | 0), 'RANDOM SEED'), 'keeps your choices'),
+      h.item('RESET ALL', () => set(() => {
+        settings.trailOpts = '';
+        settings.trailBiome = 'auto';
+        settings.trailKm = 0;
+      }, 'RESET ALL'), chosen ? `${chosen} chosen · all back to AUTO` : 'everything is the seed\'s own'),
+      h.stepper('LANDSCAPE', settings.trailBiome === 'auto' ? `AUTO · ${trailBiomeById(spec.biome).name}` : trailBiomeById(settings.trailBiome).name, (d) => set(() => (settings.trailBiome = stepIn(['auto', ...biomeIds], settings.trailBiome, d)), 'LANDSCAPE'), undefined, undefined, { group: 'TRAIL', chosen: settings.trailBiome !== 'auto', reset: () => set(() => (settings.trailBiome = 'auto'), 'LANDSCAPE') }),
+      h.stepper('LENGTH', settings.trailKm ? `${settings.trailKm} KM` : `AUTO · ${spec.lengthKm} KM`, (d) => set(() => (settings.trailKm = stepIn(SEED_KM, settings.trailKm, d)), 'LENGTH'), undefined, undefined, { group: 'TRAIL', chosen: !!settings.trailKm, reset: () => set(() => (settings.trailKm = 0), 'LENGTH') }),
+      ...choiceRows(h, set, settings.trailSeed, spec.biome),
+      h.item('COPY CODE', () => void h.copy(code).then((ok) => h.toast(ok ? `Copied ${code}` : code)), code, { group: 'SHARE' }),
       h.item(isTrailSaved(spec) ? 'SAVED' : 'SAVE TRAIL', () => {
         const name = h.askName(loadSavedTrails().find((s) => s.key === savedKey(spec))?.name ?? spec.name);
         if (name === null) return;
         h.toast(saveTrail(spec, name) ? `Saved as ${name}` : 'Could not save: storage is full');
         reopen('SAVED');
-      }, 'keep it in SAVED TRAILS'),
+      }, 'keep it in SAVED TRAILS', { group: 'SHARE' }),
     );
   } else {
-    body = '<p>A trail that goes on: a new route every start.</p>';
+    const what = buildText(builderOpts().build);
+    body = `<p>A trail that goes on: a new route every start.${what ? ` ${what}.` : ''}</p>`;
     items.push(
-      h.stepper('LANDSCAPE', trailBiomeById(settings.trailEndlessBiome).name, (d) => set(() => (settings.trailEndlessBiome = stepIn(biomeIds, settings.trailEndlessBiome, d)), 'LANDSCAPE')),
-      h.stepper('LENGTH', kmText(settings.trailEndlessKm), (d) => set(() => (settings.trailEndlessKm = stepIn(ENDLESS_KM, settings.trailEndlessKm, d)), 'LENGTH')),
-      h.item('START', () => h.start(endlessSpec(), () => openTrailBuilder(h, 'START')), trailSub(trailEndlessSpec(settings.trailEndlessBiome, 0, settings.trailEndlessKm), h.fmt)),
+      h.item('START', () => h.start(endlessSpec(), () => openTrailBuilder(h, 'START')), trailSub(endlessSpec(0), h.fmt)),
+      modeRow,
+      h.item('RESET ALL', () => set(() => (settings.trailOpts = ''), 'RESET ALL'), made ? `${made} chosen · all back to AUTO` : 'everything on AUTO'),
+      h.stepper('LANDSCAPE', trailBiomeById(settings.trailEndlessBiome).name, (d) => set(() => (settings.trailEndlessBiome = stepIn(biomeIds, settings.trailEndlessBiome, d)), 'LANDSCAPE'), undefined, undefined, { group: 'TRAIL' }),
+      h.stepper('LENGTH', kmText(settings.trailEndlessKm), (d) => set(() => (settings.trailEndlessKm = stepIn(ENDLESS_KM, settings.trailEndlessKm, d)), 'LENGTH'), undefined, undefined, { group: 'TRAIL' }),
+      ...choiceRows(h, set, null, settings.trailEndlessBiome),
     );
   }
   items.push(h.item('BACK', back));
   h.openList('TRAIL BUILDER', 'Make a trail of your own.', body, items, back, sel);
 
   function applyCode(c: TrailSpec): void {
+    // (A fixed stage's code brings its style along: the trail is the stage's.)
+    settings.trailOpts = trailOptsCode(c);
     if (c.lengthKm === 0) {
       settings.trailBuilder = 'endless';
       settings.trailEndlessBiome = c.biome;
@@ -637,7 +767,8 @@ export function openTrailBuilder<Item>(h: TrailMenuHost<Item>, sel: number | str
 
 /** An endless run from the builder's choices, on a new route. */
 export function endlessSpec(seed = (Math.random() * 2 ** 31) | 0): TrailSpec {
-  return trailEndlessSpec(settings.trailEndlessBiome, seed, settings.trailEndlessKm);
+  const o = builderOpts();
+  return withTrailBuild(trailEndlessSpec(settings.trailEndlessBiome, seed, settings.trailEndlessKm), o.style, o.build);
 }
 
 export function openSavedTrails<Item>(h: TrailMenuHost<Item>, sel: number | string = 0): void {
@@ -731,7 +862,7 @@ export function trailResultItems<Item>(h: TrailMenuHost<Item>, spec: TrailSpec, 
         h.toast(saveTrail(spec, name) ? `Saved as ${name}` : 'Could not save: storage is full');
       }, trailShareCode(spec)),
     );
-    if (spec.id.startsWith('trail-endless:')) items.push(h.item('NEW TRAIL', () => h.start(trailEndlessSpec(spec.biome, (Math.random() * 2 ** 31) | 0, spec.lengthKm), back)));
+    if (spec.id.startsWith('trail-endless:')) items.push(h.item('NEW TRAIL', () => h.start(withTrailBuild(trailEndlessSpec(spec.biome, (Math.random() * 2 ** 31) | 0, spec.lengthKm), spec.style, spec.build ?? {}), back)));
   }
   items.push(h.item('MENU', back));
   return items;

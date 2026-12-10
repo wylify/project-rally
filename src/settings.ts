@@ -133,6 +133,9 @@ export interface Settings {
   /** TRAIL BUILDER endless run: landscape and length (0: forever). */
   trailEndlessBiome: string;
   trailEndlessKm: number;
+  /** The TRAIL BUILDER's other choices (both modes), as an options code
+   *  (trail/build.ts): '' is everything on AUTO / NORMAL. */
+  trailOpts: string;
   /** The minimap on trail runs (off: the smoke gates and the HUD arrow guide). */
   trailMinimap: boolean;
 }
@@ -208,6 +211,7 @@ const defaults: Settings = {
   trailKm: 0,
   trailEndlessBiome: 'desert',
   trailEndlessKm: 10,
+  trailOpts: '',
   trailMinimap: false,
 };
 

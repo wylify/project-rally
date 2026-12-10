@@ -42,8 +42,9 @@ import { gateFacing } from './gates';
 import { SLOT, TrailLayout } from './segments';
 import { STYLE_LOOK, styledBiome, trailStyleOf } from './style';
 import type { StyleLook } from './style';
+import { builtBiome, builtJumps, builtLook, gateFloorScale, gateMaxScale, sectionStyle } from './build';
 import { TRAIL_SEED_SALT } from './types';
-import type { Gate, TrailBiome, TrailFeature, TrailFeatureKind, TrailKind, TrailSample, TrailSpec, TrailStyle } from './types';
+import type { Gate, JumpMix, TrailBiome, TrailFeature, TrailFeatureKind, TrailKind, TrailSample, TrailSpec, TrailStyle } from './types';
 
 /** How a trail run is set up beyond its spec. */
 export interface TrailRunOptions {
@@ -54,8 +55,16 @@ export interface TrailRunOptions {
   changing: boolean;
 }
 
+/** A changing trail's sections (TrailBuild.sectionKm): how long, and each
+ *  style's look and jumps, by place in SECTION_ORDER turned to the first. */
+interface Sections {
+  len: number;
+  looks: StyleLook[];
+  jumps: JumpMix[];
+}
+
 interface TrailEndlessConfig extends EndlessConfig {
-  trail: { spec: TrailSpec; biome: TrailBiome; layout: TrailLayout; style: TrailStyle; look: StyleLook };
+  trail: { spec: TrailSpec; biome: TrailBiome; layout: TrailLayout; style: TrailStyle; look: StyleLook; sections: Sections | null };
 }
 
 /** The seed the road itself is built from (trail seed N is unrelated to rally seed N). */
@@ -75,13 +84,26 @@ function trailLevels(tb: TrailBiome, seed: number): { twist: number; hills: numb
 }
 
 function trailConfig(spec: TrailSpec, o: TrailRunOptions): TrailEndlessConfig {
-  const style = trailStyleOf(spec);
-  // (The landscape as this style meets it: its relief, jumps and twist.)
-  const tb = styledBiome(trailBiomeById(spec.biome), style);
+  const b = spec.build;
+  // (A changing trail is the landscape as it is, as mixed, under its sections.)
+  const style = b?.sectionKm ? 'mixed' : trailStyleOf(spec);
+  const own = trailBiomeById(spec.biome);
+  // (The landscape as this style meets it: its relief, jumps and twist; then
+  // as the builder's choices do: trail kinds, relief and jumps.)
+  const tb = builtBiome(styledBiome(own, style), b, own);
   const seed = roadSeed(spec);
   const lv = trailLevels(tb, seed);
+  let sections: Sections | null = null;
+  if (b?.sectionKm) {
+    const order = [0, 1, 2].map((k) => sectionStyle(spec.seed, k));
+    sections = {
+      len: b.sectionKm * 1000,
+      looks: order.map((st) => builtLook(STYLE_LOOK[st], b)),
+      jumps: order.map((st) => builtJumps(styledBiome(own, st).jumps, b)),
+    };
+  }
   return {
-    biome: applySeason(biomeById(tb.base), tb.season),
+    biome: applySeason(biomeById(tb.base), b?.season ?? tb.season),
     seed,
     time: o.time,
     weather: o.weather,
@@ -90,7 +112,7 @@ function trailConfig(spec: TrailSpec, o: TrailRunOptions): TrailEndlessConfig {
     levels: { twist: lv.twist, hills: lv.hills, hairpins: 'mixed' },
     changing: o.changing,
     biomeKm: 0,
-    trail: { spec, biome: tb, layout: new TrailLayout(tb, seed), style, look: STYLE_LOOK[style] },
+    trail: { spec, biome: tb, layout: new TrailLayout(tb, seed), style, look: builtLook(STYLE_LOOK[style], b), sections },
   };
 }
 
@@ -178,6 +200,8 @@ const TURN_MAX = 75;
 const FACE_MAX = 30;
 
 const SMOKE_SEEN = 10;
+/** Steepest pitch of the land (over 10 m) a rock garden goes on, on STEEP ground. */
+const ROCKS_PITCH = 0.2;
 /** Fewest metres between two sections of whoops (A5: at most ~1 per 2 km). */
 const WHOOPS_APART = 1800;
 /** Small-scale relief laid over the land a trail crosses, per landscape (m):
@@ -276,6 +300,30 @@ export class TrailTrack extends EndlessTrack {
    *  constructor too, through land(): from the config.) */
   private get look(): StyleLook {
     return (this.cfg as TrailEndlessConfig).trail.look;
+  }
+
+  /** The look at sample i: a changing trail's section's, else the trail's. */
+  private lookAt(i: number): StyleLook {
+    const s = this.trail.sections;
+    return s ? s.looks[this.sectionOf(i) % s.looks.length] : this.look;
+  }
+
+  /** Jumps per km at sample i (as lookAt). */
+  private jumpsAt(i: number): JumpMix {
+    const s = this.trail.sections;
+    return s ? s.jumps[this.sectionOf(i) % s.jumps.length] : this.trailBiome.jumps;
+  }
+
+  /** Which section of a changing trail sample i is in (0 on any other). */
+  sectionOf(i: number): number {
+    const s = this.trail.sections;
+    return s ? Math.floor(Math.max(0, i) / s.len) : 0;
+  }
+
+  /** The style at sample i: a changing trail's section's, else the trail's. */
+  styleAt(i: number): TrailStyle {
+    const s = this.trail.sections;
+    return s ? sectionStyle(this.spec.seed, this.sectionOf(i)) : this.style;
   }
 
   // ---------------------------------------------------------------- relief
@@ -632,7 +680,9 @@ export class TrailTrack extends EndlessTrack {
     const kind = this.layout.slotKind(k);
     const prev = this.layout.slotKind(k - 1);
     const rng = mulberry32((this.base.seed * 7919 + k * 104729) >>> 0);
-    const mix = this.trailBiome.jumps;
+    const mix = this.jumpsAt(a);
+    const look = this.lookAt(a);
+    const steep = this.spec.build?.hills === 1;
 
     // The call into a new kind of trail.
     if (k >= 2 && kind !== prev && INTO[kind]) this.addCall({ index: a - 30, dir: 1, severity: 0, length: 20, kind: 'narrows', extra: INTO[kind] });
@@ -671,7 +721,7 @@ export class TrailTrack extends EndlessTrack {
     tryPlace('bigJump', count(mix.bigJumps), (from) => {
       const lip = from + BIG_RAMP;
       const to = lip + BIG_LAND;
-      if (lip - this.lastBig < BIG_APART * this.look.apart || lip > b - 20) return null;
+      if (lip - this.lastBig < BIG_APART * look.apart || lip > b - 20) return null;
       if (!this.straight(from - 30, lip + 70, lip, 0.28) || this.cornerIn(from - 40, lip + 60, 3)) return null;
       return { kind: 'bigJump', from, to, size: 2 + rng() * 1.2 };
     });
@@ -687,7 +737,7 @@ export class TrailTrack extends EndlessTrack {
     // Whoops: rare, and only where they can be taken at speed: a straight
     // run, an even rhythm (one spacing per section) and an even height.
     tryPlace('whoops', count(mix.whoops), (from) => {
-      if (from - this.lastWhoops < WHOOPS_APART * this.look.apart) return null;
+      if (from - this.lastWhoops < WHOOPS_APART * look.apart) return null;
       const n = 7 + Math.floor(rng() * 5);
       const spacing = 8 + rng() * 2;
       const to = Math.round(from + (n + 1) * spacing);
@@ -695,9 +745,21 @@ export class TrailTrack extends EndlessTrack {
       return { kind: 'whoops', from, to, size: 0.35 + rng() * 0.15, spacing };
     });
     tryPlace('washboard', count(mix.washboard), (from) => ({ kind: 'washboard', from, to: from + 80 + Math.floor(rng() * 80), size: 0.035 + rng() * 0.02, spacing: 0.8 }));
-    tryPlace('rocks', count(mix.rocks), (from) => ({ kind: 'rocks', from, to: from + 30 + Math.floor(rng() * 40), size: 0.25 + rng() * 0.2 }));
+    tryPlace('rocks', count(mix.rocks), (from) => {
+      const f: TrailFeature = { kind: 'rocks', from, to: from + 30 + Math.floor(rng() * 40), size: 0.25 + rng() * 0.2 };
+      // (STEEP ground: no rock garden on a steep pitch, where the buggy stalls in it.)
+      return steep && this.steepAt(f.from - 20, f.to + 10) ? null : f;
+    });
 
     this.features.sort((p, q) => p.from - q.from);
+  }
+
+  /** Whether the land under the route between samples a and b pitches more
+   *  than ROCKS_PITCH over any 10 m. */
+  private steepAt(a: number, b: number): boolean {
+    const raw = this.raw;
+    for (let i = Math.max(0, a); i + 10 <= b && i + 10 < raw.length; i += 5) if (Math.abs(raw[i + 10] - raw[i]) > ROCKS_PITCH * 10) return true;
+    return false;
   }
 
   /** Decides every stretch whose road (and 100 m past it) is settled. */
@@ -770,22 +832,28 @@ export class TrailTrack extends EndlessTrack {
   /** Least gap between gates (m): a terrain trail's are nearer together. (Never
    *  more than GATE_MAX apart in any style: a reset goes back to the last gate.) */
   private get gateMin(): number {
-    return Math.round(GATE_MIN * this.look.gateGap);
+    return Math.round(GATE_MIN * this.lookAt(this.gateFrom).gateGap);
+  }
+
+  /** Most gap between gates (m): GATE_MAX, nearer with MORE gates. */
+  private get gateMax(): number {
+    return Math.round(GATE_MAX * gateMaxScale(this.spec.build));
   }
 
   private decideGates(): void {
     const end = this.finishIndex;
-    const aim = GATE_AIM * this.look.gateGap;
     const ready = this.complete && this.final >= this.xs.length ? Infinity : this.final - GATE_LOOK;
     while (!this.gatesDone) {
       const from = this.gateFrom;
+      const aim = GATE_AIM * this.lookAt(from).gateGap;
+      const gmax = this.gateMax;
       // The finish is near enough to be the last mark.
-      if (end - from <= GATE_MAX) {
+      if (end - from <= gmax) {
         this.gatesDone = true;
         break;
       }
       const lo = from + this.gateMin;
-      const hi = Math.min(from + GATE_MAX, end - this.gateMin);
+      const hi = Math.min(from + gmax, end - this.gateMin);
       if (hi > ready) break;
       const marks = this.gateMarks(lo, hi);
       const last = this.lastRoute;
@@ -830,8 +898,8 @@ export class TrailTrack extends EndlessTrack {
     // A terrain trail's gates are tighter, a speed trail's wider, but none
     // under the floor (GATE_FLOOR, OPEN_FLOOR over open ground).
     // (The open-ground floor comes in early, by halfway into a fade.)
-    const floor = lerp(GATE_FLOOR, OPEN_FLOOR, smoothstep(0.1, 0.5, this.openShare(i)));
-    return Math.max(floor, half * this.look.gateHalf);
+    const floor = lerp(GATE_FLOOR, OPEN_FLOOR, smoothstep(0.1, 0.5, this.openShare(i))) * gateFloorScale(this.spec.build);
+    return Math.max(floor, half * this.lookAt(i).gateHalf);
   }
 
   /** No route gate on a jump, a drop or whoops, nor by a warning gate. */
@@ -1035,7 +1103,7 @@ export class TrailTrack extends EndlessTrack {
     // everything else is (round 3): the corridor closes in slowly as a road
     // fades into open ground, where no corridor is cleared at all and trees
     // only keep off a drivable line (which wanders, so the clearing does too).
-    const open = (4.5 + 4 * (valueNoise(x / 23, z / 23, this.base.seed + 907) * 0.5 + 0.5)) * this.look.treeRoom;
+    const open = (4.5 + 4 * (valueNoise(x / 23, z / 23, this.base.seed + 907) * 0.5 + 0.5)) * this.lookAt(i).treeRoom;
     const clearFor = (kind: TrailKind) =>
       kind === 'singleLane' ? hw + 1.4 + n * 4 : kind === 'twoTrack' ? hw + 2.5 + n * 7 : kind === 'open' ? open : Math.max(edge, hw + 4);
     const { k, w } = this.layout.weightsAt(i);
@@ -1069,7 +1137,8 @@ export class TrailTrack extends EndlessTrack {
     const clear = (i: number) => Math.max(this.halfAt(i), 4.5);
 
     // Boulders beside the line.
-    const odds = (BOULDERS[id] ?? 0.4) * this.look.boulders;
+    const look = this.lookAt(piece.a);
+    const odds = (BOULDERS[id] ?? 0.4) * look.boulders;
     for (let i = piece.a + 6; i < piece.b; i += 16 + Math.floor(rng() * 20)) {
       const r1 = rng();
       const side = rng() < 0.5 ? -1 : 1;
@@ -1105,7 +1174,7 @@ export class TrailTrack extends EndlessTrack {
     }
 
     // Soft bushes on and around the line, where the landscape has shrubs.
-    const bushes = Math.min(0.9, (LINE_BUSHES[id] ?? 0) * this.look.bushes);
+    const bushes = Math.min(0.9, (LINE_BUSHES[id] ?? 0) * look.bushes);
     if (bushes > 0)
       for (let i = piece.a + 4; i < piece.b; i += 7 + Math.floor(rng() * 12)) {
         const r1 = rng();

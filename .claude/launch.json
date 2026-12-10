@@ -45,6 +45,22 @@
         "RALLY_HTTP": "1"
       },
       "port": 5191
+    },
+    {
+      "name": "rally-http-builder",
+      "runtimeExecutable": "deno",
+      "runtimeArgs": [
+        "run",
+        "-A",
+        "npm:vite",
+        "--port",
+        "5203",
+        "--strictPort"
+      ],
+      "env": {
+        "RALLY_HTTP": "1"
+      },
+      "port": 5203
     }
   ]
 }
