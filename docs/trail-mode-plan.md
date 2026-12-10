@@ -463,6 +463,12 @@ Where so, the note wins.
   matters, 150–560 m apart and in sight of the last (fallback down to 80 m), whoops rare and even, big jumps
   1 per 2.5–4 km in every landscape. Rally byte-identical, autopilot 0 resets on all 6 stages, Dune Run phone
   HIGH +13% draw calls vs rally. Numbers, screenshots and what to playtest: `docs/trail-handover/wp7-generator-handover.md`.
+- **Step 2b, round 2 ("still too scripted"), DONE** on the same branch (not merged yet). Open ground keeps no trace
+  of the route: the land is laid back over the levelled band (hook `groundNear`), the tree corridor is narrow and
+  noisy, grass, stones and soft shrubs grow over the line (hooks `growFrom`/`growOut`), and the tyre tracks are
+  sparse and split over up to three lines. Islands (rocks, tree clumps, bushes) between gates give two or more ways
+  through, and "on trail" grip reaches 45 m. `land()` gets small rolls, bumps and gullies. Rally byte-identical,
+  autopilot 0 resets. Details: round-2 section of `docs/trail-handover/wp7-generator-handover.md`.
 - **Next:** step 3, playtest everything together.
 
 ### WP8 · Menu backdrop scenes · Sonnet · S · **DONE (branch `claude/trail-wp8-scenes-e9782b`)**

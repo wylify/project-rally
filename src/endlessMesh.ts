@@ -953,10 +953,10 @@ export class EndlessView {
       for (let k = 0; k < ns; k++) {
         const i = pc.a + Math.floor(rng() * (pc.b - pc.a));
         const side = rng() < 0.5 ? -1 : 1;
-        const off = tr.halfAt(i) + 1.2 + rng() * 9;
+        const off = this.growOut(i, this.growFrom(i) + 1.2 + rng() * 9);
         const x = tr.xs[i] - tr.dzs[i] * side * off;
         const z = tr.zs[i] + tr.dxs[i] * side * off;
-        if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 1 || tr.tunnelIdx(i, 3)) continue;
+        if (tr.distanceToRoad(x, z) < this.growFrom(i) + 1 || tr.tunnelIdx(i, 3)) continue;
         const bright = 0.8 + rng() * 0.4;
         small.push({ x, z, y: tr.heightAt(x, z) - 0.2, rot: rng() * 6.28, s: 0.12 + rng() * 0.25, bright, tint: pebble?.clone().multiplyScalar(bright) });
       }
@@ -975,10 +975,10 @@ export class EndlessView {
         for (let k = 0; k < n; k++) {
           const i = pc.a + Math.floor(rng() * (pc.b - pc.a));
           const side = rng() < 0.5 ? -1 : 1;
-          const off = tr.halfAt(i) + 3 + Math.pow(rng(), 1.3) * 40;
+          const off = this.growOut(i, this.growFrom(i) + 3 + Math.pow(rng(), 1.3) * 40);
           const x = tr.xs[i] - tr.dzs[i] * side * off + (rng() - 0.5) * 3;
           const z = tr.zs[i] + tr.dxs[i] * side * off + (rng() - 0.5) * 3;
-          if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 2.5 || !dry(x, z) || (tr.coast && tr.coast.sandAt(x, z) > 0.3) || tr.clearSpot(x, z)) continue;
+          if (tr.distanceToRoad(x, z) < this.growFrom(i) + 2.5 || !dry(x, z) || (tr.coast && tr.coast.sandAt(x, z) > 0.3) || tr.clearSpot(x, z)) continue;
           list.push({ x, z, y: tr.heightAt(x, z) - 0.1, rot: rng() * 6.28, s: 0.6 + rng() * 0.7, bright: 0.75 + rng() * 0.35 });
         }
         if (list.length) instanced(group, kit.bushGeo, kit.bushMat, list, 1e6);
@@ -993,10 +993,10 @@ export class EndlessView {
         const i = pc.a + Math.floor(rng() * (pc.b - pc.a));
         const side = rng() < 0.5 ? -1 : 1;
         const far = rng() < 0.3;
-        const off = tr.halfAt(i) + 0.8 + (far ? 10 + rng() * 50 : Math.pow(rng(), 1.7) * 14);
+        const off = this.growOut(i, this.growFrom(i) + 0.8 + (far ? 10 + rng() * 50 : Math.pow(rng(), 1.7) * 14));
         const x = tr.xs[i] - tr.dzs[i] * side * off + (rng() - 0.5) * 2;
         const z = tr.zs[i] + tr.dxs[i] * side * off + (rng() - 0.5) * 2;
-        if (tr.distanceToRoad(x, z) < tr.halfAt(i) + 0.6 || !dry(x, z, 0.2) || (tr.coast && rng() < tr.coast.sandAt(x, z) * 0.95) || tr.clearSpot(x, z)) continue;
+        if (tr.distanceToRoad(x, z) < this.growFrom(i) + 0.6 || !dry(x, z, 0.2) || (tr.coast && rng() < tr.coast.sandAt(x, z) * 0.95) || tr.clearSpot(x, z)) continue;
         tr.normalAt(x, z, nrm);
         if (nrm.y < 0.75) continue;
         if (rng() < tr.forestAt(x, z) * 0.6) continue;
@@ -1107,6 +1107,19 @@ export class EndlessView {
   // ---------------------------------------------------------------- hooks
   // Extension points for a view of a track built on EndlessTrack (trail mode).
   // Each does nothing here, so the endless rally draws exactly as before.
+
+  /** Hook (trail mode): where pebbles, undergrowth and grass start beside road
+   *  sample i (they keep this far plus a little from the centreline). The
+   *  road's half width, for rally. */
+  protected growFrom(i: number): number {
+    return this.track.halfAt(i);
+  }
+
+  /** Hook (trail mode): how far out from road sample i a pebble, bush or tuft
+   *  drawn `off` metres out (from growFrom) is placed instead. As drawn, for rally. */
+  protected growOut(_i: number, off: number): number {
+    return off;
+  }
 
   /** Hook (trail mode): is the road ribbon (and its verge strip) drawn at
    *  sample i? Where it is not, the ground shows through. Always, for rally. */

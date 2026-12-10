@@ -23,7 +23,7 @@ import type { Pal } from '../endlessMesh';
 import { retroUniforms } from '../retro';
 import type { Piece } from '../endless';
 import type { Inst } from '../stageMesh';
-import { mulberry32, smoothstep } from '../noise';
+import { fbm, lerp, mulberry32, smoothstep } from '../noise';
 import { knock } from '../knock';
 import { buildCairns, buildGateSticks, marksShared } from './marks';
 import { rubble } from './rubble';
@@ -33,6 +33,12 @@ import type { TrailTrack } from './track';
 
 /** Clarity below which no ribbon or verge is drawn (open ground). */
 const NO_ROAD = 0.04;
+/** Over open ground: the extra sets of earlier cars' tracks, each on its own
+ *  line, and the share of their length left bare. */
+const OPEN_LINES = 2;
+/** Over open ground, grass, undergrowth and pebbles spread evenly this far either side (m). */
+const SPREAD = 38;
+const OPEN_GAPS = 0.72;
 /** Clarity below which earlier cars' tracks are drawn (a clear road has its own ruts). */
 const TRACKS_BELOW = 0.9;
 /** How much of the earlier cars' tracks is pressed in as ruts, per landscape
@@ -154,6 +160,23 @@ export class TrailView extends EndlessView {
   }
 
   // ---------------------------------------------------------------- road colour
+  /** Open ground: grass, undergrowth and pebbles grow right across the line
+   *  (no bare strip gives the route away). */
+  protected override growFrom(i: number): number {
+    const open = 1 - Math.min(1, this.tt.clarityAt(i) / 0.25);
+    return lerp(this.tt.halfAt(i), -3, open);
+  }
+
+  /** Open ground: they are spread evenly over a wide band, not bunched by the
+   *  line as by a road (that would draw the route). The same draws, remapped. */
+  protected override growOut(i: number, off: number): number {
+    const open = 1 - Math.min(1, this.tt.clarityAt(i) / 0.25);
+    if (open <= 0) return off;
+    // (A uniform spread from the fraction of the drawn offset.)
+    const u = (((off * 7.31 + i * 0.6180339) % 1) + 1) % 1;
+    return lerp(off, -1 + u * SPREAD, open);
+  }
+
   /** Open ground: no ribbon and no verge strip, the land shows through. */
   protected override drawRoadAt(i: number): boolean {
     return this.tt.clarityAt(i) >= NO_ROAD;
@@ -244,39 +267,49 @@ export class TrailView extends EndlessView {
   protected *dressTracks(pc: Piece, group: THREE.Group): Generator<void, void, void> {
     const tr = this.tt;
     const parts: THREE.BufferGeometry[] = [];
-    let run: { x: number; z: number; i: number }[] = [];
-    function* flush(to: number): Generator<void, void, void> {
-      const pts = run;
-      run = [];
-      if (pts.length < 3) return;
-      for (let a = 0; a < pts.length - 1; ) {
-        // (A short tail goes with the chunk before it.)
-        const b = a + TRACK_CHUNK * 1.5 >= pts.length - 1 ? pts.length - 1 : a + TRACK_CHUNK;
-        const first = a === 0;
-        const last = b === pts.length - 1;
-        const g = tyreTrackGeometry(pts.slice(a, b + 1), tr, {
-          seed: tr.spec.seed,
-          // Short patches here and there, not a line all the way.
-          gaps: 0.58,
-          patch: 8,
-          ruts: RUTS[tr.trailBiome.id] ?? 0.4,
-          s0: pts[a].i,
-          s1: last ? to : pts[b].i,
-          fadeStart: first && pts[0].i !== pc.a ? 6 : 0,
-          fadeEnd: last && to < pc.b ? 6 : 0,
-        });
-        if (g) parts.push(g);
-        a = b;
-        yield;
+    const seed = tr.spec.seed;
+    // One set of tracks along the racing line wherever the trail is faint;
+    // over open ground more sets, each its own way (round 2: several lines
+    // between gates, none of them the whole route), and sparser.
+    for (let set = 0; set < 1 + OPEN_LINES; set++) {
+      let run: { x: number; z: number; i: number }[] = [];
+      function* flush(to: number): Generator<void, void, void> {
+        const pts = run;
+        run = [];
+        if (pts.length < 3) return;
+        for (let a = 0; a < pts.length - 1; ) {
+          // (A short tail goes with the chunk before it.)
+          const b = a + TRACK_CHUNK * 1.5 >= pts.length - 1 ? pts.length - 1 : a + TRACK_CHUNK;
+          const first = a === 0;
+          const last = b === pts.length - 1;
+          const open = tr.clarityAt(pts[a].i) < 0.12;
+          const g = tyreTrackGeometry(pts.slice(a, b + 1), tr, {
+            seed: seed + set * 101,
+            // Short patches here and there, not a line all the way.
+            gaps: open ? OPEN_GAPS : 0.58,
+            patch: 8,
+            ruts: RUTS[tr.trailBiome.id] ?? 0.4,
+            strength: set ? 0.75 : 1,
+            s0: pts[a].i,
+            s1: last ? to : pts[b].i,
+            fadeStart: first && pts[0].i !== pc.a ? 6 : 0,
+            fadeEnd: last && to < pc.b ? 6 : 0,
+          });
+          if (g) parts.push(g);
+          a = b;
+          yield;
+        }
       }
+      for (let i = pc.a; i <= pc.b; i = i === pc.b ? pc.b + 1 : Math.min(i + 2, pc.b)) {
+        const c = tr.clarityAt(i);
+        if (set === 0 ? c < TRACKS_BELOW : c < 0.12) {
+          // (Each other set wanders off the racing line by up to ~9 m.)
+          const o = set === 0 ? tr.lineAt(i) : tr.lineAt(i) * 0.4 + 9 * fbm(i / 110, set * 5.3, seed + 71, 2);
+          run.push({ x: tr.xs[i] - tr.dzs[i] * o, z: tr.zs[i] + tr.dxs[i] * o, i });
+        } else if (run.length) yield* flush(i);
+      }
+      yield* flush(pc.b);
     }
-    for (let i = pc.a; i <= pc.b; i = i === pc.b ? pc.b + 1 : Math.min(i + 2, pc.b)) {
-      if (tr.clarityAt(i) < TRACKS_BELOW) {
-        const o = tr.lineAt(i);
-        run.push({ x: tr.xs[i] - tr.dzs[i] * o, z: tr.zs[i] + tr.dxs[i] * o, i });
-      } else if (run.length) yield* flush(i);
-    }
-    yield* flush(pc.b);
     if (!parts.length) return;
     const merged = parts.length > 1 ? mergeGeometries(parts)! : parts[0];
     // (Now: the arrays are let go after the upload.)
