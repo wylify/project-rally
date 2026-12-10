@@ -32,12 +32,25 @@ function report(label: string, specs: TrailSpec[]) {
   const clar = [0, 0, 0, 0]; // <0.1, <0.4, <0.7, >=0.7
   let run0 = 0, longest0 = 0, climb = 0, maxGrade = 0, climbMax = 0, perTrailGates: number[] = [];
   const grades: number[] = [];
+  const groundGrades: number[] = [];
+  let groundMax = 0;
+  // Fades between a road (open share < 0.05) and open ground (> 0.95): length (m).
+  const fades: number[] = [];
   for (const spec of specs) {
     const { t, ms: m } = build(spec);
     ms += m;
     const end = Number.isFinite(t.finishIndex) ? t.finishIndex : t.length;
     run0 = 0;
+    // (Last sample at one end of a fade, and which end: -1 road, 1 open.)
+    let from = -1, side = 0;
     for (let i = 25; i < end; i++) {
+      const o = t.openShare(i);
+      const now = o < 0.05 ? -1 : o > 0.95 ? 1 : 0;
+      if (now !== 0) {
+        if (side === -now && from >= 0) fades.push(i - from);
+        side = now;
+        from = i;
+      }
       const k = t.kindAt(i);
       kinds[k] = (kinds[k] ?? 0) + 1;
       const h = t.halfAt(i);
@@ -52,6 +65,10 @@ function report(label: string, specs: TrailSpec[]) {
       samples++;
       if (i % 10 === 0 && i + 10 < end) {
         const g = Math.abs(t.ys[i + 10] - t.ys[i]) / 10;
+        const gy = (k: number) => t.heightAt(t.xs[k], t.zs[k]);
+        const gg = Math.abs(gy(i + 10) - gy(i)) / 10;
+        groundGrades.push(gg);
+        if (!t.features.some((f) => f.kind !== 'washboard' && f.kind !== 'rocks' && f.kind !== 'neck' && i + 10 > f.from - 5 && i < f.to + 5)) groundMax = Math.max(groundMax, gg);
         if (!t.features.some((f) => f.kind !== 'washboard' && f.kind !== 'rocks' && f.kind !== 'neck' && i + 10 > f.from - 5 && i < f.to + 5)) climbMax = Math.max(climbMax, g);
         grades.push(g);
         maxGrade = Math.max(maxGrade, g);
@@ -70,9 +87,11 @@ function report(label: string, specs: TrailSpec[]) {
   }
   gaps = gaps.sort((a, b) => a - b);
   grades.sort((a, b) => a - b);
+  groundGrades.sort((a, b) => a - b);
   perTrailGates.sort((a, b) => a - b);
   const q = (a: number[], f: number) => a[Math.min(a.length - 1, Math.floor(a.length * f))] ?? 0;
   const road = ((kinds.dirtRoad ?? 0) + (kinds.twoTrack ?? 0)) / samples;
+  fades.sort((a, b) => a - b);
   console.log(`\n== ${label}: ${specs.length} trails, ${km.toFixed(0)} km, ${(ms / specs.length).toFixed(0)} ms per trail ==`);
   console.log('kinds    ' + KINDS.map((k) => `${k} ${pct((kinds[k] ?? 0) / samples)}`).join('  ') + `  | road (dirtRoad+twoTrack) ${pct(road)}`);
   console.log(`half     min ${minHalf.toFixed(2)}  max ${maxHalf.toFixed(1)}  | <1.6 ${pct(widths[0] / samples)} <2.5 ${pct(widths[1] / samples)} <4 ${pct(widths[2] / samples)} <6 ${pct(widths[3] / samples)} <10 ${pct(widths[4] / samples)} >=10 ${pct(widths[5] / samples)}`);
@@ -80,6 +99,8 @@ function report(label: string, specs: TrailSpec[]) {
   console.log('per km   ' + FEATS.map((f) => `${f} ${f1((feats[f] ?? 0) / km)}`).join('  '));
   console.log(`gates    ${f1(gates / km)} per km (per trail ${f1(perTrailGates[0] ?? 0)}..${f1(perTrailGates[perTrailGates.length - 1] ?? 0)}), ${warns} warning  | gap (start/gates/finish) min ${gaps[0] ?? '-'} p10 ${q(gaps, 0.1)} median ${q(gaps, 0.5)} p90 ${q(gaps, 0.9)} max ${gaps[gaps.length - 1] ?? '-'}`);
   console.log(`relief   climb+fall ${(climb / km).toFixed(0)} m/km  | grade over 10 m: p50 ${pct(q(grades, 0.5))} p90 ${pct(q(grades, 0.9))} p99 ${pct(q(grades, 0.99))} max ${pct(maxGrade)} (off jumps, drops and whoops: ${pct(climbMax)})`);
+  console.log(`fades    road <-> open ground: ${f1(fades.length / km)} per km, length min ${fades[0] ?? '-'} p10 ${q(fades, 0.1)} median ${q(fades, 0.5)} p90 ${q(fades, 0.9)} max ${fades[fades.length - 1] ?? '-'} m  | clear road (clarity >= 0.4) ${pct((clar[2] + clar[3]) / samples)}`);
+  console.log(`ground   grade over 10 m on the ground along the centreline: p90 ${pct(q(groundGrades, 0.9))} p99 ${pct(q(groundGrades, 0.99))} max off features ${pct(groundMax)}`);
 }
 
 if (import.meta.main) {

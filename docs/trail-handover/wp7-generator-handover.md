@@ -148,3 +148,153 @@ Per fixed stage (route gates, gaps from start to finish, open share, climb, feat
   are not frozen yet).
 - `.claude/launch.json` got local `rally-gen` (5197) and `rally-gen-old` (5198) entries during the session; not
   committed.
+
+---
+
+# Round 2: hide the route, things grow on it, several ways between gates
+
+The playtest note: the stages still felt scripted, the player could see where the road went, and the terrain
+was not engaging enough. Plants should grow on the line, and there should be more than one way between gates.
+
+## What changed
+1. **No trace of the route on open ground.**
+   - The ground beside the line is no longer shaped around it. The new hook `groundNear` (`endless.ts`) lets the
+     trail lay the land itself back over the levelled band. It is held within 2 m + 0.5 × distance of the
+     route's ground, so a cutting never turns into a cliff, and it stays dry near lakes. On open ground there is
+     no hillside lean either.
+   - The cleared tree corridor is narrow (4.5–8.5 m, noisy). It is only cleared fully in gate mouths.
+   - The new hooks `growFrom` and `growOut` (`endlessMesh.ts`) let grass, pebbles and undergrowth grow right up
+     to and over the line on open ground, spread evenly out to 38 m. Before, they gathered near the road's edge
+     and so drew the route.
+   - Tyre tracks: one set along the line wherever clarity < 0.9. On open ground there are two more faint sets
+     that wander up to ~9 m off it, each with 72% gaps.
+2. **Things grow on the line.** Soft, drive-through shrubs grow over open ground (±24 m, one try every 7–18 m),
+   in desert, moor and jungle. Rocks and trees stay out of gate mouths only.
+3. **Several ways between gates.** On open ground, an island stands between two route gates (≥ 140 m apart),
+   chosen per gap: a rock outcrop, a clump of trees (not in the desert), or bushes. If the chord between the
+   gates leaves room, it stands on the chord; otherwise it stands beside the line. You go round it on either
+   side, or straight through bushes. "On trail" grip now reaches 45 m from the line (`DRIVEN`, was 28), so
+   another line costs no grip. Progress, WRONG WAY, out of bounds (150 m) and resets still go by the centreline.
+4. **More small-scale relief.** `land()` gets rolls (~42 m), bumps (~15 m) and gullies (thin ~150 m noise
+   valleys), per landscape (`MICRO` in `track.ts`). The trail's own profile follows the land under it
+   (`landUnder`, a ±20 m mean), so open ground rolls instead of running on a smooth band.
+
+## Shared code (rally unchanged)
+- `EndlessTrack.groundNear(h, raw, d, nn)` returns `h`. `EndlessView.growFrom(i)` returns `halfAt(i)`, and
+  `growOut(i, off)` returns `off`. Rally takes exactly the old path.
+
+## Checks (round 2)
+- Typecheck clean.
+- **Rally byte-identical:** era-check, tire-bench and crash-bench diff clean. Fingerprint-120 diff clean too.
+- Trail fingerprint: `streaming mismatches: 0`, re-recorded. `trail-era-check`: bad 0, moved 0.
+- `trail-bench.ts`: fails 0; **the autopilot drives all 6 stages with 0 resets** (the bug and the rally car).
+  Bug times: Dune Run 5:13, Dry Wash 6:51, Heather Tracks 5:57, High Pasture 6:51, Rock Garden 5:12, Mud and
+  Vines 8:09 (round 1: 5:05, 6:34, 5:52, 6:44, 5:07, 8:07). The longest air is 0.9–1.6 s.
+- Stats: gates 2.96–3.21 per km, gaps 80–560 m, road share 17–23%, as in round 1. New in `trail-stats`: the
+  ground grade along the centreline is p90 18–28% and p99 26–38%. Off the features, the max is 36–52%: short
+  pitches, the steepest on alpine. A first version reached 75% where massif valleys left the land 12 m under
+  the route; the hold on `groundNear` fixed that.
+- Performance (same harness as round 1, phone 375×812 HIGH, 16 steady spots): endless rally desert **144**, Dune Run **162 (+12.5%)**, round 1 163. The shrubs and islands are instanced; the dropped verge strips pay for them. (The pane was hidden, so frames were driven by a MessageChannel in place of requestAnimationFrame; draw counts do not depend on timing.)
+
+## Screenshots (round 2)
+`wp7-generator-shots/round2-*.jpg` (also in the notes folder):
+- `round2-desert-dune-run-open.jpg`: open desert. Brush and stones lie evenly on and off the line, and nothing
+  shows where it runs.
+- `round2-moor-heather-open-lake.jpg`: heather and bushes over the line, with smoke by the lake.
+- `round2-alpine-high-pasture-open.jpg`: a bare rolling meadow, with the smoke far off on the rise.
+- `round2-jungle-single-lane.jpg`: a single track under the canopy (for contrast, a track still shows there).
+- `round2-jungle-open-clearing.jpg`: a muddy clearing with shrubs and tufts over the line.
+
+## What to playtest (round 2)
+1. Can you still find the way on open ground (smoke, arrow, faint tracks), now that nothing marks the line?
+   If it is too hard, `OPEN_LINES`/`OPEN_GAPS` in `view.ts` make the tracks stronger.
+2. Islands: do they offer a real choice, or just get in the way? Their size and kind mix is in `placeSetPieces`.
+3. Small relief (`MICRO`): fun rolls, or too choppy at speed? Gullies are the deepest part (1.3–1.6 m).
+4. Bushes on the line: right density? They add a little drag and noise each.
+
+## Left / notes for later
+- In fog and rain (Mud and Vines), open clearings read as flat and empty. That is the weather, not missing
+  scatter.
+- The alpine landscape gets no line bushes (meadow), only the scattered grass and stones.
+
+---
+
+# Round 3: gradual road ↔ open-ground transitions, even less road
+
+The playtest note: where a road starts or ends it does so too abruptly, and there should be even less road, as
+little as ~5% where it makes sense, with no hard targets.
+
+## What changed
+1. **Every join eases over 200–400 m, a different length at each join** (`segments.ts`). It used to be ±40 m.
+   - The layout now gives each sample a weight for the stretch before, its own and the one after
+     (`weightsAt`). Width, clarity, how the trail follows the land, and a new per-kind `open` value (open 1,
+     wash 0.28, roads 0) are all blended with the same weights, so they fade together.
+   - Joins may overlap: a short road between two open stretches may only half appear, as a faint track
+     that comes and goes.
+2. **Everything that marks a road follows that one fade** (`openShare` in `track.ts`, now the blended `open`
+   value):
+   - **The ribbon** fades to the ground's colour, edges first and the middle last, and breaks into patches.
+     A new rally-neutral hook, `stripAt` (`endlessMesh.ts`), lets the trail leave out single ribbon and verge
+     cells, ragged and patchy, below clarity 0.7. So a fading road wears away in pieces and never ends in a
+     clean edge across. Single tracks (clarity ~0.32) are always a little broken now.
+   - **Width** narrows from the road's to the open line's.
+   - **Grass, stones and undergrowth** (`growFrom`/`growOut`) creep in from the edges, then onto the middle.
+     Line bushes thin in the same way: the closer the road, the farther from its middle they keep.
+   - **Tree corridor**: the clearance is a blend of each kind's clearance, so the corridor closes in slowly.
+     Gate mouths are always clear.
+   - **Land levelling** (`groundNear`, `openVergeAt`) and the **hillside lean** follow `openShare` and
+     `follow`, so they fade the same way.
+   - **Tyre tracks**: the racing-line set fades in as the road's own ruts fade (clarity 0.92 → 0.78). The
+     other two sets fade in and fan out as the ground opens (spread × `openShare`, gaps 0.58 → 0.72), and close
+     back onto the line where a road picks up again. `TrackPoint.w` (`tyreTracks.ts`) gives each point its own
+     strength.
+   - **Gates** widen with the fade, and the "way into open ground" gate mark sits where the road has really
+     faded out.
+   - Cairns only stand by a single track that still shows (clarity > 0.15).
+   - **The finish**: its run-in picks up the dirt road over 260 m (`FINISH_RUN`); it used to take 43 m.
+3. **Less road** (`biomes.ts`, kind mixes). Dirt roads are rare everywhere. Two-tracks stay where they make
+   sense: moor tracks and jungle mud tracks. Single tracks stay in the alpine and jungle woods. The first 200 m
+   after the start is still a dirt road.
+
+## Numbers (`trail-stats.ts 6`, new line `fades`)
+| | road (dirt road + two-track) | clear road (clarity ≥ 0.4) | fades road ↔ open: median (p10–p90) |
+|---|---|---|---|
+| Desert | 21% → **8%** | 21% → 8% | 250 m (182–531) |
+| Moorland | 23% → **12%** | 23% → 11% | 249 m (150–383) |
+| Alpine | 17% → **10%** | 18% → 10% | 236 m (150–463) |
+| Jungle | 22% → **14%** | 23% → 14% | 246 m (154–571) |
+| Fixed 6 stages | 21% → **8%** | 22% → 10% | 200 m (172–292) |
+
+Before round 3 every join took 80 m. 3% of every trail is the start's dirt road. Gates are still 2.96–3.19 per
+km, 80–560 m apart. The ground grades are unchanged (p90 19–29%).
+
+## Checks (round 3)
+- Typecheck clean.
+- **Rally byte-identical:** era-check, tire-bench, crash-bench and fingerprint-120 all diff clean.
+- Trail fingerprint: `streaming mismatches: 0`, re-recorded. `trail-era-check`: bad 0, moved 0.
+- `trail-bench.ts`: fails 0; **the autopilot drives all 6 stages with 0 resets** (the bug and the rally car).
+  Bug times: Dune Run 4:54, Dry Wash 7:22, Heather Tracks 6:04, High Pasture 7:12, Rock Garden 5:04, Mud and
+  Vines 7:42 (round 2: 5:13, 6:51, 5:57, 6:51, 5:12, 8:09).
+- Performance (phone 375×812 HIGH, same harness): endless rally desert **144**, Dune Run **158 (+9.7%)**,
+  round 2 162: fewer ribbon and verge cells.
+
+## Screenshots (round 3)
+`wp7-generator-shots/round3-*.jpg` (also in the notes folder):
+- `round3-moor-dirt-road-fades-out.jpg` (from above, Heather Tracks start): the dirt road narrows along the
+  lake, the grass closes over it, and it is gone by the trees.
+- `round3-moor-two-track-picks-up-raised.jpg` (Heather Tracks 4.7 km, from above): open moor in front; the
+  two-track picks up out of the grass in broken patches up the hill.
+- `round3-moor-open-joins-two-track.jpg` (chase camera, mid-fade): open moor with the two-track picking up
+  ahead.
+- `round3-alpine-single-track-fades-out.jpg` (High Pasture 0.5 km, from above): a single track through the
+  woods breaks into patches and fades into a grassy clearing.
+- Dune Run has hardly any road left to fade: it is open sand and washes.
+
+## What to playtest (round 3)
+1. Transitions: do they read as a road petering out and picking up? The knobs:
+   - `BLEND` (`segments.ts`, the half-length range per join);
+   - `WHOLE` (`view.ts`, the clarity under which the ribbon breaks up);
+   - `PATCH` (the patch size).
+2. Is there too little road now for finding the way? The kind mixes per landscape are in `biomes.ts`.
+3. Single tracks are always slightly broken now (clarity 0.32 < `WHOLE`). If they should read as an unbroken
+   path, set `WHOLE` to ~0.3.

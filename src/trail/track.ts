@@ -31,7 +31,7 @@ import { EndlessTrack, START } from '../endless';
 import type { EndlessConfig, Piece, EObstacle } from '../endless';
 import { climbingPerKm } from '../levels';
 import type { Levels } from '../levels';
-import { clamp, lerp, mulberry32, smoothstep, valueNoise } from '../noise';
+import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from '../noise';
 import { boxBlur, fitSwell, limitGrade } from '../relief';
 import { easeFromStart, easeToGantry, forestEdgeAt } from '../scenery';
 import type { PaceNote, SurfaceSample } from '../stage';
@@ -134,7 +134,7 @@ const TRAIL_SWELL = 200;
 /** Steepest a hillside leans the trail across (metres per metre). */
 const TILT = 0.2;
 /** Off the trail, the land is driven as ground this far past its edge (m). */
-const DRIVEN = 28;
+const DRIVEN = 45;
 /** Route gates: fewest and most metres apart, the spacing aimed at, and how
  *  far past a gate's window the road's heights must be settled (m). */
 const GATE_MIN = 150;
@@ -152,6 +152,23 @@ const EYE = 1.6;
 const SMOKE_SEEN = 10;
 /** Fewest metres between two sections of whoops (A5: at most ~1 per 2 km). */
 const WHOOPS_APART = 1800;
+/** Small-scale relief laid over the land a trail crosses, per landscape (m):
+ *  rolls some 40 m across, bumps some 15 m across, and the depth of the
+ *  gullies that wind through it (round 2: something to take or go round). */
+const MICRO: Record<string, { roll: number; bump: number; gully: number }> = {
+  desert: { roll: 2.4, bump: 0.5, gully: 1.6 },
+  moor: { roll: 2, bump: 0.45, gully: 1.4 },
+  alpine: { roll: 1.7, bump: 0.5, gully: 1.5 },
+  jungle: { roll: 1.6, bump: 0.4, gully: 1.3 },
+};
+/** How far from the trail's centreline its grade correction fades into the
+ *  land on open ground (m): nothing is levelled or cut for it beyond. */
+/** The run-in to the finish gantry over which a dirt road is picked up (m). */
+const FINISH_RUN = 260;
+const SETTLE = [4, 30];
+/** Soft bushes on and around the line over open ground: odds per try, by landscape
+ *  (only where the landscape has shrubs to draw). */
+const LINE_BUSHES: Record<string, number> = { desert: 0.55, moor: 0.45, jungle: 0.4 };
 /** Odds of a boulder at each try along open ground and washes, per landscape. */
 const BOULDERS: Record<string, number> = { desert: 0.5, moor: 0.35, alpine: 0.6, jungle: 0.3 };
 
@@ -252,6 +269,67 @@ export class TrailTrack extends EndlessTrack {
     }, rel.climb, TRAIL_SWELL);
   }
 
+  /** The land, with small-scale relief over it: rolls, bumps and gullies
+   *  (MICRO). Everything stands on it: the trail, the ground and the far land. */
+  override land(x: number, z: number): number {
+    const m = MICRO[(this.cfg as TrailEndlessConfig).trail.biome.id];
+    const h = super.land(x, z);
+    if (!m) return h;
+    const seed = this.base.seed;
+    const roll = fbm(x / 42, z / 42, seed + 901, 2);
+    const bump = valueNoise(x / 15, z / 15, seed + 902);
+    // Gullies where a slow noise crosses zero: narrow, winding, a few metres wide.
+    const g = Math.abs(fbm(x / 150, z / 150, seed + 903, 2));
+    const gully = 1 - smoothstep(0, 0.045, g);
+    return h + m.roll * roll + m.bump * bump - m.gully * gully;
+  }
+
+  /** The land under each settled sample, smoothed as the trail's own profile
+   *  is before its grade is held (landProfile), without features. */
+  private landUnder: number[] = [];
+
+  protected override finalizeChunk(): void {
+    const from = this.final;
+    super.finalizeChunk();
+    const water = this.waterLevel;
+    const floor = water === null ? -Infinity : water + 2.8;
+    const raw = this.raw;
+    const n = raw.length;
+    // (Two box blurs of radius 10: a triangle 41 m wide.)
+    for (let i = from; i < this.final; i++) {
+      let sum = 0;
+      let wsum = 0;
+      for (let k = -20; k <= 20; k++) {
+        const j = clamp(i + k, 0, n - 1);
+        const w = 21 - Math.abs(k);
+        sum += Math.max(raw[j], floor) * w;
+        wsum += w;
+      }
+      this.landUnder[i] = sum / wsum;
+    }
+    this.decideGates();
+  }
+
+  /** Open ground lies on the land as it is: only the trail's grade
+   *  correction (and its jumps) settle into it near the centreline, fading
+   *  out by SETTLE. No band is levelled for it. */
+  protected override groundNear(h: number, raw: number, d: number, nn: number): number {
+    const k = this.openShare(nn);
+    if (k <= 0) return h;
+    const under = this.landUnder[nn];
+    if (under === undefined) return h;
+    let open = raw + (this.ys[nn] - under) * (1 - smoothstep(SETTLE[0], SETTLE[1], d));
+    // (Near the line it keeps within a few metres of the trail's own height:
+    // the far mountains' valleys, which the trail's profile can't see, never
+    // open a pit under it.)
+    const reach = 2 + 0.5 * d;
+    open = clamp(open, h - reach, h + reach);
+    // (By a lake the trail keeps to its causeway.)
+    const water = this.waterLevel;
+    if (water !== null) open = lerp(h, open, smoothstep(water + 0.8, water + 3.5, raw));
+    return lerp(h, open, k);
+  }
+
   /** How far the land rises across the trail at sample i, toward its +side (m per m). */
   private crossSlope(i: number): number {
     const e = 5;
@@ -283,7 +361,8 @@ export class TrailTrack extends EndlessTrack {
     }
     const tilt = boxBlur(even, 6);
     for (let i = f0; i < Math.min(f1, b); i++) {
-      const f = this.layout.followAt(i) * smoothstep(START + 60, START + 160, i);
+      // (Open ground lies on the land itself: no lean is needed there.)
+      const f = this.layout.followAt(i) * smoothstep(START + 60, START + 160, i) * (1 - this.openShare(i));
       if (f > 0) this.bank[i] = lerp(this.bank[i], tilt[i - a], f);
     }
   }
@@ -296,10 +375,13 @@ export class TrailTrack extends EndlessTrack {
   // ---------------------------------------------------------------- width, clarity, line
 
   /** Gantries at the start and the finish: 0..1, how near. (A trail has no
-   *  sector gantries: its smoke gates do that job.) */
+   *  sector gantries: its smoke gates do that job.) The run-in to the finish
+   *  picks up a dirt road over FINISH_RUN metres, as slowly as any other road
+   *  (round 3); the start's first stretch is a dirt road anyway. */
   private gantryNear(i: number): number {
     let g = smoothstep(55, 12, i - START);
-    if (Number.isFinite(this.finishIndex)) g = Math.max(g, smoothstep(55, 12, Math.abs(i - this.finishIndex)));
+    const f = this.finishIndex;
+    if (Number.isFinite(f)) g = Math.max(g, i <= f ? smoothstep(FINISH_RUN, 12, f - i) : smoothstep(55, 12, i - f));
     return g;
   }
 
@@ -348,7 +430,7 @@ export class TrailTrack extends EndlessTrack {
     }
     const k = sum / wsum; // rad per metre, + turning toward +heading
     // (On open ground the line swings as wide as a road's: nothing holds it.)
-    const hw = Math.max(this.halfAt(i), this.kindAt(i) === 'open' ? 4.5 : 0);
+    const hw = Math.max(this.halfAt(i), 4.5 * this.openShare(i));
     // A growing heading turns toward -side, so the inside of the corner is -side.
     return clamp(-k * 220, -1, 1) * hw * 0.55;
   }
@@ -596,11 +678,6 @@ export class TrailTrack extends EndlessTrack {
     }
   }
 
-  protected override finalizeChunk(): void {
-    super.finalizeChunk();
-    this.decideGates();
-  }
-
   /** Route gates are decided up to here (and placed pieces never pass it). */
   get gatesTo(): number {
     return this.gatesDone ? Infinity : this.gateFrom + GATE_MIN;
@@ -648,8 +725,9 @@ export class TrailTrack extends EndlessTrack {
   private gateHalf(i: number): number {
     const kind = this.kindAt(i);
     const hw = this.halfAt(i);
-    if (kind === 'open') return Math.max(OPEN_GATE, hw + 1.2);
-    return Math.min(GATE_WIDE, hw + (kind === 'wash' ? 0.6 : 1.2));
+    const road = Math.min(GATE_WIDE, hw + (kind === 'wash' ? 0.6 : 1.2));
+    // (As a road fades into open ground its gates widen with it.)
+    return lerp(road, Math.max(OPEN_GATE, hw + 1.2), smoothstep(0.2, 0.8, this.openShare(i)));
   }
 
   /** No route gate on a jump, a drop or whoops, nor by a warning gate. */
@@ -690,7 +768,8 @@ export class TrailTrack extends EndlessTrack {
       if (fall > 3) at(i, (1.4 + Math.min(2, fall / 6)) * plain(i));
     }
     for (const f of this.features) if (f.kind === 'neck' && f.from + 18 >= lo && f.from + 18 <= hi) at(f.from + 18, 2.5);
-    for (let i = lo; i <= hi; i += 5) if (this.clarityAt(i) < 0.12 && this.clarityAt(i - 40) > 0.3) at(i + 15, 1.5);
+    // (Where the last of a road has faded out: it fades over 150-400 m.)
+    for (let i = lo; i <= hi; i += 5) if (this.openShare(i) > 0.9 && this.openShare(i - 5) <= 0.9 && this.openShare(i - 200) < 0.3) at(i + 10, 1.5);
     return m;
   }
 
@@ -737,12 +816,22 @@ export class TrailTrack extends EndlessTrack {
     const i = this.nearestIndex(x, z);
     if (i < 0) return d < forestEdgeAt(this.base.seed, x, z);
     const hw = this.halfAt(i);
-    const kind = this.kindAt(i);
+    // Trees stay out of the gates' mouths.
+    for (const g of this.gatesIn(i - 14, i + 15)) if (d < g.half + 3) return true;
     // 0..1: where the woods stand back or crowd in.
-    const n = (forestEdgeAt(this.base.seed, x, z) - 10.5) / 14;
-    if (kind === 'singleLane') return d < hw + 1.4 + n * 4;
-    if (kind === 'twoTrack') return d < hw + 2.5 + n * 7;
-    return d < Math.max(forestEdgeAt(this.base.seed, x, z), hw + 4);
+    const edge = forestEdgeAt(this.base.seed, x, z);
+    const n = (edge - 10.5) / 14;
+    // How far each kind keeps the trees back, eased between stretches as
+    // everything else is (round 3): the corridor closes in slowly as a road
+    // fades into open ground, where no corridor is cleared at all and trees
+    // only keep off a drivable line (which wanders, so the clearing does too).
+    const open = 4.5 + 4 * (valueNoise(x / 23, z / 23, this.base.seed + 907) * 0.5 + 0.5);
+    const clearFor = (kind: TrailKind) =>
+      kind === 'singleLane' ? hw + 1.4 + n * 4 : kind === 'twoTrack' ? hw + 2.5 + n * 7 : kind === 'open' ? open : Math.max(edge, hw + 4);
+    const { k, w } = this.layout.weightsAt(i);
+    let reach = 0;
+    for (let q = 0; q < 3; q++) if (w[q] > 0) reach += w[q] * clearFor(this.layout.slotKind(k - 1 + q));
+    return d < reach;
   }
 
   // No tunnels, fords, arches, aqueducts, hilltop towns, ski runs, switchback
@@ -752,28 +841,94 @@ export class TrailTrack extends EndlessTrack {
   protected override buildSwitchbacks(): boolean {
     return false;
   }
-  /** Boulders over open ground and in the washes: they, the trees and the
-   *  slopes shape the line between gates (A3). Never between a gate's sticks. */
+  /** Over open ground and in the washes, things that shape the line between
+   *  gates (A3, round 2): boulders beside the line; soft bushes on and around
+   *  it (driven through, with a little drag); and between two gates an island
+   *  (a rock outcrop, a stand of trees or a bush patch) that splits the way, so
+   *  there is more than one line to the next smoke. Never in a gate's mouth. */
   protected override placeSetPieces(piece: Piece, add: (o: Omit<EObstacle, 'owner'>) => void): void {
-    const odds = BOULDERS[this.trailBiome.id] ?? 0.4;
+    const id = this.trailBiome.id;
     const rng = mulberry32((this.base.seed * 977 + piece.index * 7121) >>> 0);
-    const gates = this.gatesIn(piece.a - 30, piece.b + 30);
+    const gates = this.gatesIn(piece.a - 40, piece.b + 40);
+    const inMouth = (i: number, off: number, r: number) => gates.some((g) => Math.abs(g.index - i) < 25 && Math.abs(off) < g.half + 4 + r);
+    const at = (i: number, off: number) => ({ x: this.xs[i] - this.dzs[i] * off, z: this.zs[i] + this.dxs[i] * off });
+    // (How much room there is off a road: open ground and washes, eased in
+    // and out over the long joins as the road fades.)
+    const roomy = (i: number) => (this.nearGantry(i, i) ? 0 : Math.max(this.openShare(i), this.kindAt(i) === 'wash' ? 1 : 0));
+    // (Clear of the line earlier cars took, which swings 2.5 m into the corners.)
+    const clear = (i: number) => Math.max(this.halfAt(i), 4.5);
+
+    // Boulders beside the line.
+    const odds = BOULDERS[id] ?? 0.4;
     for (let i = piece.a + 6; i < piece.b; i += 16 + Math.floor(rng() * 20)) {
       const r1 = rng();
       const side = rng() < 0.5 ? -1 : 1;
       const out = rng();
       const scale = 0.6 + rng() * 1.1;
-      if (r1 > odds || this.nearGantry(i, i)) continue;
-      const kind = this.kindAt(i);
-      if (kind !== 'open' && kind !== 'wash') continue;
-      // (Clear of the line earlier cars took, which swings 2.5 m into the corners.)
+      if (r1 > odds * roomy(i)) continue;
       const r = 1.1 * scale;
-      const off = Math.max(this.halfAt(i), 4.5) + 2 + r + out * out * 24;
-      if (gates.some((g) => Math.abs(g.index - i) < 25 && off < g.half + 5 + r)) continue;
-      const x = this.xs[i] - this.dzs[i] * side * off;
-      const z = this.zs[i] + this.dxs[i] * side * off;
-      if (this.distanceToRoad(x, z) < Math.max(this.halfAt(i), 4.5) + 1.5 + r || !this.freeSpot(x, z, 2.5)) continue;
+      const off = side * (clear(i) + 2 + r + out * out * 24);
+      if (inMouth(i, off, r)) continue;
+      const { x, z } = at(i, off);
+      if (this.distanceToRoad(x, z) < clear(i) + 1.5 + r || !this.freeSpot(x, z, 2.5)) continue;
       add({ x, z, r, kind: 'rock', scale, leg: 0 });
+    }
+
+    // Soft bushes on and around the line, where the landscape has shrubs.
+    const bushes = LINE_BUSHES[id] ?? 0;
+    if (bushes > 0)
+      for (let i = piece.a + 4; i < piece.b; i += 7 + Math.floor(rng() * 12)) {
+        const r1 = rng();
+        // (Evenly over a wide band: bushes bunched by the line would draw it.)
+        const off = (rng() * 2 - 1) * 24;
+        const scale = 0.45 + rng() * 0.45;
+        const bright = 0.85 + rng() * 0.3;
+        const room = roomy(i);
+        // (Where a road fades, shrubs creep in from its edges first.)
+        if (r1 > bushes * room || inMouth(i, off, 1) || Math.abs(off) < (this.halfAt(i) + 1) * (1 - room) * 1.6) continue;
+        const { x, z } = at(i, off);
+        if (!this.freeSpot(x, z, 1.4)) continue;
+        add({ x, z, r: 0.35 * scale, kind: 'tree', scale, sp: 'shrub', bright, leg: 0 });
+      }
+
+    // An island between each two route gates over open ground.
+    const all = this.gates.filter((g) => !g.warn);
+    for (let k = 1; k < all.length; k++) {
+      const g0 = all[k - 1].index;
+      const g1 = all[k].index;
+      const m = Math.round((g0 + g1) / 2 + (rng() - 0.5) * (g1 - g0) * 0.3);
+      const kindRoll = rng();
+      const sideRoll = rng();
+      const sizeRoll = rng();
+      if (m < piece.a || m >= piece.b || g1 - g0 < 140 || roomy(m) < 0.9 || this.openShare(m) < 0.9) continue;
+      // Where the trail bends away from the straight line between the gates,
+      // the island stands between the two (go round by the trail or cut
+      // past it); else beside the line, either side.
+      const ax = this.xs[g0] + (this.xs[g1] - this.xs[g0]) * ((m - g0) / (g1 - g0));
+      const az = this.zs[g0] + (this.zs[g1] - this.zs[g0]) * ((m - g0) / (g1 - g0));
+      const chord = (ax - this.xs[m]) * -this.dzs[m] + (az - this.zs[m]) * this.dxs[m];
+      const R = 3.5 + sizeRoll * 3.5;
+      let off: number;
+      if (Math.abs(chord) > 2 * R + 14) off = chord / 2;
+      else off = (sideRoll < 0.5 ? -1 : 1) * (clear(m) + 2 + R);
+      if (inMouth(m, off, R)) continue;
+      const kind = kindRoll < 0.45 ? 'rock' : kindRoll < 0.75 && (this.base.treeDensity ?? 0) > 0.05 && id !== 'desert' ? 'trees' : bushes > 0 ? 'bushes' : 'rock';
+      const n = kind === 'bushes' ? 7 + Math.floor(sizeRoll * 6) : 3 + Math.floor(sizeRoll * 3);
+      for (let q = 0; q < n; q++) {
+        const ang = rng() * Math.PI * 2;
+        const rr = Math.sqrt(rng()) * R;
+        const scale = kind === 'bushes' ? 0.5 + rng() * 0.5 : 0.7 + rng() * 1;
+        const bright = 0.85 + rng() * 0.3;
+        const c = at(m, off);
+        const x = c.x + Math.cos(ang) * rr;
+        const z = c.z + Math.sin(ang) * rr;
+        const r = kind === 'rock' ? 1.1 * scale : 0.35 * scale;
+        // (A hard island keeps off the trail's own line.)
+        if (kind !== 'bushes' && this.distanceToRoad(x, z) < clear(m) + 1.5 + r) continue;
+        if (!this.freeSpot(x, z, kind === 'rock' ? 1.2 : 0.8)) continue;
+        if (kind === 'rock') add({ x, z, r, kind: 'rock', scale, leg: 0 });
+        else add({ x, z, r, kind: 'tree', scale: kind === 'trees' ? scale : scale * 0.9, sp: kind === 'trees' ? this.pickSpecies(rng()) : 'shrub', bright, leg: 0 });
+      }
     }
   }
   // Nor chevrons, straw bales, spectators, tape or start boards.
@@ -801,8 +956,15 @@ export class TrailTrack extends EndlessTrack {
     return k && k * smoothstep(SHELF_HALF[1], SHELF_HALF[0], this.halfAt(i)) * (1 - this.openShare(i));
   }
 
-  /** How much of sample i is open ground (0..1, eased between stretches). */
-  private openShare(i: number): number {
-    return 1 - Math.min(1, this.layout.clarityAt(Math.max(0, i)) / 0.25);
+  /** How much of sample i is open ground (0..1, eased between stretches over
+   *  150-400 m, as the clarity and the width are: every sign of a road fades
+   *  with it). Never at the gantries. */
+  openShare(i: number): number {
+    i = Math.max(0, i);
+    const cache = (this.opens ??= []);
+    let o = cache[i];
+    if (o === undefined) o = cache[i] = this.layout.openAt(i) * (1 - this.gantryNear(i));
+    return o;
   }
+  private opens?: number[];
 }
