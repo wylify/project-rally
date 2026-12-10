@@ -76,6 +76,7 @@ import type { TrailView } from './trail/view';
 import type { TrailSpec } from './trail/types';
 import { carryWheels, putWheelsBack } from './wheelPose';
 import * as trail from './trail/mode';
+import { BUGGY_LIVERIES, chosenLivery, previewLivery, wearChosenLivery } from './trail/bugPaint';
 
 THREE.ColorManagement.enabled = false;
 
@@ -1152,7 +1153,7 @@ function openMainMenu(sel: number | string = 0): void {
     hint: isTrail ? 'off-road in the buggy: smoke gates, jumps and open ground' : 'stages, championships and endless roads',
   };
   const stages: MenuItem[] = [modeRow];
-  if (isTrail) stages.push(...trail.trailMenuItems(trailHost));
+  if (isTrail) stages.push({ label: 'BUGGY', sub: chosenLivery().name, action: () => openBuggyMenu() }, ...trail.trailMenuItems(trailHost));
   else {
     stages.push(
       { label: 'CAR', sub: carSpec.name, action: () => openCarMenu() },
@@ -1992,8 +1993,8 @@ const backdrop = new MenuBackdrop(renderer, pipeline, (b) => {
   retroUniforms.uTail.value = 0;
 });
 const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
-/** The car picker: open, and which car is being looked at. */
-const garage = { open: false, index: 0 };
+/** The car picker: open, and which car (or, for the trail buggy, which colourway) is being looked at. */
+const garage = { open: false, index: 0, bug: false };
 
 /** A moving backdrop, or a still picture (ULTRA LOW and reduced motion, unless chosen). */
 function menuSceneLive(): boolean {
@@ -2009,7 +2010,7 @@ function menuSceneLabel(): string {
 
 /** Parks the car to show (the one in the picker, else the player's) on the backdrop's road. */
 function syncParkedCar(): void {
-  const buggy = settings.menuMode === 'trail' && !garage.open;
+  const buggy = settings.menuMode === 'trail' && (!garage.open || garage.bug);
   const { model, wreck: w } = buggy ? trail.buggyKit() : garageCar(garage.open ? CARS[garage.index] : carSpec);
   if (backdrop.carModel !== model || model.root.parent !== backdrop.scene) {
     w.repair();
@@ -2101,7 +2102,49 @@ function openCarMenu(sel = 0): void {
 
 /** Leaves the car picker (the player's own car goes back on the road). */
 function closeShowroom(): void {
-  garage.open = false;
+  // The trail buggy goes back to the colours it was chosen in.
+  if (garage.bug) wearChosenLivery();
+  garage.open = garage.bug = false;
+}
+
+// ------------------------------------------------------------------ the trail buggy's colours
+// The car picker's turntable, with the one buggy repainted in each colourway.
+function previewBug(index: number): void {
+  garage.index = (index + BUGGY_LIVERIES.length) % BUGGY_LIVERIES.length;
+  const l = BUGGY_LIVERIES[garage.index];
+  previewLivery(garage.index);
+  $('carName').textContent = l.name;
+  $('carBlurb').textContent = `${garage.index + 1}/${BUGGY_LIVERIES.length} · baja bug · ${l.blurb}`;
+}
+
+function openBuggyMenu(sel = 0): void {
+  state = 'menu';
+  menuBack = () => openMainMenu('BUGGY');
+  showOverlay('cars');
+  if (!garage.open) {
+    garage.open = garage.bug = true;
+    previewBug(settings.trailBuggyColor);
+  }
+  const step = (d: number, again: number) => () => {
+    previewBug(garage.index + d);
+    openBuggyMenu(again);
+  };
+  setMenu($('carList'), [
+    {
+      label: 'DRIVE THESE COLOURS',
+      sub: BUGGY_LIVERIES[garage.index] === chosenLivery() ? 'selected' : '',
+      step: (d) => step(d, 0)(),
+      action: () => {
+        settings.trailBuggyColor = garage.index;
+        saveSettings();
+        closeShowroom();
+        openMainMenu('BUGGY');
+      },
+    },
+    { label: 'NEXT COLOURS ▶', action: step(1, 1) },
+    { label: '◀ PREVIOUS COLOURS', action: step(-1, 2) },
+    { label: 'BACK', action: () => openMainMenu('BUGGY') },
+  ], sel);
 }
 
 // ------------------------------------------------------------------ damage

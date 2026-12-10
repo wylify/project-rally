@@ -122,7 +122,7 @@ export interface Settings {
   menuScene: 'auto' | 'live' | 'static';
   /** Which game the main menu shows: the rally or trail mode. */
   menuMode: 'rally' | 'trail';
-  /** Trail buggy body colour (index into the buggy swatches; -1: random each run). */
+  /** Trail buggy body colour (index into BUGGY_LIVERIES, trail/liveries.ts). */
   trailBuggyColor: number;
   /** TRAIL BUILDER: a stage from a seed, or an endless run. */
   trailBuilder: 'seed' | 'endless';

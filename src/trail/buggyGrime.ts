@@ -14,8 +14,8 @@ import * as THREE from 'three';
 import { BUGGY_LAYOUT } from './buggyParts';
 
 /** Atlas size at full detail (ULTRA LOW: half). */
-const W = 512;
-const H = 256;
+export const W = 512;
+export const H = 256;
 
 interface Box {
   x: number;
@@ -25,7 +25,7 @@ interface Box {
 }
 
 /** Where each view is in the atlas (full-size pixels). */
-const RECT = {
+export const RECT = {
   sideL: { x: 0, y: 0, w: 256, h: 96 },
   sideR: { x: 256, y: 0, w: 256, h: 96 },
   top: { x: 0, y: 96, w: 256, h: 80 },
@@ -52,7 +52,7 @@ const WHEEL_Z = [L.frontZ, L.rearZ];
 const TYRE = L.wheelRadius;
 
 /** Body-space point to pixel, per view (x left/right is +x/-x; y up). */
-const TO: Record<'sideL' | 'sideR' | 'top' | 'front' | 'rear', (a: number, b: number) => [number, number]> = {
+export const TO: Record<'sideL' | 'sideR' | 'top' | 'front' | 'rear', (a: number, b: number) => [number, number]> = {
   // Seen from the left (+x): the nose (zMax) on the left of the picture.
   sideL: (z, y) => [RECT.sideL.x + ((Z1 - z) / (Z1 - Z0)) * RECT.sideL.w, RECT.sideL.y + ((Y1 - y) / (Y1 - Y0)) * RECT.sideL.h],
   sideR: (z, y) => [RECT.sideR.x + ((z - Z0) / (Z1 - Z0)) * RECT.sideR.w, RECT.sideR.y + ((Y1 - y) / (Y1 - Y0)) * RECT.sideR.h],
