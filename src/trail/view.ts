@@ -27,6 +27,7 @@ import type { Piece } from '../endless';
 import type { Inst } from '../stageMesh';
 import { fbm, lerp, mulberry32, smoothstep, valueNoise } from '../noise';
 import { knock } from '../knock';
+import { gateFacing } from './gates';
 import { buildBrokenBushes, buildCairns, buildFlags, buildGateSticks, marksShared } from './marks';
 import { rubble } from './rubble';
 import { SmokeField } from './smoke';
@@ -65,6 +66,10 @@ const WORN: Record<string, { color: number | 'dark'; amount: number; dirt: numbe
 /** Half width of the worn band about the line (m), full inside WORN_IN. */
 const WORN_OUT = 4.6;
 const WORN_IN = 1.2;
+/** Pairs of low stones lining the way into a route gate, limewashed (the
+ *  colour is over 1: it brightens the cairn's own greys to near white). */
+const LEAD_STONES = 3;
+const LIMED = new THREE.Color(1.75, 1.7, 1.6);
 /** Over open ground, the odds at each try of a cairn off the line, of a bush
  *  the cars broke on it (landscapes with shrubs), and of an old smoke-gate
  *  flag left a little off a gate's way in. */
@@ -372,6 +377,24 @@ export class TrailView extends EndlessView {
       const x = tr.xs[at] - tr.dzs[at] * off;
       const z = tr.zs[at] + tr.dxs[at] * off;
       flags.push({ x, y: ground(x, z), z, rot: c * Math.PI * 2, s: 0.85, tint: this.fadedFlag.setHex(tr.trailBiome.smoke[c < 0.5 ? 0 : 1]).lerp(GREY, 0.45).clone() });
+    }
+    // Low stones lining the way into each route gate (round 5): a V opening
+    // toward the approach, so the way through reads before the sticks do.
+    for (const g of tr.gatesIn(pc.a, pc.b)) {
+      if (g.warn) continue;
+      const h = mulberry32((tr.spec.seed * 389 + g.index * 1427) >>> 0);
+      const [fx, fz] = gateFacing(tr, g);
+      const gx = tr.xs[g.index];
+      const gz = tr.zs[g.index];
+      for (let k = 0; k < LEAD_STONES; k++) {
+        const back = 7 + k * 7 + h() * 2;
+        for (const side of [-1, 1]) {
+          const off = side * (g.half + 0.9 + back * 0.16 + h() * 0.6);
+          const x = gx - fx * back - fz * off;
+          const z = gz - fz * back + fx * off;
+          cairns.push({ x, y: ground(x, z), z, rot: h() * Math.PI * 2, s: 1.05 + h() * 0.2, sy: 0.32, tint: LIMED });
+        }
+      }
     }
     const before = group.children.length;
     const stacks = buildCairns(group, cairns);

@@ -38,6 +38,7 @@ import { easeFromStart, easeToGantry, forestEdgeAt } from '../scenery';
 import type { PaceNote, SurfaceSample } from '../stage';
 import type { TimeOfDay, Weather } from '../weather';
 import { trailBiomeById } from './biomes';
+import { gateFacing } from './gates';
 import { SLOT, TrailLayout } from './segments';
 import { STYLE_LOOK, styledBiome, trailStyleOf } from './style';
 import type { StyleLook } from './style';
@@ -161,6 +162,21 @@ const OPEN_FLOOR = 6;
 /** Eye height over the last gate, and the height up the next gate's smoke
  *  that must be in sight from it (m). */
 const EYE = 1.6;
+/** Rocks beside the way out of a route gate over open ground. */
+const FAR_ROCKS = 4;
+/** Which way through (round 5). No gate within LEG_NEAR m of another leg of
+ *  the route (a part of it whose way round is far longer than the way
+ *  across), looking LEG_BACK samples back and LEG_AHEAD on (fixed, so a
+ *  streamed run decides as a whole one: positions are settled 300 m past the
+ *  heights). The next gate never more than TURN_MAX degrees off a gate's
+ *  facing, nor a gate come at from more than that off its own. A gate faces
+ *  the way players take through it, at most FACE_MAX degrees off the trail. */
+const LEG_NEAR = 80;
+const LEG_BACK = 2000;
+const LEG_AHEAD = 380;
+const TURN_MAX = 75;
+const FACE_MAX = 30;
+
 const SMOKE_SEEN = 10;
 /** Fewest metres between two sections of whoops (A5: at most ~1 per 2 km). */
 const WHOOPS_APART = 1800;
@@ -771,24 +787,34 @@ export class TrailTrack extends EndlessTrack {
       const lo = from + this.gateMin;
       const hi = Math.min(from + GATE_MAX, end - this.gateMin);
       if (hi > ready) break;
-      let best = -1;
-      let bestScore = -Infinity;
-      let hidden = -1;
-      let hiddenScore = -Infinity;
       const marks = this.gateMarks(lo, hi);
-      for (let i = lo; i <= hi; i += 5) {
-        if (this.gateBan(i)) continue;
-        const sc = (marks.get(i) ?? 0) - Math.abs(i - from - aim) / 220;
-        if (sc <= bestScore && sc <= hiddenScore) continue;
-        if (this.inSight(from, i)) {
-          if (sc > bestScore) [bestScore, best] = [sc, i];
-        } else if (sc > hiddenScore) [hiddenScore, hidden] = [sc, i];
+      const last = this.lastRoute;
+      // The right way through first (wrongWay): in sight, else the farthest
+      // spot in sight a little closer (over a crest the next smoke can only
+      // be seen from its top), else out of sight. Only when no spot in reach
+      // reads the right way, the same again among the rest.
+      let best = -1;
+      for (let pass = 0; pass < 2 && best < 0; pass++) {
+        const ok = (i: number) => pass === 1 || !this.wrongWay(last, i);
+        let bestScore = -Infinity;
+        let hidden = -1;
+        let hiddenScore = -Infinity;
+        for (let i = lo; i <= hi; i += 5) {
+          if (this.gateBan(i)) continue;
+          let sc = (marks.get(i) ?? 0) - Math.abs(i - from - aim) / 220;
+          if (sc + 2.5 <= bestScore && sc + 2.5 <= hiddenScore) continue;
+          sc += this.funnel(i);
+          if ((sc <= bestScore && sc <= hiddenScore) || !ok(i)) continue;
+          if (this.inSight(from, i)) {
+            if (sc > bestScore) [bestScore, best] = [sc, i];
+          } else if (sc > hiddenScore) [hiddenScore, hidden] = [sc, i];
+        }
+        for (let i = lo - 5; best < 0 && i >= from + GATE_NEAR; i -= 5) if (!this.gateBan(i) && ok(i) && this.inSight(from, i)) best = i;
+        if (best < 0) best = hidden;
       }
-      // Nothing in sight that far: the farthest spot in sight a little closer
-      // (over a crest the next smoke can only be seen from its top).
-      for (let i = lo - 5; best < 0 && i >= from + GATE_NEAR; i -= 5) if (!this.gateBan(i) && this.inSight(from, i)) best = i;
-      if (best < 0) best = hidden >= 0 ? hidden : Math.round((lo + hi) / 2);
-      this.addGate({ index: best, half: this.gateHalf(best), warn: false });
+      if (best < 0) best = Math.round((lo + hi) / 2);
+      const [fx, fz] = this.gateFace(best, last ? last.index : START);
+      this.addGate({ index: best, half: this.gateHalf(best), warn: false, fx, fz });
       this.gateFrom = best;
     }
   }
@@ -819,6 +845,111 @@ export class TrailTrack extends EndlessTrack {
       if (i > f.from - 25 && i < f.to + 10) return true;
     }
     return false;
+  }
+
+  /** The last route gate decided, if any. */
+  private get lastRoute(): Gate | null {
+    for (let k = this.gates.length - 1; k >= 0; k--) if (!this.gates[k].warn) return this.gates[k];
+    return null;
+  }
+
+  /** Would a gate at sample i read the wrong way: another leg of the route
+   *  near it (driven the other way through it, or into it from the side), or
+   *  lying behind the last gate (the line from it doubles back), or come at
+   *  from behind its own facing? */
+  private wrongWay(last: Gate | null, i: number): boolean {
+    if (this.otherLegNear(i)) return true;
+    const p = last ? last.index : START;
+    const bx = this.xs[i] - this.xs[p];
+    const bz = this.zs[i] - this.zs[p];
+    const bl = Math.hypot(bx, bz) || 1;
+    const cos = Math.cos((TURN_MAX * Math.PI) / 180);
+    if (last) {
+      const fx = last.fx ?? this.dxs[p];
+      const fz = last.fz ?? this.dzs[p];
+      if ((bx * fx + bz * fz) / bl < cos) return true;
+    }
+    const [fx, fz] = this.gateFace(i, p);
+    if ((bx * fx + bz * fz) / bl < cos) return true;
+    // And somewhere the next gate could go must lie ahead of it: not just
+    // before the trail turns back on itself. (Positions only: settled that far.)
+    const to = Math.min(this.xs.length - 1, i + LEG_AHEAD, this.finishIndex);
+    if (to - i < this.gateMin) return false;
+    for (let j = i + this.gateMin; j <= to; j += 10) {
+      const nx = this.xs[j] - this.xs[i];
+      const nz = this.zs[j] - this.zs[i];
+      if ((nx * fx + nz * fz) / (Math.hypot(nx, nz) || 1) >= cos) return false;
+    }
+    return true;
+  }
+
+  /** Another leg of the route within LEG_NEAR of sample i (see LEG_NEAR). */
+  private otherLegNear(i: number): boolean {
+    const x = this.xs[i];
+    const z = this.zs[i];
+    const r2 = LEG_NEAR * LEG_NEAR;
+    const to = Math.min(this.xs.length - 1, i + LEG_AHEAD);
+    for (let j = Math.max(0, i - LEG_BACK); j <= to; j += 2) {
+      const dx = this.xs[j] - x;
+      const dz = this.zs[j] - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < r2 && Math.abs(j - i) > Math.sqrt(d2) + 120) return true;
+    }
+    return false;
+  }
+
+  /** The way a gate at sample i faces: the trail's heading there, the way
+   *  through the bend around it (60 m either side) and the bearing from the
+   *  last gate (sample p), at most FACE_MAX off the trail. */
+  private gateFace(i: number, p: number): [number, number] {
+    const tx = this.dxs[i];
+    const tz = this.dzs[i];
+    const a = Math.max(0, i - 60);
+    const b = Math.min(this.xs.length - 1, i + 60);
+    const cx = this.xs[b] - this.xs[a];
+    const cz = this.zs[b] - this.zs[a];
+    const cl = Math.hypot(cx, cz) || 1;
+    const px = this.xs[i] - this.xs[p];
+    const pz = this.zs[i] - this.zs[p];
+    const pl = Math.hypot(px, pz);
+    let fx = tx + cx / cl + (pl > 1 ? (0.6 * px) / pl : 0);
+    let fz = tz + cz / cl + (pl > 1 ? (0.6 * pz) / pl : 0);
+    const fl = Math.hypot(fx, fz) || 1;
+    fx /= fl;
+    fz /= fl;
+    // (Held within FACE_MAX of the trail: the sticks stand across it.)
+    const turn = Math.atan2(tx * fz - tz * fx, tx * fx + tz * fz);
+    const max = (FACE_MAX * Math.PI) / 180;
+    if (Math.abs(turn) > max) {
+      const r = Math.sign(turn) * max;
+      fx = tx * Math.cos(r) - tz * Math.sin(r);
+      fz = tx * Math.sin(r) + tz * Math.cos(r);
+    }
+    return [fx, fz];
+  }
+
+  /** How well the land at sample i shows the way through, 0..~2: walls
+   *  either side at the gate and just past it (a gully mouth, a gap between
+   *  rises) opening out toward the way in, and a climb up to it from below. */
+  private funnel(i: number): number {
+    const hw = this.halfAt(i) + 6;
+    const wall = (j: number) => {
+      j = Math.max(0, Math.min(this.final - 1, j));
+      const x = this.xs[j];
+      const z = this.zs[j];
+      const y = this.ys[j];
+      let lo = Infinity;
+      for (const side of [-1, 1]) {
+        let up = 0;
+        for (const off of [hw, hw + 8]) up = Math.max(up, this.land(x - this.dzs[j] * side * off, z + this.dxs[j] * side * off) - y);
+        lo = Math.min(lo, up);
+      }
+      return smoothstep(0.8, 4, lo);
+    };
+    const at = (wall(i) + wall(i + 12) + wall(i + 24)) / 3;
+    const before = wall(i - 45);
+    const climb = this.ys[i] - this.ys[Math.max(0, i - 50)];
+    return 1.2 * at + 0.6 * Math.max(0, at - before) + 0.7 * smoothstep(2, 6, climb);
   }
 
   /** Where the line matters between samples lo and hi (5 m steps), and how much:
@@ -951,6 +1082,26 @@ export class TrailTrack extends EndlessTrack {
       const { x, z } = at(i, off);
       if (this.distanceToRoad(x, z) < clear(i) + 1.5 + r || !this.freeSpot(x, z, 2.5)) continue;
       add({ x, z, r, kind: 'rock', scale, leg: 0 });
+    }
+
+    // The far side of a route gate over open ground is a little rougher
+    // (round 5): a few rocks either side of the way out, flaring back from
+    // the sticks, so the gap between them opens toward the way in.
+    for (const g of gates) {
+      if (g.warn || g.index < piece.a || g.index >= piece.b || roomy(g.index) < 0.6) continue;
+      const h = mulberry32((this.base.seed * 613 + g.index * 2741) >>> 0);
+      const [fx, fz] = gateFacing(this, g);
+      for (let k = 0; k < FAR_ROCKS; k++) {
+        const past = 5 + k * 6 + h() * 3;
+        const side = k % 2 ? 1 : -1;
+        const scale = 0.45 + h() * 0.45;
+        const r = 1.1 * scale;
+        const off = side * (g.half + 3.5 + r + past * 0.25 + h() * 2);
+        const x = this.xs[g.index] + fx * past - fz * off;
+        const z = this.zs[g.index] + fz * past + fx * off;
+        if (this.distanceToRoad(x, z) < g.half + 3 + r || !this.freeSpot(x, z, 1.5)) continue;
+        add({ x, z, r, kind: 'rock', scale, leg: 0 });
+      }
     }
 
     // Soft bushes on and around the line, where the landscape has shrubs.

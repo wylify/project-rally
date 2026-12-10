@@ -34,6 +34,10 @@ export interface SmokeColumnAt {
   color: number;
   /** The stick under it: the column goes out while the stick is knocked over. */
   part?: Part;
+  /** Its own lean on the ground (m at the top, per LEAN), besides the wind:
+   *  a gate's smoke drifts on through it, away from the way in. */
+  leanX?: number;
+  leanZ?: number;
 }
 
 /** Puffs on a strip that tiles upward: alpha is density, red is how lit. */
@@ -71,6 +75,7 @@ const vertex = /* glsl */ `
   uniform vec2 uSmokeWind;
   attribute float aClock;
   attribute float aSeed;
+  attribute vec2 aLean;
   varying vec2 vUv;
   varying float vSeed;
   varying float vClock;
@@ -88,7 +93,7 @@ const vertex = /* glsl */ `
     float far = 1.0 + 0.9 * smoothstep(60.0, 220.0, flat2);
     float w = mix(${W0.toFixed(2)}, ${W1.toFixed(2)}, pow(h, 0.7)) * far * on;
     float wob = (sin(aClock * 1.3 + aSeed * 40.0 - h * 5.0) * 0.45 + sin(aClock * 2.2 + aSeed * 17.0 - h * 11.0) * 0.2) * h;
-    vec2 drift = uSmokeWind * ${LEAN.toFixed(2)} * pow(h, 1.6);
+    vec2 drift = (uSmokeWind + aLean) * ${LEAN.toFixed(2)} * pow(h, 1.6);
     vec3 world = base;
     world.y += ${SMOKE_BASE.toFixed(2)} + h * ${SMOKE_HEIGHT.toFixed(2)} * on;
     world.xz += (drift + right * (position.x * w + wob)) * on;
@@ -204,8 +209,10 @@ export class SmokeField {
     const clock = new THREE.InstancedBufferAttribute(new Float32Array(at.length), 1);
     clock.setUsage(THREE.DynamicDrawUsage);
     const seed = new Float32Array(at.length);
+    const lean = new Float32Array(at.length * 2);
     geo.setAttribute('aClock', clock);
     geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 1));
+    geo.setAttribute('aLean', new THREE.InstancedBufferAttribute(lean, 2));
     const mesh = new THREE.InstancedMesh(geo, this.material, at.length);
     const m = new THREE.Matrix4();
     const c = new THREE.Color();
@@ -214,6 +221,8 @@ export class SmokeField {
       // A different still frame for each.
       const r = (this.count++ * 0.618034) % 1;
       seed[i] = r;
+      lean[i * 2] = s.leanX ?? 0;
+      lean[i * 2 + 1] = s.leanZ ?? 0;
       clock.setX(i, r * 20);
       mesh.setMatrixAt(i, m.makeTranslation(s.x, s.y, s.z));
       mesh.setColorAt(i, c.set(s.color));
