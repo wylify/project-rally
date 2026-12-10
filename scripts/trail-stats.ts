@@ -39,6 +39,10 @@ function report(label: string, specs: TrailSpec[]) {
   // Route gates: width between the sticks by what the trail is there, and how
   // many have a hard obstacle (tree, rock) in their mouth or under a stick.
   const gateW: Record<string, number[]> = {};
+  // Which way through (round 5): gates with another leg of the route within
+  // 80 m, gates whose next gate lies behind them (> 90 deg off the gate's
+  // facing), and gates come at from behind (the last gate > 90 deg back).
+  let legNear = 0, nextBehind = 0, fromBehind = 0, faced = 0, faceTurn = 0;
   let blocked = 0, routeGates = 0;
   const near: import('../src/endless.ts').EObstacle[] = [];
   // Turning along the route (degrees per km): how twisty.
@@ -88,6 +92,30 @@ function report(label: string, specs: TrailSpec[]) {
     km += (end - 25) / 1000;
     for (const f of t.features) feats[f.kind] = (feats[f.kind] ?? 0) + 1;
     const route = t.gates.filter((g) => !g.warn);
+    const face = (g: (typeof route)[number]) => {
+      const fx = g.fx ?? t.dxs[g.index], fz = g.fz ?? t.dzs[g.index];
+      const l = Math.hypot(fx, fz) || 1;
+      return [fx / l, fz / l];
+    };
+    const ang = (f: number[], ax: number, az: number, bx: number, bz: number) => {
+      const l = Math.hypot(bx - ax, bz - az) || 1;
+      return (Math.acos(Math.max(-1, Math.min(1, ((bx - ax) * f[0] + (bz - az) * f[1]) / l))) * 180) / Math.PI;
+    };
+    route.forEach((g, k) => {
+      const i = g.index;
+      if (otherLegNear(t, i, 80)) legNear++;
+      const f = face(g);
+      if (g.fx !== undefined) {
+        faced++;
+        faceTurn += (Math.acos(Math.max(-1, Math.min(1, f[0] * t.dxs[i] + f[1] * t.dzs[i]))) * 180) / Math.PI;
+      }
+      if (k + 1 < route.length) {
+        const j = route[k + 1].index;
+        if (ang(f, t.xs[i], t.zs[i], t.xs[j], t.zs[j]) > 90) nextBehind++;
+      }
+      const p = k > 0 ? route[k - 1].index : 0;
+      if (ang(f, t.xs[p], t.zs[p], t.xs[i], t.zs[i]) > 90) fromBehind++;
+    });
     for (const g of route) {
       const i = g.index;
       const k = t.openShare(i) > 0.5 ? 'open' : t.kindAt(i);
@@ -129,6 +157,8 @@ function report(label: string, specs: TrailSpec[]) {
   console.log(`fades    road <-> open ground: ${f1(fades.length / km)} per km, length min ${fades[0] ?? '-'} p10 ${q(fades, 0.1)} median ${q(fades, 0.5)} p90 ${q(fades, 0.9)} max ${fades[fades.length - 1] ?? '-'} m  | clear road (clarity >= 0.4) ${pct((clar[2] + clar[3]) / samples)}`);
   const wq = (a: number[], f: number) => a[Math.min(a.length - 1, Math.floor(a.length * f))].toFixed(1);
   console.log('gate w   ' + Object.entries(gateW).map(([k, a]) => (a.sort((p, q) => p - q), `${k} n${a.length} min ${wq(a, 0)} p10 ${wq(a, 0.1)} med ${wq(a, 0.5)}`)).join(' | ') + `  | hard obstacle in the mouth: ${blocked} of ${routeGates}`);
+  const pc = (v: number) => `${((100 * v) / Math.max(1, routeGates)).toFixed(1)}%`;
+  console.log(`way      another leg within 80 m ${pc(legNear)} | next gate behind ${pc(nextBehind)} | last gate behind ${pc(fromBehind)} | faced off the tangent ${pc(faced)}, avg ${(faceTurn / Math.max(1, faced)).toFixed(1)} deg`);
   console.log(`turning  ${((turn * 180) / Math.PI / km).toFixed(0)} deg/km`);
   console.log(`ground   grade over 10 m on the ground along the centreline: p90 ${pct(q(groundGrades, 0.9))} p99 ${pct(q(groundGrades, 0.99))} max off features ${pct(groundMax)}`);
 }
@@ -139,4 +169,16 @@ if (import.meta.main) {
   for (const style of ['terrain', 'mixed', 'speed'] as const)
     report(`STYLE ${style.toUpperCase()}`, TRAIL_BIOMES.flatMap((b) => Array.from({ length: Math.max(2, count >> 1) }, (_, k) => trailSpecFromSeed(1000 + k * 7919, 0, { biome: b.id, lengthKm: 8, style }))));
   report('FIXED STAGES', TRAIL_STAGES);
+}
+
+/** Another leg of the route (well before or after along it) within `r` m of
+ *  sample i: a part of the trail whose way round to i is far longer than
+ *  the way across. */
+function otherLegNear(t: { xs: ArrayLike<number>; zs: ArrayLike<number> }, i: number, r: number): boolean {
+  const x = t.xs[i], z = t.zs[i];
+  for (let j = 0; j < t.xs.length; j += 2) {
+    const d = Math.hypot(t.xs[j] - x, t.zs[j] - z);
+    if (d < r && Math.abs(j - i) > d + 120) return true;
+  }
+  return false;
 }

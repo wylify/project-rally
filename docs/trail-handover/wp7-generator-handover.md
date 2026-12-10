@@ -441,3 +441,90 @@ With the wider gates and no felling, up to 11 of 271 stood at a stick. After: **
 - Rally byte-identical (era, tire, crash, fingerprint-120).
 - Trail fingerprint: 0 streaming mismatches, re-recorded. `trail-era-check` clean.
 - Autopilot: fails 0, the buggy 0 resets on all 6 stages, the same times as before.
+
+## Round 5: gates that read the right way through
+
+The playtest asked for smoke gates placed so the player can't drive through them backwards, with the land and
+other cues showing the way.
+
+### Placement (`track.ts`, `decideGates`)
+A spot reads the wrong way (`wrongWay`) when any of these holds:
+- **Another leg of the route within 80 m** (`otherLegNear`): a part of the trail whose way round is far longer
+  than the way across (|Δsample| > distance + 120). It looks 2000 samples back and 380 on (`LEG_BACK`,
+  `LEG_AHEAD`); positions are settled 300 m past the heights, so a streamed run decides as a whole one.
+- **The new gate lies more than 75° off the last gate's facing** (`TURN_MAX`), so the line from the last gate
+  doubles back.
+- **The gate is come at from more than 75° off its own facing.**
+- **Nowhere within reach ahead of the gate lies in front of it** (just before the trail turns back on itself),
+  checked on positions only.
+
+Spots that read the right way are tried first: in sight, else the farthest in sight a little closer, else out of
+sight. Only if none is found does it try the same again among the rest.
+
+**Land score (`funnel`, 0 to about 2.5)**, added to the "where the line matters" score:
+- walls either side at the gate and 12 and 24 m past it: land rising 0.8–4 m at half + 6 and half + 14 m out,
+  as at a gully mouth or a gap between rises;
+- a bonus where those walls are higher than 45 m before the gate, so the gap opens toward the way in;
+- a climb up to the gate from below (2–6 m over 50 m).
+
+Corner apexes and crest tops already scored.
+
+### Facing
+- **New optional field:** `Gate.fx/fz` in `types.ts` (additive). Warning gates leave it unset and stay along the
+  trail.
+- **How a route gate's facing is set:** a blend of the trail's heading, the chord through the bend 60 m either
+  side, and the bearing from the last gate, held within 30° of the trail (`FACE_MAX`). Average turn is 5–9°.
+- **What reads it:** `gateFacing(road, g)` in `gates.ts` returns it, falling back to the tangent. The crossing
+  test and `pastGate` use it, and so do the sticks (`marks.ts`, square to the facing).
+- **Gate test:** `scripts/trail-gates-test.ts` now builds its probe lines in the gate's own frame. Its 60° probe
+  failed against a turned gate when measured from the tangent.
+
+### Cues on the gate
+- **Board on each stick** at 0.4–0.95 m, 0.9 × 0.56 m, facing the way in in the stick's colour. Its back is dark,
+  so from behind a gate shows two dark boards (and blue on the right, red on the left). It is part of the stick
+  geometry, so no extra draw call; knocked sticks carry it too.
+- **Smoke leans on through the gate:** a per-column lean added to the wind (`aLean`, `SMOKE_ON` 0.45 × `LEAN`).
+  From behind, the columns lean toward you.
+- **Limewashed low stones:** 3 pairs, 7–23 m before each route gate, in a V opening toward the approach
+  (`LEAD_STONES`, cairn mesh squashed, tint over 1). Knockable.
+- **Far side a little rougher:** up to 4 rocks beside the way out of open-ground gates, 5–25 m past and flaring
+  out (`FAR_ROCKS`). They stay outside the clear mouth.
+
+### Numbers (`trail-stats.ts 6`, the `way` line), before → after
+
+| | another leg within 80 m | next gate behind (> 90°) | last gate behind |
+|---|---|---|---|
+| desert | 1.4% → 0.7% | 2.1% → 1.3% | 4.1% → 0% |
+| moorland | 9.0% → 1.3% | 4.5% → 0.6% | 3.9% → 0.6% |
+| alpine | 4.1% → 0.6% | 4.1% → 0% | 5.3% → 0% |
+| jungle | 6.3% → 0.6% | 3.1% → 0% | 5.0% → 0% |
+| terrain style | 4.3% → 0.9% | 5.1% → 0.6% | 4.0% → 0.3% |
+| mixed style | 2.0% → 0.3% | 1.7% → 0.7% | 2.4% → 0% |
+| speed style | 0.4% → 0% | 1.5% → 1.1% | 3.3% → 0% |
+| fixed stages | 6.3% → 1.5% | 3.9% → 0% | 5.5% → 1.5% |
+
+**What's left:**
+- Legs that come back more than 380 m on: a fixed look-ahead keeps streaming exact.
+- Stretches where no spot in reach reads the right way: 3 gates of about 1000 in the probe.
+
+**Other effects:**
+- Gates per km and spacing barely changed (for example terrain 3.66 → 3.65 per km).
+- Widths are unchanged (floor 8 m, open ground 12 m), and 0 hard obstacles in any mouth.
+
+### Checks
+- **Rally:** byte-identical (era, tire, crash, fingerprint-120).
+- **Trail fingerprint:** 0 streaming mismatches, re-recorded. `trail-era-check` clean. `trail-gates-test`
+  42/42.
+- **Autopilot:** fails 0, every route gate driven through on all 6 stages, buggy 0 resets (the rally car's stuck
+  spot on High Pasture is unchanged).
+- **Draw calls, desert phone HIGH:** Dune Run 174 against rally 144 (+20.8%), **over** the +15% budget. But
+  trail/wp0's tip without round 5 (3de18c8) already measures **172 (+19.4%)**, up from 163 at round 4, so the
+  rise came with the other merges, not from here. Round 5 adds 2 calls; with the stones and rocks off it was 171.
+
+### Shots
+- `round5-gate-from-approach.jpg`: the coloured boards facing you, smoke leaning away.
+- `round5-gate-from-behind.jpg`: dark boards, red left / blue right, smoke leaning toward you.
+- `round5-gate-approach-stones.jpg`: the limewashed stones in a V before the gate, from farther back.
+
+From the chase camera the boards and the colour swap read best. The smoke lean shows mostly from behind or at an
+angle. The stones read near the gate, not from 100 m.

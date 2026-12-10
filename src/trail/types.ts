@@ -110,6 +110,11 @@ export interface Gate {
   half: number;
   /** Warning gate before a hazard (orange smoke), else a route gate. */
   warn: boolean;
+  /** Which way the gate faces (unit, on the ground), when not along the
+   *  centreline at `index`: the way the line players take runs through it.
+   *  Its sticks stand square to this; through is along it. */
+  fx?: number;
+  fz?: number;
 }
 
 // ---------------------------------------------------------------- stages

@@ -1,7 +1,8 @@
 // Smoke gates: whether a car drove through one. Kept free of the DOM and of
 // three.js so a headless test (scripts/trail-gates-test.ts) can use it.
 //
-// A gate is the line between its two sticks, across the trail at its sample.
+// A gate is the line between its two sticks, across the trail at its sample
+// (square to its facing: gateFacing).
 // The car is through when its move from one physics step to the next crosses
 // that line, from the near side to the far side, anywhere between the sticks
 // (with some room: GATE_REACH). It does not matter where the centreline or
@@ -27,15 +28,13 @@ export const GATE_MAX_STEP = 8;
 
 /** Whether the move from (x0, z0) to (x1, z1) goes through gate `g`: across
  *  its line, near side to far side (so the car is heading forward through
- *  it, within ±90° of the trail), between the sticks widened by GATE_REACH. */
+ *  it, within ±90° of its facing), between the sticks widened by GATE_REACH. */
 export function throughGate(road: GateRoad, g: Gate, x0: number, z0: number, x1: number, z1: number): boolean {
   const mx = x1 - x0;
   const mz = z1 - z0;
   if (mx * mx + mz * mz > GATE_MAX_STEP * GATE_MAX_STEP) return false;
   const i = g.index;
-  const l = Math.hypot(road.dxs[i], road.dzs[i]) || 1;
-  const fx = road.dxs[i] / l;
-  const fz = road.dzs[i] / l;
+  const [fx, fz] = gateFacing(road, g);
   const cx = road.xs[i];
   const cz = road.zs[i];
   // Along the trail from the gate's line: behind it before, on or past it after.
@@ -53,6 +52,16 @@ export function throughGate(road: GateRoad, g: Gate, x0: number, z0: number, x1:
 /** How far past gate `g`'s line (m, along the trail there) a point is; < 0 before it. */
 export function pastGate(road: GateRoad, g: Gate, x: number, z: number): number {
   const i = g.index;
-  const l = Math.hypot(road.dxs[i], road.dzs[i]) || 1;
-  return ((x - road.xs[i]) * road.dxs[i] + (z - road.zs[i]) * road.dzs[i]) / l;
+  const [fx, fz] = gateFacing(road, g);
+  return (x - road.xs[i]) * fx + (z - road.zs[i]) * fz;
+}
+
+/** The way through gate `g` (unit, on the ground): its own facing if it has
+ *  one (the generator turns some toward the line players take), else the
+ *  trail's heading at its sample. Its sticks stand square to this. */
+export function gateFacing(road: GateRoad, g: Gate): [number, number] {
+  const fx = g.fx ?? road.dxs[g.index];
+  const fz = g.fz ?? road.dzs[g.index];
+  const l = Math.hypot(fx, fz) || 1;
+  return [fx / l, fz / l];
 }

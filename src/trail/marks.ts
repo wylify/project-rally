@@ -15,6 +15,7 @@ import { mulberry32 } from '../noise';
 import { retroMaterial } from '../retro';
 import { colorGeo } from '../stageMesh';
 import type { Inst } from '../stageMesh';
+import { gateFacing } from './gates';
 import type { Gate, TrailBiome } from './types';
 
 /** Height of a smoke stick, canister included (m). */
@@ -46,7 +47,13 @@ export interface Stick {
   gate: Gate;
   /** The standing copy in the instanced mesh (its matrix goes to zero when knocked over). */
   part: Part;
+  /** Its smoke's lean on through the gate (smoke.ts). */
+  leanX: number;
+  leanZ: number;
 }
+
+/** How far a route gate's smoke leans on through it, per unit of wind (smoke.ts LEAN). */
+const SMOKE_ON = 0.45;
 
 // ------------------------------------------------------------------ shared kit
 
@@ -106,9 +113,16 @@ function oneMesh(owner: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Ma
 // ------------------------------------------------------------------ smoke sticks
 
 /** Post and canister as one piece, base at the origin. The canister is white,
- *  so the instance colour paints it; the dark post barely takes the tint. */
+ *  so the instance colour paints it; the dark post barely takes the tint.
+ *  A board on the post faces the way in (local -z: sticks stand turned to
+ *  their gate's facing), painted the stick's colour; its back is dark, so a
+ *  gate seen from the wrong side shows two dark boards and no colour but the
+ *  canisters. */
 function stickGeometry(): THREE.BufferGeometry {
+  const board = (color: number, z: number, turn: number) => colorGeo(new THREE.PlaneGeometry(0.9, 0.56).rotateY(turn).translate(0, 0.66, z), color);
   return mergeGeometries([
+    board(0xffffff, -0.062, Math.PI),
+    board(0x26231f, -0.05, 0),
     colorGeo(new THREE.BoxGeometry(0.09, 1.3, 0.09).translate(0, 0.65, 0), 0x6a5844),
     // A band under the canister shows the colour even after the smoke thins.
     colorGeo(new THREE.BoxGeometry(0.12, 0.16, 0.12).translate(0, 1.04, 0), 0xd8d8d8),
@@ -159,8 +173,7 @@ export function buildGateSticks(owner: THREE.Object3D, gates: readonly Gate[], r
   const list: (Inst & { color: number; side: Stick['side']; gate: Gate })[] = [];
   for (const gate of gates) {
     const i = gate.index;
-    const dx = road.dxs[i];
-    const dz = road.dzs[i];
+    const [dx, dz] = gateFacing(road, gate);
     // (-dz, dx) points to the driver's right.
     for (const [side, k] of [['left', -1], ['right', 1]] as const) {
       const x = road.xs[i] - dz * k * gate.half;
@@ -174,7 +187,10 @@ export function buildGateSticks(owner: THREE.Object3D, gates: readonly Gate[], r
   return list.map((it, i) => {
     const part = refs[i];
     knock.add(owner, 'smokeStick', it, [knockPart(part.mesh as THREE.InstancedMesh, part.index, it.color)]);
-    return { x: it.x, y: it.y, z: it.z, color: it.color, side: it.side, gate: it.gate, part };
+    // (A route gate's smoke drifts on through it, away from the way in.)
+    const [fx, fz] = gateFacing(road, it.gate);
+    const on = it.gate.warn ? 0 : SMOKE_ON;
+    return { x: it.x, y: it.y, z: it.z, color: it.color, side: it.side, gate: it.gate, part, leanX: fx * on, leanZ: fz * on };
   });
 }
 

@@ -13,7 +13,7 @@
 // Then on every fixed trail stage: a line through each real gate, square and
 // at 60°, and one just outside it.
 import { TrailRun, GATE_MISSED_PAST } from '../src/trail/mode.ts';
-import { GATE_REACH, throughGate } from '../src/trail/gates.ts';
+import { GATE_REACH, gateFacing, throughGate } from '../src/trail/gates.ts';
 import { TrailTrack } from '../src/trail/track.ts';
 import { TRAIL_STAGES } from '../src/trail/specs.ts';
 import type { Gate } from '../src/trail/types.ts';
@@ -56,8 +56,10 @@ function testRoad() {
 
 /** A point `along` m along the trail from gate g's line and `side` m to its right. */
 function at(road: ReturnType<typeof testRoad>['road'], g: Gate, along: number, side: number) {
+  // (In the gate's own frame: the generator turns some gates off the tangent.)
   const i = g.index;
-  return { x: road.xs[i] + road.dxs[i] * along - road.dzs[i] * side, z: road.zs[i] + road.dzs[i] * along + road.dxs[i] * side };
+  const [fx, fz] = gateFacing(road, g);
+  return { x: road.xs[i] + fx * along - fz * side, z: road.zs[i] + fz * along + fx * side };
 }
 
 /** Drives a run from a to b in steps of `step` m; true if gate count went up. */
