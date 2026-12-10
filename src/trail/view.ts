@@ -9,8 +9,9 @@
 //  - dressPiece: the smoke-stick gates and their smoke, earlier cars' tyre
 //    tracks along the racing line (one mesh per piece) and cairns beside
 //    single tracks (no route flags: the playtest took them out);
-//  - buildPiece / update: a piece's small things are not drawn deep in the
-//    haze (draw calls: a twisting trail keeps much of itself in view).
+//  - buildPiece / dressTile / update: a piece's small things, and a tile's
+//    plant cards, are not drawn deep in the haze (draw calls: a twisting
+//    trail keeps much of itself, and about twice a road's tiles, in view).
 //
 // One SmokeField and one tyre-track material serve the whole run; they are
 // in the kit's shared set, so piece disposal leaves them alone, and are freed
@@ -23,7 +24,7 @@ import type { Pal } from '../endlessMesh';
 import { strip } from '../ground';
 import type { DV, Drape } from '../ground';
 import { retroUniforms } from '../retro';
-import type { Piece } from '../endless';
+import type { Piece, Tile } from '../endless';
 import type { CardInst, Inst } from '../stageMesh';
 import { fbm, lerp, mulberry32, smoothstep, valueNoise } from '../noise';
 import { knock } from '../knock';
@@ -199,14 +200,35 @@ export class TrailView extends EndlessView {
     group.userData.details = details;
   }
 
+  /** A tile's plant cards (background scrub, cacti, trees) are details
+   *  too: a twisting trail keeps about twice a road's tiles in view, many of
+   *  them deep in the haze. Its ground stays (the far ring leaves a hole for
+   *  it). */
+  protected override dressTile(_t: Tile, group: THREE.Group): void {
+    const details: Detail[] = [];
+    const sph = new THREE.Sphere();
+    group.updateMatrixWorld(true);
+    for (const o of group.children) {
+      const im = o as THREE.InstancedMesh;
+      if (!im.isInstancedMesh) continue;
+      im.computeBoundingSphere();
+      sph.copy(im.boundingSphere!).applyMatrix4(o.matrixWorld);
+      details.push({ mesh: o, x: sph.center.x, z: sph.center.z, r: sph.radius });
+    }
+    group.userData.details = details;
+  }
+
   override update(progress: number, carX: number, carZ: number, camX: number, camZ: number, deadline: number): boolean {
     const done = super.update(progress, carX, carZ, camX, camZ, deadline);
     rubble.update();
     cacti.update();
     // (Ground distance: never more than the fog's own, so this errs on the near side.)
     const far = retroUniforms.uFogNear.value + retroUniforms.uFogFar.value * DETAIL_FOG;
-    for (const g of this.pieceViews.values())
+    const cull = (g: THREE.Object3D) => {
       for (const d of (g.userData.details as Detail[] | undefined) ?? []) d.mesh.visible = Math.hypot(d.x - camX, d.z - camZ) - d.r < far;
+    };
+    for (const g of this.pieceViews.values()) cull(g);
+    for (const v of this.tileViews.values()) cull(v.obj);
     return done;
   }
 
