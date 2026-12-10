@@ -28,6 +28,7 @@ import { biomeById } from '../tracks';
 import { applySeason } from '../seasons';
 import type { Surface } from '../biomes';
 import { EndlessTrack, START } from '../endless';
+import type { Tile } from '../endless';
 import type { EndlessConfig, Piece, EObstacle } from '../endless';
 import { climbingPerKm } from '../levels';
 import type { Levels } from '../levels';
@@ -147,9 +148,16 @@ const GATE_AIM = 330;
 const GATE_LOOK = 90;
 /** The closest a gate may come to the last when nothing farther is in sight (m). */
 const GATE_NEAR = 80;
-/** Half width of a gate on open ground, and the widest any gate gets (m). */
-const OPEN_GATE = 5;
+/** Half width of a gate on open ground, and the widest a gate on a trail gets
+ *  before a style widens it (m). */
+const OPEN_GATE = 6.5;
 const GATE_WIDE = 8;
+/** The narrowest any gate gets, half its width (m), in every style, kind and
+ *  fade, and over open ground: never a slot just wider than the buggy
+ *  (2.1 m). Where the trail is narrower, the trees and rocks keep out of the
+ *  whole mouth (treeClear, placeSetPieces), so the width can be used. */
+const GATE_FLOOR = 4;
+const OPEN_FLOOR = 6;
 /** Eye height over the last gate, and the height up the next gate's smoke
  *  that must be in sight from it (m). */
 const EYE = 1.6;
@@ -559,6 +567,46 @@ export class TrailTrack extends EndlessTrack {
     let k = this.gates.length;
     while (k > 0 && this.gates[k - 1].index > g.index) k--;
     this.gates.splice(k, 0, g);
+    // The background forest may have grown here before the gate was decided:
+    // fell what stands in its mouth (populateTile does the same for a tile
+    // grown after it, so the trees left never depend on which came first).
+    this.fell(this.xs[g.index], this.zs[g.index], g.half + 30, (o) => this.inGateMouth(o.x, o.z));
+  }
+
+  /** In some gate's mouth: within its width and 3 m more of the trail, about
+   *  15 m either way along it. Nothing hard stands there, so a gate's whole
+   *  width can be used, and no stick stands in a tree. */
+  private inGateMouth(x: number, z: number): boolean {
+    const i = this.nearestIndex(x, z);
+    if (i < 0) return false;
+    const gates = this.gatesIn(i - 14, i + 15);
+    if (!gates.length) return false;
+    const d = this.distanceToRoad(x, z);
+    return gates.some((g) => d < g.half + 3);
+  }
+
+  /** A piece's things, less anything hard in a gate's mouth (a boulder, or a
+   *  tree or rock of an island that spread into it). The gates there are
+   *  decided before any piece is placed. */
+  protected override placePiece(p: number): void {
+    super.placePiece(p);
+    const piece = this.pieces[p];
+    if (!piece) return;
+    const out = piece.obstacles.filter((o) => (o.kind === 'tree' || o.kind === 'rock') && !o.soft && this.inGateMouth(o.x, o.z));
+    if (!out.length) return;
+    this.removeObstacles(out);
+    piece.obstacles = piece.obstacles.filter((o) => !out.includes(o));
+  }
+
+  /** A tile's forest and scrub, less whatever stands in a gate's mouth. */
+  override populateTile(t: Tile, quality: number): void {
+    const was = t.populated;
+    super.populateTile(t, quality);
+    if (was || !t.trees.length || !this.gates.length) return;
+    const out = t.trees.filter((o) => this.inGateMouth(o.x, o.z));
+    if (!out.length) return;
+    this.removeObstacles(out);
+    t.trees = t.trees.filter((o) => !out.includes(o));
   }
 
   /** Decides the features and gates of stretch k (road under it settled). */
@@ -597,7 +645,7 @@ export class TrailTrack extends EndlessTrack {
           if (f.kind === 'bigJump') {
             this.lastBig = f.from + BIG_RAMP;
             // A warning gate before the run-up.
-            this.addGate({ index: f.from - 45, half: this.halfAt(f.from - 45) + 0.6, warn: true });
+            this.addGate({ index: f.from - 45, half: Math.max(GATE_FLOOR, this.halfAt(f.from - 45) + 0.6), warn: true });
           }
           break;
         }
@@ -751,10 +799,13 @@ export class TrailTrack extends EndlessTrack {
     const hw = this.halfAt(i);
     const road = Math.min(GATE_WIDE, hw + (kind === 'wash' ? 0.6 : 1.2));
     // (As a road fades into open ground its gates widen with it.)
-    const half = lerp(road, Math.max(OPEN_GATE, hw + 1.2), smoothstep(0.2, 0.8, this.openShare(i)));
-    // (A terrain trail's gates are tighter, a speed trail's wider; never
-    // narrower than the trail with room for the buggy.)
-    return Math.max(Math.min(half, hw + 1), half * this.look.gateHalf);
+    const open = smoothstep(0.2, 0.8, this.openShare(i));
+    const half = lerp(road, Math.max(OPEN_GATE, hw + 1.2), open);
+    // A terrain trail's gates are tighter, a speed trail's wider, but none
+    // under the floor (GATE_FLOOR, OPEN_FLOOR over open ground).
+    // (The open-ground floor comes in early, by halfway into a fade.)
+    const floor = lerp(GATE_FLOOR, OPEN_FLOOR, smoothstep(0.1, 0.5, this.openShare(i)));
+    return Math.max(floor, half * this.look.gateHalf);
   }
 
   /** No route gate on a jump, a drop or whoops, nor by a warning gate. */
@@ -843,8 +894,9 @@ export class TrailTrack extends EndlessTrack {
     const i = this.nearestIndex(x, z);
     if (i < 0) return d < forestEdgeAt(this.base.seed, x, z);
     const hw = this.halfAt(i);
-    // Trees stay out of the gates' mouths.
-    for (const g of this.gatesIn(i - 14, i + 15)) if (d < g.half + 3) return true;
+    // (Trees stay out of the gates' mouths too: populateTile and addGate fell
+    // them, whichever comes first. Not here: a tree skipped here would shift
+    // the tile's other draws, so its forest would depend on that order.)
     // 0..1: where the woods stand back or crowd in.
     const edge = forestEdgeAt(this.base.seed, x, z);
     const n = (edge - 10.5) / 14;

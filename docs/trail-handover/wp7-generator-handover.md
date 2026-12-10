@@ -405,3 +405,39 @@ Autopilot average speed (`trail-bench.ts`, the bug):
    Garden) slow and technical? `STYLE_LOOK` in `style.ts` holds every multiplier.
 3. Terrain ground has short pitches up to ~60% (gully walls, rolls) off the features. Is that a fun challenge,
    or too much for the buggy?
+
+### Round 4 fix: no narrow smoke gates
+The playtest note: some smoke gates are far too narrow.
+
+**What changed:**
+- **Width floor.** No gate is narrower than 8 m between the sticks (`GATE_FLOOR`, half 4 m; warning gates
+  too). Over open ground the floor is 12 m (`OPEN_FLOOR` 6), reached by halfway into a fade. The open-ground
+  width itself is 13 m (`OPEN_GATE` 5 → 6.5).
+- **Styles above the floor.** Terrain is ×0.8 and speed ×1.2, both above the floor. The old formula never
+  actually tightened a terrain wash; now it does, so terrain washes are 9–12 m, down from 11–15 m.
+- **Clear mouths.** Nothing hard stands in a gate's mouth: its width plus 3 m, about 15 m either way along the
+  trail (`inGateMouth`). The width can be used, and no stick stands in a tree.
+  - **Tile forest:** felled when a gate is added (`addGate`), or as the tile grows if the gate came first
+    (`populateTile`). The forest left no longer depends on which came first. `treeClear` no longer looks at
+    gates, because a tree skipped there shifted the rest of its tile's draws.
+  - **The trail's own boulders and island trees and rocks** are taken out after each piece is placed
+    (`placePiece`).
+
+**Route gate width between the sticks (m), min / p10 / median, before → after** (`trail-stats.ts 6`, the same 12
+seeds per style; `open` = open share > 0.5):
+
+| | terrain | mixed | speed |
+|---|---|---|---|
+| single track | 4.6 / 4.8 / 5.3 → **8.0 / 8.0 / 8.0** | 5.0 / 5.2 / 5.8 → **8.0 / 8.0 / 8.0** | 6.0 / 6.2 / 6.9 → **8.0 / 8.0 / 8.0** |
+| two-track | 5.2 / 5.4 / 6.3 → **8.0 / 8.0 / 8.0** | 5.3 / 5.6 / 6.5 → **8.0 / 8.0 / 8.0** | 6.7 / 6.9 / 7.9 → **8.0 / 8.0 / 8.4** |
+| open ground | 6.6 / 8.0 / 8.0 → **12 / 12 / 12** | 8.3 / 10 / 10 → **12 / 12.8 / 13** | 9.9 / 12 / 12 → **12 / 15.6 / 15.6** |
+| wash | 11.3 / 13.1 / 15.1 → 9.1 / 10.6 / 12.1 | 10.7 / 12.1 / 15.4 (same) | 13.5 / 15.6 / 17.5 (same) |
+| all | 4.6 / 5.4 / 8.0 → **8.0 / 8.0 / 12** | 5.0 / 5.8 / 10 → **8.0 / 8.0 / 13** | 6.0 / 7.0 / 12 → **8.0 / 8.0 / 15.6** |
+
+Hard obstacles in a mouth (stats count, ±8 m along): 0–1 before, but only because the mouths were narrow.
+With the wider gates and no felling, up to 11 of 271 stood at a stick. After: **0** in every style.
+
+**Checks:**
+- Rally byte-identical (era, tire, crash, fingerprint-120).
+- Trail fingerprint: 0 streaming mismatches, re-recorded. `trail-era-check` clean.
+- Autopilot: fails 0, the buggy 0 resets on all 6 stages, the same times as before.

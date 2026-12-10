@@ -36,6 +36,11 @@ function report(label: string, specs: TrailSpec[]) {
   let groundMax = 0;
   // Fades between a road (open share < 0.05) and open ground (> 0.95): length (m).
   const fades: number[] = [];
+  // Route gates: width between the sticks by what the trail is there, and how
+  // many have a hard obstacle (tree, rock) in their mouth or under a stick.
+  const gateW: Record<string, number[]> = {};
+  let blocked = 0, routeGates = 0;
+  const near: import('../src/endless.ts').EObstacle[] = [];
   // Turning along the route (degrees per km): how twisty.
   let turn = 0;
   for (const spec of specs) {
@@ -83,6 +88,23 @@ function report(label: string, specs: TrailSpec[]) {
     km += (end - 25) / 1000;
     for (const f of t.features) feats[f.kind] = (feats[f.kind] ?? 0) + 1;
     const route = t.gates.filter((g) => !g.warn);
+    for (const g of route) {
+      const i = g.index;
+      const k = t.openShare(i) > 0.5 ? 'open' : t.kindAt(i);
+      (gateW[k] ??= []).push(2 * g.half);
+      (gateW.all ??= []).push(2 * g.half);
+      routeGates++;
+      const x = t.xs[i], z = t.zs[i], dx = t.dxs[i], dz = t.dzs[i];
+      const R = g.half + 12;
+      let hit = false;
+      for (const o of t.obstaclesIn(x - R, z - R, x + R, z + R, near)) {
+        if (o.soft) continue;
+        const along = (o.x - x) * dx + (o.z - z) * dz;
+        const across = (o.x - x) * -dz + (o.z - z) * dx;
+        if (Math.abs(along) < 8 + o.r && Math.abs(across) < g.half + o.r + 0.3) hit = true;
+      }
+      if (hit) blocked++;
+    }
     gates += route.length;
     perTrailGates.push(route.length / ((end - 25) / 1000));
     warns += t.gates.length - route.length;
@@ -105,6 +127,8 @@ function report(label: string, specs: TrailSpec[]) {
   console.log(`gates    ${f1(gates / km)} per km (per trail ${f1(perTrailGates[0] ?? 0)}..${f1(perTrailGates[perTrailGates.length - 1] ?? 0)}), ${warns} warning  | gap (start/gates/finish) min ${gaps[0] ?? '-'} p10 ${q(gaps, 0.1)} median ${q(gaps, 0.5)} p90 ${q(gaps, 0.9)} max ${gaps[gaps.length - 1] ?? '-'}`);
   console.log(`relief   climb+fall ${(climb / km).toFixed(0)} m/km  | grade over 10 m: p50 ${pct(q(grades, 0.5))} p90 ${pct(q(grades, 0.9))} p99 ${pct(q(grades, 0.99))} max ${pct(maxGrade)} (off jumps, drops and whoops: ${pct(climbMax)})`);
   console.log(`fades    road <-> open ground: ${f1(fades.length / km)} per km, length min ${fades[0] ?? '-'} p10 ${q(fades, 0.1)} median ${q(fades, 0.5)} p90 ${q(fades, 0.9)} max ${fades[fades.length - 1] ?? '-'} m  | clear road (clarity >= 0.4) ${pct((clar[2] + clar[3]) / samples)}`);
+  const wq = (a: number[], f: number) => a[Math.min(a.length - 1, Math.floor(a.length * f))].toFixed(1);
+  console.log('gate w   ' + Object.entries(gateW).map(([k, a]) => (a.sort((p, q) => p - q), `${k} n${a.length} min ${wq(a, 0)} p10 ${wq(a, 0.1)} med ${wq(a, 0.5)}`)).join(' | ') + `  | hard obstacle in the mouth: ${blocked} of ${routeGates}`);
   console.log(`turning  ${((turn * 180) / Math.PI / km).toFixed(0)} deg/km`);
   console.log(`ground   grade over 10 m on the ground along the centreline: p90 ${pct(q(groundGrades, 0.9))} p99 ${pct(q(groundGrades, 0.99))} max off features ${pct(groundMax)}`);
 }
