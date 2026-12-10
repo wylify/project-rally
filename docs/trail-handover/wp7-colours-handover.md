@@ -29,13 +29,20 @@ the trail menu backdrop (same model) and the trail ghost (tinted from the chosen
   (buggyKit builds in the chosen colours).
 
 ## Checked
-- Typecheck passes. All 10 on the turntable at desktop (1280×720) and phone (375×812): `wp7-colours-shots/`.
-  Keyboard and touch stepping, choose, and back-without-choosing all checked in the browser.
+- Typecheck passes.
+- Rally baselines byte-identical: era-check, tire-bench, crash-bench and `fingerprint.ts 120` (no diff).
+- `scripts/trail-fingerprint.ts`: output identical to `trail/wp0` (cfd3213), streaming mismatches 0.
+- Draw calls in a run (wp7 perf harness, phone 375x812, HIGH, 16 spots), `trail/wp0` vs this branch with
+  CHERRY BOMB chosen: Dune Run 154.6 vs **154.6**, High Pasture 94.9 vs **94.9**, the same at every spot
+  (triangles too: 243k, 163k). The styling costs no draw calls.
+- In the browser: all 10 on the turntable at desktop (1280x720) and phone (375x812); keyboard and touch stepping,
+  choosing, and backing out without choosing. The chosen colours show on the trail menu backdrop
+  (`menu-backdrop-cherry.png`) and in a run (`run-cherry-start.jpg`, `run-cherry-side.jpg`, Dune Run).
+  All shots in `wp7-colours-shots/`.
 
-## NOT done yet (usage limit hit)
-- Rally baselines (era, tire, crash, `fingerprint.ts 120`) and `scripts/trail-fingerprint.ts` not run. Nothing in
-  physics, stage generation or rally code changed, so they should be identical, but that is unverified.
-- No screenshot of a colourway in a run, and draw calls before/after not measured (expected equal: same meshes,
-  same materials; the decal atlas replaces the shared dirt texture on the same material).
-- Known limit: a decal lands on anything facing the same view at that spot (kept off sills, roof rack, engine).
-  Decals reduce paint shine a little (the dirt shader treats atlas alpha as matt).
+## Left / notes
+- Not looked at: the ghost in a run (it is tinted from the chosen colours, washed towards white as before) and
+  a replay.
+- A decal also lands on anything facing the same view at that spot (kept off sills, roof rack, engine).
+  Decals take a little shine off the paint (the dirt shader treats atlas alpha as matt).
+- Escape from the picker lands on GAME rather than BUGGY: rally's car picker does the same (pre-existing).
