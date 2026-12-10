@@ -35,7 +35,12 @@ export interface KindSpec {
   /** Comes apart instead of falling over as one piece (trail cairns): told
    *  where it stood and by which car, it draws the pieces itself. Nothing is
    *  left to tumble here. */
-  breaks?: (at: { x: number; y: number; z: number; rot: number; s: number }, car: Vehicle) => void;
+  breaks?: (at: { x: number; y: number; z: number; rot: number; s: number; parts: Part[] }, car: Vehicle) => void;
+  /** Knock felt (car.impact) when it breaks, if not the default for its mass:
+   *  under 2 plays no crash sound (it has a sound of its own). */
+  impact?: number;
+  /** A restart: the kind clears what its `breaks` drew. */
+  reset?: () => void;
 }
 
 /** How far the car's roof stands above its centre (m). */
@@ -266,6 +271,7 @@ export class Knockables {
     }
     this.tapeDown.clear();
     this.tapeFalling.length = 0;
+    for (const k of EXTRA.values()) k.reset?.();
   }
 
   /** Builds the tape lines between posts as one mesh under `owner`, each run able to drop. */
@@ -469,7 +475,7 @@ export class Knockables {
     const loss = Math.min(0.5, (m / (car.params.mass + m)) * 1.3);
     car.v.x -= car.v.x * loss;
     car.v.z -= car.v.z * loss;
-    car.impact = Math.max(car.impact, m < 5 ? 2.6 : 3.6);
+    car.impact = Math.max(car.impact, it.kind.impact ?? (m < 5 ? 2.6 : 3.6));
     this.show(it, false);
     it.knocked = true;
     // (Listed as down, so a restart stands it up again.)

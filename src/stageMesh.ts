@@ -331,7 +331,7 @@ let unitCard: THREE.BufferGeometry | null = null;
  * Trees of every kind in one draw call per cell: each instance carries its
  * card's place in the shared texture, its size and its sway.
  */
-export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: CardInst[], cell: number): void {
+export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: CardInst[], cell: number): THREE.InstancedMesh[] {
   unitCard ??= crossCard(1, 1, 3);
   const groups = new Map<number, number[]>();
   list.forEach((it, i) => {
@@ -346,6 +346,7 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
   const p = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
   const c = new THREE.Color();
+  const out: THREE.InstancedMesh[] = [];
   for (const g of groups.values()) {
     const geo = unitCard.clone();
     const card = new Float32Array(g.length * 4);
@@ -371,7 +372,11 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), top);
     mesh.computeBoundingSphere();
     root.add(mesh);
+    // Which of `list` each instance draws (knock-down trees find theirs).
+    mesh.userData.cards = g;
+    out.push(mesh);
   }
+  return out;
 }
 
 /** Jungle giants are real meshes: three shape variants, trunk and crown drawn instanced per cell. */

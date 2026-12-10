@@ -148,6 +148,9 @@ export interface Obstacle {
   /** Soft (a bush): the car pushes through it, slowed and barely scratched,
    *  instead of stopping against it. Its reach and height, per unit of scale. */
   soft?: { reach: number; h: number };
+  /** Knocked over instead of stopping the car (trail cacti): knock.ts tests
+   *  and draws it, so the car's own obstacle test leaves it alone. */
+  knock?: boolean;
 }
 
 /** An oriented rectangle on the ground: centre, unit x axis, half extents along x and z. */

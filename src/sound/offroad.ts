@@ -21,6 +21,14 @@ export interface OffroadCar {
   inBush?: number;
 }
 
+/** Cactus hits waiting for the sound (cactus.ts knocks them; strength 0..1). */
+const cactusHits: number[] = [];
+
+/** A cactus was knocked over: OffroadAudio plays it on its next update. */
+export function cactusKnock(strength: number): void {
+  if (cactusHits.length < 4) cactusHits.push(strength);
+}
+
 export type OffroadEventType = 'thump' | 'clunk' | 'takeoff' | 'landing' | 'chatter';
 
 export interface OffroadEvent {
@@ -560,6 +568,8 @@ export class OffroadAudio {
     }
     this.levels(frame.rattle, frame.chatter, frame.chatterHz, frame.whoosh, car.speed);
     this.bushes(dt, car.inBush ?? 0, car.speed);
+    for (const s of cactusHits) this.cactusHit(s);
+    cactusHits.length = 0;
     return frame;
   }
 
@@ -597,6 +607,20 @@ export class OffroadAudio {
     for (let n = 0; n < 2 + Math.round(3 * s); n++) this.snap(0.5 + 0.5 * s, 0.01 + Math.random() * 0.2);
   }
 
+  /** Into a cactus: a heavy thump on the nose, the trunk cracking, and a wet,
+   *  pulpy crunch as it gives. Quieter than a crash (it is not one). */
+  cactusHit(strength: number): void {
+    const s = clamp01(strength);
+    // The thump: a dull, heavy blow.
+    this.jumpHit(this.deep, 'lowpass', 140 + 60 * s, 0.9, 0.3 + 0.35 * s, 0.14 + 0.06 * s, 0, 0.002);
+    this.jumpHit(this.soft, 'bandpass', 380 + 120 * s, 1.4, 0.15 + 0.2 * s, 0.07, 0.004, 0.002);
+    // The crack: the woody ribs inside breaking, two or three sharp splits.
+    for (let n = 0; n < 2 + Math.round(2 * s); n++) this.jumpHit(this.ticks, 'bandpass', 1400 + Math.random() * 1400, 2.5, 0.16 + 0.22 * s, 0.018 + Math.random() * 0.015, 0.02 + n * 0.03 + Math.random() * 0.02, 0.0005);
+    // The crunch: soft wet flesh, a low, chopped, squelchy mush.
+    for (let n = 0; n < 5; n++) this.jumpHit(this.soft, 'bandpass', 500 + Math.random() * 600, 1.8, (0.12 + 0.2 * s) * (1 - n * 0.15), 0.05 + Math.random() * 0.04, 0.03 + n * 0.028 + Math.random() * 0.015, 0.006);
+    this.jumpHit(this.deep, 'lowpass', 320, 1.2, 0.12 + 0.15 * s, 0.12, 0.05, 0.01);
+  }
+
   /** One twig or stick snapping: a dry, very short crack. */
   private snap(strength: number, delay = 0): void {
     const s = clamp01(strength);
@@ -625,6 +649,7 @@ export class OffroadAudio {
       this.levels(0, 0, 0, 0, 0);
       this.set(this.leaves.gain.gain, 0, 0.05);
       this.wasInBush = 0;
+      cactusHits.length = 0;
       // Let the fade finish before cutting what is still sounding or queued.
       const at = this.ctx.currentTime + 0.2;
       for (const v of this.voices) v.stop(at);

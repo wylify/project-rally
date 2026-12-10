@@ -800,9 +800,13 @@ export class EndlessView {
         const [w, h] = TREE_DIM[sp];
         list.forEach((it, i) => all.push({ ...it, card: rects[i % rects.length], w, h, wind: TREE_WIND[sp] }));
       }
-      if (all.length) instancedCards(group, set.mat, all, 1e6);
+      if (all.length) this.treesDrawn(group, all, instancedCards(group, set.mat, all, 1e6));
     }
   }
+
+  /** Tree cards were drawn under `group`: instance i of a mesh draws
+   *  `all[mesh.userData.cards[i]]`. Nothing to do here (trail cacti fall over). */
+  protected treesDrawn(_group: THREE.Object3D, _all: CardInst[], _meshes: THREE.InstancedMesh[]): void {}
 
   // ---------------------------------------------------------------- road pieces
   /** Builds a road piece into `group` in steps (yields between them), so the

@@ -24,11 +24,12 @@ import { strip } from '../ground';
 import type { DV, Drape } from '../ground';
 import { retroUniforms } from '../retro';
 import type { Piece } from '../endless';
-import type { Inst } from '../stageMesh';
+import type { CardInst, Inst } from '../stageMesh';
 import { fbm, lerp, mulberry32, smoothstep, valueNoise } from '../noise';
 import { knock } from '../knock';
 import { buildBrokenBushes, buildCairns, buildFlags, buildGateSticks, marksShared } from './marks';
 import { rubble } from './rubble';
+import { cacti } from './cactus';
 import { SmokeField } from './smoke';
 import { tyreTrackGeometry, tyreTrackMaterial, tyreTrackMesh } from './tyreTracks';
 import type { TrailTrack } from './track';
@@ -115,6 +116,13 @@ export class TrailView extends EndlessView {
     for (const m of marksShared()) shared.add(m);
     // Cairns knocked down break into loose stones (one pooled mesh for the run).
     rubble.attach(this.root, (x, z) => track.heightAt(x, z));
+    // Cacti fall over (one small pooled mesh per card material while any are down).
+    cacti.attach(this.root, (x, z) => track.heightAt(x, z));
+  }
+
+  /** Trail cacti are knocked over, not driven into (cactus.ts). */
+  protected override treesDrawn(group: THREE.Object3D, all: CardInst[], meshes: THREE.InstancedMesh[]): void {
+    cacti.register(group, all, meshes, (owner, at, parts) => knock.add(owner, 'cactus', at, parts));
   }
 
   /** No rally marker poles: cairns, tracks and smoke sticks mark a trail. */
@@ -189,6 +197,7 @@ export class TrailView extends EndlessView {
   override update(progress: number, carX: number, carZ: number, camX: number, camZ: number, deadline: number): boolean {
     const done = super.update(progress, carX, carZ, camX, camZ, deadline);
     rubble.update();
+    cacti.update();
     // (Ground distance: never more than the fog's own, so this errs on the near side.)
     const far = retroUniforms.uFogNear.value + retroUniforms.uFogFar.value * DETAIL_FOG;
     for (const g of this.pieceViews.values())
@@ -445,6 +454,7 @@ export class TrailView extends EndlessView {
   override dispose(): void {
     // (First: the stones are kept for the next run, not freed with the world.)
     rubble.detach();
+    cacti.detach();
     super.dispose();
     this.smoke.dispose();
     this.trackMat.dispose();

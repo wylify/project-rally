@@ -1,6 +1,6 @@
 // WP7 physics bench (playtest notes C2–C6): the real vehicle model on test
 // strips, before/after numbers for each fix.
-//   deno run -A --unstable-sloppy-imports scripts/trail-physics-bench.ts [climb|offtrail|roll|land|bush]
+//   deno run -A --unstable-sloppy-imports scripts/trail-physics-bench.ts [climb|offtrail|roll|land|bush|cactus]
 //
 //  climb  C2  full throttle up steady slopes from a crawl: gear changes, speed
 //  offtrail C3  steered off the fixed trail stages at speed: rolls, and energy
@@ -8,6 +8,7 @@
 //  roll     C4  a side roll at speed: energy gained, how far it goes, when it stops
 //  land     C5  drops and big jumps, five in a row: suspension damage
 //  bush   C6  driving into a desert shrub: speed kept, damage
+//  cactus      driving into a desert cactus: knocked over, speed kept, damage
 import * as THREE from 'three';
 import { Vehicle, RALLY_GEOMETRY, defaultParams } from '../src/vehicle.ts';
 import type { DriveInput } from '../src/vehicle.ts';
@@ -18,6 +19,8 @@ import { Damage } from '../src/damage.ts';
 import { makeBuggy } from '../src/trail/vehicle.ts';
 import { TrailTrack } from '../src/trail/track.ts';
 import { TRAIL_STAGES } from '../src/trail/specs.ts';
+import { Knockables } from '../src/knock.ts';
+import { cacti } from '../src/trail/cactus.ts';
 
 const DT = 1 / 120;
 const DIRT: Surface = { name: 'hardpack', grip: 0.86, rolling: 0.016, slipPeak: 0.17, falloff: 0.83, bumpiness: 0.02 };
@@ -261,8 +264,48 @@ function bush(): void {
       }
 }
 
+// ---------------------------------------------------------------- cactus
+function cactus(): void {
+  console.log('\n== Cactus: straight into a desert cactus at a steady speed ==');
+  console.log('car    scale km/h  how   | before -> after (lost)  | through | damage total (front)');
+  for (const kind of ['buggy', 'rally'] as Car[])
+    for (const knockable of [false, true])
+      for (const scale of [0.8, 1.3])
+        for (const kmh of [30, 60, 90]) {
+          if (kind === 'rally' && knockable) continue;
+          const o: Obstacle = { x: 0.3, z: 20, r: 0.35 * scale, kind: 'tree', scale, sp: 'cactus' };
+          const kn = new Knockables();
+          if (knockable) {
+            o.knock = true; // as TrailTrack marks a cactus
+            kn.add(new THREE.Group(), 'cactus', { x: o.x, y: 0, z: o.z, rot: 0, s: scale }, []);
+          }
+          const st = strip({ obstacles: [o] }) as never;
+          const car = vehicle(kind);
+          place(car, st, 0, kmh);
+          cacti.lastHit = null;
+          const dmg = new Damage();
+          let before = NaN, after = NaN, tHit = NaN;
+          for (let t = 0; t < 4; t += DT) {
+            const sp = Math.hypot(car.v.x, car.v.z) * 3.6;
+            // Cruise at the test speed up to the cactus, then hold the throttle.
+            const throttle = Number.isNaN(tHit) ? clamp((kmh - car.forwardSpeed * 3.6) / 8, 0, 1) : 0.5;
+            car.step(DT, { steer: keep(car), throttle, brake: 0, handbrake: 0 }, st);
+            if (knockable) kn.update(DT, car, st);
+            const now = Math.hypot(car.v.x, car.v.z) * 3.6;
+            if (Number.isNaN(tHit) && (now < sp - 2 || cacti.lastHit)) { tHit = t; before = sp; }
+            if (t >= tHit && t < tHit + 0.3) after = Number.isNaN(after) ? now : Math.min(after, now);
+            dmg.apply(car.hits);
+            dmg.tick(DT);
+            car.hits.length = 0;
+          }
+          const lost = (1 - after / before) * 100;
+          console.log(`${kind.padEnd(6)} ${scale.toFixed(1).padStart(5)} ${f0(kmh)}  ${knockable ? 'knock' : 'solid'} | ${f0(before)} -> ${f0(after)} (${lost.toFixed(0).padStart(3)}%) | ${car.p.z > 24 ? 'yes' : 'NO '}     | ${dmg.total.toFixed(2)} (${dmg.front.toFixed(2)})`);
+        }
+}
+
 if (mode === 'all' || mode === 'climb') climb();
 if (mode === 'all' || mode === 'offtrail') offTrail();
 if (mode === 'all' || mode === 'roll') roll();
 if (mode === 'all' || mode === 'land') land();
 if (mode === 'all' || mode === 'bush') bush();
+if (mode === 'all' || mode === 'cactus') cactus();
