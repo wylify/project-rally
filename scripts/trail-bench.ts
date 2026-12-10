@@ -301,7 +301,7 @@ function builderTests(): number {
   const only = Deno.env.get('BIOMES')?.split(',');
   for (const [code, what] of list)
     for (const b of TRAIL_BIOMES.filter((x) => !only || only.includes(x.id)))
-      for (const seed of [31337, 90210]) {
+      for (const seed of (Deno.env.get("SEEDS")?.split(",").map(Number) ?? [31337, 90210])) {
         const o = parseOptsCode(code)!;
         const spec: TrailSpec = withTrailBuild(trailSpecFromSeed(seed, 0, { biome: b.id, lengthKm: 6 }), o.style, o.build);
         const t = new TrailTrack(spec, OPTS);
