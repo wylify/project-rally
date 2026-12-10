@@ -21,7 +21,8 @@ export const BUGGY_GEOMETRY: VehicleGeometry = {
   halfW: 1.0,
   halfL: 2.2,
   under: 0.3,
-  top: 1.25,
+  // (The roof lamps and rack reach y 1.27: a roll onto the roof lands on them.)
+  top: 1.3,
   inertia: [2.0, 1.45, 4.2],
   resetLift: 1.0,
 };
@@ -78,6 +79,7 @@ export function makeBuggy(car: Vehicle): Vehicle {
 /** Makes `car` a rally car again (layout and default setup; the car's own tuning goes on top). */
 export function makeRallyCar(car: Vehicle, geometry: VehicleGeometry): Vehicle {
   Object.assign(car.params, defaultParams);
+  car.surfaceGrip = null;
   car.setGeometry(geometry);
   return car;
 }
