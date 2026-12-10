@@ -9,18 +9,10 @@
 //  - the player clearing "site data" / "website data" by hand, or a new phone:
 //    only a copy outside the browser survives that, so the player can back up
 //    to a file and restore from it.
+// What a backup holds is in saveData.ts.
 
-import { APP, OLD_APP, renameKey } from './migrate';
+import { makeBackup, parseBackup, restoreBackup } from './saveData';
 import { VERSION } from './version';
-
-const PREFIX = `${APP}:`;
-
-interface Backup {
-  app: string;
-  version: string;
-  exported: string;
-  data: Record<string, string>;
-}
 
 let persisted = false;
 
@@ -40,18 +32,9 @@ export function isPersisted(): boolean {
   return persisted;
 }
 
-function collect(): Record<string, string> {
-  const data: Record<string, string> = {};
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (k?.startsWith(PREFIX)) data[k] = localStorage.getItem(k) ?? '';
-  }
-  return data;
-}
-
 /** Save all progress to a file (share sheet on phones, download elsewhere). */
 export async function exportSave(): Promise<string> {
-  const backup: Backup = { app: APP, version: VERSION, exported: new Date().toISOString(), data: collect() };
+  const backup = makeBackup(VERSION);
   const name = `project-rally-save-${backup.exported.slice(0, 10)}.json`;
   const file = new File([JSON.stringify(backup)], name, { type: 'application/json' });
   const coarse = matchMedia('(pointer: coarse)').matches;
@@ -93,20 +76,12 @@ function pickFile(): Promise<File | null> {
 export async function importSave(): Promise<string | null> {
   const f = await pickFile();
   if (!f) return null;
-  let backup: Backup;
-  try {
-    backup = JSON.parse(await f.text()) as Backup;
-    if ((backup.app !== APP && backup.app !== OLD_APP) || typeof backup.data !== 'object' || !backup.data) throw new Error('not a save');
-  } catch {
-    return 'That file is not a Project Rally save';
-  }
-  // Backups from before the rename carry the old key names.
-  const entries = Object.entries(backup.data).map(([k, v]) => [renameKey(k), v] as const).filter(([k, v]) => k.startsWith(PREFIX) && typeof v === 'string');
+  const backup = parseBackup(await f.text());
+  if (!backup) return 'That file is not a Project Rally save';
   const when = backup.exported ? new Date(backup.exported).toLocaleDateString() : 'an unknown date';
   if (!confirm(`Replace your current progress with the backup from ${when}?`)) return null;
   try {
-    for (const k of Object.keys(collect())) localStorage.removeItem(k);
-    for (const [k, v] of entries) localStorage.setItem(k, v);
+    restoreBackup(backup);
   } catch {
     return 'Could not restore: storage is full or disabled';
   }

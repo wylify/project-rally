@@ -48,10 +48,3 @@ export function trailEndlessSpec(biome: string, seed: number, lengthKm: number):
   const tb = trailBiomeById(biome);
   return { id: `trail-endless:${tb.id}:${lengthKm}`, name: `${tb.name} ENDLESS`, biome: tb.id, seed: seed >>> 0, lengthKm, era: TRAIL_ERA };
 }
-
-export function trailSpecById(id: string): TrailSpec | undefined {
-  const fixed = TRAIL_STAGES.find((s) => s.id === id);
-  if (fixed) return fixed;
-  const m = /^trail-seed:(\d+)(?:\+E(\d+))?$/.exec(id);
-  return m ? trailSpecFromSeed(Number(m[1]), Number(m[2] ?? 0)) : undefined;
-}

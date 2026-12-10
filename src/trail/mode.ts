@@ -33,8 +33,10 @@ import { pastGate, throughGate } from './gates';
 import type { Gate, TrailFeatureKind, TrailSpec } from './types';
 import type { TimeOfDay, Weather } from '../weather';
 
-/** Sectors (splits) of a trail. Part of how a trail is built (gantries ease
- *  its width): the fixed stages are frozen with this value, never change it. */
+/** Sector length of a trail. Trails show no splits, gantries or weather
+ *  changes, but generation shared with the rally road still steps round the
+ *  sector boundaries: the fixed stages are frozen with this value, never
+ *  change it. */
 export const TRAIL_SECTOR_KM = 2;
 /** Metres outside the trail's corridor at which the car is put back on its own. */
 export const TRAIL_OUT_OF_BOUNDS = 150;
@@ -69,14 +71,6 @@ export function saveTrailBest(spec: TrailSpec, run: TrailBest): void {
     localStorage.setItem(BEST + trailKey(spec), JSON.stringify(run));
   } catch {
     /* storage full: the record is not kept */
-  }
-}
-
-export function deleteTrailBest(spec: TrailSpec): void {
-  try {
-    localStorage.removeItem(BEST + trailKey(spec));
-  } catch {
-    /* ignore */
   }
 }
 
@@ -149,7 +143,8 @@ export function parseTrailCode(text: string): TrailSpec | null {
 
 // ------------------------------------------------------------------ the run
 /** Furthest back (m) a reset takes the car to the last gate; beyond that it
- *  goes back onto the trail where the car is (a trail with few gates). */
+ *  goes back onto the trail where the car is. Gates stand up to 560 m apart,
+ *  so this still applies late in a long gap. */
 const RESET_BACK_MAX = 300;
 /** Samples either side of the car's progress searched for the route, far off it. */
 const OFF_SCAN = 600;

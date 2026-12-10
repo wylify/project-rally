@@ -7,8 +7,8 @@
 //    no ribbon or verge is drawn at all, and the ground has no road-coloured
 //    band: only earlier cars' tracks cross it (playtest A1);
 //  - dressPiece: the smoke-stick gates and their smoke, earlier cars' tyre
-//    tracks along the racing line (one mesh per piece) and cairns beside
-//    single tracks (no route flags: the playtest took them out);
+//    tracks along the racing line (one mesh per piece), cairns, broken
+//    bushes, stones lining each gate and an old faded flag by some;
 //  - buildPiece / update: a piece's small things are not drawn deep in the
 //    haze (draw calls: a twisting trail keeps much of itself in view).
 //
@@ -336,9 +336,8 @@ export class TrailView extends EndlessView {
     // Earlier cars' tracks along the racing line, where the trail is faint.
     yield* this.dressTracks(pc, group);
 
-    // Natural marks: cairns by single tracks. (Open ground had route flags
-    // too; the playtest took them out. The draws they took are still made, so
-    // every cairn stays where it was.)
+    // Natural marks: cairns by single tracks and now and then over open
+    // ground. (No route flags: the playtest took them out.)
     const rng = mulberry32((tr.spec.seed * 31 + pc.index * 7919) >>> 0);
     const cairns: Inst[] = [];
     const broken: Inst[] = [];

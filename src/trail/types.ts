@@ -162,8 +162,3 @@ export interface VehicleModel {
   updateRigid(p: THREE.Vector3, q: THREE.Quaternion, spin: number): void;
   setLamps(headL: boolean, headR: boolean, tailL: boolean, tailR: boolean): void;
 }
-
-// ---------------------------------------------------------------- modes
-
-/** The two games behind the main menu. */
-export type GameMode = 'rally' | 'trail';
