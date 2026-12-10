@@ -47,6 +47,7 @@
       .split { font-size: 18px; height: 22px; }
       .split.good { color: var(--good); }
       .split.bad { color: var(--bad); }
+      .tuned-badge { display: inline-block; margin-top: 4px; padding: 1px 6px; font-size: 12px; color: #000; background: #ffb347; text-shadow: none; letter-spacing: 2px; }
       .stage-name { font-size: 14px; opacity: 0.9; }
       .stage-name .cond { font-size: 11px; opacity: 0.85; color: #cfe3ff; }
       .progress { max-width: 100%; width: 180px; height: 8px; border: 2px solid #fff; margin-top: 6px; margin-left: auto; box-shadow: var(--shadow); position: relative; }
@@ -199,6 +200,10 @@
       body.touch .damage svg { width: 24px; height: 44px; }
       .lil-gui { --font-family: ui-monospace, Menlo, monospace; }
       .lil-gui.root { position: fixed; top: calc(10px + var(--safe-t)); right: calc(10px + var(--safe-r)); z-index: 10; }
+      .lil-gui.root.trail { --width: min(420px, calc(100vw - 20px)); --name-width: 58%; max-height: calc(100vh - 20px); overflow-y: auto; overflow-x: hidden; }
+      .lil-gui.root.trail .controller .name { white-space: normal; line-height: 1.15; }
+      .lil-gui.root.trail .controller { height: auto; min-height: var(--widget-height); }
+      .lil-gui .controller.tuned .name { color: #ffb347; }
       .remap-step { font-size: 13px; opacity: 0.7; }
       .remap-prompt { font-size: clamp(16px, 3.6vmin, 22px); font-weight: 800; color: var(--accent); margin: 4px 0; }
       .remap-prompt:empty, .remap-step:empty { display: none; }
@@ -366,6 +371,7 @@
       <div class="tl">
         <div class="time" id="time">0:00.00</div>
         <div class="split" id="split"></div>
+        <div class="tuned-badge hidden" id="tuned" title="Trail tuning overrides are on (T panel): runs are not saved as records">TUNED</div>
       </div>
       <div class="tr">
         <div class="stage-name" id="stageName"></div>

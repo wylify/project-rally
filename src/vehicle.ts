@@ -71,6 +71,11 @@ export const defaultParams = {
   airPitchRate: 1, // rad/s: the pitch speed air pitch builds up to, at most
   landingSpeed: 5, // m/s: landing on the bump stops faster than this counts as a knock (damage)
   landingSoak: 0, // m/s of such a landing the suspension soaks up: the knock counts as that much slower
+  // Trail tuning knobs (T panel); neutral here, so rally is untouched.
+  driveGrip: 1, // multiplier on the grip for drive and braking (along the tyre)
+  sideGrip: 1, // multiplier on the cornering grip (across the tyre)
+  airNose: 0, // rad/s² the nose drifts up (+) or down (-) by itself while airborne
+  airRoll: 0, // rad/s² of roll from the steering while airborne (0 = none)
 };
 export type VehicleParams = typeof defaultParams;
 
@@ -145,6 +150,8 @@ export interface VehicleGeometry {
   inertia: [number, number, number];
   /** Height of the centre above the road when the car is put back on it. */
   resetLift: number;
+  /** Body box moved forward (m) from the centre of mass; absent = centred. */
+  boxZ?: number;
 }
 
 /** The rally cars (all of them share it). */
@@ -294,6 +301,8 @@ export class Vehicle {
 
   /** Wheel and body layout (rally cars, or the trail buggy). */
   geometry: VehicleGeometry = RALLY_GEOMETRY;
+  /** Trail tuning: grip multiplier for the ground under a tyre; null (rally) = none. */
+  surfaceGrip: ((s: Surface) => number) | null = null;
 
   constructor(geometry: VehicleGeometry = RALLY_GEOMETRY) {
     const mk = (front: boolean, left: boolean): WheelState => ({
@@ -330,7 +339,7 @@ export class Vehicle {
     let k = 0;
     for (const sx of [-g.halfW, g.halfW])
       for (const sy of [-g.under, g.top])
-        for (const sz of [-g.halfL, g.halfL]) this.bodyPoints[k++].set(sx, sy, sz);
+        for (const sz of [-g.halfL, g.halfL]) this.bodyPoints[k++].set(sx, sy, g.boxZ ? sz + g.boxZ : sz);
     this.updateInertia();
   }
 
@@ -609,7 +618,7 @@ export class Vehicle {
 
       const s = wh.surface!;
       const loadRatio = N / staticLoad;
-      const mu = s.grip * P.gripScale * this.effects.grip[i] * (1 - P.loadSensitivity * (loadRatio - 1));
+      const mu = (this.surfaceGrip ? s.grip * this.surfaceGrip(s) : s.grip) * P.gripScale * this.effects.grip[i] * (1 - P.loadSensitivity * (loadRatio - 1));
       const cap = Math.max(0, mu * N);
 
       // Longitudinal demand.
@@ -642,17 +651,20 @@ export class Vehicle {
 
       // Friction circle: longitudinal wins; excess = wheelspin/lock.
       let spinning = false;
-      if (Math.abs(fx) > cap) {
+      const capX = P.driveGrip === 1 ? cap : cap * P.driveGrip;
+      if (Math.abs(fx) > capX) {
         const braking = bForce > 0 && Math.sign(fx) !== Math.sign(vLong);
         spinning = !locked && !braking;
-        fx = Math.sign(fx) * cap * (braking ? 1 : 0.92);
+        fx = Math.sign(fx) * capX * (braking ? 1 : 0.92);
       }
       // Driven front wheels keep some cornering grip under power.
-      const fxLat = wh.front && bForce <= 0 ? fx * P.powerUndersteer : fx;
+      // (More drive grip: the same share of the tyre is used, not more of it.)
+      const fxLat = (wh.front && bForce <= 0 ? fx * P.powerUndersteer : fx) / (P.driveGrip === 1 ? 1 : P.driveGrip);
       const latCap = Math.sqrt(Math.max(0, cap * cap - fxLat * fxLat));
       let latMul = wh.front ? 1 : P.rearGrip;
       if (locked) latMul = handbrake ? P.handbrakeGrip : 0.45;
       else if (spinning) latMul = 0.6;
+      if (P.sideGrip !== 1) latMul *= P.sideGrip;
       fy = clamp(fy, -latCap * latMul, latCap * latMul);
       // Tripping: a tyre sliding sideways much faster than any drift digs in
       // (mostly off the road) and its force acts lower, so a reckless
@@ -811,6 +823,14 @@ export class Vehicle {
         const want = throttle - brake;
         const rate = this.w.dot(this.right);
         if (want * rate < P.airPitchRate * Math.abs(want)) this.w.addScaledVector(this.right, want * P.airPitch * dt);
+      }
+      // Trail tuning (0 on every car by default): the nose's own drift in the
+      // air, and steering that rolls the body.
+      if (P.airNose !== 0) this.w.addScaledVector(this.right, P.airNose * dt);
+      if (P.airRoll > 0) {
+        const want = input.steer;
+        const rate = this.w.dot(this.forward);
+        if (want * rate < P.airPitchRate * Math.abs(want)) this.w.addScaledVector(this.forward, want * P.airRoll * dt);
       }
     }
     this.p.addScaledVector(this.v, dt);

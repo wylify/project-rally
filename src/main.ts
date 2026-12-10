@@ -69,6 +69,7 @@ import type { TireId } from './tires';
 import { RALLY_GEOMETRY } from './vehicle';
 import { MENU_SCENES } from './menuScene';
 import { makeBuggy, makeRallyCar } from './trail/vehicle';
+import { TrailTuning, TUNE_GROUPS, REAR_ENGINE_PRESET } from './trail/tuning';
 import type { TrailTrack } from './trail/track';
 import type { TrailView } from './trail/view';
 import type { TrailSpec } from './trail/types';
@@ -246,6 +247,16 @@ function showCar(spec: CarSpec): void {
 }
 /** Driving the trail buggy (true) or the chosen rally car. */
 let inBuggy = false;
+/** Live tuning overrides of the trail bug (T panel; src/trail/tuning.ts). */
+const trailTune = new TrailTuning();
+/** This trail run was driven with tuning overrides at some point: not a record. */
+let runTuned = false;
+/** Shows the T panel's trail or rally knobs (set up with the panel). */
+let syncTuningPanel: (() => void) | null = null;
+/** The HUD's TUNED badge: on while the bug has overrides. */
+function updateTunedBadge(): void {
+  $('tuned').classList.toggle('hidden', !(inBuggy && trailTune.active));
+}
 /** Puts the buggy (trail) or the rally car in the scene and under the physics. */
 function useVehicle(buggy: boolean): void {
   if (buggy === inBuggy) return;
@@ -258,6 +269,7 @@ function useVehicle(buggy: boolean): void {
   if (buggy) {
     ({ model: carMesh, wreck } = trail.buggyKit());
     makeBuggy(car);
+    trailTune.apply(car);
   } else {
     ({ model: carMesh, wreck } = garageCar(carSpec));
     makeRallyCar(car, RALLY_GEOMETRY);
@@ -270,6 +282,8 @@ function useVehicle(buggy: boolean): void {
   chase.setPreset(buggy ? 'trail' : 'rally');
   carMesh.root.visible = false;
   scene.add(carMesh.root);
+  syncTuningPanel?.();
+  updateTunedBadge();
 }
 /** Cars are built for one detail level: into or out of ULTRA LOW, build them again. */
 function rebuildCars(): void {
@@ -815,6 +829,8 @@ function startRun(): void {
   // (The buggy runs on its own all-round knobblies.)
   car.tire = endless?.trail ? 'allround' : tire;
   trailRun = endless?.trail ? new trail.TrailRun(endless.track as TrailTrack) : null;
+  runTuned = !!trailRun && trailTune.active;
+  updateTunedBadge();
   if (trailRun && !trailHud) {
     trailHud = new trail.TrailHud();
     trailHud.setSize(settings.noteSize);
@@ -2843,7 +2859,9 @@ function finishRun(): void {
 function finishTrail(spec: TrailSpec, run: trail.TrailRun): void {
   state = 'finished';
   const result: trail.TrailResult = { spec, run, time: raceTime, dist: Math.max(0, progress - (stage?.startIndex ?? 0)), frames: recorder.frames, resets, damage: damage.any ? damage.total : 0 };
-  const { best: prev, record } = trail.bankTrailResult(result);
+  // Driven with tuning overrides (T panel): shown, but never banked as a record or ghost.
+  const tuned = runTuned;
+  const { best: prev, record } = tuned ? { best: trail.loadTrailBest(spec), record: false } : trail.bankTrailResult(result);
   setTimeout(() => {
     if (state !== 'finished') return;
     showOverlay('results');
@@ -2851,7 +2869,7 @@ function finishTrail(spec: TrailSpec, run: trail.TrailRun): void {
     $('resTitle').textContent = `${spec.name.toUpperCase()} — ${forever ? 'RUN OVER' : 'COMPLETE'}`;
     $('resRecord').textContent = forever ? '★ NEW DISTANCE RECORD ★' : '★ NEW TRAIL RECORD ★';
     $('resRecord').classList.toggle('hidden', !record);
-    $('resBody').innerHTML = trail.trailResultRows(result, prev, fmt).join('');
+    $('resBody').innerHTML = trail.trailResultRows(result, prev, fmt).join('') + (tuned ? '<div><span>TUNED CAR</span><span>NOT SAVED AS A RECORD</span></div>' : '');
     setMenu($('resList'), trail.trailResultItems(trailHost, spec, retry, trailBack));
   }, 1500);
 }
@@ -3132,8 +3150,83 @@ const actions = {
     console.log(s);
   },
 };
-gui.add(actions, 'resetDefaults').name('reset to defaults');
-gui.add(actions, 'copyValues').name('copy values (JSON)');
+const rallyOnly = [fH, fD, fS, fE, gui.add(actions, 'resetDefaults').name('reset to defaults'), gui.add(actions, 'copyValues').name('copy values (JSON)')];
+
+// Trail: the bug's own knobs in place of the rally ones (src/trail/tuning.ts).
+const fT = gui.addFolder('Trail Baja Bug (tuning override)');
+const tuneCtrls: { key: keyof typeof trailTune.values; c: ReturnType<typeof fT.add> }[] = [];
+/** Marks the knobs set away from their defaults, and the HUD badge. */
+function tunedChanged(): void {
+  for (const { key, c } of tuneCtrls) {
+    c.updateDisplay();
+    c.domElement.classList.toggle('tuned', trailTune.values[key] !== trailTune.defaults[key]);
+  }
+  if (trailRun && trailTune.active) runTuned = true;
+  updateTunedBadge();
+}
+const tuneActions = {
+  reset: () => {
+    trailTune.reset(inBuggy ? car : null);
+    if (inBuggy) applyDriftSetting();
+    tunedChanged();
+    toast('TRAIL TUNING: DEFAULTS');
+  },
+  copy: () => {
+    const text = trailTune.copyText();
+    console.log(text);
+    void copyText(text).then((ok) => {
+      if (!ok) {
+        // (No clipboard on plain http or in some embedded views: the old way, then by hand.)
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          ok = document.execCommand('copy');
+        } catch {
+          ok = false;
+        }
+        ta.remove();
+      }
+      if (ok) toast('TUNING COPIED');
+      else prompt('Copy these tuning values:', text);
+    });
+  },
+  rearEngine: () => {
+    trailTune.preset(inBuggy ? car : null, REAR_ENGINE_PRESET);
+    if (inBuggy) applyDriftSetting();
+    tunedChanged();
+    toast('TRAIL TUNING: REAR-ENGINE START');
+  },
+};
+fT.add(tuneActions, 'reset').name('RESET TO DEFAULTS');
+fT.add(tuneActions, 'copy').name('COPY VALUES');
+fT.add(tuneActions, 'rearEngine').name('try: rear-engine starting point');
+for (const g of TUNE_GROUPS) {
+  const f = fT.addFolder(g.name);
+  f.domElement.title = g.about;
+  for (const kn of g.knobs) {
+    const def = trailTune.defaults[kn.key];
+    const c = f
+      .add(trailTune.values, kn.key, kn.min, kn.max, kn.step)
+      .name(`${kn.label} (${+def.toFixed(3)})`)
+      .onChange(() => {
+        if (inBuggy) trailTune.set(car, kn.key);
+        else trailTune.save(); // (kept for the next trail run)
+        tunedChanged();
+      });
+    tuneCtrls.push({ key: kn.key, c });
+  }
+  f.close();
+}
+gui.$children.prepend(fT.domElement);
+syncTuningPanel = () => {
+  for (const x of rallyOnly) inBuggy ? x.hide() : x.show();
+  inBuggy ? fT.show() : fT.hide();
+  gui.domElement.classList.toggle('trail', inBuggy);
+  tunedChanged();
+};
+syncTuningPanel();
 const debugEl = $('debug');
 const fpsEl = $('fps');
 /** Debug line: how much of the stage's detailed ground is built right now. */
@@ -3276,6 +3369,7 @@ let fpsAcc = 0;
 let fpsFrames = 0;
 let fps = 0;
 const tmpV = new THREE.Vector3();
+const tmpBodyP = new THREE.Vector3();
 
 function frame(now: number): void {
   requestAnimationFrame(frame);
@@ -3380,8 +3474,11 @@ function frame(now: number): void {
     renderQ.slerpQuaternions(prevQ, car.q, alpha);
     // The wheels go with the body exactly (see wheelPose.ts).
     carryWheels(car.wheels, prevP, prevQ, renderP, renderQ);
-    carMesh.update({ p: renderP, q: renderQ }, car.wheels);
-    carMesh.updateShadow(stage, renderP, renderQ);
+    // (A tuned bug's centre of mass may sit off the model's own centre.)
+    const off = inBuggy ? trailTune.bodyOffset : null;
+    const bodyP = off && (off.y || off.z) ? tmpBodyP.set(0, off.y, off.z).applyQuaternion(renderQ).add(renderP) : renderP;
+    carMesh.update({ p: bodyP, q: renderQ }, car.wheels);
+    carMesh.updateShadow(stage, bodyP, renderQ);
     carMesh.braking = inp.brake > 0.15 && car.forwardSpeed > 0.5;
     putWheelsBack(car.wheels);
 
