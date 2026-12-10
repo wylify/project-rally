@@ -36,13 +36,14 @@ const NIGHT_LIFT = 0.5;
 import { halfTextures } from '../textures';
 import type { WheelState } from '../vehicle';
 import { BuggyGlass } from './buggyGlass';
-import { addBodyGrime, addWheelGrime, grimeTexture } from './buggyGrime';
+import { addBodyGrime, addWheelGrime } from './buggyGrime';
 import { BAR, BUGGY_LAYOUT, HEAD, PaintMesher, STINGER, TAIL, buggyWheel, buildBuggyBody } from './buggyParts';
-import { DEFAULT_BUGGY_COLORS, Slot, palette, paletteTexture } from './liveries';
+import { DEFAULT_BUGGY_COLORS, FINISH, Slot, palette, paletteTexture } from './liveries';
+import { liveryAtlas } from './liveryArt';
 import type { BuggyColors, VehicleModel } from './types';
 
 export { BUGGY_LAYOUT };
-export { BUGGY_LIVERIES, DEFAULT_BUGGY_COLORS } from './liveries';
+export { BUGGY_LIVERIES, DEFAULT_BUGGY_COLORS, buggyLivery } from './liveries';
 export type { BuggyLivery } from './liveries';
 
 /** Points on the chassis the suspension hangs from, for the left (+x) side. */
@@ -117,6 +118,10 @@ export class BuggyModel implements VehicleModel {
   private barGlow!: THREE.Mesh;
   private working = [true, true, true, true];
   private paint = paletteTexture();
+  /** Decals and dirt over the paint (liveryArt.ts). */
+  private art: ReturnType<typeof liveryAtlas>;
+  /** The material of the shell and the wheels (its finish follows the livery). */
+  private paintMaterial: THREE.ShaderMaterial;
   private palette: number[];
   /** The palette slot of each suspension tube instance. */
   private linkSlots: Slot[] = new Array(TUBES * 4).fill(Slot.Cage);
@@ -146,8 +151,15 @@ export class BuggyModel implements VehicleModel {
     this.paint.paint(this.palette);
     // ULTRA LOW (read once, like CarModel: rebuild the model when it changes).
     const low = halfTextures();
-    const paint = retroMaterial({ map: this.paint.texture, texGain: 1, spec: 0.16, gloss: 28, lift: NIGHT_LIFT, grime: grimeTexture(low) });
-    paint.addEventListener('dispose', () => this.paint.texture.dispose());
+    this.art = liveryAtlas(low);
+    this.art.repaint(colors);
+    const paint = retroMaterial({ map: this.paint.texture, texGain: 1, spec: 0.16, gloss: 28, lift: NIGHT_LIFT, grime: this.art.texture });
+    paint.addEventListener('dispose', () => {
+      this.paint.texture.dispose();
+      this.art.texture.dispose();
+    });
+    this.paintMaterial = paint;
+    this.applyFinish();
 
     const wheel = buggyWheel(low);
     const meshers = new Map<PartName, PaintMesher>();
@@ -273,17 +285,30 @@ export class BuggyModel implements VehicleModel {
   }
 
   /**
-   * Repaints the bug: the palette texture and the suspension's instance colours.
-   * No geometry is rebuilt, and dents and scuffs stay.
+   * Repaints the bug: the palette texture, its decals, its finish and the
+   * suspension's instance colours. No geometry is rebuilt, and dents and
+   * scuffs stay.
    */
   setColors(colors: BuggyColors): void {
+    const art = this.colors.art !== colors.art || (colors.art && (['body', 'accent', 'stripe'] as const).some((k) => this.colors[k] !== colors[k]));
     this.colors = { ...colors };
     this.palette = palette(colors);
     this.paint.paint(this.palette);
+    if (art) this.art.repaint(colors);
+    this.applyFinish();
     this.linkSlots.forEach((slot, k) => this.links.setColorAt(k, this.tintColor.set(this.palette[slot])));
     for (let i = 0; i < 4; i++) this.springs.setColorAt(i, this.tintColor.set(this.palette[Slot.Stripe]));
     this.links.instanceColor!.needsUpdate = true;
     this.springs.instanceColor!.needsUpdate = true;
+  }
+
+  /** Gloss, matt or metal: uniforms of the one paint material. */
+  private applyFinish(): void {
+    const f = FINISH[this.colors.finish ?? 'gloss'];
+    const u = this.paintMaterial.uniforms;
+    u.uReflect.value = f.reflect;
+    u.uSpec.value = f.spec;
+    u.uGloss.value = f.gloss;
   }
 
   /** Triangles in the whole buggy, counted as CarModel counts them. */

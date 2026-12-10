@@ -153,7 +153,16 @@ export interface BuggyColors {
   wheel: number;
   /** Bumpers, cage and suspension arms. */
   cage: number;
+  /** Number plates on the doors and roof (default off-white). */
+  plate?: number;
+  /** Decals baked over the paint (trail/liveryArt.ts); none if absent. */
+  art?: LiveryArt;
+  /** How the paint shines (default gloss). */
+  finish?: 'gloss' | 'matt' | 'metal';
 }
+
+/** The decal themes a livery can wear (trail/liveryArt.ts). */
+export type LiveryArt = 'hockey' | 'wave' | 'checker' | 'flames' | 'bolt' | 'camo' | 'faded' | 'pinstripe' | 'raid' | 'scallops';
 
 /** What the game needs of a trail vehicle model (CarModel has the same shape). */
 export interface VehicleModel {

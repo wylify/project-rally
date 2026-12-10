@@ -22,7 +22,7 @@ import type { CarModel } from '../cars/model';
 import { Wreck } from '../cars/wreck';
 import type { BestRun } from '../ghost';
 import { settings, saveSettings } from '../settings';
-import { BUGGY_LAYOUT, BuggyModel } from './buggy';
+import { BUGGY_LAYOUT, BuggyModel, buggyLivery } from './buggy';
 import { BuggyWreck } from './buggyGlass';
 import { TRAIL_BIOMES, TRAIL_ERA, trailBiomeById } from './biomes';
 import { TRAIL_STAGES, trailEndlessSpec, trailSpecFromSeed, trailStyleName } from './specs';
@@ -474,7 +474,7 @@ let buggy: { model: BuggyModel; wreck: Wreck } | null = null;
 /** The player's buggy (built when first needed). It looks like a CarModel to the game. */
 export function buggyKit(): { model: CarModel; wreck: Wreck } {
   if (!buggy) {
-    const model = new BuggyModel();
+    const model = new BuggyModel(buggyLivery(settings.trailBuggyColor).colors);
     buggy = { model, wreck: new BuggyWreck(model) };
   }
   return buggy as unknown as { model: CarModel; wreck: Wreck };

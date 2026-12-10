@@ -9,7 +9,8 @@ import { GhostModel } from '../cars/ghostModel';
 import { Mesher, v } from '../cars/geom';
 import type { V } from '../cars/geom';
 import { BAR, BUGGY_LAYOUT, STINGER } from './buggyParts';
-import { DEFAULT_BUGGY_COLORS } from './liveries';
+import { settings } from '../settings';
+import { buggyLivery } from './liveries';
 import type { BuggyColors } from './types';
 
 /** z, bottom, belt line, half-width at the belt, roof edge, its half-width, crown. */
@@ -104,13 +105,16 @@ function buggyGhostGeometry(colors: BuggyColors): THREE.BufferGeometry {
 
 let ghost: { model: GhostModel; key: string } | null = null;
 
-/** The bug's ghost for a livery (built when first needed, again for another one). */
-export function buggyGhost(colors: BuggyColors = DEFAULT_BUGGY_COLORS): GhostModel {
+/** The bug's ghost, tinted by a livery (the player's chosen one by default).
+ *  There is one: another livery reshapes it in place, so a ghost already in
+ *  the scene follows. */
+export function buggyGhost(colors: BuggyColors = buggyLivery(settings.trailBuggyColor).colors): GhostModel {
   const key = `${colors.body}:${colors.accent}`;
-  if (ghost?.key !== key) {
-    ghost?.model.root.removeFromParent();
-    ghost?.model.root.geometry.dispose();
-    ghost = { model: new GhostModel(buggyGhostGeometry(colors)), key };
+  if (!ghost) ghost = { model: new GhostModel(buggyGhostGeometry(colors)), key };
+  else if (ghost.key !== key) {
+    ghost.model.root.geometry.dispose();
+    ghost.model.root.geometry = buggyGhostGeometry(colors);
+    ghost.key = key;
   }
   return ghost.model;
 }
