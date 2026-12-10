@@ -151,6 +151,12 @@ export interface Obstacle {
   /** Knocked over instead of stopping the car (trail cacti): knock.ts tests
    *  and draws it, so the car's own obstacle test leaves it alone. */
   knock?: boolean;
+  /** A low rock the car climbs over (trail rocks): its wheels and underbody
+   *  ride on a dome this high (m above the ground at its centre) and this wide
+   *  (radius, m); the car's obstacle test leaves it alone. `base` is the
+   *  ground height at its centre and `gx`, `gz` the ground's slope across
+   *  it (the dome sits on that slope), filled in by the car the first time. */
+  climb?: { top: number; reach: number; base?: number; gx?: number; gz?: number };
 }
 
 /** An oriented rectangle on the ground: centre, unit x axis, half extents along x and z. */
