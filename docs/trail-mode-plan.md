@@ -14,7 +14,7 @@ car" to a wide-open wash. Driving is bouncier and jumpier than the rally game.
 | Content | **Endless trail runs**, **6 fixed trail stages** and **trail stages from seed** (with save and share like rally) |
 | Vehicle | **One buggy** to start. The player can **choose its main body colour** (deferred: see Later). |
 | Biomes | **Desert, moor, alpine, jungle** first. A registry where adding a trail biome is one entry, with the same seed and era guarantees as rally. |
-| Gates | **Missed smoke gate = time penalty** (+10 s; tune in WP7) |
+| Gates | **Every smoke gate must be passed, in order; no time penalty** (changed in WP7 after the playtest; was +10 s a missed gate) |
 | Jumps | **A mix:** big Baja-style air now and then, grounded bumpy driving most of the time (see 2.3) |
 | Co-driver | **Full calls** |
 | Damage | **Same as rally** |
@@ -53,7 +53,7 @@ car" to a wide-open wash. Driving is bouncier and jumpier than the rally game.
 | Vehicle | `Vehicle` (params are already one flat object, a bump stop already exists at `vehicle.ts:491`) | Buggy preset, progressive bump stop curve, pitch control in the air |
 | Car model | `CarModel` pipeline: paint, damage, wreck, shadow | `src/trail/buggy.ts`: tube frame, exposed long-travel arms, big tyres; colour picker |
 | Markers | `knock.ts` knock-downs | `smokeStick` kind + billboard smoke column; cairns, flags, broken bushes; tyre-track strips |
-| Timing | sectors, splits, ghosts, results | Gates = smoke-stick pairs → checkpoints + penalty |
+| Timing | sectors, splits, ghosts, results | Gates = smoke-stick pairs → mandatory checkpoints |
 | Co-driver | pace notes | Plus trail calls: "whoops", "narrow", "jump", "big jump", "wash", "rocks", "keep in", "gate" |
 | Menus | `openMainMenu`, builder, saved list, `MenuBackdrop` (`menuScene.ts`) | RALLY/TRAIL toggle, trail menu items, `TRAIL_MENU_SCENES` |
 | Dust, audio, camera | `Dust`, `sound/*`, `ChaseCamera` | More dust, suspension and landing sounds, a trail chase camera |
@@ -152,10 +152,22 @@ Per km, on average, tuned per biome:
 
 ### 2.6 Rules and HUD
 
-- Gates are checkpoints. A missed gate is **+10 s**, shown at once ("GATE MISSED +10") and listed on the results screen.
-- The HUD has a small arrow to the next gate on `open` pieces, plus the existing minimap.
-- Leaving the trail is allowed. Trail AUTO RESET measures distance **from the corridor** and resets to the
-  **last gate passed**. WRONG WAY works as it does today.
+(Updated in WP7 after the playtest; see docs/trail-handover/wp7-hud-handover.md and wp7-gates-handover.md.)
+
+- Gates are **mandatory checkpoints, with no time penalty**. Every route gate must be driven through, in order.
+  A gate counts when the car's path crosses the line between its sticks, going forward, anywhere between them
+  (plus about half a car of room). Where the centreline is, or the angle the car comes in at, doesn't matter.
+- A missed gate stays the next one: the arrow keeps pointing back to it. About 60 m past it, the HUD says
+  "GATE 7 MISSED · GO BACK".
+- The finish only counts once every gate is passed; until then it says "PASS ALL GATES TO FINISH · 2 LEFT".
+  Warning gates (before a big jump) only warn. Endless and forever runs follow the same rule for each gate.
+- The HUD shows `GATES n / total` under the clock, and the time at each gate against the record. It has an
+  arrow to the next gate, always on, in the co-driver call's place; trail runs have no co-driver. The minimap is
+  off on trails unless Settings → MINIMAP → IN TRAIL turns it on.
+- Leaving the trail is allowed, and so is any line between gates. There is no auto reset on trails except far
+  out of bounds (150 m off the corridor). R goes back to the **last gate passed**. If that gate is more than 300 m
+  back, R goes back to the trail where the car is instead, but never past a gate still to pass.
+  WRONG WAY only fires when the car is also heading away from the next gate.
 - Damage is the same as rally (Q7).
 
 ### 2.7 Performance budget
@@ -384,7 +396,7 @@ Notes for later packages:
   rally is unchanged (checker).
 
 ### WP7 · Tuning · Opus + your playtests · iterative
-Buggy feel, type and jump mix per biome, gate density, penalty size. Then **freeze the 6 stages** (trail fingerprint baseline).
+Buggy feel, type and jump mix per biome, gate density. Then **freeze the 6 stages** (trail fingerprint baseline).
 
 #### User playtest notes (2026-12-09), cleaned and grouped
 

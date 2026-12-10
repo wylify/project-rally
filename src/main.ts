@@ -73,7 +73,6 @@ import type { TrailTrack } from './trail/track';
 import type { TrailView } from './trail/view';
 import type { TrailSpec } from './trail/types';
 import { carryWheels, putWheelsBack } from './wheelPose';
-import { GATE_PENALTY } from './trail/types';
 import * as trail from './trail/mode';
 
 THREE.ColorManagement.enabled = false;
@@ -141,7 +140,7 @@ let state: State = 'menu';
 let stage: Track | null = null;
 /** The endless (procedural) run, when that mode is being played. */
 let endless: { track: EndlessTrack; view: EndlessView; cfg: EndlessConfig; trail: TrailSpec | null } | null = null;
-/** The trail run being driven (its gates and penalty), and where its menus go back to. */
+/** The trail run being driven (its gates), and where its menus go back to. */
 let trailRun: trail.TrailRun | null = null;
 let trailBack: () => void = () => openMainMenu();
 let trailHud: trail.TrailHud | null = null;
@@ -2840,7 +2839,7 @@ function finishRun(): void {
   }, 1500);
 }
 
-/** End of a trail run: the record (with the gate penalty) and the trail results. */
+/** End of a trail run (every gate passed): the record and the trail results. */
 function finishTrail(spec: TrailSpec, run: trail.TrailRun): void {
   state = 'finished';
   const result: trail.TrailResult = { spec, run, time: raceTime, dist: Math.max(0, progress - (stage?.startIndex ?? 0)), frames: recorder.frames, resets, damage: damage.any ? damage.total : 0 };
@@ -3192,12 +3191,11 @@ function simStep(inp: DriveInput): void {
   }
   if (state === 'running') checkWrongWay();
   if (state === 'running' && trailRun) {
-    const judged = trailRun.judged;
-    const missed = trailRun.step(car.p, progress, raceTime);
-    if (missed) toast(`GATE MISSED +${missed.length * GATE_PENALTY} S`);
-    else if (trailRun.judged > judged) showGateTime(trailRun);
-    // No sector splits on a trail: the smoke gates are its checkpoints.
-    if (progress >= stage.finishIndex) finishRun();
+    // The car's move this step, through the next gate or not (prevP is where it was).
+    if (trailRun.step(prevP, car.p, raceTime)) showGateTime(trailRun);
+    // No sector splits on a trail: the smoke gates are its checkpoints, and
+    // the finish counts only once all are passed (the hint says so).
+    if (progress >= stage.finishIndex && trailRun.canFinish()) finishRun();
   } else if (state === 'running') {
     while (splitIdx < stage.checkpoints.length && progress >= stage.checkpoints[splitIdx] && progress - stage.checkpoints[splitIdx] < 40) {
       splits.push(raceTime);
@@ -3220,7 +3218,7 @@ function simStep(inp: DriveInput): void {
 
 /** A trail gate driven through: the time against the record's at the same gate. */
 function showGateTime(run: trail.TrailRun): void {
-  const k = run.judged - 1;
+  const k = run.passed - 1;
   const prev = (best as trail.TrailBest | null)?.gates?.[k];
   if (prev === undefined) return;
   const d = run.times[k] - prev;
@@ -3486,7 +3484,9 @@ function frame(now: number): void {
     const stuck = car.up.y < 0.3 || (state === 'running' && car.speed < 1 && offBy > 8);
     stuckTimer = stuck ? stuckTimer + dt : 0;
     const farOff = trailRun ? offBy > trail.TRAIL_OUT_OF_BOUNDS - 30 : offTrackTimer > 0.8;
-    $('hint').textContent = stuckTimer > 1.5 ? resetHint() : farOff ? (trailRun ? 'TURN BACK · FAR OFF THE TRAIL' : 'TOO FAR FROM THE ROAD') : '';
+    // (Trail: a gate to go back for, or the finish waiting on gates.)
+    const gateHint = trailRun && state === 'running' ? trailRun.status(progress, car.p.x, car.p.z) : '';
+    $('hint').textContent = stuckTimer > 1.5 ? resetHint() : farOff ? (trailRun ? 'TURN BACK · FAR OFF THE TRAIL' : 'TOO FAR FROM THE ROAD') : gateHint;
     if (state === 'running') autoReset(dt, offBy);
 
     updateHud(dt);
@@ -3593,7 +3593,9 @@ function checkWrongWay(): void {
 function autoReset(dt: number, offBy: number): void {
   if (!stage) return;
   let why = '';
-  if (endless && progress < maxProgress - 350) why = 'WRONG WAY';
+  // (Trail: going back for a missed gate is allowed; measured from it then.)
+  const ahead = trailRun ? trailRun.backLimit(maxProgress) : maxProgress;
+  if (endless && progress < ahead - 350) why = 'WRONG WAY';
   if (trailRun) {
     // Trail: no auto reset (any route between gates is allowed, and R goes
     // back to the last gate); only far out of bounds is a safety net.
@@ -3606,7 +3608,7 @@ function autoReset(dt: number, offBy: number): void {
     else if (stuckTimer > 4) why = car.up.y < 0.3 ? 'ON THE ROOF' : 'STUCK';
   } else offTrackTimer = 0;
   if (!why) return;
-  if (why === 'WRONG WAY') lastGood = maxProgress;
+  if (why === 'WRONG WAY') lastGood = ahead;
   resets++;
   resetToRoad();
   toast(`${why} · BACK ON THE ${trailRun ? 'TRAIL' : 'ROAD'}`);
@@ -3655,10 +3657,10 @@ function showNote(html: string): void {
 let lastKm = -1;
 function updateHud(dt: number): void {
   if (!stage) return;
-  setText($('time'), fmt(raceTime + (trailRun?.penalty ?? 0)));
+  setText($('time'), fmt(raceTime));
   if (trailRun) {
     trailGatesWork(3);
-    trailHud?.update(trailRun, car, state === 'running' || state === 'countdown');
+    trailHud?.update(trailRun, car, progress, state === 'running' || state === 'countdown');
   }
   drawMinimap();
   setText($('speed'), String(Math.round(car.kmh)));
