@@ -27,7 +27,7 @@ import type { Piece } from '../endless';
 import type { Inst } from '../stageMesh';
 import { fbm, lerp, mulberry32, smoothstep, valueNoise } from '../noise';
 import { knock } from '../knock';
-import { buildCairns, buildGateSticks, marksShared } from './marks';
+import { buildBrokenBushes, buildCairns, buildFlags, buildGateSticks, marksShared } from './marks';
 import { rubble } from './rubble';
 import { SmokeField } from './smoke';
 import { tyreTrackGeometry, tyreTrackMaterial, tyreTrackMesh } from './tyreTracks';
@@ -43,12 +43,39 @@ const OPEN_LINES = 2;
 /** Over open ground, grass, undergrowth and pebbles spread evenly this far either side (m). */
 const SPREAD = 38;
 const OPEN_GAPS = 0.72;
+/** Over open ground, the share of the main line's tracks left bare (round 4:
+ *  it reads as the way most cars went, in longer runs). */
+const MAIN_GAPS = 0.36;
 /** Clarity over which no earlier cars' tracks are drawn (a clear road has its
  *  own ruts); they fade in below it, full by TRACKS_FULL. */
 const TRACKS_BELOW = 0.92;
 const TRACKS_FULL = 0.78;
 /** Length scale of the patches a fading road breaks into (m). */
 const PATCH = 9;
+/** The ground along the line earlier cars took over open ground (round 4: a
+ *  gentle hint of the way, never a strip): the colour it is worn toward, how
+ *  far (0..1; 'dark' darkens the ground itself instead, churned sand), and how
+ *  much of the landscape's bare-dirt texture shows through. */
+const WORN: Record<string, { color: number | 'dark'; amount: number; dirt: number }> = {
+  desert: { color: 'dark', amount: 0.34, dirt: 0.3 },
+  moor: { color: 0x6c5a3a, amount: 0.52, dirt: 0.55 },
+  alpine: { color: 0x7b6a50, amount: 0.46, dirt: 0.5 },
+  jungle: { color: 0x3c2d20, amount: 0.52, dirt: 0.6 },
+};
+/** Half width of the worn band about the line (m), full inside WORN_IN. */
+const WORN_OUT = 4.6;
+const WORN_IN = 1.2;
+/** Over open ground, the odds at each try of a cairn off the line, of a bush
+ *  the cars broke on it (landscapes with shrubs), and of an old smoke-gate
+ *  flag left a little off a gate's way in. */
+const OPEN_CAIRN = 0.16;
+const OPEN_BROKEN = 0.35;
+const OLD_FLAG = 0.4;
+/** Landscapes with shrubs for the cars to break. */
+const LINE_SHRUBS = { desert: 1, moor: 1, jungle: 1 };
+const GREY = new THREE.Color(0x8a8a80);
+/** Over open ground, the share of plants right on the line moved off it. */
+const LINE_THIN = 0.55;
 /** How much of the earlier cars' tracks is pressed in as ruts, per landscape
  *  (soft, wet ground most); anything else takes the default. */
 const RUTS: Record<string, number> = { desert: 0.25, alpine: 0.4, moor: 0.7, jungle: 0.85 };
@@ -76,6 +103,8 @@ export class TrailView extends EndlessView {
   protected verge = new THREE.Color();
   protected land = new THREE.Color();
   protected nrm = { x: 0, y: 1, z: 0 };
+  protected wornCol = new THREE.Color();
+  protected fadedFlag = new THREE.Color();
 
   constructor(track: TrailTrack, quality: number, reach = 1) {
     super(track, quality, reach);
@@ -182,7 +211,11 @@ export class TrailView extends EndlessView {
     if (open <= 0) return off;
     // (A uniform spread from the fraction of the drawn offset.)
     const u = (((off * 7.31 + i * 0.6180339) % 1) + 1) % 1;
-    return lerp(off, -1 + u * SPREAD, open);
+    let o = lerp(off, -1 + u * SPREAD, open);
+    // Fewer right on the line the cars took (about the centreline), never none.
+    const v = (((off * 3.17 + i * 0.4142136) % 1) + 1) % 1;
+    if (Math.abs(o) < 3.5 && v < LINE_THIN * open) o += Math.sign(o || 1) * (3.5 + v * 6);
+    return o;
   }
 
   /** Where a road fades (round 3) it breaks up: cells of the ribbon and its
@@ -215,8 +248,9 @@ export class TrailView extends EndlessView {
   /** The ground's colour, with its light verge band beside the trail only as
    *  far as the trail can be seen. */
   protected override groundAt(p: Pal, x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw: number): [number, number] {
-    const i = this.tt.nearestIndex(x, z);
-    const c = i < 0 ? 1 : this.tt.clarityAt(i);
+    const tr = this.tt;
+    const i = tr.nearestIndex(x, z);
+    const c = i < 0 ? 1 : tr.clarityAt(i);
     if (c >= 0.999) return super.groundAt(p, x, z, y, ny, d, out, hw);
     // (A road half width far below zero: no verge band.)
     const r = super.groundAt(p, x, z, y, ny, d, out, -1e3);
@@ -224,6 +258,21 @@ export class TrailView extends EndlessView {
       const v = smoothstep(hw + 4, hw + 1, d) * c;
       out.lerp(p.verge, v);
       r[1] = Math.max(r[1], v * 0.95);
+    }
+    // Where no road shows, the ground along the line earlier cars took is
+    // worn: churned, trampled or muddy, in patches (round 4).
+    const faint = 1 - smoothstep(0.25, 0.6, c);
+    const worn = WORN[tr.trailBiome.id];
+    if (worn && faint > 0 && i >= 0 && d < WORN_OUT + 3) {
+      const across = (x - tr.xs[i]) * -tr.dzs[i] + (z - tr.zs[i]) * tr.dxs[i];
+      const off = Math.abs(across - tr.lineAt(i));
+      const patchy = 0.6 + 0.4 * smoothstep(-0.35, 0.35, fbm(x / 11, z / 11, tr.spec.seed + 53, 2));
+      const w = faint * smoothstep(WORN_OUT, WORN_IN, off) * patchy;
+      if (w > 0) {
+        if (worn.color === 'dark') out.multiplyScalar(1 - worn.amount * w);
+        else out.lerp(this.wornCol.setHex(worn.color), worn.amount * w);
+        r[1] = Math.max(r[1], worn.dirt * w);
+      }
     }
     return r;
   }
@@ -278,6 +327,9 @@ export class TrailView extends EndlessView {
     // every cairn stays where it was.)
     const rng = mulberry32((tr.spec.seed * 31 + pc.index * 7919) >>> 0);
     const cairns: Inst[] = [];
+    const broken: Inst[] = [];
+    const flags: Inst[] = [];
+    const shrubs = tr.trailBiome.id in LINE_SHRUBS;
     let side = pc.index % 2 ? 1 : -1;
     for (let i = pc.a + 10; i < pc.b; i += 30 + Math.floor(rng() * 20)) {
       const kind = tr.kindAt(i);
@@ -287,12 +339,45 @@ export class TrailView extends EndlessView {
         const x = tr.xs[i] - tr.dzs[i] * off;
         const z = tr.zs[i] + tr.dxs[i] * off;
         cairns.push({ x, y: ground(x, z), z, rot: rng() * Math.PI * 2, s: 0.8 + rng() * 0.4 });
-      } else if (kind === 'open' && tr.clarityAt(i) < 0.5) for (let k = 0; k < 3; k++) rng();
+      } else if (kind === 'open' && tr.clarityAt(i) < 0.5) {
+        // Over open ground (round 4): now and then a cairn a little off the
+        // line, and bushes the cars broke on it, pushed over the way they went.
+        const r1 = rng();
+        const r2 = rng();
+        const r3 = rng();
+        const line = tr.lineAt(i);
+        if (r1 < OPEN_CAIRN && tr.openShare(i) > 0.8) {
+          const off = line + side * (3.5 + r2 * 3);
+          const x = tr.xs[i] - tr.dzs[i] * off;
+          const z = tr.zs[i] + tr.dxs[i] * off;
+          cairns.push({ x, y: ground(x, z), z, rot: r3 * Math.PI * 2, s: 0.7 + r2 * 0.4 });
+        }
+        if (shrubs && r3 < OPEN_BROKEN && tr.openShare(i) > 0.5) {
+          const off = line + (r2 - 0.5) * 2.4;
+          const x = tr.xs[i] - tr.dzs[i] * off;
+          const z = tr.zs[i] + tr.dxs[i] * off;
+          broken.push({ x, y: ground(x, z), z, rot: Math.atan2(tr.dxs[i], tr.dzs[i]) + (r1 - 0.5) * 0.6, s: 0.7 + r1 * 0.5 });
+        }
+      }
       side = -side;
+    }
+    // An old flag from an earlier event, left a little off the way into some
+    // open-ground gates, faded.
+    for (const g of tr.gatesIn(pc.a, pc.b)) {
+      const h = mulberry32((tr.spec.seed * 131 + g.index * 977) >>> 0);
+      const [a, b, c] = [h(), h(), h()];
+      const at = g.index - 25 - Math.floor(b * 30);
+      if (g.warn || a > OLD_FLAG || at < pc.a || tr.openShare(at) < 0.8) continue;
+      const off = tr.lineAt(at) + (c < 0.5 ? -1 : 1) * (g.half + 2 + b * 4);
+      const x = tr.xs[at] - tr.dzs[at] * off;
+      const z = tr.zs[at] + tr.dxs[at] * off;
+      flags.push({ x, y: ground(x, z), z, rot: c * Math.PI * 2, s: 0.85, tint: this.fadedFlag.setHex(tr.trailBiome.smoke[c < 0.5 ? 0 : 1]).lerp(GREY, 0.45).clone() });
     }
     const before = group.children.length;
     const stacks = buildCairns(group, cairns);
     cairns.forEach((it, i) => knock.add(group, 'cairn', it, [stacks[i]]));
+    buildBrokenBushes(group, broken);
+    buildFlags(group, flags);
     for (const o of group.children.slice(before)) o.userData.detail = true;
   }
 
@@ -321,10 +406,10 @@ export class TrailView extends EndlessView {
             seed: seed + set * 101,
             // Short patches here and there, not a line all the way (sparser
             // over open ground).
-            gaps: lerp(0.58, OPEN_GAPS, tr.openShare(pts[a].i)),
-            patch: 8,
+            gaps: set ? lerp(0.58, OPEN_GAPS, tr.openShare(pts[a].i)) : lerp(0.58, MAIN_GAPS, tr.openShare(pts[a].i)),
+            patch: set ? 8 : 13,
             ruts: RUTS[tr.trailBiome.id] ?? 0.4,
-            strength: set ? 0.75 : 1,
+            strength: set ? 0.6 : 1,
             s0: pts[a].i,
             s1: last ? to : pts[b].i,
             fadeStart: first && pts[0].i !== pc.a ? 6 : 0,
