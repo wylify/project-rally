@@ -6,7 +6,8 @@
 //   · ?lights · ?low  ULTRA LOW
 //   ?sheet  four fixed views in one picture.
 //   ?livery=<index or id>  one of BUGGY_LIVERIES (also the LIVERY button, which
-//   repaints in place) · ?liveries  every livery in one picture.
+//   repaints in place) · ?liveries  every livery in one picture ·
+//   ?number=0-99  a racing number on every livery (else each one's own).
 
 import * as THREE from 'three';
 import { BIOMES } from '../biomes';
@@ -53,6 +54,10 @@ scene.add(ground);
 
 let livery = Math.max(0, BUGGY_LIVERIES.findIndex((l, i) => [l.id, String(i)].includes(params.get('livery') ?? '')));
 const model = new BuggyModel(BUGGY_LIVERIES[livery].colors);
+// ?number=0-99 (else each livery's own).
+const pickedNumber = params.has('number') ? Number(params.get('number')) : null;
+const wearNumber = () => model.setNumber(pickedNumber ?? BUGGY_LIVERIES[livery].number);
+wearNumber();
 scene.add(model.root);
 
 // The same counter for both, so the budget compares like with like.
@@ -163,6 +168,7 @@ add('BRAKE', () => (state.brake = !state.brake), () => state.brake);
 add('LIVERY', () => {
   livery = (livery + 1) % BUGGY_LIVERIES.length;
   model.setColors(BUGGY_LIVERIES[livery].colors);
+  wearNumber();
   title();
 });
 add('KNOCK', knock);
@@ -230,6 +236,7 @@ function liveries(): void {
   model.lightsOn = state.lights;
   BUGGY_LIVERIES.forEach((l, row) => {
     model.setColors(l.colors);
+    model.setNumber(pickedNumber ?? l.number);
     [[36, 14], [214, 20]].forEach(([y, p], col) => {
       aim(THREE.MathUtils.degToRad(y), THREE.MathUtils.degToRad(p), 10);
       draw(cw, ch);

@@ -37,8 +37,9 @@ import { halfTextures } from '../textures';
 import type { WheelState } from '../vehicle';
 import { BuggyGlass } from './buggyGlass';
 import { addBodyGrime, addWheelGrime } from './buggyGrime';
-import { BAR, BUGGY_LAYOUT, HEAD, PaintMesher, STINGER, TAIL, buggyWheel, buildBuggyBody } from './buggyParts';
-import { DEFAULT_BUGGY_COLORS, FINISH, Slot, palette, paletteTexture } from './liveries';
+import { BAR, BUGGY_LAYOUT, HEAD, PaintMesher, STINGER, TAIL, buggyWheel, buildBuggyBody, inked } from './buggyParts';
+import type { NumberTiles } from './buggyParts';
+import { DEFAULT_BUGGY_COLORS, FINISH, Slot, palette, paletteTexture, slotU } from './liveries';
 import { liveryAtlas } from './liveryArt';
 import type { BuggyColors, VehicleModel } from './types';
 
@@ -93,8 +94,13 @@ function springGeometry(low: boolean): THREE.BufferGeometry {
 }
 
 export class BuggyModel implements VehicleModel {
+  /** The racing number a new bug wears (the game hands it the player's choice, bugPaint.ts). */
+  static firstNumber = (): number => 27;
   /** The livery it wears. Change it with `setColors`. */
   colors: BuggyColors;
+  /** Its racing number, 0-99, on the doors and the roof. Change it with `setNumber`. */
+  number = -1;
+  private numberTiles: NumberTiles;
   /** The tip of the right-hand stinger, in body space. */
   readonly exhaust = new THREE.Vector3(-STINGER.x, STINGER.y, STINGER.z);
   body = new THREE.Group();
@@ -152,7 +158,7 @@ export class BuggyModel implements VehicleModel {
     // ULTRA LOW (read once, like CarModel: rebuild the model when it changes).
     const low = halfTextures();
     this.art = liveryAtlas(low);
-    this.art.repaint(colors);
+    this.art.repaint(colors, BuggyModel.firstNumber());
     const paint = retroMaterial({ map: this.paint.texture, texGain: 1, spec: 0.16, gloss: 28, lift: NIGHT_LIFT, grime: this.art.texture });
     paint.addEventListener('dispose', () => {
       this.paint.texture.dispose();
@@ -174,7 +180,8 @@ export class BuggyModel implements VehicleModel {
       if (!m) panes.set(name, (m = new Mesher([0, 0])));
       return m;
     };
-    const screens = buildBuggyBody(get, glass, low);
+    const { panes: screens, number } = buildBuggyBody(get, glass, low);
+    this.numberTiles = number;
     for (const [name, m] of meshers) {
       const { geo, pivot } = m.build(0.75);
       addBodyGrime(geo, pivot, name === 'interior');
@@ -196,6 +203,7 @@ export class BuggyModel implements VehicleModel {
       this.body.add(mesh);
     }
     this.glazing = new BuggyGlass(this.parts.shell!, screens, low);
+    this.setNumber(BuggyModel.firstNumber());
     this.buildLamps();
     this.root.add(this.body);
 
@@ -294,12 +302,32 @@ export class BuggyModel implements VehicleModel {
     this.colors = { ...colors };
     this.palette = palette(colors);
     this.paint.paint(this.palette);
-    if (art) this.art.repaint(colors);
+    if (art) this.art.repaint(colors, this.number);
     this.applyFinish();
     this.linkSlots.forEach((slot, k) => this.links.setColorAt(k, this.tintColor.set(this.palette[slot])));
     for (let i = 0; i < 4; i++) this.springs.setColorAt(i, this.tintColor.set(this.palette[Slot.Stripe]));
     this.links.instanceColor!.needsUpdate = true;
     this.springs.instanceColor!.needsUpdate = true;
+  }
+
+  /**
+   * Shows another racing number (0-99): the number's tiles on the plates swap
+   * between ink and the plate's colour (palette slots in their texture
+   * coordinates). Nothing is rebuilt, and dents stay.
+   */
+  setNumber(n: number): void {
+    n = Number.isInteger(n) ? Math.min(99, Math.max(0, n)) : 27;
+    if (n === this.number) return;
+    const was = this.number;
+    this.number = n;
+    const uv = this.parts[this.numberTiles.part]!.geometry.getAttribute('uv');
+    for (const { from, to, strokes } of this.numberTiles.tiles) {
+      const u = slotU(strokes.some(([cell, k]) => inked(n, cell, k)) ? Slot.Ink : Slot.Plate);
+      for (let i = from; i < to; i++) uv.setX(i, u);
+    }
+    uv.needsUpdate = true;
+    // A livery that also wears the number in its decals (a roundel).
+    if (was >= 0 && this.colors.art === 'pinstripe') this.art.repaint(this.colors, n);
   }
 
   /** Gloss, matt or metal: uniforms of the one paint material. */

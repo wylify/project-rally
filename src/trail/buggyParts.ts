@@ -50,6 +50,11 @@ export class PaintMesher extends Mesher {
     super([0, 0]);
   }
 
+  /** Vertices so far (the next one's index). */
+  get vertices(): number {
+    return this.uv.length / 2;
+  }
+
   private mark(from: number, slot: number): void {
     const u = slotU(slot as Slot);
     for (let i = from; i < this.uv.length; i += 2) {
@@ -580,24 +585,80 @@ const SEGMENTS = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', '
 const STROKE: Record<string, [number, number, boolean]> = { a: [0, 1, true], b: [1, 0.5, false], c: [1, -0.5, false], d: [0, -1, true], e: [-1, -0.5, false], f: [-1, 0.5, false], g: [0, 0, true] };
 
 /**
- * Calls `bar(u, v, w, h)` for each stroke of a number centred on 0, `u` towards
- * the reader's right, `v` up, in units of `size` (the digit's half height).
+ * Where a digit can stand on a plate: alone in the middle, as the tens, as the
+ * units, and a lone 1 (its two strokes in the middle).
  */
-function digits(number: string, size: number, bar: (u: number, v: number, w: number, h: number) => void): void {
+export const enum Cell {
+  Alone,
+  Tens,
+  Units,
+  One,
+}
+
+/** Whether a stroke of a cell is inked for a racing number (0-99). */
+export function inked(number: number, cell: Cell, stroke: string): boolean {
+  if (number < 10) return number === 1 ? cell === Cell.One : cell === Cell.Alone && SEGMENTS[number].includes(stroke);
+  if (cell === Cell.Tens) return SEGMENTS[Math.floor(number / 10)].includes(stroke);
+  return cell === Cell.Units && SEGMENTS[number % 10].includes(stroke);
+}
+
+/**
+ * A plate's number as tiles that never overlap: every stroke of every cell,
+ * cut along each other's edges, `u` towards the reader's right and `v` up, in
+ * metres for digits `size` half high. Each tile lists the strokes over it, so
+ * any number is the same tiles in ink or in the plate's colour (no overlaps,
+ * so nothing flickers, and the shape never changes).
+ */
+function numberTiles(size: number): { u0: number; u1: number; v0: number; v1: number; strokes: [Cell, string][] }[] {
   const w = size * 0.55;
   const t = size * 0.34;
-  [...number].forEach((d, i) => {
-    const at = (i - (number.length - 1) / 2) * (w * 2 + t * 1.8);
-    for (const k of SEGMENTS[Number(d)]) {
+  const gap = w * 2 + t * 1.8;
+  const bars: { cell: Cell; k: string; u0: number; u1: number; v0: number; v1: number }[] = [];
+  [0, -gap / 2, gap / 2, -w].forEach((at, cell) => {
+    for (const k of cell === Cell.One ? 'bc' : 'abcdefg') {
       const [x, y, flat] = STROKE[k];
-      bar(at + x * w, y * size, flat ? w * 2 + t : t, flat ? t : size + t * 0.4);
+      const bw = (flat ? w * 2 + t : t) / 2;
+      const bh = (flat ? t : size + t * 0.4) / 2;
+      bars.push({ cell, k, u0: at + x * w - bw, u1: at + x * w + bw, v0: y * size - bh, v1: y * size + bh });
     }
   });
+  const cuts = (a: number[]) => [...new Set(a.map((x) => Math.round(x * 1e5) / 1e5))].sort((p, q) => p - q);
+  const us = cuts(bars.flatMap((b) => [b.u0, b.u1]));
+  const vs = cuts(bars.flatMap((b) => [b.v0, b.v1]));
+  const tiles: ReturnType<typeof numberTiles> = [];
+  for (let j = 0; j < vs.length - 1; j++) {
+    const v = (vs[j] + vs[j + 1]) / 2;
+    let last: (typeof tiles)[number] | null = null;
+    let key = '';
+    for (let i = 0; i < us.length - 1; i++) {
+      const u = (us[i] + us[i + 1]) / 2;
+      const over = bars.filter((b) => u > b.u0 && u < b.u1 && v > b.v0 && v < b.v1);
+      const k = over.map((b) => b.cell + b.k).join();
+      // Neighbours under the same strokes are always the same colour: one tile.
+      if (over.length && last && k === key && last.u1 === us[i]) last.u1 = us[i + 1];
+      else if (over.length) tiles.push((last = { u0: us[i], u1: us[i + 1], v0: vs[j], v1: vs[j + 1], strokes: over.map((b) => [b.cell, b.k]) }));
+      else last = null;
+      key = k;
+    }
+  }
+  return tiles;
+}
+
+/** The racing number's tiles in a part's geometry (vertex ranges), for `BuggyModel.setNumber`. */
+export interface NumberTiles {
+  part: PartName;
+  tiles: { from: number; to: number; strokes: [Cell, string][] }[];
 }
 
 /** Number plates on the doors and the roof, the snorkel, the whip, mirrors and side steps. */
-function trimmings(m: PaintMesher, low: boolean, number: string): void {
+function trimmings(m: PaintMesher, low: boolean, number: NumberTiles): void {
   const seg = low ? 3 : 6;
+  // Tiles start in the plate's colour; the model inks its number.
+  const tile = (tl: ReturnType<typeof numberTiles>[number], at: (u: number, v: number) => V, inside: V) => {
+    const from = m.vertices;
+    m.quad([at(tl.u0, tl.v0), at(tl.u0, tl.v1), at(tl.u1, tl.v0), at(tl.u1, tl.v1)], null, inside, Slot.Plate);
+    number.tiles.push({ from, to: m.vertices, strokes: tl.strokes });
+  };
   for (const s of [1, -1]) {
     const y = 0.065;
     const z = -0.1;
@@ -605,13 +666,9 @@ function trimmings(m: PaintMesher, low: boolean, number: string): void {
     const on = (py: number, pz: number, lift: number): V => v((sideX(pz, py) + lift) * s, py, pz);
     for (const [y0, y1, slot] of [[-0.09, 0.13, Slot.Plate], [0.13, 0.22, Slot.Plate], [-0.115, -0.09, Slot.Stripe], [0.22, 0.245, Slot.Stripe]] as const)
       for (const [z0, z1] of [[z - 0.24, z], [z, z + 0.24]]) m.quad([on(y0, z0, 0.014), on(y1, z0, 0.014), on(y0, z1, 0.014), on(y1, z1, 0.014)], null, v(0, y, z), slot);
-    // Seen from the left (+x) the reader's right is -z.
-    // (ULTRA LOW paints the strokes flat.)
-    digits(number, 0.1, (u, up, w, h) => {
-      const x = (sideX(z - u * s, y + up) + 0.022) * s;
-      if (low) m.add(new THREE.PlaneGeometry(w, h).rotateY((s * Math.PI) / 2).translate(x, y + up, z - u * s), Slot.Ink);
-      else m.box(0.008, h, w, x, y + up, z - u * s, Slot.Ink);
-    });
+    // Seen from the left (+x) the reader's right is -z. The number lies flat
+    // on the plate, following its bend.
+    for (const tl of numberTiles(0.1)) tile(tl, (u, up) => on(y + up, z - u * s, 0.021), v(0, y, z));
     // Round mirrors on stalks.
     if (!low) {
       run(m, Slot.Cage, 0.016, 4, s, [[0.68, 0.38, 0.6], [0.82, 0.49, 0.62]]);
@@ -625,10 +682,7 @@ function trimmings(m: PaintMesher, low: boolean, number: string): void {
   const ny = topY(0, nz) + 0.006;
   if (low) m.add(new THREE.PlaneGeometry(0.56, 0.34).rotateX(-Math.PI / 2).translate(0, ny, nz), Slot.Plate);
   else m.box(0.56, 0.012, 0.34, 0, ny, nz, Slot.Plate);
-  digits(number, 0.12, (u, up, w, h) => {
-    if (low) m.add(new THREE.PlaneGeometry(w, h).rotateX(-Math.PI / 2).translate(-u, ny + 0.008, nz + up), Slot.Ink);
-    else m.box(w, 0.008, h, -u, ny + 0.008, nz + up, Slot.Ink);
-  });
+  for (const tl of numberTiles(0.12)) tile(tl, (u, up) => v(-u, ny + 0.01, nz + up), v(0, ny - 1, nz));
   // Snorkel up the right rear pillar, with its mushroom cap.
   run(m, Slot.Cage, 0.058, seg + 1, -1, [[0.58, 0.42, -1.62], [0.68, 0.58, -1.52], [0.6, 0.86, -1.34]]);
   m.add(new THREE.CylinderGeometry(0.11, 0.09, 0.09, low ? 6 : 10).translate(-0.6, 0.91, -1.33), Slot.Chrome);
@@ -708,8 +762,8 @@ function tailLamps(m: PaintMesher, low: boolean): void {
   }
 }
 
-/** Collects every static part. Returns where the screens are in the shell. */
-export function buildBuggyBody(get: Get, glass: GetGlass, low: boolean): PaneRanges {
+/** Collects every static part. Returns where the screens are in the shell, and the racing number's tiles. */
+export function buildBuggyBody(get: Get, glass: GetGlass, low: boolean): { panes: PaneRanges; number: NumberTiles } {
   const seg = low ? 3 : 6;
   const body = get('shell');
   const panes = shell(body, glass, low);
@@ -727,11 +781,12 @@ export function buildBuggyBody(get: Get, glass: GetGlass, low: boolean): PaneRan
   frontFender(get('mirrorR'), -1, low);
   // ULTRA LOW: one draw call fewer (neither of these ever comes off).
   const trim = get(low ? 'shell' : 'trim');
-  trimmings(trim, low, '27');
+  const number: NumberTiles = { part: low ? 'shell' : 'trim', tiles: [] };
+  trimmings(trim, low, number);
   roofRack(trim, low);
   lightBar(get('wing'), low);
   tailLamps(get('lensR'), low);
-  return panes;
+  return { panes, number };
 }
 
 /** Tread blocks round a tyre. */

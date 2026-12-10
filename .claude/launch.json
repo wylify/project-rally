@@ -61,6 +61,22 @@
         "RALLY_HTTP": "1"
       },
       "port": 5203
+    },
+    {
+      "name": "rally-http-number",
+      "runtimeExecutable": "deno",
+      "runtimeArgs": [
+        "run",
+        "-A",
+        "npm:vite",
+        "--port",
+        "5219",
+        "--strictPort"
+      ],
+      "env": {
+        "RALLY_HTTP": "1"
+      },
+      "port": 5219
     }
   ]
 }

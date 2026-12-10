@@ -124,6 +124,8 @@ export interface Settings {
   menuMode: 'rally' | 'trail';
   /** Trail buggy body colour (index into BUGGY_LIVERIES, trail/liveries.ts). */
   trailBuggyColor: number;
+  /** Trail buggy racing number, 0-99; null: the colourway's own. */
+  trailBuggyNumber: number | null;
   /** TRAIL BUILDER: a stage from a seed, or an endless run. */
   trailBuilder: 'seed' | 'endless';
   /** TRAIL BUILDER seed stage: its seed, landscape ('auto': the seed's) and length (0: the seed's). */
@@ -205,6 +207,7 @@ const defaults: Settings = {
   menuScene: 'auto',
   menuMode: 'rally',
   trailBuggyColor: 0,
+  trailBuggyNumber: null,
   trailBuilder: 'seed',
   trailSeed: 4101,
   trailBiome: 'auto',

@@ -76,7 +76,7 @@ import type { TrailView } from './trail/view';
 import type { TrailSpec } from './trail/types';
 import { carryWheels, putWheelsBack } from './wheelPose';
 import * as trail from './trail/mode';
-import { BUGGY_LIVERIES, chosenLivery, previewLivery, wearChosenLivery } from './trail/bugPaint';
+import { BUGGY_LIVERIES, chosenLivery, chosenNumber, numberFor, previewLivery, validNumber, wearChosenLivery } from './trail/bugPaint';
 
 THREE.ColorManagement.enabled = false;
 
@@ -904,6 +904,8 @@ interface MenuItem {
   corner?: boolean;
   /** Small buttons after the value (stepper rows). */
   buttons?: { label: string; title: string; action: () => void }[];
+  /** A stepper that keeps stepping while left / right or its ◀ ▶ are held. */
+  hold?: boolean;
 }
 let menuItems: MenuItem[] = [];
 let menuSel = 0;
@@ -1022,8 +1024,12 @@ function addStepper(row: HTMLElement, it: MenuItem): void {
     b.setAttribute('aria-label', `${label}: ${dir < 0 ? 'previous' : 'next'}`);
     b.onclick = (e) => {
       e.stopPropagation();
-      step(dir);
+      if (!heldArrow.ran) step(dir);
     };
+    if (it.hold) {
+      b.onpointerdown = () => holdArrow(step, dir);
+      b.oncontextmenu = (e) => e.preventDefault();
+    }
     return b;
   };
   box.append(arrow(-1), value, arrow(1));
@@ -1043,6 +1049,43 @@ function addStepper(row: HTMLElement, it: MenuItem): void {
   };
   for (const x of it.buttons ?? []) box.append(button(x.label, x.title, 'act', x.action));
   if (it.reset) box.append(button('✕', 'back to AUTO', `reset${it.chosen ? '' : ' off'}`, it.reset));
+}
+
+/** A ◀ or ▶ held down on a `hold` row: after a moment it steps on its own,
+ *  faster the longer it is held, until let go anywhere. (The row is redrawn
+ *  under the finger, so the click it would end in is skipped once it ran.) */
+const heldArrow = { timer: 0, ran: false };
+function holdArrow(step: (dir: -1 | 1) => void, dir: -1 | 1): void {
+  clearTimeout(heldArrow.timer);
+  heldArrow.ran = false;
+  const t0 = performance.now();
+  const tick = () => {
+    heldArrow.ran = true;
+    step(dir);
+    heldArrow.timer = setTimeout(tick, performance.now() - t0 > 1500 ? 45 : 95);
+  };
+  heldArrow.timer = setTimeout(tick, 380);
+  const stop = () => {
+    clearTimeout(heldArrow.timer);
+    removeEventListener('pointerup', stop);
+    removeEventListener('pointercancel', stop);
+    // After the click this release ends in, if any.
+    setTimeout(() => (heldArrow.ran = false));
+  };
+  addEventListener('pointerup', stop);
+  addEventListener('pointercancel', stop);
+}
+
+/** Left / right held on a `hold` row (keys or pad): the same run. */
+const heldSide = { dir: 0, since: 0, next: 0 };
+function holdSide(row: MenuItem | undefined): void {
+  const dir = row?.hold && row.step ? input.sideHeld : 0;
+  const now = performance.now();
+  if (dir !== heldSide.dir) Object.assign(heldSide, { dir, since: now, next: now + 380 });
+  else if (dir && now >= heldSide.next) {
+    heldSide.next = now + (now - heldSide.since > 1500 ? 45 : 95);
+    row!.step!(dir as -1 | 1);
+  }
 }
 
 function addSlider(row: HTMLElement, label: string, slider: NonNullable<MenuItem['slider']>): void {
@@ -1153,7 +1196,7 @@ function openMainMenu(sel: number | string = 0): void {
     hint: isTrail ? 'off-road in the buggy: smoke gates, jumps and open ground' : 'stages, championships and endless roads',
   };
   const stages: MenuItem[] = [modeRow];
-  if (isTrail) stages.push({ label: 'BUGGY', sub: chosenLivery().name, action: () => openBuggyMenu() }, ...trail.trailMenuItems(trailHost));
+  if (isTrail) stages.push({ label: 'BUGGY', sub: `${chosenLivery().name} · #${chosenNumber()}`, action: () => openBuggyMenu() }, ...trail.trailMenuItems(trailHost));
   else {
     stages.push(
       { label: 'CAR', sub: carSpec.name, action: () => openCarMenu() },
@@ -2119,10 +2162,12 @@ function closeShowroom(): void {
 
 // ------------------------------------------------------------------ the trail buggy's colours
 // The car picker's turntable, with the one buggy repainted in each colourway.
+/** The racing number picked on the turntable (null: each colourway's own). */
+let bugPick: number | null = null;
 function previewBug(index: number): void {
   garage.index = (index + BUGGY_LIVERIES.length) % BUGGY_LIVERIES.length;
   const l = BUGGY_LIVERIES[garage.index];
-  previewLivery(garage.index);
+  previewLivery(garage.index, bugPick);
   $('carName').textContent = l.name;
   $('carBlurb').textContent = `${garage.index + 1}/${BUGGY_LIVERIES.length} · baja bug · ${l.blurb}`;
 }
@@ -2133,26 +2178,53 @@ function openBuggyMenu(sel = 0): void {
   showOverlay('cars');
   if (!garage.open) {
     garage.open = garage.bug = true;
+    bugPick = validNumber(settings.trailBuggyNumber);
     previewBug(settings.trailBuggyColor);
   }
   const step = (d: number, again: number) => () => {
     previewBug(garage.index + d);
     openBuggyMenu(again);
   };
+  const shown = numberFor(garage.index, bugPick);
+  const pickNumber = (n: number | null) => {
+    bugPick = n;
+    previewBug(garage.index);
+    openBuggyMenu(1);
+  };
   setMenu($('carList'), [
     {
       label: 'DRIVE THESE COLOURS',
-      sub: BUGGY_LIVERIES[garage.index] === chosenLivery() ? 'selected' : '',
+      sub: BUGGY_LIVERIES[garage.index] === chosenLivery() && shown === chosenNumber() ? 'selected' : '',
       step: (d) => step(d, 0)(),
       action: () => {
         settings.trailBuggyColor = garage.index;
+        settings.trailBuggyNumber = bugPick;
         saveSettings();
         closeShowroom();
         openMainMenu('BUGGY');
       },
     },
-    { label: 'NEXT COLOURS ▶', action: step(1, 1) },
-    { label: '◀ PREVIOUS COLOURS', action: step(-1, 2) },
+    {
+      // On the doors and the roof: hold ◀ ▶ to run, press to type one.
+      label: 'NUMBER',
+      sub: bugPick === null ? `${shown} · ITS OWN` : String(shown),
+      hold: true,
+      chosen: bugPick !== null,
+      // (Read afresh: a held ◀ ▶ keeps calling the row it was pressed on.)
+      step: (d) => pickNumber((numberFor(garage.index, bugPick) + d + 100) % 100),
+      buttons: [{ label: 'RND', title: 'a random number', action: () => pickNumber((numberFor(garage.index, bugPick) + 1 + Math.floor(Math.random() * 99)) % 100) }],
+      reset: () => pickNumber(null),
+      action: () => {
+        if (padMode()) return pickNumber((shown + 1 + Math.floor(Math.random() * 99)) % 100);
+        const v = prompt('Racing number (0-99):', String(shown));
+        if (v === null) return;
+        const n = validNumber(Number(v.trim()));
+        if (v.trim() && n !== null) pickNumber(n);
+        else toast('A number from 0 to 99');
+      },
+    },
+    { label: 'NEXT COLOURS ▶', action: step(1, 2) },
+    { label: '◀ PREVIOUS COLOURS', action: step(-1, 3) },
     { label: 'BACK', action: () => openMainMenu('BUGGY') },
   ], sel);
 }
@@ -3073,6 +3145,7 @@ function menuInput(): void {
   }
   const step = menuItems[menuSel]?.step;
   if (step && side) step(side as -1 | 1);
+  holdSide(menuItems[menuSel]);
   // X (or Delete): this row back to AUTO. In the builder, Y copies the code and LB saves.
   const reset = menuItems[menuSel]?.reset;
   if (input.consume('pad:2', 'Delete', 'Backspace') && reset && menuItems[menuSel]?.chosen) reset();

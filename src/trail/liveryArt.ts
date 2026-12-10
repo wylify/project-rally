@@ -110,13 +110,21 @@ class Pen {
     this.ctx.fill();
   }
 
-  /** Upright text `h` metres tall, centred on (a, b), reading the right way on any view. */
-  text(f: Face, a: number, b: number, h: number, str: string, fill: string, wide = 1): void {
+  /**
+   * Upright text `h` metres tall, centred on (a, b), reading the right way on
+   * any view. `nose`: on the top view, its top towards the nose (it reads from
+   * behind, like the roof number).
+   */
+  text(f: Face, a: number, b: number, h: number, str: string, fill: string, wide = 1, nose = false): void {
     const { ctx } = this;
     const [x, y] = TO[f](a, b);
-    const [kx, ky] = scale(f);
+    let [kx, ky] = scale(f);
     ctx.save();
     ctx.translate(x, y);
+    if (nose) {
+      ctx.rotate(Math.PI / 2);
+      [kx, ky] = [ky, kx];
+    }
     ctx.scale((kx / ky) * wide, 1);
     ctx.font = `900 ${Math.max(4, h * ky * 1.3)}px "Arial Black", Arial, sans-serif`;
     ctx.textAlign = 'center';
@@ -158,7 +166,8 @@ const blob = (rnd: () => number, a: number, b: number, ra: number, rb: number): 
   });
 };
 
-type Theme = (pen: Pen, c: BuggyColors) => void;
+/** `number`: the bug's racing number, for a livery that wears it in its decals. */
+type Theme = (pen: Pen, c: BuggyColors, number: number) => void;
 
 const THEMES: Record<LiveryArt, Theme> = {
   // A cream band under the belt line that hooks down over the rear fender,
@@ -306,8 +315,8 @@ const THEMES: Record<LiveryArt, Theme> = {
   },
 
   // Fine double pinstripes along the belt line with a curl at each end, and a
-  // racing roundel on the nose.
-  pinstripe(pen, c) {
+  // racing roundel on the nose, with the bug's number in it.
+  pinstripe(pen, c, number) {
     pen.sides((f) => {
       for (const [d, col] of [[0.05, c.stripe], [0.085, 0xf4f4f0]] as const) {
         pen.line(f, along(1.95, -1.4, (z) => belt(z) - d), 0.018, css(col));
@@ -317,7 +326,8 @@ const THEMES: Record<LiveryArt, Theme> = {
     pen.on('top', () => {
       pen.ellipse('top', 1.45, 0, 0.27, 0.27, css(0xf4f4f0));
       pen.ellipse('top', 1.45, 0, 0.22, 0.22, css(c.stripe));
-      pen.text('top', 1.45, 0, 0.22, '8', css(0xf4f4f0));
+      // Two digits are squeezed to fit the ring.
+      pen.text('top', 1.45, 0, 0.22, String(number), css(0xf4f4f0), number < 10 ? 1 : 0.62, true);
     });
   },
 
@@ -386,9 +396,9 @@ function clearPlates(ctx: Ctx): void {
 
 /**
  * A bug's own dirt atlas: the livery's decals with the shared dirt laid over
- * them. `repaint` redraws it in place for another livery.
+ * them. `repaint` redraws it in place for another livery (or number).
  */
-export function liveryAtlas(low: boolean): { texture: THREE.CanvasTexture; repaint(colors: BuggyColors): void } {
+export function liveryAtlas(low: boolean): { texture: THREE.CanvasTexture; repaint(colors: BuggyColors, number: number): void } {
   const k = low ? 0.5 : 1;
   const canvas = document.createElement('canvas');
   canvas.width = W * k;
@@ -400,12 +410,12 @@ export function liveryAtlas(low: boolean): { texture: THREE.CanvasTexture; repai
   const dirt = grimeTexture(low).image as HTMLCanvasElement;
   return {
     texture,
-    repaint(colors) {
+    repaint(colors, number) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (colors.art) {
         ctx.setTransform(k, 0, 0, k, 0, 0);
-        THEMES[colors.art](new Pen(ctx), colors);
+        THEMES[colors.art](new Pen(ctx), colors, number);
         clearPlates(ctx);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
       }
