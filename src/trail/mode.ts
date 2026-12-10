@@ -25,7 +25,7 @@ import { settings, saveSettings } from '../settings';
 import { BUGGY_LAYOUT, BuggyModel } from './buggy';
 import { BuggyWreck } from './buggyGlass';
 import { TRAIL_BIOMES, TRAIL_ERA, trailBiomeById } from './biomes';
-import { TRAIL_STAGES, trailEndlessSpec, trailSpecFromSeed } from './specs';
+import { TRAIL_STAGES, trailEndlessSpec, trailSpecFromSeed, trailStyleName } from './specs';
 import { TrailTrack } from './track';
 import { TrailView } from './view';
 import { TRAIL_STORE } from './types';
@@ -514,7 +514,7 @@ const SEED_KM = [0, 3, 4, 5, 6, 7, 8, 10, 12];
 function trailSub(spec: TrailSpec, fmt: (t: number) => string): string {
   const best = loadTrailBest(spec);
   const rec = best ? (spec.lengthKm === 0 ? ` · best ${(best.time / 1000).toFixed(2)} km` : ` · best ${fmt(best.time)}`) : '';
-  return `${trailBiomeById(spec.biome).name} · ${kmText(spec.lengthKm)}${rec}`;
+  return `${trailBiomeById(spec.biome).name} · ${kmText(spec.lengthKm)} · ${trailStyleName(spec)}${rec}`;
 }
 
 export function trailMenuItems<Item>(h: TrailMenuHost<Item>): Item[] {
