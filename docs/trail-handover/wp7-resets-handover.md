@@ -53,5 +53,8 @@ throwing it back up; now it stays on its side (crash bench landing sweep 1 → 1
 - Browser (port 5191, Dune Run): on its side → righted after 3 s at the same spot (0.09 m), toast shown; R on its
   roof → righted in place; R upright 40 m off → nearest trail point facing along it; R past a missed gate → 20 m
   short of it; 190 m off → OUT OF BOUNDS, back on the trail. Rally (Forest Gravel): Auto reset off waits with the
-  hint; on → reset fired. **Not re-checked after the last edit:** the rally toast wording ON ITS SIDE vs ON THE ROOF
-  (`up.y < -0.5` now means roof).
+  hint; on → reset fired.
+- Browser re-check of the rally toasts (Forest Gravel, after the last edit). Auto reset on: on its side →
+  "ON ITS SIDE · BACK ON THE ROAD", on its roof → "ON THE ROOF · BACK ON THE ROAD", each about 5 s after the
+  flip (about 1 s to fall and settle, then the 4 s timer). Auto reset off: side and roof both stay put for 7 s with
+  PRESS R TO RESET, and no toast; R then puts the car back on its wheels.
