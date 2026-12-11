@@ -69,7 +69,7 @@ export const PARAMS: Param[] = [
     show: (s) => (BIOMES.find((b) => b.id === s.biome)?.name ?? s.biome).toUpperCase(),
   },
   {
-    code: 'S', label: 'SEASON', group: 'WHERE', hint: 'leaves, snow and the colour of the land',
+    code: 'S', label: 'SEASON', group: 'WHERE', hint: 'leaves, snow and the color of the land',
     options: SEASONS.map((x, i) => ({ v: i, label: SEASON_LABEL[x] })),
     apply: () => {},
     show: (s) => SEASON_LABEL[s.season],

@@ -109,7 +109,7 @@ export class ControllerMenu {
 
     if (this.page === 'home')
       return [
-        { label: 'BINDINGS', sub: pad && settings.padMappings[pad.id] ? 'customised' : 'default', action: go('bindings') },
+        { label: 'BINDINGS', sub: pad && settings.padMappings[pad.id] ? 'customized' : 'default', action: go('bindings') },
         { label: 'SET UP ALL', sub: 'wheels, pedals, any controller', action: () => this.start(CONTROLS, true) },
         { label: 'STICKS & TRIGGERS', sub: LAYOUT[settings.padLayout].split(' (')[0], action: go('sticks') },
         { label: 'CAMERA STICK', sub: CAM_STICK[settings.padCamStick].split(' (')[0], action: go('camera') },

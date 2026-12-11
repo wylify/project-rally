@@ -32,7 +32,7 @@ export const TIRE_SPECS: Record<TireId, TireSpec> = {
   allround: {
     id: 'allround',
     name: 'ALL-ROUND',
-    blurb: 'Rally gravel tyre · no weakness, no strength',
+    blurb: 'Rally gravel tire · no weakness, no strength',
     mods: { tarmac: SAME, wetTarmac: SAME, loose: SAME, wetLoose: SAME, sand: SAME, mud: SAME, snow: SAME, ice: SAME },
   },
   sport: {

@@ -647,7 +647,7 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   precip.set(b.precip ?? null, new THREE.Color(b.fog).lerp(new THREE.Color(0xffffff), b.night ? 0.15 : 0.45));
   dust.color = new THREE.Color(b.roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
   const round = champRun ? `ROUND ${champRun.round + 1}/${champRun.champ.stages.length} · ` : '';
-  $('stageName').innerHTML = `${round}${spec.name.toUpperCase()} · ${((st.finishIndex - st.startIndex) / 1000).toFixed(2)} KM<br><span class="cond">${SEASON_LABEL[spec.season]} · ${cond.label} · ${cond.grip} · ${TIRE_SPECS[tire].name} TYRES</span>`;
+  $('stageName').innerHTML = `${round}${spec.name.toUpperCase()} · ${((st.finishIndex - st.startIndex) / 1000).toFixed(2)} KM<br><span class="cond">${SEASON_LABEL[spec.season]} · ${cond.label} · ${cond.grip} · ${TIRE_SPECS[tire].name} TIRES</span>`;
   setProgressMarks(st.checkpoints.map((c) => (c - st.startIndex) / (st.finishIndex - st.startIndex)));
   warmShaders(renderer, scene, chase.camera, [carMesh.root, ghostMesh.root, flames.root]);
 }
@@ -753,7 +753,7 @@ function updateEndlessLabel(): void {
   const of = Number.isFinite(tr.sectorCount) ? `/${tr.sectorCount}` : '';
   // (Trails have no sectors: the smoke gates split them.)
   const sector = endless.trail ? '' : `SECTOR ${k + 1}${of} · `;
-  const tyres = endless.trail ? 'BUGGY' : `${TIRE_SPECS[tire].name} TYRES`;
+  const tyres = endless.trail ? 'BUGGY' : `${TIRE_SPECS[tire].name} TIRES`;
   $('stageName').innerHTML = `${name} · ${total} · ${sector}<span id="km"></span><br><span class="cond">${c.label} · ${c.grip} · ${tyres}</span>`;
   lastKm = -1;
   if (newBiome) dust.color = new THREE.Color(tr.dressedAt(k, leg).roadColor).lerp(new THREE.Color(0xffffff), 0.3).getHex();
@@ -1429,7 +1429,7 @@ function openTireMenu(title: string, conditions: string, dressed: Biome[], go: (
     },
   }));
   items.push({ label: 'BACK', action: back });
-  openList(`${title} · TYRES`, 'pick tyres for these conditions · ★ = best match', body, items, back, TIRES.indexOf(rec));
+  openList(`${title} · TIRES`, 'pick tires for these conditions · ★ = best match', body, items, back, TIRES.indexOf(rec));
 }
 
 // ------------------------------------------------------------------ road levels
@@ -2162,6 +2162,7 @@ function openCarMenu(sel = 0): void {
   state = 'menu';
   menuBack = () => openMainMenu('CAR');
   showOverlay('cars');
+  $('cars').classList.remove('bug');
   if (!garage.open) {
     garage.open = true;
     previewCar(CARS.indexOf(carSpec));
@@ -2207,14 +2208,16 @@ function previewBug(index: number): void {
   garage.index = (index + BUGGY_LIVERIES.length) % BUGGY_LIVERIES.length;
   const l = BUGGY_LIVERIES[garage.index];
   previewLivery(garage.index, bugPick);
-  $('carName').textContent = l.name;
-  $('carBlurb').textContent = `${garage.index + 1}/${BUGGY_LIVERIES.length} · baja bug · ${l.blurb}`;
+  // (The color's name sits between the arrows of its row, so not up here too.)
+  $('carName').textContent = 'BAJA BUG';
+  $('carBlurb').textContent = `${garage.index + 1}/${BUGGY_LIVERIES.length} · ${l.blurb}`;
 }
 
 function openBuggyMenu(sel = 0): void {
   state = 'menu';
   menuBack = () => openMainMenu('BUGGY');
   showOverlay('cars');
+  $('cars').classList.add('bug');
   if (!garage.open) {
     garage.open = garage.bug = true;
     bugPick = validNumber(settings.trailBuggyNumber);
@@ -2232,8 +2235,9 @@ function openBuggyMenu(sel = 0): void {
   };
   setMenu($('carList'), [
     {
-      label: 'DRIVE THESE COLOURS',
-      sub: BUGGY_LIVERIES[garage.index] === chosenLivery() && shown === chosenNumber() ? 'selected' : '',
+      // ◀ ▶ step through the colors; pressing the row keeps these ones.
+      label: 'COLOR',
+      sub: BUGGY_LIVERIES[garage.index].name,
       step: (d) => step(d, 0)(),
       action: () => {
         settings.trailBuggyColor = garage.index;
@@ -2246,7 +2250,7 @@ function openBuggyMenu(sel = 0): void {
     {
       // On the doors and the roof: hold ◀ ▶ to run, press to type one.
       label: 'NUMBER',
-      sub: bugPick === null ? `${shown} · ITS OWN` : String(shown),
+      sub: String(shown),
       hold: true,
       chosen: bugPick !== null,
       // (Read afresh: a held ◀ ▶ keeps calling the row it was pressed on.)
@@ -2262,8 +2266,6 @@ function openBuggyMenu(sel = 0): void {
         else toast('A number from 0 to 99');
       },
     },
-    { label: 'NEXT COLOURS ▶', action: step(1, 2) },
-    { label: '◀ PREVIOUS COLOURS', action: step(-1, 3) },
     { label: 'BACK', action: () => openMainMenu('BUGGY') },
   ], sel);
 }
@@ -3315,8 +3317,8 @@ fD.add(P, 'driftAssist', 0, 1.5, 0.01).name('strength (0 = off)');
 fD.add(P, 'driftAngle', 0.1, 0.8, 0.01).name('max slide angle (rad)');
 fD.add(P, 'driftCarve', 0, 1.6, 0.01).name('turn while sliding');
 const fC = gui.addFolder('Camera');
-fC.add(chase, 'bonnetSway', 0, 1, 0.01).name('bonnet sway');
-fC.add(chase, 'horizonLevel', 0, 0.6, 0.01).name('bonnet horizon level');
+fC.add(chase, 'bonnetSway', 0, 1, 0.01).name('hood sway');
+fC.add(chase, 'horizonLevel', 0, 0.6, 0.01).name('hood horizon level');
 const fS = gui.addFolder('Suspension');
 fS.add(P, 'springK', 15000, 70000, 500);
 fS.add(P, 'damper', 1000, 8000, 50);
@@ -3325,7 +3327,7 @@ fS.add(P, 'airGravity', 1, 2, 0.05).name('air gravity');
 fS.add(P, 'antiRoll', 0, 30000, 500);
 fS.add(P, 'bodyDamping', 0, 30, 0.5);
 fS.add(P, 'rollover', 0, 2, 0.05);
-fS.add(P, 'rollCentre', 0, 1, 0.01);
+fS.add(P, 'rollCentre', 0, 1, 0.01).name('roll center');
 fS.close();
 const fE = gui.addFolder('Engine & aero');
 fE.add(P, 'peakTorque', 120, 500, 5);

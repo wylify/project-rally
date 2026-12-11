@@ -57,9 +57,9 @@ export const TUNE_GROUPS: TuneGroup[] = [
   },
   {
     name: 'Grip',
-    about: 'how hard the tyres hold, per ground',
+    about: 'how hard the tires hold, per ground',
     knobs: [
-      k('gripScale', 'overall tyre grip', 0.8, 2.2, 0.01),
+      k('gripScale', 'overall tire grip', 0.8, 2.2, 0.01),
       k('driveGrip', 'drive & brake grip (along)', 0.6, 1.8, 0.01),
       k('sideGrip', 'cornering grip (across)', 0.6, 1.8, 0.01),
       k('grip.loose', 'on dirt / gravel / hardpack ×', 0.5, 1.8, 0.01),
@@ -102,7 +102,7 @@ export const TUNE_GROUPS: TuneGroup[] = [
     knobs: [
       k('mass', 'mass (kg)', 900, 2200, 10),
       k('rearWeight', 'weight on the rear wheels (%)', 35, 70, 0.5),
-      k('comUp', 'centre of mass raised (m)', -0.3, 0.3, 0.01),
+      k('comUp', 'center of mass raised (m)', -0.3, 0.3, 0.01),
       k('inertia', 'pitch & yaw inertia ×', 0.6, 1.6, 0.01),
     ],
   },
@@ -140,7 +140,7 @@ export const TUNE_GROUPS: TuneGroup[] = [
     about: 'rollovers and wild springs',
     knobs: [
       k('rollover', 'rollover trip (0 = cannot roll)', 0, 2, 0.05),
-      k('rollCentre', 'roll centre (higher = less lean)', 0, 1, 0.01),
+      k('rollCentre', 'roll center (higher = less lean)', 0, 1, 0.01),
       k('springGuard', 'spring guard (1 = springs never fling)', 0, 1, 0.05),
     ],
   },

@@ -53,7 +53,7 @@ export const CONTROLS: ControlInfo[] = [
   { key: 'lookX', label: 'CAMERA LEFT / RIGHT', prompt: 'Push the camera stick RIGHT', axisOnly: true },
   { key: 'lookY', label: 'CAMERA UP / DOWN', prompt: 'Push the camera stick UP', axisOnly: true },
   { key: 'lookBack', label: 'LOOK BEHIND', prompt: 'Press LOOK BEHIND' },
-  { key: 'recentre', label: 'RECENTRE CAMERA', prompt: 'Press RECENTRE CAMERA' },
+  { key: 'recentre', label: 'RECENTER CAMERA', prompt: 'Press RECENTER CAMERA' },
   { key: 'camera', label: 'CHANGE VIEW', prompt: 'Press CHANGE VIEW' },
   { key: 'reset', label: 'RESET TO ROAD', prompt: 'Press RESET TO ROAD' },
   { key: 'pause', label: 'PAUSE', prompt: 'Press PAUSE' },
