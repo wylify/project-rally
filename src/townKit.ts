@@ -11,6 +11,7 @@
 
 import type { Family } from './biomes';
 import type { Fabric, FabricRoad, Link, Plot, Street } from './fabric';
+import { industrialExtras } from './industryPlots';
 import { stream } from './noise';
 import type { Obstacle } from './stage';
 
@@ -34,7 +35,7 @@ export interface BuildingPart {
   seed: number;
 }
 
-export type PropKind = 'crate' | 'barrel' | 'container' | 'pile' | 'tank' | 'shrub' | 'tree' | 'rubble' | 'pallet' | 'wood';
+export type PropKind = 'crate' | 'barrel' | 'container' | 'pile' | 'tank' | 'shrub' | 'tree' | 'rubble' | 'pallet' | 'wood' | 'pump' | 'sign' | 'crane' | 'wagon' | 'hull';
 
 /** A prop standing on a plot: an axis-aligned (local) block w x d x h. */
 export interface PropPart {
@@ -186,6 +187,8 @@ export function layoutPlot(p: Plot, fam: Family): PlotLayout {
       break;
     }
   }
+  // The districts of the industrial family add their own things (industryPlots.ts).
+  if (!jp) industrialExtras(p, out);
   return out;
 }
 

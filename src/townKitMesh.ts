@@ -81,15 +81,15 @@ export interface TownHooks {
   street(k: Kit, s: Street): void;
 }
 
-const mul = (hex: number, k: number) => new THREE.Color(hex).multiplyScalar(k).getHex();
-const hashOf = (x: number, z: number) => ((Math.round(x * 7) * 73856093) ^ (Math.round(z * 7) * 19349663)) >>> 0;
+export const mul = (hex: number, k: number) => new THREE.Color(hex).multiplyScalar(k).getHex();
+export const hashOf = (x: number, z: number) => ((Math.round(x * 7) * 73856093) ^ (Math.round(z * 7) * 19349663)) >>> 0;
 
 // ------------------------------------------------------------------ small shapes
 
-type V3 = [number, number, number];
+export type V3 = [number, number, number];
 
 /** An oriented box between two base-centre points: `w` wide (level, across), `h` tall. */
-function obox(gb: GB, a: P3, b: P3, w: number, h: number, hex: number, top = hex): void {
+export function obox(gb: GB, a: P3, b: P3, w: number, h: number, hex: number, top = hex): void {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const l = Math.hypot(dx, dz) || 1;
@@ -103,7 +103,7 @@ function obox(gb: GB, a: P3, b: P3, w: number, h: number, hex: number, top = hex
 }
 
 /** A hexagonal tube between two points. */
-function tube(gb: GB, a: P3, b: P3, r: number, hex: number, seg = 6): void {
+export function tube(gb: GB, a: P3, b: P3, r: number, hex: number, seg = 6): void {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const dz = b.z - a.z;
@@ -134,7 +134,7 @@ function tube(gb: GB, a: P3, b: P3, r: number, hex: number, seg = 6): void {
 }
 
 /** A post from `y0` up to `y1`. */
-function post(gb: GB, x: number, z: number, y0: number, y1: number, w: number, hex: number): void {
+export function post(gb: GB, x: number, z: number, y0: number, y1: number, w: number, hex: number): void {
   gb.at(x, 0, z, 0);
   gb.box(0, (y0 + y1) / 2, 0, w, y1 - y0, w, hex);
 }
@@ -933,9 +933,9 @@ export interface TownStats {
  * Draws one stretch of the fabric. `hooks` replace the generic pieces
  * (see TownHooks). Returns null where nothing is laid.
  */
-export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownHooks> = {}): Built | null {
+export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownHooks> = {}, extra?: (k: Kit) => void): Built | null {
   const f: Fabric = ctx.fabric;
-  if (!f.plots.length && !f.streets.length && !f.poles.length && !f.links.length) return null;
+  if (!extra && !f.plots.length && !f.streets.length && !f.poles.length && !f.links.length) return null;
   const road = roadIn as unknown as FabricRoad & { dropFabricPlot?(id: number): void };
   const b = ctx.biome;
   const fam = b.family!;
@@ -943,6 +943,8 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
   const H: TownHooks = { ...DEFAULT_HOOKS, ...hooks };
   const k: Kit = { gb: new GB(), win: new GB(), metal: new GB(), b, fam, pal: paletteFor(b), night: !!b.night, road, ground: (x, z) => road.heightAt(x, z), rng: ctx.rng, halfNear: fabricHalf(f, road) };
   const group = new THREE.Group();
+  // A style's own pieces (halls, rails, landmarks) go into the same merged meshes.
+  extra?.(k);
 
   // Plots the road has since come through (endless roads): neither drawn nor solid.
   const dead = new Set<number>();
