@@ -34,6 +34,7 @@ import type { CarSpec } from './cars/specs';
 import { Wreck } from './cars/wreck';
 import { Debris } from './cars/debris';
 import { knock } from './knock';
+import { cacti } from './trail/cactus';
 import { Damage, noEffects } from './damage';
 import type { DamageMode } from './damage';
 import { CAM_LABEL, CAM_MODES, CamMode, ChaseCamera } from './camera';
@@ -3475,6 +3476,7 @@ function simStep(inp: DriveInput): void {
   else car.effects = noEffects();
   car.step(DT, use, stage);
   knock.update(DT, car, stage);
+  cacti.update();
   takeHits();
 
   if (state === 'running') {

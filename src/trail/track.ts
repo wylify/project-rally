@@ -2005,6 +2005,8 @@ export class TrailTrack extends EndlessTrack {
     }
   }
   // Nor chevrons, straw bales, spectators, tape or start boards.
+  protected override softScrub = false;
+
   /** Bushes are soft: the buggy pushes through them (Obstacle.soft). */
   override addObstacle(o: EObstacle): void {
     if (o.kind === 'tree' && o.sp === 'shrub') o.soft = SHRUB;

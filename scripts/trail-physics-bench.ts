@@ -244,9 +244,8 @@ function bush(): void {
   for (const kind of ['buggy', 'rally'] as Car[])
     for (const soft of [false, true])
       for (const kmh of [30, 60, 90]) {
-        if (kind === 'rally' && soft) continue;
         const o: Obstacle = { x: 0.3, z: 20, r: 0.35 * 1.2, kind: 'tree', scale: 1.2, sp: 'shrub' };
-        if (soft) o.soft = { reach: 1, h: 1.7 }; // as TrailTrack marks a shrub
+        if (soft) o.soft = { reach: 1, h: 1.7 }; // as the game marks a shrub
         const st = strip({ obstacles: [o] }) as never;
         const car = vehicle(kind);
         place(car, st, 0, kmh);
@@ -272,11 +271,10 @@ function cactus(): void {
     for (const knockable of [false, true])
       for (const scale of [0.8, 1.3])
         for (const kmh of [30, 60, 90]) {
-          if (kind === 'rally' && knockable) continue;
           const o: Obstacle = { x: 0.3, z: 20, r: 0.35 * scale, kind: 'tree', scale, sp: 'cactus' };
           const kn = new Knockables();
           if (knockable) {
-            o.knock = true; // as TrailTrack marks a cactus
+            o.knock = true; // as the game marks a cactus
             kn.add(new THREE.Group(), 'cactus', { x: o.x, y: 0, z: o.z, rot: 0, s: scale }, []);
           }
           const st = strip({ obstacles: [o] }) as never;
@@ -293,7 +291,7 @@ function cactus(): void {
             if (knockable) kn.update(DT, car, st);
             const now = Math.hypot(car.v.x, car.v.z) * 3.6;
             if (Number.isNaN(tHit) && (now < sp - 2 || cacti.lastHit)) { tHit = t; before = sp; }
-            if (t >= tHit && t < tHit + 0.3) after = Number.isNaN(after) ? now : Math.min(after, now);
+            if (t >= tHit && t < tHit + 1) after = Number.isNaN(after) ? now : Math.min(after, now);
             dmg.apply(car.hits);
             dmg.tick(DT);
             car.hits.length = 0;

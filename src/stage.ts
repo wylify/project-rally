@@ -160,6 +160,9 @@ export interface Obstacle {
   climb?: { top: number; reach: number; base?: number; gx?: number; gz?: number };
 }
 
+/** A bush's soft reach and height per unit of scale (its card is 2.6 x 1.7 m). */
+export const SHRUB_SOFT = { reach: 1, h: 1.7 };
+
 /** An oriented rectangle on the ground: centre, unit x axis, half extents along x and z. */
 export interface ObstacleBox {
   cx: number;
@@ -496,6 +499,9 @@ export interface Track {
   surfaceAt(x: number, z: number): SurfaceSample;
   nearestIndex(x: number, z: number): number;
   obstaclesNear(x: number, z: number, out: Obstacle[]): Obstacle[];
+  /** Adds the scattered bushes near (x, z) that only the car feels: kept apart,
+   *  so nothing that places or dresses a stage sees them. */
+  bushesNear?(x: number, z: number, out: Obstacle[]): void;
 }
 
 /** Background forest density 0..1 (dense patches with clearings). */
@@ -631,6 +637,7 @@ export class Stage implements Track {
   private obsGrid = new Map<number, Obstacle[]>();
   /** Colliders for the scenery the mesh builder scatters (background forest, scrub, palms). */
   private sceneryGrid = new Map<number, Obstacle[]>();
+  private bushGrid = new Map<number, Obstacle[]>();
   private fieldGrid = new Map<number, Field[]>();
   private puddleGrid = new Map<number, Puddle[]>();
   private ramp: { x: number; z: number; ux: number; uz: number; len: number } | null = null;
@@ -4125,11 +4132,23 @@ export class Stage implements Track {
   /** Replaces the colliders of the mesh-scattered scenery (it depends on the graphics quality). */
   setSceneryColliders(list: Obstacle[]): void {
     this.sceneryGrid.clear();
+    this.bushGrid.clear();
     for (const o of list) {
+      const grid = o.soft ? this.bushGrid : this.sceneryGrid;
       const k = this.obsKey(Math.floor(o.x / 10), Math.floor(o.z / 10));
-      let l = this.sceneryGrid.get(k);
-      if (!l) this.sceneryGrid.set(k, (l = []));
+      let l = grid.get(k);
+      if (!l) grid.set(k, (l = []));
       l.push(o);
     }
+  }
+
+  bushesNear(x: number, z: number, out: Obstacle[]): void {
+    const ci = Math.floor(x / 10);
+    const cj = Math.floor(z / 10);
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const l = this.bushGrid.get(this.obsKey(ci + i, cj + j));
+        if (l) for (const o of l) out.push(o);
+      }
   }
 }

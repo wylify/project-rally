@@ -1,19 +1,18 @@
-// Cacti that fall over: on a trail the buggy knocks a cactus down instead of
-// stopping dead against it (playtest: "cacti should be knocked over when user
+// Cacti that fall over: the car (trail buggy or rally) knocks a cactus down
+// instead of stopping dead against it (playtest: "cacti should be knocked over when user
 // runs into it and car loses some speed and can be damaged").
 //
-//  - TrailTrack flags every cactus obstacle `knock`, so the car's own obstacle
-//    test leaves it alone; TrailView hands each cactus card to knock.ts, which
-//    tests the car against it and hides the standing instance (zero matrix);
-//  - the hit (this file, knock.ts's `breaks` hook): the car loses 15-30% of its
-//    speed (more for a big cactus and a fast car), takes a knock on the nose
-//    (a small dent at 50 km/h, a real one from 90) and the off-road sound plays
-//    a thump, a crack and a pulpy crunch;
-//  - the fall: a copy of the card tips over from its base, away from the car,
-//    bounces once and lies there until a restart. Copies are drawn by one small
+//  - TrailTrack, EndlessTrack and stageMesh flag every cactus obstacle `knock`,
+//    so the car's own obstacle test leaves it alone; the views hand each cactus
+//    card to knock.ts, which tests the car against it and hides the standing instance (zero matrix);
+//  - the hit (this file, knock.ts's `breaks` hook): the car loses 4-10% of its
+//    speed (about what a big bush costs), takes a knock on the nose (a small
+//    dent at 50 km/h, a real one from 90) and the off-road sound plays the
+//    crash through it, with the crack of the trunk;
+//  - the fall: a copy of the card whips over from its base, away from the car,
+//    bounces, settles and lies there until a restart. Copies are drawn by one small
 //    pooled InstancedMesh per card material (no draw call while none is down).
 //
-// Rally cacti stay solid: nothing here is registered unless a trail is driven.
 
 import * as THREE from 'three';
 import { registerKnockKind } from '../knock';
@@ -26,10 +25,16 @@ import { crossCard } from '../stageMesh';
 const POOL = 16;
 /** Card height of a cactus at scale 1 (TREE_DIM), and where its mass sits. */
 const HEIGHT = 5.4;
-/** Speed share lost: least for a small cactus hit slowly, most for a big one hit fast. */
-const LOSS_MIN = 0.15;
-const LOSS_SIZE = 0.1;
+/** Speed share lost: least for a small cactus hit slowly, most for a big one hit
+ *  fast. In line with pushing through a big bush (playtest: 15-30% was too much). */
+const LOSS_MIN = 0.03;
+const LOSS_SIZE = 0.02;
 const LOSS_FAST = 0.05;
+/** The fall: how much quicker than a free-falling pole (playtest: too slow), the
+ *  share of its swing each bounce keeps, and the swing too slow to bounce (rad/s). */
+const FALL_GRAVITY = 2.2;
+const BOUNCE = 0.26;
+const SETTLE = 0.8;
 /** Closing speed of the knock on the nose, per m/s of car speed (damage.ts, 'post'). */
 const DENT = 0.42;
 
@@ -77,7 +82,6 @@ interface Fall {
   /** Lying angle (the ground under its top may be higher or lower). */
   rest: number;
   slide: number;
-  bounced: boolean;
   moving: boolean;
 }
 
@@ -197,10 +201,9 @@ export class CactusFalls {
       s: at.s,
       theta: 0.02,
       // Struck low, it starts to tip at once; a fast car topples it quicker.
-      omega: Math.min(2.2, 0.3 + sp * 0.06),
+      omega: Math.min(4.5, 2 + sp * 0.11),
       rest: Math.max(0.6, Math.min(1.9, rest)),
       slide: Math.min(4, sp * 0.15),
-      bounced: false,
       moving: true,
     });
     pool.mesh.visible = true;
@@ -243,7 +246,7 @@ export class CactusFalls {
       if (!f.moving) continue;
       // A pole falling from its base: angular acceleration (3g / 2L) sin(theta).
       const L = HEIGHT * f.s * 0.85;
-      f.omega += ((1.5 * 9.81) / L) * Math.sin(f.theta) * dt;
+      f.omega += ((FALL_GRAVITY * 1.5 * 9.81) / L) * Math.sin(f.theta) * dt;
       f.theta += f.omega * dt;
       if (f.slide > 0) {
         f.base.x += f.dx * f.slide * dt;
@@ -253,11 +256,9 @@ export class CactusFalls {
       }
       if (f.theta >= f.rest) {
         f.theta = f.rest;
-        // One small bounce off the ground, then it lies still.
-        if (!f.bounced && f.omega > 1) {
-          f.omega *= -0.22;
-          f.bounced = true;
-        } else {
+        // A bounce off the ground, a smaller one, then it lies still.
+        if (f.omega > SETTLE) f.omega *= -BOUNCE;
+        else {
           f.omega = 0;
           f.moving = false;
         }

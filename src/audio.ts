@@ -12,7 +12,7 @@ import { Trackside } from './sound/trackside';
 import type { TracksideFrame } from './sound/trackside';
 import { engineProfile } from './sound/profiles';
 import { WorldSound, groundOf } from './sound/world';
-import { OffroadAudio } from './sound/offroad';
+import { OffroadAudio, RALLY_RIDE, TRAIL_RIDE } from './sound/offroad';
 import type { Ground } from './sound/world';
 import type { CamMode } from './camera';
 import type { Vehicle } from './vehicle';
@@ -51,7 +51,8 @@ const MIX: Record<CamMode, [number, number, number, number]> = {
 
 export class CarAudio {
   private ctx: AudioContext | null = null;
-  /** Trail runs: suspension thumps, clunks and landings (src/sound/offroad.ts). Null for rally. */
+  /** Jumps, landings, bushes and cacti, and on a trail the rough ride too
+   *  (src/sound/offroad.ts). Null until sound starts. */
   private offroad: OffroadAudio | null = null;
   private offroadOn = false;
   private worldGain: GainNode | null = null;
@@ -240,18 +241,20 @@ export class CarAudio {
     this.applyVolume();
   }
 
-  /** Off-road sounds on (a trail run) or off (rally). */
+  /** The off-road ride (a trail run) or a rally car's. */
   setOffroad(on: boolean): void {
     this.offroadOn = on;
-    if (on && !this.offroad && this.ctx && this.worldGain) {
-      this.offroad = new OffroadAudio(this.ctx, this.worldGain, this.effectsVolume);
+    const ride = on ? TRAIL_RIDE : RALLY_RIDE;
+    if (this.offroad && this.offroad.ride !== ride) {
+      this.offroad.dispose();
+      this.offroad = null;
+    }
+    if (!this.offroad && this.ctx && this.worldGain) {
+      this.offroad = new OffroadAudio(this.ctx, this.worldGain, this.effectsVolume, ride);
       // A landing pushes the engine back for a moment, like a crash does, so
-      // it is heard through the master limiter (trail only).
+      // it is heard through the master limiter.
       this.offroad.onJump = (kind, strength) => this.duckFor(kind === 'landing' ? 0.25 + 0.55 * strength : 0.15 * strength, 0.1 + 0.2 * strength);
       this.offroad.setActive(this.active);
-    } else if (!on) {
-      this.offroad?.dispose();
-      this.offroad = null;
     }
   }
 
@@ -326,11 +329,12 @@ export class CarAudio {
       this.fallSpeed = Math.max(0, -car.v.y);
     } else {
       if (this.airTime > 0.3) {
-        // (Off-road sound makes its own landings and knocks.)
+        // (The jump sounds of sound/offroad.ts are the landing.)
         if (!this.offroad) this.world.thump(0.2 + this.fallSpeed / 10);
         this.knockCooldown = 0.6;
       } else if (knock > 3.2 && this.knockCooldown <= 0) {
-        if (!this.offroad) this.world.thump((knock - 2.5) / 8);
+        // (The buggy's rough ride makes its own knocks.)
+        if (!this.offroad?.ride.rough) this.world.thump((knock - 2.5) / 8);
         this.knockCooldown = 0.8;
       }
       this.airTime = 0;

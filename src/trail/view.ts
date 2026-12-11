@@ -115,6 +115,7 @@ interface Detail {
 export class TrailView extends EndlessView {
   readonly smoke = new SmokeField();
   protected trackMat = tyreTrackMaterial();
+  protected override rallyWear = false;
   protected tt: TrailTrack;
   /** tintRoad is asked per vertex: the sample's values, worked out once. */
   protected tintAt = { i: -1, clarity: 1, cw: 0, two: false, wash: false };
