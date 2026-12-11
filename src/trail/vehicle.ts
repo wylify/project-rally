@@ -4,9 +4,12 @@
 //
 // The layout matches the Baja Bug model (BUGGY_LAYOUT in buggyParts.ts):
 // suspension mounts at ±0.95 m, 0.14 m up, axles at +1.42 / -1.38 m,
-// 0.51 m wheels on 0.62 m of travel.
+// 0.51 m wheels. (The model is laid out for 0.62 m of travel; since WP7
+// phys6 the physics has 0.66 m on a softer spring, so the wheels stand at the
+// same height and only hang 4 cm lower at full droop.)
 //
-// Tuned with scripts/trail-bench.ts: it rides whoops at speed, lands its big
+// Tuned with scripts/trail-bench.ts (and trail-phys6-bench.ts for rocks,
+// whoops and grip): it rides whoops at speed, lands its big
 // jumps nose-level with the throttle held, can be pitched in the air, crawls
 // a rock garden, and drives the fixed trail stages on autopilot.
 
@@ -30,12 +33,15 @@ export const BUGGY_GEOMETRY: VehicleGeometry = {
 /** Everything the buggy sets differently from the rally defaults. */
 export const BUGGY_PARAMS: Partial<VehicleParams> = {
   mass: 1500,
-  restLength: 0.62,
+  // (WP7 phys6: a softer spring on 4 cm more travel, so the same ride height
+  // and bump travel but more droop: the wheels reach into the dips of whoops.)
+  restLength: 0.66,
   wheelRadius: 0.51,
-  springK: 20000,
+  springK: 16500,
   damper: 2800,
   reboundRatio: 1.7,
-  antiRoll: 6000,
+  // (Stiffer with the softer spring: the same roll stiffness as before, 20000 + 2 x 6000.)
+  antiRoll: 7750,
   bumpStop: 0.1,
   bumpStopK: 120000,
   bumpStopRebound: 40000,
@@ -50,6 +56,17 @@ export const BUGGY_PARAMS: Partial<VehicleParams> = {
   // Springs fade as the bug tips over and never fling a corner out: a steep
   // face, a landing on a tilt or a roll can't catapult it (WP7 C3/C4).
   springGuard: 1,
+  // Big wheels with weight on soft tyres (WP7 phys6): over whoops the wheels
+  // do the moving and the body less; at speed they unload over the crests.
+  wheelMass: 40,
+  tyreK: 150000,
+  tyreDamp: 700,
+  // (And the body is kept from bobbing on its springs after a run of them.)
+  heaveDamping: 4,
+  // A little more grip than a rally car on the same tyre (WP7 phys6, +12%;
+  // drive and braking +15%): surer up climbs and round corners.
+  gripScale: 1.57,
+  driveGrip: 1.03,
   // Big wheels: a shorter final drive keeps the pull, a bigger motor the pace.
   peakTorque: 420,
   redline: 6800,

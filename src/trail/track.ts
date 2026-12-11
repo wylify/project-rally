@@ -38,6 +38,7 @@ import { easeFromStart, easeToGantry, forestEdgeAt } from '../scenery';
 import type { PaceNote, SurfaceSample } from '../stage';
 import type { TimeOfDay, Weather } from '../weather';
 import { trailBiomeById } from './biomes';
+import { markClimbable } from './rocks';
 import { gateFacing } from './gates';
 import { SLOT, TrailLayout } from './segments';
 import { STYLE_LOOK, styledBiome, trailStyleOf } from './style';
@@ -1446,6 +1447,8 @@ export class TrailTrack extends EndlessTrack {
     if (o.kind === 'tree' && o.sp === 'shrub') o.soft = SHRUB;
     // Cacti fall over when the buggy hits them (cactus.ts, through knock.ts).
     if (o.kind === 'tree' && o.sp === 'cactus') o.knock = true;
+    // Low rocks are climbed over, slowly (rocks.ts); boulders stay solid.
+    markClimbable(o);
     super.addObstacle(o);
   }
 
