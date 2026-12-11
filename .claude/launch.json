@@ -15,6 +15,17 @@
       "port": 5179
     },
     {
+      "name": "rally-https",
+      "runtimeExecutable": "deno",
+      "runtimeArgs": [
+        "run",
+        "-A",
+        "npm:vite"
+      ],
+      "port": 5180,
+      "url": "https://localhost:5180"
+    },
+    {
       "name": "rally-preview",
       "runtimeExecutable": "deno",
       "runtimeArgs": [
