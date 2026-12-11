@@ -5,6 +5,8 @@
 
 import type { Biome } from './biomes';
 import { SetPieces } from './setpieces';
+import { buildTown } from './townKitMesh';
+import type { TownHooks } from './townKitMesh';
 import type { Built, SetRoad, StretchCtx } from './setpieces';
 
 /** Salt of this module's stretch seeds. Never change it once shipped. */
@@ -16,7 +18,10 @@ export class Industry extends SetPieces<Built> {
     this.start();
   }
 
-  protected build(_ctx: StretchCtx): Built | null {
-    return null;
+  /** The style: pieces of the town kit this family replaces (townKitMesh.ts, TownHooks). WP3 fills it. */
+  protected readonly hooks: Partial<TownHooks> = {};
+
+  protected build(ctx: StretchCtx): Built | null {
+    return buildTown(ctx, this.road, this.hooks);
   }
 }

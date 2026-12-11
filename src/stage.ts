@@ -21,6 +21,7 @@ import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAUL
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { densityAt, denseHook, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
+import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
 import { HALL_ROOF, HALL_WALL, inHall, onRails, planYards, railBump, shapeYards, yardClear, yardHalf, yardNotes, type YardPlan } from './yards';
 import type { Fullness } from './districts';
@@ -891,6 +892,8 @@ export class Stage implements Track {
     const full = this.fullness;
     this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, { blocked: (x, z) => this.blockedByStructure(x, z) || this.yardBlocks(x, z) });
     this.fabricIndex.add(this.fabric);
+    // What the car can hit of it (townKit.ts draws the same layouts).
+    if (this.biome.family) for (const c of kitColliders(this.fabric, this.biome.family, this)) this.addObstacle(c.o);
   }
 
   /** Hall shells and the railway either side of a crossing keep plots off. */

@@ -25,6 +25,7 @@ import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features'
 import { ENDLESS_BLOCK, denseHook, endlessFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { HALL_ROOF, HALL_WALL, inHall, onRails, planYards, railBump, shapeYards, yardClear, yardHalf, yardNotes, type YardPlan } from './yards';
+import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
 import type { Fullness } from './districts';
 import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
@@ -316,6 +317,31 @@ export class EndlessTrack implements Track {
     this.fabrics.set(k, f);
     this.fabricIndex.add(f);
     this.fabricPrev = f.plots;
+    // What the car can hit of it (townKit.ts draws the same layouts). Straight into
+    // the grid: no scenery tile is waiting on it.
+    for (const c of kitColliders(f, b.family, this)) {
+      const o: EObstacle = { ...c.o, sp: undefined, owner: -1e9 };
+      const key = obsKey(Math.floor(o.x / 10), Math.floor(o.z / 10));
+      let l = this.obsGrid.get(key);
+      if (!l) this.obsGrid.set(key, (l = []));
+      l.push(o);
+      if (c.plot >= 0) {
+        let own = this.fabricObs.get(c.plot);
+        if (!own) this.fabricObs.set(c.plot, (own = []));
+        own.push(o);
+      }
+    }
+  }
+
+  /** The colliders of each plot, so a plot the road came through later can take them away. */
+  private fabricObs = new Map<number, EObstacle[]>();
+
+  /** The road has come through plot `id` (its mesh is not drawn): it stops being solid. */
+  dropFabricPlot(id: number): void {
+    const own = this.fabricObs.get(id);
+    if (!own) return;
+    this.removeObstacles(own);
+    this.fabricObs.delete(id);
   }
 
   /** How full the road is around sample i (era-2 landscapes; districts.ts).
