@@ -2013,7 +2013,7 @@ export class EndlessTrack implements Track {
         // The public road at the start and the service park's apron.
         if (nn < 200 && (this.junctions.length || this.pads.length)) h = endsHeight(this.junctions, this.pads, x, z, h, () => nn > 90 && d < hw + 4);
         // Tunnels run under a hill, entered along rock cuttings.
-        h = this.groundNear(h, raw, d, nn);
+        h = this.groundNear(h, raw, d, nn, x, z);
         if (this.hills.length) h = this.onHills(x, z, h, nn, d);
         t.height[idx] = this.carveFords(x, z, h, nn, d);
       }
@@ -2401,8 +2401,8 @@ export class EndlessTrack implements Track {
   }
 
   /** Hook (trail mode): last word on the ground `h` at distance `d` from road
-   *  sample `nn`, where the land alone would be `raw`. The road's ground, for rally. */
-  protected groundNear(h: number, _raw: number, _d: number, _nn: number): number {
+   *  sample `nn`, where the land alone would be `raw`, at (x, z). The road's ground, for rally. */
+  protected groundNear(h: number, _raw: number, _d: number, _nn: number, _x: number, _z: number): number {
     return h;
   }
 

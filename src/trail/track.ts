@@ -149,8 +149,6 @@ const DROP_STEP = 6;
 const DROP_BACK = 150;
 /** Fewest metres between two big jumps. */
 const BIG_APART = 1200;
-/** Half widths (m) up to which the road may run as a full shelf, and from which as none. */
-const SHELF_HALF = [4.5, 7];
 /** A shrub's soft reach and height per unit of scale (its card is 2.6 x 1.7 m). */
 const SHRUB = { reach: 1, h: 1.7 };
 /** Metres of gentle run-out beside the trail (EndlessTrack.runout). */
@@ -213,11 +211,32 @@ const MICRO: Record<string, { roll: number; bump: number; gully: number }> = {
   alpine: { roll: 1.7, bump: 0.5, gully: 1.5 },
   jungle: { roll: 1.6, bump: 0.4, gully: 1.3 },
 };
-/** How far from the trail's centreline its grade correction fades into the
- *  land on open ground (m): nothing is levelled or cut for it beyond. */
 /** The run-in to the finish gantry over which a dirt road is picked up (m). */
 const FINISH_RUN = 260;
-const SETTLE = [4, 30];
+/** The drivable corridor over open ground (round 6): its least half width
+ *  about the centreline (m; the trail's half + 1.5 where wider), the
+ *  steepest it climbs and leans across within it, and the steepest bank by
+ *  which it meets the land beside it. Its small relief (rolls, bumps,
+ *  gullies) is smoothed only where it would pass those limits. Far out
+ *  (BANK_FREE m from the trail, over the last 9 m) the land is let go, to meet the ground the
+ *  trail never reaches. */
+/** Round 6: a causeway runs this far above a lake (it was 2.8: a grass
+ *  ridge over a mirror), with SHALLOW deep muddy shallows SHALLOW_WIDE metres
+ *  out at its sides. (Above WATER_CLEAR, and the car is not reset in the
+ *  shallows: that is under water - 0.2 at its middle.) */
+const CAUSEWAY = 1.3;
+const SHALLOW = 0.3;
+const SHALLOW_WIDE = 3;
+const CORRIDOR = 8;
+const ALONG_MAX = 0.38;
+/** The steepest grade through a hairpin (a turn of 90 degrees or more within 30 m). */
+const HAIRPIN_GRADE = 0.15;
+const ACROSS_MAX = 0.26;
+const BANK = 0.8;
+const BANK_OVER = 0.45;
+const BANK_FREE = 41;
+/** Metres over which a bank rounds into the land at its top and foot. */
+const BANK_KNEE = 1.2;
 /** Soft bushes on and around the line over open ground: odds per try, by landscape
  *  (only where the landscape has shrubs to draw). */
 const LINE_BUSHES: Record<string, number> = { desert: 0.55, moor: 0.45, jungle: 0.4 };
@@ -229,6 +248,16 @@ const BOULDERS: Record<string, number> = { desert: 0.5, moor: 0.35, alpine: 0.6,
 function landProfile(raw: number[], grade: number): number[] {
   const smooth = boxBlur(boxBlur(raw, 10), 10);
   return boxBlur(boxBlur(limitGrade(smooth, grade), 6), 5);
+}
+
+/** limitGrade with a grade of its own at each sample (the step to the next). */
+function limitGradeEach(ys: number[], caps: number[]): number[] {
+  const n = ys.length;
+  const a = ys.slice();
+  const b = ys.slice();
+  for (let i = 1; i < n; i++) a[i] = clamp(a[i], a[i - 1] - caps[i - 1], a[i - 1] + caps[i - 1]);
+  for (let i = n - 2; i >= 0; i--) b[i] = clamp(b[i], b[i + 1] - caps[i], b[i + 1] + caps[i]);
+  return a.map((v, i) => (v + b[i]) / 2);
 }
 
 /** What the co-driver says for each feature. */
@@ -252,6 +281,23 @@ const INTO: Partial<Record<TrailKind, string>> = {
   twoTrack: 'TWO-TRACK',
   dirtRoad: 'BACK ON THE ROAD',
 };
+
+/** What is left of a difference `D` (m) between the ground and the land `out`
+ *  metres past a corridor's edge (`d` from the trail): at most BANK per metre
+ *  out, rounded over BANK_KNEE at the top and foot of the bank; in full once
+ *  `free` metres from the trail (BANK_FREE, or less where another leg of the
+ *  trail passes near: its ground starts halfway). */
+function bankTo(D: number, out: number, d: number, free: number, rate = BANK): number {
+  const A = rate * Math.max(0, out) + 400 * smoothstep(free - 9, free, d);
+  const a = Math.abs(D);
+  const k = Math.min(BANK_KNEE, A);
+  if (k <= 0) return 0;
+  let v: number;
+  if (a <= A - k) v = a;
+  else if (a >= A + k) v = A;
+  else v = a - (a - (A - k)) ** 2 / (4 * k);
+  return Math.sign(D) * v;
+}
 
 export class TrailTrack extends EndlessTrack {
   /** Whoops, jumps, drops, washboard, rocks and necks, in order along the route. */
@@ -349,7 +395,7 @@ export class TrailTrack extends EndlessTrack {
     this.base.swell = fitSwell((a) => {
       this.base.swell = a;
       this.computeWater();
-      const floor = this.waterLevel === null ? -Infinity : this.waterLevel + 2.8;
+      const floor = this.waterLevel === null ? -Infinity : this.waterLevel + CAUSEWAY;
       const raw = new Array<number>(N);
       for (let s = 0; s < N; s++) raw[s] = Math.max(floor, this.land(px[s], pz[s]));
       return climbingPerKm(landProfile(raw, rel.grade), 0, N);
@@ -381,7 +427,7 @@ export class TrailTrack extends EndlessTrack {
     const from = this.final;
     super.finalizeChunk();
     const water = this.waterLevel;
-    const floor = water === null ? -Infinity : water + 2.8;
+    const floor = water === null ? -Infinity : water + CAUSEWAY;
     const raw = this.raw;
     const n = raw.length;
     // (Two box blurs of radius 10: a triangle 41 m wide.)
@@ -396,27 +442,156 @@ export class TrailTrack extends EndlessTrack {
       }
       this.landUnder[i] = sum / wsum;
     }
+    this.settleCorridor();
     this.decideGates();
   }
 
-  /** Open ground lies on the land as it is: only the trail's grade
-   *  correction (and its jumps) settle into it near the centreline, fading
-   *  out by SETTLE. No band is levelled for it. */
-  protected override groundNear(h: number, raw: number, d: number, nn: number): number {
+  /** The ground beside the trail. Over open ground it is the land as it is,
+   *  laid along the trail's own rise and fall, in a corridor (CORRIDOR) that
+   *  leans with the hillside no more than the trail does and keeps its small
+   *  relief only within ALONG_MAX and ACROSS_MAX (keep, settleCorridor).
+   *  Beside the corridor, and beside the roads, the ground meets the land by
+   *  a bank no steeper than BANK: never a wall. */
+  protected override groundNear(h: number, raw: number, d: number, nn: number, x: number, z: number): number {
+    if (nn < START) return h;
+    const n = this.final;
+    const ex = x - this.xs[nn];
+    const ez = z - this.zs[nn];
+    // (Across: + toward (dz, -dx), as the bank tilts it.)
+    const s = ex * this.dzs[nn] - ez * this.dxs[nn];
+    const along = ex * this.dxs[nn] + ez * this.dzs[nn];
+    const n2 = clamp(nn + (along >= 0 ? 1 : -1), 0, n - 1);
+    const ry = lerp(this.ys[nn], this.ys[n2], Math.min(1, Math.abs(along)));
     const k = this.openShare(nn);
-    if (k <= 0) return h;
+    const hw = this.halfAt(nn);
+    let road = h;
+    if (k < 1) {
+      const edge = hw + 1.5;
+      const plane = ry + (this.bank[nn] ?? 0) * clamp(s, -edge, edge);
+      road = plane + bankTo(h - plane, Math.abs(s) - edge, d, this.freeAt(nn, edge));
+    }
+    if (k <= 0) return road;
     const under = this.landUnder[nn];
-    if (under === undefined) return h;
-    let open = raw + (this.ys[nn] - under) * (1 - smoothstep(SETTLE[0], SETTLE[1], d));
-    // (Near the line it keeps within a few metres of the trail's own height:
-    // the far mountains' valleys, which the trail's profile can't see, never
-    // open a pit under it.)
-    const reach = 2 + 0.5 * d;
-    open = clamp(open, h - reach, h + reach);
+    if (under === undefined) return road;
+    const c = this.corr[nn] ?? Math.max(CORRIDOR, hw + 1.5);
+    const lane = ry + (this.leanT[nn] ?? 0) * s + (this.keep[nn] ?? 1) * (raw - under - (this.leanL[nn] ?? 0) * s);
+    // (On a hillside steeper than BANK the bank is a little steeper than the
+    // hill, or it would never meet it.)
+    const rate = Math.max(BANK, Math.abs(this.leanL[nn] ?? 0) + BANK_OVER);
+    let open = lane + bankTo(raw - lane, Math.abs(s) - c, d, this.freeAt(nn, c), rate);
     // (By a lake the trail keeps to its causeway.)
     const water = this.waterLevel;
-    if (water !== null) open = lerp(h, open, smoothstep(water + 0.8, water + 3.5, raw));
-    return lerp(h, open, k);
+    if (water !== null) open = lerp(road, open, smoothstep(water + 0.8, water + 3.5, raw));
+    const g = lerp(road, open, k);
+    // (Round 6: beside a causeway, a strip of muddy shallows a wheel can
+    // wade, before the bank drops to the lake bed: water laps at its sides.)
+    if (water === null || g >= water - SHALLOW) return g;
+    const out = Math.abs(s) - hw - 1.5 - SHALLOW_WIDE;
+    return Math.max(g, water - SHALLOW - BANK * Math.max(0, out));
+  }
+
+  /** Per settled sample: the land's lean across the trail (m per m, toward
+   *  the bank's + side), the lean the corridor takes (at most TILT, never
+   *  out of a sharp turn), and how much of the land's small relief the
+   *  corridor keeps (0..1: less only where it would be too steep). */
+  private leanL: number[] = [];
+  private leanT: number[] = [];
+  private relax: number[] = [];
+  private keep: number[] = [];
+  /** Half width of the corridor at each settled sample (m), and how far it is
+   *  to another leg of the trail (apartAt). */
+  private corr: number[] = [];
+  private apart: number[] = [];
+
+  /** How far from sample i the ground is the land's again (m): BANK_FREE,
+   *  or halfway to another leg of the trail nearer than twice that (its own
+   *  ground lies past halfway: the two never meet in a step), but never
+   *  inside a corridor `c` m wide. */
+  private freeAt(i: number, c: number): number {
+    const apart = this.apart[i] ?? Infinity;
+    return Math.max(c + 10, Math.min(BANK_FREE, apart / 2));
+  }
+
+  /** Distance from sample i to another leg of the trail (a part whose way
+   *  round is 60 m longer than the way across), looking 2000 samples back and
+   *  300 on (settled that far past the heights: a streamed run gets the same). */
+  private apartAt(i: number): number {
+    const x = this.xs[i];
+    const z = this.zs[i];
+    const R = 2 * BANK_FREE;
+    let best = Infinity;
+    const to = Math.min(this.xs.length - 1, i + 300);
+    for (let j = Math.max(0, i - 2000); j <= to; j += 2) {
+      const dx = this.xs[j] - x;
+      const dz = this.zs[j] - z;
+      if (Math.abs(dx) > R || Math.abs(dz) > R) continue;
+      const d = Math.hypot(dx, dz);
+      if (d < best && Math.abs(j - i) > d + 60) best = d;
+    }
+    return best;
+  }
+
+  /** How much of the small relief at sample i the corridor can keep within
+   *  ALONG_MAX and ACROSS_MAX, read on the land at five points across it,
+   *  here and 4 m on. */
+  private relaxAt(i: number): number {
+    if (this.openShare(i) <= 0) return 1;
+    const j = Math.min(i + 4, this.final - 1);
+    if (j <= i) return 1;
+    const c = this.corr[i];
+    const under = (p: number) => this.landUnder[p] ?? this.ys[p];
+    // The corridor at sample p, offset s: [its plane, its small relief].
+    const at = (p: number, s: number): [number, number] => {
+      const x = this.xs[p] + this.dzs[p] * s;
+      const z = this.zs[p] - this.dxs[p] * s;
+      return [this.ys[p] + (this.leanT[p] ?? 0) * s, this.land(x, z) - under(p) - (this.leanL[p] ?? 0) * s];
+    };
+    // (The most of the relief b on the plane's a that keeps |a + m b| <= lim.)
+    const fit = (a: number, b: number, lim: number) => {
+      if (Math.abs(a + b) <= lim) return 1;
+      if (Math.abs(a) >= lim) return 0;
+      return clamp(((a + b > 0 ? lim : -lim) - a) / b, 0, 1);
+    };
+    let m = 1;
+    let prev: [number, number] | null = null;
+    for (let q = -4; q <= 4; q++) {
+      const s = (q / 4) * c;
+      const p0 = at(i, s);
+      const p1 = at(j, s);
+      m = Math.min(m, fit((p1[0] - p0[0]) / (j - i), (p1[1] - p0[1]) / (j - i), ALONG_MAX));
+      if (prev) m = Math.min(m, fit((p0[0] - prev[0]) / (c / 4), (p0[1] - prev[1]) / (c / 4), ACROSS_MAX));
+      prev = p0;
+    }
+    return m;
+  }
+
+  /** Settles keep for the samples whose heights are final (4 m on, and the
+   *  spread below, included): the least of relax 8 m either way, evened over
+   *  6 m, so the land is smoothed gradually into and out of a steep spot.
+   *  (Stamps, which read it, stay a stretch behind the final heights.) */
+  private settleCorridor(): void {
+    const end = this.complete && this.final >= this.xs.length;
+    const to = end ? this.final : this.final - 12;
+    for (let i = this.relax.length; i < to; i++) {
+      // (Wide enough for the line earlier cars wore, 6 m either side of it.)
+      this.corr[i] = Math.max(CORRIDOR, this.halfAt(i) + 1.5, Math.abs(this.lineAt(i)) + 6);
+      this.apart[i] = this.apartAt(i);
+      this.relax.push(this.relaxAt(i));
+    }
+    const R = 8;
+    const E = 6;
+    const last = this.relax.length - 1;
+    const low = (i: number) => {
+      let m = 1;
+      for (let k = i - R; k <= i + R; k++) m = Math.min(m, this.relax[clamp(k, 0, last)]);
+      return m;
+    };
+    const kto = end ? this.final : to - R - E;
+    for (let i = this.keep.length; i < kto; i++) {
+      let sum = 0;
+      for (let k = -E; k <= E; k++) sum += low(i + k);
+      this.keep.push(sum / (2 * E + 1));
+    }
   }
 
   /** How far the land rises across the trail at sample i, toward its +side (m per m). */
@@ -440,6 +615,7 @@ export class TrailTrack extends EndlessTrack {
     const lean: number[] = [];
     for (let i = a; i < b; i++) lean.push(this.crossSlope(i));
     const even = boxBlur(lean, 12);
+    for (let i = Math.max(f0, a); i < Math.min(f1, b); i++) this.leanL[i] = even[i - a];
     for (let i = a; i < b; i++) {
       let turn = this.heads[i + 5] - this.heads[i - 5];
       turn = Math.atan2(Math.sin(turn), Math.cos(turn));
@@ -450,6 +626,7 @@ export class TrailTrack extends EndlessTrack {
     }
     const tilt = boxBlur(even, 6);
     for (let i = f0; i < Math.min(f1, b); i++) {
+      this.leanT[i] = tilt[i - a];
       // (Open ground lies on the land itself: no lean is needed there.)
       const f = this.layout.followAt(i) * smoothstep(START + 60, START + 160, i) * (1 - this.openShare(i));
       if (f > 0) this.bank[i] = lerp(this.bank[i], tilt[i - a], f);
@@ -823,14 +1000,25 @@ export class TrailTrack extends EndlessTrack {
     const grade = this.trailBiome.relief.grade;
     const water = this.waterLevel;
     const raw = this.raw.slice(w0, w0 + n);
-    if (water !== null) for (let k = 0; k < n; k++) raw[k] = Math.max(raw[k], water + 2.8);
+    if (water !== null) for (let k = 0; k < n; k++) raw[k] = Math.max(raw[k], water + CAUSEWAY);
     const land = landProfile(raw, grade);
     for (let k = 0; k < n; k++) {
       const f = this.layout.followAt(w0 + k) * smoothstep(START + 60, START + 200, w0 + k);
       if (f > 0) ys[k] = lerp(ys[k], land[k], f);
     }
-    // (Where a road eases into a trail, the two profiles' difference must not make a pitch.)
-    const held = limitGrade(ys, grade + 0.02);
+    // (Where a road eases into a trail, the two profiles' difference must not
+    // make a pitch. Round 6: and a hairpin is taken nearly level, as a
+    // switchback is built: never a tight turn on a steep pitch.)
+    const caps = new Array<number>(n);
+    for (let k = 0; k < n; k++) {
+      const i = w0 + k;
+      const a = Math.max(0, i - 15);
+      const b = Math.min(this.heads.length - 1, i + 15);
+      let turn = this.heads[b] - this.heads[a];
+      turn = Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn)));
+      caps[k] = lerp(grade + 0.02, HAIRPIN_GRADE, smoothstep(0.8, 1.6, turn));
+    }
+    const held = limitGradeEach(ys, caps);
     for (let k = 0; k < n; k++) ys[k] = held[k];
     const w1 = w0 + n;
     for (const f of this.features) {
@@ -1271,12 +1459,12 @@ export class TrailTrack extends EndlessTrack {
     return false;
   }
 
-  /** A shelf only where the trail is narrow: cut 20 m wide into the land, a
-   *  wash would stand between a cliff and a drop. Never over open ground,
-   *  which lies on the land as it is. */
-  protected override shelfGate(i: number): number {
-    const k = super.shelfGate(i);
-    return k && k * smoothstep(SHELF_HALF[1], SHELF_HALF[0], this.halfAt(i)) * (1 - this.openShare(i));
+  /** No shelf roads on a trail (round 6): cut beside a narrow trail, a
+   *  shelf's face and drop stood as walls tens of metres high a few metres
+   *  from the line. The trail leans with the hillside instead (computeBank),
+   *  and its ground meets the land by a bank (groundNear). */
+  protected override shelfGate(_i: number): number {
+    return 0;
   }
 
   /** How much of sample i is open ground (0..1, eased between stretches over
