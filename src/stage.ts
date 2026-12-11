@@ -27,6 +27,7 @@ import type { Levels } from './levels';
 import { RoadPlanner, bankProfile, wearAt } from './roadgen';
 import type { PlannedCorner, PlannedEvent } from './roadgen';
 import { asianSolids } from './asian';
+import { MudField, mudLandOf, mudSurface, mudWetness, placeMud } from './mud';
 import { dressService, endsHeight, junctionHeights, onJunctionOf, padWeight } from './ends';
 
 export const ROAD_HALF = 3.7;
@@ -145,7 +146,22 @@ export interface Obstacle {
   /** Rectangular footprint (buildings). The car collides with this instead of
    *  the circle; every circle of one building shares the same box. */
   box?: ObstacleBox;
+  /** Soft (a bush): the car pushes through it, slowed and barely scratched,
+   *  instead of stopping against it. Its reach and height, per unit of scale. */
+  soft?: { reach: number; h: number };
+  /** Knocked over instead of stopping the car (trail cacti): knock.ts tests
+   *  and draws it, so the car's own obstacle test leaves it alone. */
+  knock?: boolean;
+  /** A low rock the car climbs over (trail rocks): its wheels and underbody
+   *  ride on a dome this high (m above the ground at its centre) and this wide
+   *  (radius, m); the car's obstacle test leaves it alone. `base` is the
+   *  ground height at its centre and `gx`, `gz` the ground's slope across
+   *  it (the dome sits on that slope), filled in by the car the first time. */
+  climb?: { top: number; reach: number; base?: number; gx?: number; gz?: number };
 }
+
+/** A bush's soft reach and height per unit of scale (its card is 2.6 x 1.7 m). */
+export const SHRUB_SOFT = { reach: 1, h: 1.7 };
 
 /** An oriented rectangle on the ground: centre, unit x axis, half extents along x and z. */
 export interface ObstacleBox {
@@ -437,6 +453,8 @@ export interface SurfaceSample {
   dist: number;
   /** Depth of water standing over it (fords), if any. */
   depth?: number;
+  /** Depth of mud there (mud.ts), if any. */
+  mud?: number;
 }
 
 /** What the car, camera and game loop need from a road: the fixed Stage and
@@ -467,6 +485,8 @@ export interface Track {
   cloudAt?(i: number): CloudLayer | null;
   /** Stretches of road [from, to) left loose by a landslide (highland.ts). */
   loose?: [number, number][];
+  /** Pools of mud (mud.ts). */
+  readonly mud?: MudField;
   /** Height of the body the next queries are for (NaN: the top surface).
    *  Where the road passes under itself it picks the deck or the road below. */
   level?: number;
@@ -479,6 +499,9 @@ export interface Track {
   surfaceAt(x: number, z: number): SurfaceSample;
   nearestIndex(x: number, z: number): number;
   obstaclesNear(x: number, z: number, out: Obstacle[]): Obstacle[];
+  /** Adds the scattered bushes near (x, z) that only the car feels: kept apart,
+   *  so nothing that places or dresses a stage sees them. */
+  bushesNear?(x: number, z: number, out: Obstacle[]): void;
 }
 
 /** Background forest density 0..1 (dense patches with clearings). */
@@ -599,6 +622,8 @@ export class Stage implements Track {
   bridges: Bridge[] = [];
   rivers: River[] = [];
   puddles: Puddle[] = [];
+  /** Pools of mud on and beside the road (mud.ts). */
+  readonly mud = new MudField();
   /** Village stretch of the road [from, to], or null. */
   town: [number, number] | null = null;
   /** Where the road was laid out as a village street. */
@@ -612,6 +637,7 @@ export class Stage implements Track {
   private obsGrid = new Map<number, Obstacle[]>();
   /** Colliders for the scenery the mesh builder scatters (background forest, scrub, palms). */
   private sceneryGrid = new Map<number, Obstacle[]>();
+  private bushGrid = new Map<number, Obstacle[]>();
   private fieldGrid = new Map<number, Field[]>();
   private puddleGrid = new Map<number, Puddle[]>();
   private ramp: { x: number; z: number; ux: number; uz: number; len: number } | null = null;
@@ -717,6 +743,7 @@ export class Stage implements Track {
     this.placeVistas(mulberry32(spec.seed * 59 + 17));
     this.levelPads();
     this.placePuddles(rng);
+    this.placeMud();
     this.notes.sort((a, c) => a.index - c.index);
     this.wearRoad();
   }
@@ -3246,6 +3273,10 @@ export class Stage implements Track {
       const ice = b.ice && this.iceAt(x, z) ? b.ice.surface : null;
       return { surface: ice ?? br.surface, onRoad: true, dist: d };
     }
+    if (this.mud.count) {
+      const m = this.mud.at(x, z);
+      if (m > 0) return { surface: mudSurface(onRoad ? b.road : b.verge, m), onRoad, dist: d, mud: m };
+    }
     // The public roads at the ends, and the gravel of the aprons.
     if (!onRoad && (ni < 0 || ni < this.startIndex || ni > this.finishIndex)) {
       if (this.onJunction(x, z)) return { surface: this.townSurf, onRoad: true, dist: d };
@@ -3910,6 +3941,52 @@ export class Stage implements Track {
     }
   }
 
+  /** Pools of mud in the dips, on the road and its verges (mud.ts), from a
+   *  stream of their own: nothing else on the stage moves for them. The
+   *  builder's PUDDLES sets how many (none: no mud either). */
+  private placeMud(): void {
+    const b = this.biome;
+    const land = mudLandOf(b);
+    const more = this.spec.puddles <= 0.05 ? 0 : 0.5 + 0.7 * this.spec.puddles;
+    if (!land || !more) return;
+    const road = {
+      xs: this.xs,
+      zs: this.zs,
+      ys: this.ys,
+      dxs: this.dxs,
+      dzs: this.dzs,
+      halfAt: (i: number) => this.hw[i],
+      landAt: (x: number, z: number) => this.groundAt(x, z),
+    };
+    const ends = [this.startIndex + 60, this.finishIndex - 40];
+    placeMud(
+      road,
+      {
+        lo: ends[0],
+        hi: ends[1],
+        land,
+        wet: mudWetness(b),
+        more,
+        spots: { road: 0.62, verge: 0.38 },
+        allow: (i, x, z, r) => {
+          if (this.inTownIdx(i) || this.tunnelIdx(i, 8) || this.jumpAt.some((j) => Math.abs(j - i) < 45)) return false;
+          if (this.bridges.some((br) => Math.abs(br.i - i) < br.half + 8 || (br.over !== undefined && Math.abs(br.over - i) < br.half + 14))) return false;
+          if (this.fords.some((f) => Math.abs(f.i - i) < 30) || this.crossings.some((c) => Math.abs(c.a - i) < 30 || Math.abs(c.b - i) < 30)) return false;
+          const kind = this.paving.length ? this.roadKindAt(i) ?? b.roadKind : b.roadKind;
+          // No mud on tarmac (beside it, yes), nor in sand.
+          if (kind === 'sand' || (kind === 'tarmac' && this.distanceToRoad(x, z) < this.hw[i] + r * 0.6)) return false;
+          const h = this.groundAt(x, z);
+          if (this.waterLevel !== null && h < this.waterLevel + 0.4) return false;
+          if (this.coast && h < SEA_LEVEL + 0.6) return false;
+          if (this.puddles.length && this.puddleAt(x, z)) return false;
+          return true;
+        },
+      },
+      mulberry32(this.spec.seed * 67 + 29),
+      this.mud,
+    );
+  }
+
   puddleAt(x: number, z: number): boolean {
     const ci = Math.floor(x / 10);
     const cj = Math.floor(z / 10);
@@ -4055,11 +4132,23 @@ export class Stage implements Track {
   /** Replaces the colliders of the mesh-scattered scenery (it depends on the graphics quality). */
   setSceneryColliders(list: Obstacle[]): void {
     this.sceneryGrid.clear();
+    this.bushGrid.clear();
     for (const o of list) {
+      const grid = o.soft ? this.bushGrid : this.sceneryGrid;
       const k = this.obsKey(Math.floor(o.x / 10), Math.floor(o.z / 10));
-      let l = this.sceneryGrid.get(k);
-      if (!l) this.sceneryGrid.set(k, (l = []));
+      let l = grid.get(k);
+      if (!l) grid.set(k, (l = []));
       l.push(o);
     }
+  }
+
+  bushesNear(x: number, z: number, out: Obstacle[]): void {
+    const ci = Math.floor(x / 10);
+    const cj = Math.floor(z / 10);
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const l = this.bushGrid.get(this.obsKey(ci + i, cj + j));
+        if (l) for (const o of l) out.push(o);
+      }
   }
 }

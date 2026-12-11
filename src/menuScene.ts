@@ -33,7 +33,7 @@ const HALF = 3.6; // road half width
 /** Ground level under the road (its surface is at PARK_Y). */
 const BASE = PARK_Y - ROAD_LIFT;
 
-interface SceneSpec {
+export interface SceneSpec {
   name: string;
   biome: string;
   season: Season;
@@ -44,6 +44,10 @@ interface SceneSpec {
   dip: number;
   /** The sea on this side of the road (1 or -1). */
   sea?: number;
+  /** Open ground instead of a road (trail mode): no road ribbon or marker
+   *  posts, the ground flat at the wheels, and a worn strip of `soil` about
+   *  `half` metres either side of the middle. `wear` 0..1 is how worn. */
+  offRoad?: { half: number; wear: number; soil: number };
   seed: number;
 }
 
@@ -116,16 +120,20 @@ class Road {
 class Land {
   road: Road;
   water: number | null;
+  /** Half width of the road, or of an off-road scene's worn strip. */
+  readonly half: number;
   constructor(
     public spec: SceneSpec,
     public b: Biome,
   ) {
     this.road = new Road(spec);
+    this.half = spec.offRoad?.half ?? HALF;
     this.water = spec.sea ? BASE - Math.abs(spec.dip) - 3.2 : null;
   }
   /** Ground level of the road at distance r from the car. */
   base(r: number): number {
-    return BASE + this.spec.dip * smoothstep(0, 170, r);
+    // (With no road ribbon the ground itself comes up to the wheels.)
+    return BASE + (this.spec.offRoad ? ROAD_LIFT : 0) + this.spec.dip * smoothstep(0, 170, r);
   }
   height(x: number, z: number): number {
     const r = Math.hypot(x, z);
@@ -147,12 +155,15 @@ class Land {
       hills = (Math.floor(q) + smoothstep(0.75, 1, q - Math.floor(q))) * step;
     }
     // Gentle shoulders by the car, the land opening up further out.
-    const w = smoothstep(HALF + 2.5, HALF + 75, d);
-    let h = this.base(r) + w * hills + smoothstep(HALF + 0.6, HALF + 2.2, d) * smoothstep(HALF + 6, HALF + 2.5, d) * -0.35;
+    const half = this.half;
+    const w = smoothstep(half + 2.5, half + 75, d);
+    // (No ditches beside an off-road strip.)
+    const ditch = this.spec.offRoad ? 0 : smoothstep(half + 0.6, half + 2.2, d) * smoothstep(half + 6, half + 2.5, d) * -0.35;
+    let h = this.base(r) + w * hills + ditch;
     if (this.water !== null && this.spec.sea) {
       // Down to the beach and under the sea on one side.
       const out = s * this.spec.sea;
-      const fall = smoothstep(HALF + 6, HALF + 70, out);
+      const fall = smoothstep(half + 6, half + 70, out);
       h = h * (1 - fall) + (this.water - 6) * fall;
     }
     return h;
@@ -170,7 +181,19 @@ interface Built {
   precip: Precip | null;
 }
 
-function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
+/** Extra dressing for a scene (trail mode: ruts, smoke sticks...), run after
+ *  the scene's own scenery and before its sky. Adds meshes to `root`; textures
+ *  it makes go in `owned` so they are freed with the scene. A function in
+ *  `root.userData.onDispose` is called first when the scene is thrown away. */
+export type SceneDresser = (ctx: { spec: SceneSpec; biome: Biome; land: SceneLand; root: THREE.Group; owned: THREE.Texture[]; rnd: () => number; quality: number }) => void;
+
+/** What a dresser may ask of a scene's land. */
+export interface SceneLand {
+  height(x: number, z: number): number;
+  road: { x(z: number): number; heading(z: number): number };
+}
+
+function* buildScene(spec: SceneSpec, quality: number, dress?: SceneDresser): Generator<void, Built> {
   const rnd = mulberry32(spec.seed * 7919 + Math.floor(Math.random() * 1e6));
   const seasoned = applySeason(biomeById(spec.biome), spec.season);
   const time = DAY[Math.floor(rnd() * DAY.length)];
@@ -178,6 +201,8 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
   const cond = conditionsFor(seasoned, time, weather);
   const b = applyConditions(seasoned, cond);
   const land = new Land(spec, b);
+  const off = spec.offRoad;
+  const half = land.half;
   const root = new THREE.Group();
   const owned: THREE.Texture[] = [];
   const label = `${spec.name} · ${SEASON_LABEL[spec.season]} · ${TIME_LABEL[time]}${weather === 'clear' ? '' : ` · ${cond.precip ? cond.precip.toUpperCase() : WEATHER_LABEL[weather]}`}`;
@@ -188,7 +213,7 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
   const dirtTex = cachedTex('dirt', () => T.dirtTexture(9));
   const rockTex = cachedTex('rock', () => T.rockTexture(10));
   yield;
-  const roadTex = cachedTex(`road:${b.roadKind}`, () => T.roadTexture(8, b.roadKind));
+  const roadTex = off ? null : cachedTex(`road:${b.roadKind}`, () => T.roadTexture(8, b.roadKind));
   yield;
 
   // ---- terrain: rings round the car, close together near it
@@ -232,7 +257,7 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
     const mix = new Float32Array(n * 2);
     const c = new THREE.Color();
     const c2 = new THREE.Color();
-    const roadC = new THREE.Color(b.roadColor);
+    const roadC = new THREE.Color(off ? off.soil : b.roadColor);
     const sand = new THREE.Color(b.sandColor ?? 0xe6d6a8);
     const snow = new THREE.Color(0xf2f4f8);
     const rockC = new THREE.Color(b.rockColor);
@@ -245,8 +270,9 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
       c.lerp(c2.setHex(b.groundColor3), smoothstep(0, 0.6, fbm(x / 160, z / 160, spec.seed + 3, 2)) * 0.7);
       let steep = smoothstep(0.86, 0.62, ny);
       const d = Math.abs(land.road.side(x, z));
-      let dirt = smoothstep(HALF + 3.5, HALF + 0.4, d);
-      c.lerp(roadC, dirt * 0.35);
+      let dirt = smoothstep(half + 3.5, half + 0.4, d);
+      if (off) dirt = smoothstep(half + 1.5, half - 0.8, d + fbm(x / 6, z / 6, spec.seed + 31, 2)) * off.wear;
+      c.lerp(roadC, dirt * (off ? 0.75 : 0.35));
       if (land.water !== null && y < land.water + 2.4) {
         const k = smoothstep(land.water + 2.4, land.water + 0.6, y);
         c.lerp(sand, k);
@@ -271,7 +297,7 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
   yield;
 
   // ---- road ribbon
-  {
+  if (roadTex) {
     const pos: number[] = [];
     const col: number[] = [];
     const uv: number[] = [];
@@ -288,9 +314,9 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
       const nz = -Math.sin(hd);
       const row = pos.length / 3;
       for (const u of [0, 0.5, 1]) {
-        const off = (u - 0.5) * 2 * HALF;
-        const x = cx + nx * off;
-        const zz = z + nz * off;
+        const across = (u - 0.5) * 2 * HALF;
+        const x = cx + nx * across;
+        const zz = z + nz * across;
         pos.push(x, land.base(Math.hypot(x, zz)) + ROAD_LIFT, zz);
         col.push(tint.r, tint.g, tint.b);
         uv.push(u, along / 18);
@@ -324,7 +350,9 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
 
   // ---- trees
   const clearOf = (x: number, z: number, min: number): boolean => {
-    if (Math.hypot(x, z) < 24) return false; // the camera's circle
+    // (A tall screen's camera circles about 25 m out; with no road to keep the
+    // scenery back, an off-road scene leaves that room too.)
+    if (Math.hypot(x, z) < (off ? 29 : 24)) return false; // the camera's circle
     if (Math.abs(land.road.side(x, z)) < min) return false;
     return true;
   };
@@ -350,10 +378,10 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
       const zr = rnd() * 2 - 1;
       const z = Math.sign(zr) * Math.pow(Math.abs(zr), far ? 1 : 1.4) * (far ? 700 : 420);
       const side = rnd() < 0.5 ? -1 : 1;
-      const d = far ? HALF + 30 + rnd() * 520 : HALF + 4 + Math.pow(rnd(), 1.3) * 160;
+      const d = far ? half + 30 + rnd() * 520 : half + 4 + Math.pow(rnd(), 1.3) * 160;
       const hd = land.road.heading(z);
       const x = land.road.x(z) + (side * d) / Math.max(0.5, Math.cos(hd)) + (rnd() - 0.5) * 4;
-      if (!clearOf(x, z, HALF + 3.5)) continue;
+      if (!clearOf(x, z, half + 3.5)) continue;
       // Woods in patches, thicker where the land is wooded.
       if (fbm(x / 80, z / 80, spec.seed + 21, 3) < 0.12 - b.forest * 0.55) continue;
       const y = land.height(x, z);
@@ -396,8 +424,9 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
       for (let k = 0; k < nb; k++) {
         const z = (rnd() * 2 - 1) * 260;
         const side = rnd() < 0.5 ? -1 : 1;
-        const x = land.road.x(z) + side * (HALF + 2.5 + Math.pow(rnd(), 1.3) * 40);
-        if (Math.abs(land.road.side(x, z)) < HALF + 2.2) continue;
+        const x = land.road.x(z) + side * (half + 2.5 + Math.pow(rnd(), 1.3) * 40);
+        if (Math.abs(land.road.side(x, z)) < half + 2.2) continue;
+        if (off && Math.abs(Math.hypot(x, z) - 25) < 6) continue;
         const y = land.height(x, z);
         if (!dryAt(y)) continue;
         all.push({ x, y: y - 0.1, z, rot: rnd() * 6.28, s: 0.6 + rnd() * 0.7, bright: 0.75 + rnd() * 0.35, card: atlas.rects[bushCard], w: 2.4, h: 1.6, wind: 0.6 });
@@ -406,7 +435,7 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
     if (giants.length) {
       const kit = buildJungleKit(b);
       owned.push(kit.crownMat.uniforms.uMap.value as THREE.Texture, kit.trunkMat.uniforms.uMap.value as THREE.Texture, kit.lianaMat.uniforms.uMap.value as THREE.Texture);
-      instancedJungle(root, kit, giants, 500);
+      instancedJungle(root, kit, giants, 500, (x, z) => land.height(x, z));
     }
     if (all.length) {
       const mat = retroMaterial({ map: atlas.tex, cards: true, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1 });
@@ -423,8 +452,8 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
     for (let k = 0; k < n; k++) {
       const z = (rnd() * 2 - 1) * 150;
       const side = rnd() < 0.5 ? -1 : 1;
-      const off = HALF + 0.7 + (rnd() < 0.3 ? 6 + rnd() * 30 : Math.pow(rnd(), 1.7) * 9);
-      const x = land.road.x(z) + side * off;
+      const reach = half + 0.7 + (rnd() < 0.3 ? 6 + rnd() * 30 : Math.pow(rnd(), 1.7) * 9);
+      const x = land.road.x(z) + side * reach;
       const y = land.height(x, z);
       if (!dryAt(y)) continue;
       const it = { x, z, y: y - 0.05, rot: rnd() * 3.14, s: 0.6 + rnd() * 0.8, sy: 0.7 + rnd() * 0.6, bright: 0.62 + rnd() * 0.35 };
@@ -448,8 +477,8 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
     for (let k = 0; k < n * 3 && list.length < n; k++) {
       const z = (rnd() * 2 - 1) * 300;
       const side = rnd() < 0.5 ? -1 : 1;
-      const x = land.road.x(z) + side * (HALF + 3 + Math.pow(rnd(), 1.5) * 120);
-      if (!clearOf(x, z, HALF + 2.5)) continue;
+      const x = land.road.x(z) + side * (half + 3 + Math.pow(rnd(), 1.5) * 120);
+      if (!clearOf(x, z, half + 2.5)) continue;
       const y = land.height(x, z);
       if (!dryAt(y + 1)) continue;
       const s = 0.5 + Math.pow(rnd(), 2) * 2.4;
@@ -459,7 +488,7 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
   }
 
   // ---- marker posts along the edges (snow poles in winter)
-  {
+  if (!off) {
     const winter = b.groundKind === 'snow';
     const h = winter ? 2.1 : 1.0;
     const body = colorGeo(new THREE.BoxGeometry(winter ? 0.07 : 0.12, h, winter ? 0.07 : 0.12).translate(0, h / 2, 0), winter ? 0xe86a1e : 0xe8e8e0);
@@ -476,6 +505,10 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
     if (geo) root.add(new THREE.Mesh(geo, retroMaterial()));
   }
   yield;
+  if (dress) {
+    dress({ spec, biome: b, land, root, owned, rnd, quality });
+    yield;
+  }
 
   // ---- sky and weather
   const sky = buildSky(b);
@@ -490,6 +523,8 @@ function* buildScene(spec: SceneSpec, quality: number): Generator<void, Built> {
 }
 
 function disposeBuilt(s: Built): void {
+  // A dresser may have things of its own to let go (and keep out of the sweep below).
+  (s.root.userData.onDispose as (() => void) | undefined)?.();
   s.root.traverse((o) => {
     const m = o as THREE.Mesh;
     m.geometry?.dispose();
@@ -556,8 +591,33 @@ export class MenuBackdrop {
     this.veil = document.getElementById('veil')!;
     this.tag = document.getElementById('sceneTag')!;
     // A shuffled round of the six, starting anywhere.
-    this.order = MENU_SCENES.map((_, i) => i).sort(() => Math.random() - 0.5);
+    this.order = this.shuffled();
   }
+
+  /** The scenes in turn (rally: MENU_SCENES) and their extra dressing, if any. */
+  private scenes: SceneSpec[] = MENU_SCENES;
+  private dresser: SceneDresser | undefined;
+
+  private shuffled(): number[] {
+    return this.scenes.map((_, i) => i).sort(() => Math.random() - 0.5);
+  }
+
+  /** Shows another set of scenes (the RALLY / TRAIL menus): the current one
+   *  fades out and the first of the new set is built. */
+  setScenes(scenes: SceneSpec[], dress?: SceneDresser): void {
+    if (scenes === this.scenes && dress === this.dresser) return;
+    this.scenes = scenes;
+    this.dresser = dress;
+    this.order = this.shuffled();
+    this.next = 0;
+    // Swapped at the next chance, moving backdrop or still: a scene being
+    // built finishes first (so its textures are owned and freed as usual).
+    this.swapPending = true;
+    this.age = SCENE_TIME;
+  }
+
+  /** The scene shown is from the old set: swap it even on a still backdrop. */
+  private swapPending = false;
 
   /** The car to show parked on the road (already posed at the origin). */
   setCar(model: CarModel | null): void {
@@ -618,7 +678,7 @@ export class MenuBackdrop {
         this.clear();
         return;
       }
-    } else if (f.live && f.mode === 'home') {
+    } else if ((f.live && f.mode === 'home') || (this.swapPending && this.current)) {
       this.age += dt;
       if (this.age > SCENE_TIME && !this.veilOn) this.setVeil(true);
       if (this.age > SCENE_TIME + FADE) {
@@ -716,7 +776,8 @@ export class MenuBackdrop {
   private startBuild(quality: number): void {
     const spec = this.order[this.next % this.order.length];
     this.next++;
-    this.building = { gen: buildScene(MENU_SCENES[spec], Math.max(0.6, quality)), spec };
+    this.swapPending = false;
+    this.building = { gen: buildScene(this.scenes[spec], Math.max(0.6, quality), this.dresser), spec };
     this.setVeil(true, !this.current);
     // Nothing to look at yet: show that the scenery is on its way.
     this.veil.classList.toggle('loading', !this.current);

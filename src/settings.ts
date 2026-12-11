@@ -120,9 +120,38 @@ export interface Settings {
   gfxChecked: boolean;
   /** Menu background: a moving scene or a still picture ('auto': still on ULTRA LOW). */
   menuScene: 'auto' | 'live' | 'static';
+  /** Which game the main menu shows: the rally or trail mode. */
+  menuMode: 'rally' | 'trail';
+  /** Trail buggy body colour (index into BUGGY_LIVERIES, trail/liveries.ts). */
+  trailBuggyColor: number;
+  /** Trail buggy racing number, 0-99; null: the colourway's own. */
+  trailBuggyNumber: number | null;
+  /** Racing number on the rally cars, 0-99 (null: each car's own). */
+  rallyNumber: number | null;
+  /** TRAIL BUILDER: a stage from a seed, or an endless run. */
+  trailBuilder: 'seed' | 'endless';
+  /** TRAIL BUILDER seed stage: its seed, landscape ('auto': the seed's) and length (0: the seed's). */
+  trailSeed: number;
+  trailBiome: string;
+  trailKm: number;
+  /** TRAIL BUILDER endless run: landscape and length (0: forever). */
+  trailEndlessBiome: string;
+  trailEndlessKm: number;
+  /** The TRAIL BUILDER's other choices (both modes), as an options code
+   *  (trail/build.ts): '' is everything on AUTO / NORMAL. */
+  trailOpts: string;
+  /** The minimap on trail runs (off: the smoke gates and the HUD arrow guide). */
+  trailMinimap: boolean;
+  /** The trail's navigation arrow: shown, where, how big, and the distance
+   *  under it (Settings → NAVIGATION). */
+  trailArrow: boolean;
+  trailArrowPos: TrailArrowPos;
+  trailArrowSize: number;
+  trailDistance: boolean;
 }
 
 export type NotePos = 'bottom-left' | 'bottom' | 'middle' | 'top-left';
+export type TrailArrowPos = 'top' | NotePos;
 
 export type MinimapPos = 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
 
@@ -185,6 +214,22 @@ const defaults: Settings = {
   resolution: 'auto',
   gfxChecked: false,
   menuScene: 'auto',
+  menuMode: 'rally',
+  trailBuggyColor: 0,
+  trailBuggyNumber: null,
+  rallyNumber: null,
+  trailBuilder: 'seed',
+  trailSeed: 4101,
+  trailBiome: 'auto',
+  trailKm: 0,
+  trailEndlessBiome: 'desert',
+  trailEndlessKm: 10,
+  trailOpts: '',
+  trailMinimap: false,
+  trailArrow: true,
+  trailArrowPos: 'top',
+  trailArrowSize: 1,
+  trailDistance: true,
 };
 
 function load(): Settings {

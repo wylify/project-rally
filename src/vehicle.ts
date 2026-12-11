@@ -13,6 +13,7 @@ import { clamp, lerp, smoothstep } from './noise';
 import { tireSurface } from './tires';
 import { ROAD_LIFT } from './ground';
 import { wadeDrag } from './features';
+import { MUD_SINK, mudDrag } from './mud';
 import type { TireId } from './tires';
 
 export interface DriveInput {
@@ -33,6 +34,7 @@ export const defaultParams = {
   wheelRadius: 0.33,
   antiRoll: 9000,
   rollover: 1, // 0 = can't roll; 1 = reckless sideways slides can trip the car over
+  springGuard: 1, // 1 = springs fade as the car tips over and never fling a corner out (SPRING_OUT); 0 = the old rally springs (launched a car lying on its side)
   bodyDamping: 12, // extra roll/pitch damping (1/s): settles body rocking without hardening bumps
   gripScale: 1.4,
   loadSensitivity: 0.1,
@@ -61,11 +63,45 @@ export const defaultParams = {
   driftAssist: 1, // 0 = pure tyre physics, 1 = full assist
   driftAngle: 0.52, // rad: slide angle with the steering held fully into the corner (~30°)
   driftCarve: 1.25, // how strongly steering bends the car's path while sliding
+  // Long-travel suspension (trail buggy); the defaults are the rally cars' fixed values.
+  bumpStop: 0.04, // m of travel at the top of the stroke where the bump stop works
+  bumpStopK: 250000, // N/m of bump-stop compression while compressing
+  bumpStopRebound: 90000, // N/m while extending (less: absorbs more than it gives back)
+  bumpStopProg: 0, // 0 = linear; >0 stiffens toward full travel: k * (1 + prog * depth / bumpStop)
+  airPitch: 0, // rad/s² of pitch from throttle (nose up) and brake (nose down) while airborne
+  airPitchRate: 1, // rad/s: the pitch speed air pitch builds up to, at most
+  landingSpeed: 5, // m/s: landing on the bump stops faster than this counts as a knock (damage)
+  landingSoak: 0, // m/s of such a landing the suspension soaks up: the knock counts as that much slower
+  // Trail tuning knobs (T panel); neutral here, so rally is untouched.
+  mudDrag: 1, // how much deep mud holds the car back (bigger, higher wheels: less)
+  driveGrip: 1, // multiplier on the grip for drive and braking (along the tyre)
+  sideGrip: 1, // multiplier on the cornering grip (across the tyre)
+  airNose: 0, // rad/s² the nose drifts up (+) or down (-) by itself while airborne
+  airRoll: 0, // rad/s² of roll from the steering while airborne (0 = none)
+  // Wheels with weight (trail buggy, WP7 phys6). 0 = a massless wheel that is
+  // always where the ground is (the rally cars); > 0 = kg per wheel: the wheel
+  // sits on a tyre spring and moves on its own, so it soaks up bumps, lags
+  // into dips and can skip off a crest.
+  wheelMass: 0,
+  tyreK: 150000, // N/m: the tyre's own spring (with wheelMass)
+  tyreDamp: 700, // N·s/m: the tyre's damping (with wheelMass)
+  heaveDamping: 0, // 1/s: settles the body bobbing up and down against the lie of the land (0 = off)
 };
 export type VehicleParams = typeof defaultParams;
 
 const GEARS = [-3.6, 0, 3.4, 2.25, 1.65, 1.3, 1.06, 0.88]; // index 0 = reverse, 1 = neutral
 const IDLE = 950;
+/** Spring guard (params.springGuard): fastest a spring pushes its corner out (m/s). */
+const SPRING_OUT = 3;
+/** Gearbox: below these road-speed revs it changes down. */
+const SHIFT_DOWN = 3600;
+/** Revs a shift must leave between the new gear and the other shift point. */
+const SHIFT_GAP = 300;
+/** A fresh gear is held this long (s) before a change down... */
+const SHIFT_HOLD_UP = 1;
+const SHIFT_HOLD_DOWN = 0;
+/** ...unless the engine labours below this. */
+const SHIFT_LUG = 2200;
 
 export interface WheelState {
   local: THREE.Vector3; // mount point (relative to centre of mass)
@@ -86,8 +122,21 @@ export interface WheelState {
   onRoad: boolean;
   /** Depth of water the tyre stands in (fords). */
   depth: number;
+  /** Depth of mud the tyre stands in (mud.ts). */
+  mud: number;
   contactPoint: THREE.Vector3;
   wheelPos: THREE.Vector3; // world centre of the wheel (visual)
+  /** Wheels with weight (params.wheelMass): the wheel's travel (as compression)
+   *  and its speed, and the ground's compression last step. */
+  hub: number;
+  hubV: number;
+  groundComp: number;
+  /** Force the tyre presses on the ground (wheelMass), N. */
+  tyreForce: number;
+  /** Height of a climbable rock under the tyre (m above the ground), last step. */
+  rock: number;
+  /** This rock contact has knocked the suspension already. */
+  rockKnocked: boolean;
 }
 
 const tmp = {
@@ -108,9 +157,28 @@ const tmp = {
   boxes: [] as ObstacleBox[],
 };
 
-/** Half extents of the body's footprint (matches the body contact points). */
-const BODY_HALF_W = 0.88;
-const BODY_HALF_L = 2.05;
+/** Where a car's wheels and body are, from its centre of mass (car local: +x left, +y up, +z forward). */
+export interface VehicleGeometry {
+  /** Wheel mounts: half track, height, front and rear axle. */
+  wheelX: number;
+  wheelY: number;
+  frontZ: number;
+  rearZ: number;
+  /** Body box: half width and half length of the footprint, underside below and top above the centre. */
+  halfW: number;
+  halfL: number;
+  under: number;
+  top: number;
+  /** Width, height and length the inertia is worked out from. */
+  inertia: [number, number, number];
+  /** Height of the centre above the road when the car is put back on it. */
+  resetLift: number;
+  /** Body box moved forward (m) from the centre of mass; absent = centred. */
+  boxZ?: number;
+}
+
+/** The rally cars (all of them share it). */
+export const RALLY_GEOMETRY: VehicleGeometry = { wheelX: 0.79, wheelY: 0.02, frontZ: 1.27, rearZ: -1.25, halfW: 0.88, halfL: 2.05, under: 0.3, top: 0.75, inertia: [1.75, 1.3, 4.0], resetLift: 0.75 };
 /** Rock meshes bulge past their placement radius. */
 const ROCK_REACH = 1.2;
 
@@ -140,6 +208,34 @@ function crashFriction(kind: Hit['kind']): number {
       return 0.35;
   }
 }
+
+/** Bushes (Obstacle.soft): share of the speed lost per metre driven through a
+ *  scale-1 bush, and how much of the speed its first touch knocks with. */
+const BRUSH_DRAG = 0.015; // playtest: 0.045 slowed the bug far too much
+const BRUSH_KNOCK = 0.25;
+
+/** Climbable rocks (Obstacle.climb, trail). Share of a quarter of the car's
+ *  speed lost for each wheel radius the rim is lifted, at speed: the hit of
+ *  the face. (A wheel up a 0.5 m rock costs the car about a fifth.) */
+const ROCK_SCRUB = 1.6;
+/** Share of its weight that rolls a wheel down a rock's far side (the face
+ *  coming up holds it back in full). */
+const ROCK_DOWNHILL = 0.6;
+/** A wheel hitting a rock: its vertical speed, times this, knocks the suspension. */
+const ROCK_KNOCK = 0.9;
+/** Points on the rim (share of its radius, ahead and behind the axle) a wheel
+ *  feels a rock with, and how far below the axle the rim is there (/ radius). */
+const RIM_U = Array.from({ length: 15 }, (_, k) => -1 + k / 7);
+const RIM_DROP = RIM_U.map((u) => 1 - Math.sqrt(1 - u * u));
+/** Under the body: points (share of the half width and half length) that
+ *  can come down on a rock as well as the corners. */
+const BELLY = [-0.5, 0.5].flatMap((x) => [-0.6, 0, 0.6].map((z) => [x, z]));
+
+/** Wheels with weight hop only while the car is this upright (its up's y). */
+const WHEEL_HOP_UP = 0.55;
+/** How quickly (1/s) the land the heave is damped against follows the ground:
+ *  hills and jumps, not whoops. */
+const HEAVE_LAND = 4;
 
 /** Deepest the body-vs-ground spring counts a contact point as buried (m). */
 const BODY_MAX_DEPTH = 0.3;
@@ -215,6 +311,9 @@ export class Vehicle {
   gear = 2;
   rpm = IDLE;
   shiftTimer = 0;
+  /** Time in the current gear, and which way the last change went (+1 up, -1 down). */
+  private gearTime = 0;
+  private lastShift = 0;
   stopTimer = 0; // time spent stopped with the brake held (engages reverse)
   // Drift assist state
   drifting = false;
@@ -238,7 +337,12 @@ export class Vehicle {
   slipAngle = 0;
   airborne = false;
   impact = 0; // magnitude of last collision impulse (decays)
+  /** Strength and loudness (0..1) of a light prop knocked over, until it is heard. */
+  softImpact = 0;
+  softVolume = 1;
   bodyScrape = 0;
+  /** Wheels standing on the ground after the last step (wheelsDown). */
+  private standing = 4;
 
   private readonly bodyPoints: THREE.Vector3[] = [];
   /** Knocks since the last time someone read (and emptied) this. */
@@ -246,13 +350,14 @@ export class Vehicle {
   /** Handicap from crash damage; neutral on a healthy car. */
   effects: DriveEffects = noEffects();
 
-  constructor() {
-    const fz = 1.27;
-    const rz = -1.25;
-    const tx = 0.79;
-    const y = 0.02;
-    const mk = (x: number, z: number, front: boolean, left: boolean): WheelState => ({
-      local: new THREE.Vector3(x, y, z),
+  /** Wheel and body layout (rally cars, or the trail buggy). */
+  geometry: VehicleGeometry = RALLY_GEOMETRY;
+  /** Trail tuning: grip multiplier for the ground under a tyre; null (rally) = none. */
+  surfaceGrip: ((s: Surface) => number) | null = null;
+
+  constructor(geometry: VehicleGeometry = RALLY_GEOMETRY) {
+    const mk = (front: boolean, left: boolean): WheelState => ({
+      local: new THREE.Vector3(),
       front,
       left,
       compression: 0,
@@ -269,22 +374,36 @@ export class Vehicle {
       surface: null,
       onRoad: true,
       depth: 0,
+      mud: 0,
       contactPoint: new THREE.Vector3(),
       wheelPos: new THREE.Vector3(),
+      hub: 0.1,
+      hubV: 0,
+      groundComp: NaN,
+      tyreForce: 0,
+      rock: 0,
+      rockKnocked: false,
     });
     // +x is left
-    this.wheels = [mk(tx, fz, true, true), mk(-tx, fz, true, false), mk(tx, rz, false, true), mk(-tx, rz, false, false)];
-    for (const sx of [-0.88, 0.88])
-      for (const sy of [-0.3, 0.75])
-        for (const sz of [-2.05, 2.05]) this.bodyPoints.push(new THREE.Vector3(sx, sy, sz));
+    this.wheels = [mk(true, true), mk(true, false), mk(false, true), mk(false, false)];
+    for (let k = 0; k < 8; k++) this.bodyPoints.push(new THREE.Vector3());
+    this.setGeometry(geometry);
+  }
+
+  /** Puts the wheels and body where `g` says (and works out the inertia again). */
+  setGeometry(g: VehicleGeometry): void {
+    this.geometry = g;
+    for (const wh of this.wheels) wh.local.set(wh.left ? g.wheelX : -g.wheelX, g.wheelY, wh.front ? g.frontZ : g.rearZ);
+    let k = 0;
+    for (const sx of [-g.halfW, g.halfW])
+      for (const sy of [-g.under, g.top])
+        for (const sz of [-g.halfL, g.halfL]) this.bodyPoints[k++].set(sx, sy, g.boxZ ? sz + g.boxZ : sz);
     this.updateInertia();
   }
 
   updateInertia(): void {
     const m = this.params.mass;
-    const w = 1.75,
-      h = 1.3,
-      l = 4.0;
+    const [w, h, l] = this.geometry.inertia;
     // Slightly inflated yaw/pitch inertia makes the car feel planted.
     const ix = (m / 12) * (h * h + l * l) * 1.1;
     const iy = (m / 12) * (w * w + l * l) * 0.95;
@@ -299,19 +418,27 @@ export class Vehicle {
     const yaw = Math.atan2(stage.dxs[i], stage.dzs[i]);
     // On this stretch of road, not on a bridge over it (or under one).
     if (stage.ys[i] !== undefined) stage.level = stage.ys[i] + 0.5;
-    this.p.set(x, stage.heightAt(x, z) + 0.75, z);
+    this.p.set(x, stage.heightAt(x, z) + this.geometry.resetLift, z);
     this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
     this.v.set(0, 0, 0);
     this.w.set(0, 0, 0);
     this.gear = 2;
     this.rpm = IDLE;
+    this.gearTime = this.lastShift = 0;
     this.steerAngle = 0;
     this.slipF = this.slipRateF = this.prevSlip = this.desiredYawF = this.driftW = 0;
     this.drifting = false;
     for (const wh of this.wheels) {
       wh.compression = wh.prevCompression = 0.1;
       wh.spinRate = 0;
+      wh.hub = 0.1;
+      wh.hubV = wh.tyreForce = wh.rock = 0;
+      wh.groundComp = NaN;
+      wh.rockKnocked = false;
     }
+    this.prevV.set(0, 0, 0);
+    this.landY = NaN;
+    this.climbs.length = 0;
   }
 
   /** Inverse inertia in world space applied to a vector. */
@@ -392,14 +519,24 @@ export class Vehicle {
     targetRpm = Math.max(IDLE, targetRpm);
     this.rpm = lerp(this.rpm, targetRpm, 1 - Math.exp(-dt * 25));
 
+    // The gearbox shifts on road speed, as an automatic reads its output
+    // shaft: wheelspin flares the revs but must not trigger an upshift (in the
+    // higher gear the car is too slow for it, drops back, spins again: the
+    // box hunts and every shift cuts the drive). Each shift must also leave
+    // the revs clear of the other shift point, and a fresh gear is held a
+    // moment unless the engine really labours.
+    this.gearTime += dt;
     if (this.shiftTimer > 0) this.shiftTimer -= dt;
     else if (this.gear >= 2) {
-      if (this.rpm > P.redline - 800 && this.gear < GEARS.length - 1) {
-        this.gear++;
-        this.shiftTimer = 0.16;
-      } else if (this.rpm < 3600 && this.gear > 2) {
-        this.gear--;
-        this.shiftTimer = 0.12;
+      const roadRpm = (groundOmega * Math.abs(ratio) * 60) / (2 * Math.PI);
+      const up = P.redline - 800;
+      const upper = this.gear < GEARS.length - 1 ? GEARS[this.gear + 1] / GEARS[this.gear] : 0;
+      const lower = this.gear > 2 ? GEARS[this.gear - 1] / GEARS[this.gear] : 0;
+      const settled = this.gearTime > (this.lastShift > 0 ? SHIFT_HOLD_UP : SHIFT_HOLD_DOWN);
+      if (upper && roadRpm > up && roadRpm * upper > SHIFT_DOWN + SHIFT_GAP) {
+        this.shift(1, 0.16);
+      } else if (lower && roadRpm < SHIFT_DOWN && roadRpm * lower < up - SHIFT_GAP && (settled || roadRpm < SHIFT_LUG)) {
+        this.shift(-1, 0.12);
       }
     }
     const x = clamp(this.rpm / P.redline, 0, 1.1);
@@ -430,6 +567,16 @@ export class Vehicle {
     const rayLen = P.restLength + P.wheelRadius;
     const staticLoad = (m * 9.81) / 4;
     this.airborne = true;
+    // Wheels with weight (trail buggy): the body's own acceleration along its
+    // up, last step (the wheels move against it).
+    const massW = P.wheelMass > 0;
+    const accUp = massW ? clamp(tmp.h.subVectors(this.v, this.prevV).dot(this.up) / dt, -60, 60) : 0;
+    if (massW) this.prevV.copy(this.v);
+    // Climbable rocks (trail): the heading they are rolled over along.
+    const climbing = this.climbs.length > 0;
+    const hfl = Math.hypot(this.forward.x, this.forward.z) || 1;
+    const hx = this.forward.x / hfl;
+    const hz = this.forward.z / hfl;
 
     const suspF: number[] = [0, 0, 0, 0];
     for (let i = 0; i < 4; i++) {
@@ -442,12 +589,22 @@ export class Vehicle {
       wh.onRoad = surf.onRoad;
       // On the road the tyre rolls on its surface, laid a little above the ground.
       wh.depth = Math.max(0, (surf.depth ?? 0) - (surf.onRoad ? ROAD_LIFT : 0));
+      wh.mud = surf.mud ?? 0;
+      // (The tyre sinks into the soft stuff.)
+      const sinkIn = wh.mud > 0 ? wh.mud * MUD_SINK + (surf.onRoad ? ROAD_LIFT * Math.min(1, wh.mud / 0.05) : 0) : 0;
       let t = rayLen;
+      let onRock = 0;
       for (let it = 0; it < 4; it++) {
         const px = mountW.x + down.x * t;
         const pz = mountW.z + down.z * t;
         // The road is drawn a little above the ground it is laid on: roll on what is drawn.
-        const gh = stage.physicsHeightAt(px, pz, surf.surface.bumpiness) + (surf.onRoad ? ROAD_LIFT : 0);
+        let gh = stage.physicsHeightAt(px, pz, surf.surface.bumpiness) + (surf.onRoad ? ROAD_LIFT : 0) - sinkIn;
+        // Up a rock: the wheel rides on it (the line its rim rolls along).
+        if (climbing) {
+          const rk = this.rockUnderWheel(px, pz, hx, hz, P.wheelRadius);
+          onRock = Math.max(0, rk - gh);
+          if (rk > gh) gh = rk;
+        }
         // distance along ray where y hits gh, assuming locally flat
         t = (mountW.y - gh) / Math.max(0.2, -down.y);
       }
@@ -455,11 +612,28 @@ export class Vehicle {
       // something to stand on: the body meets it. (Its springs, maxed out
       // against the face, would hoist the car up and over.)
       if (t < 0) t = Infinity;
-      const comp = rayLen - t;
+      let comp = rayLen - t;
       wh.prevCompression = wh.compression;
+      if (climbing || wh.rock > 0) {
+        const tc = Math.min(t, rayLen);
+        this.rockRide(i, onRock, mountW.x + down.x * tc, mountW.z + down.z * tc, hx, hz, stage, dt);
+      }
+      if (massW) comp = this.wheelHop(wh, i, comp, accUp, dt, suspF);
       // Slamming onto the bump stops can bend things.
       const sink = -this.v.dot(this.up);
-      if (comp > P.restLength - 0.04 && wh.prevCompression <= P.restLength - 0.04 && sink > 5) this.hit(wh.local, 0, 1, 0, sink, 'landing');
+      if (comp > P.restLength - 0.04 && wh.prevCompression <= P.restLength - 0.04 && sink > P.landingSpeed) this.hit(wh.local, 0, 1, 0, sink - P.landingSoak, 'landing');
+      if (massW) {
+        // The wheel is where its own travel puts it; drawn on the ground while it touches.
+        wh.compression = comp;
+        wh.contact = wh.tyreForce > 0;
+        if (wh.contact) {
+          this.airborne = false;
+          wh.contactPoint.copy(down).multiplyScalar(t).add(mountW);
+        }
+        const vis = clamp(Math.min(P.restLength - comp, t - P.wheelRadius), 0.02, P.restLength);
+        wh.wheelPos.copy(down).multiplyScalar(vis).add(mountW);
+        continue;
+      }
       if (comp > 0) {
         wh.contact = true;
         this.airborne = false;
@@ -473,10 +647,10 @@ export class Vehicle {
       wh.wheelPos.copy(down).multiplyScalar(vis).add(mountW);
     }
 
-    // Suspension forces with anti-roll bars.
+    // Suspension forces with anti-roll bars (wheels with weight: wheelHop did them).
     for (let i = 0; i < 4; i++) {
       const wh = this.wheels[i];
-      if (!wh.contact) continue;
+      if (!wh.contact || massW) continue;
       const vel = (wh.compression - wh.prevCompression) / dt;
       // Digressive damper: soft on sharp bumps, firm on body motion.
       const knee = 0.2;
@@ -488,14 +662,25 @@ export class Vehicle {
       f += P.antiRoll * (wh.compression - (other.contact ? other.compression : 0));
       // Bump stop.
       // Bump stop: absorbs more than it gives back, so landings don't bounce.
-      if (wh.compression > P.restLength - 0.04) f += (wh.compression - (P.restLength - 0.04)) * (vel < 0 ? 90000 : 250000);
+      if (wh.compression > P.restLength - P.bumpStop) {
+        const depth = wh.compression - (P.restLength - P.bumpStop);
+        let k = vel < 0 ? P.bumpStopRebound : P.bumpStopK;
+        if (P.bumpStopProg > 0) k *= 1 + (P.bumpStopProg * depth) / P.bumpStop;
+        f += depth * k;
+      }
       suspF[i] = Math.max(0, f);
     }
 
     const down2 = 0.5 * P.downforce * this.effects.downforce * this.speed * this.speed;
+    let standing = 0;
     for (let i = 0; i < 4; i++) {
       const wh = this.wheels[i];
       if (!wh.contact) {
+        // A wheel with weight still hangs on its spring while it is off the ground.
+        if (massW && suspF[i] > 0) {
+          mountW.copy(wh.local).applyQuaternion(this.q).add(this.p);
+          this.addForceAt(tmp.d.copy(this.up).multiplyScalar(suspF[i]), mountW);
+        }
         wh.load = 0;
         wh.tyreLoad = 0;
         wh.slide *= 0.9;
@@ -503,15 +688,33 @@ export class Vehicle {
         wh.spin += wh.spinRate * dt;
         continue;
       }
-      wh.load = suspF[i];
-      // Tyre carcass flex filters high-frequency load spikes.
-      wh.tyreLoad += (suspF[i] - wh.tyreLoad) * (1 - Math.exp(-dt * 35));
-      const N = wh.tyreLoad;
       stage.normalAt(wh.contactPoint.x, wh.contactPoint.z, tmp.n);
       const n = tmp.c.set(tmp.n.x, tmp.n.y, tmp.n.z);
+      // Spring guard: a car tipped far over stands on its body, not on wheels
+      // whose rays lie along the ground (they would shove it sideways); and a
+      // spring never pushes its corner out of the ground faster than
+      // SPRING_OUT. Met by a steep face, a wheel is pressed past full travel
+      // at once, and a stiff bump stop would give back far more than the hit
+      // put in: a landing on a tilt or a roll would fling the car.
+      const guard = P.springGuard;
+      mountW.copy(wh.local).applyQuaternion(this.q).add(this.p);
+      // (Wheels with weight: the tyre grips with what it presses on the ground.)
+      let tyreF = massW ? wh.tyreForce : 0;
+      if (guard > 0) {
+        const tip = lerp(1, smoothstep(0.35, 0.7, this.up.dot(n)), guard);
+        suspF[i] *= tip;
+        tyreF *= tip;
+        const out = this.pointVelocity(mountW, tmp.w).dot(this.up);
+        suspF[i] = Math.min(suspF[i], Math.max(0, ((SPRING_OUT - out) * m) / 4 / dt) / guard);
+      }
+      wh.load = suspF[i];
+      // (Read only: wheelsDown().)
+      if ((massW ? tyreF : suspF[i]) > 0.15 * staticLoad && this.up.dot(n) > 0.5) standing++;
+      // Tyre carcass flex filters high-frequency load spikes.
+      wh.tyreLoad += ((massW ? tyreF : suspF[i]) - wh.tyreLoad) * (1 - Math.exp(-dt * 35));
+      const N = wh.tyreLoad;
 
       // Suspension force along body up, at the mount.
-      mountW.copy(wh.local).applyQuaternion(this.q).add(this.p);
       this.addForceAt(tmp.d.copy(this.up).multiplyScalar(suspF[i]), mountW);
 
       // Tyre frame on the ground plane.
@@ -526,10 +729,28 @@ export class Vehicle {
         const sp = Math.hypot(vc.x, vc.z);
         if (sp > 0.3) this.addForceAt(tmp.w.set(-vc.x / sp, 0, -vc.z / sp).multiplyScalar(wadeDrag(wh.depth, sp) * (m / 4)), wh.contactPoint);
       }
+      // Mud: thicker than water, sucking at the tyre. (Held at the hub, so it
+      // slows the car rather than pitching it onto its nose.)
+      if (wh.mud > 0 && wh.contact) {
+        const sp = Math.hypot(vc.x, vc.z);
+        if (sp > 0.05) {
+          const drag = Math.min(mudDrag(wh.mud, sp) * P.mudDrag * (m / 4), (sp * m) / 4 / dt);
+          this.addForceAt(tmp.w.set(-vc.x / sp, 0, -vc.z / sp).multiplyScalar(drag), tmp.h.copy(wh.contactPoint).addScaledVector(this.up, P.wheelRadius));
+        }
+      }
+      // Up a rock: its face holds the wheel back (and its far side lets it
+      // roll down, less), and every bit the rim is lifted at speed costs speed.
+      if (wh.rock > 0) {
+        const s = this.rockSlope[i];
+        const back = N * s * (s < 0 ? ROCK_DOWNHILL : 1);
+        const scrub = Math.min((m / 4) * ROCK_SCRUB * this.rockRise[i] * Math.abs(vLong) / P.wheelRadius, (Math.abs(vLong) * m * 0.5) / dt);
+        this.force.x -= hx * back + Math.sign(vLong) * fw.x * scrub;
+        this.force.z -= hz * back + Math.sign(vLong) * fw.z * scrub;
+      }
 
       const s = wh.surface!;
       const loadRatio = N / staticLoad;
-      const mu = s.grip * P.gripScale * this.effects.grip[i] * (1 - P.loadSensitivity * (loadRatio - 1));
+      const mu = (this.surfaceGrip ? s.grip * this.surfaceGrip(s) : s.grip) * P.gripScale * this.effects.grip[i] * (1 - P.loadSensitivity * (loadRatio - 1));
       const cap = Math.max(0, mu * N);
 
       // Longitudinal demand.
@@ -562,17 +783,20 @@ export class Vehicle {
 
       // Friction circle: longitudinal wins; excess = wheelspin/lock.
       let spinning = false;
-      if (Math.abs(fx) > cap) {
+      const capX = P.driveGrip === 1 ? cap : cap * P.driveGrip;
+      if (Math.abs(fx) > capX) {
         const braking = bForce > 0 && Math.sign(fx) !== Math.sign(vLong);
         spinning = !locked && !braking;
-        fx = Math.sign(fx) * cap * (braking ? 1 : 0.92);
+        fx = Math.sign(fx) * capX * (braking ? 1 : 0.92);
       }
       // Driven front wheels keep some cornering grip under power.
-      const fxLat = wh.front && bForce <= 0 ? fx * P.powerUndersteer : fx;
+      // (More drive grip: the same share of the tyre is used, not more of it.)
+      const fxLat = (wh.front && bForce <= 0 ? fx * P.powerUndersteer : fx) / (P.driveGrip === 1 ? 1 : P.driveGrip);
       const latCap = Math.sqrt(Math.max(0, cap * cap - fxLat * fxLat));
       let latMul = wh.front ? 1 : P.rearGrip;
       if (locked) latMul = handbrake ? P.handbrakeGrip : 0.45;
       else if (spinning) latMul = 0.6;
+      if (P.sideGrip !== 1) latMul *= P.sideGrip;
       fy = clamp(fy, -latCap * latMul, latCap * latMul);
       // Tripping: a tyre sliding sideways much faster than any drift digs in
       // (mostly off the road) and its force acts lower, so a reckless
@@ -607,6 +831,7 @@ export class Vehicle {
       const latSlide = smoothstep(0.6, 2.2, xn);
       wh.slide = Math.max(latSlide, locked ? 1 : 0, spinning ? 0.8 : 0) * smoothstep(1, 5, this.speed + (spinning ? 5 : 0));
     }
+    this.standing = standing;
 
     // ------------------------------------------------------------ body vs ground
     this.bodyScrape = 0;
@@ -657,6 +882,7 @@ export class Vehicle {
       this.addForceAt(ff, bp);
       this.bodyScrape = Math.max(this.bodyScrape, vtl);
     }
+    if (climbing) this.rockBody(m);
 
     // ------------------------------------------------------------ body control
     // Damp roll and pitch rates directly (like a sway-damper / "skyhook"):
@@ -674,6 +900,16 @@ export class Vehicle {
         this.torque.addScaledVector(this.forward, (-rollRate * k * (1 - smoothstep(0.3, 0.6, tilt))) / this.invInertiaLocal.z);
         this.torque.addScaledVector(this.right, (-pitchRate * k) / this.invInertiaLocal.x);
       }
+      // Heave (trail buggy): the body's bobbing against the land, which is the
+      // ground under it smoothed over a few metres, is damped like roll and
+      // pitch, so a run of whoops doesn't set it wallowing.
+      if (P.heaveDamping > 0) {
+        const g = stage.heightAt(this.p.x, this.p.z);
+        const prev = Number.isFinite(this.landY) ? this.landY : g;
+        this.landY = prev + (g - prev) * (1 - Math.exp(-dt * HEAVE_LAND));
+        const rise = (this.landY - prev) / dt;
+        this.force.y -= P.heaveDamping * m * (this.v.y - rise) * (contacts / 4);
+      } else this.landY = NaN;
     }
 
     // ------------------------------------------------------------ aero
@@ -726,6 +962,20 @@ export class Vehicle {
       this.v.y -= 9.81 * (P.airGravity - 1) * dt;
       // A touch of air stability so jumps land nose-first.
       this.w.multiplyScalar(1 - 1.2 * dt);
+      // Throttle lifts the nose, brake drops it (trail buggy; 0 on rally cars).
+      if (P.airPitch > 0) {
+        const want = throttle - brake;
+        const rate = this.w.dot(this.right);
+        if (want * rate < P.airPitchRate * Math.abs(want)) this.w.addScaledVector(this.right, want * P.airPitch * dt);
+      }
+      // Trail tuning (0 on every car by default): the nose's own drift in the
+      // air, and steering that rolls the body.
+      if (P.airNose !== 0) this.w.addScaledVector(this.right, P.airNose * dt);
+      if (P.airRoll > 0) {
+        const want = input.steer;
+        const rate = this.w.dot(this.forward);
+        if (want * rate < P.airPitchRate * Math.abs(want)) this.w.addScaledVector(this.forward, want * P.airRoll * dt);
+      }
     }
     this.p.addScaledVector(this.v, dt);
     const wq = tmp.q.set(this.w.x, this.w.y, this.w.z, 0).multiply(this.q);
@@ -735,8 +985,15 @@ export class Vehicle {
     this.q.w += 0.5 * wq.w * dt;
     this.q.normalize();
 
-    this.collideObstacles(stage);
+    this.collideObstacles(stage, dt);
     this.impact *= Math.exp(-dt * 6);
+  }
+
+  private shift(dir: 1 | -1, cut: number): void {
+    this.gear += dir;
+    this.shiftTimer = cut;
+    this.gearTime = 0;
+    this.lastShift = dir;
   }
 
   private hitPoint = new THREE.Vector3();
@@ -889,9 +1146,16 @@ export class Vehicle {
     }
   }
 
-  private collideObstacles(stage: Stage): void {
+  private collideObstacles(stage: Stage, dt: number): void {
     const list = stage.obstaclesNear(this.p.x, this.p.z, tmp.obs);
-    if (!list.length) return;
+    stage.bushesNear?.(this.p.x, this.p.z, list);
+    let inBrush: Obstacle | null = null;
+    if (!list.length) {
+      this.brushed = null;
+      this.inBush = 0;
+      this.climbs.length = 0;
+      return;
+    }
     // The body's footprint as a box on the ground plane: the heading flattened,
     // shorter as the nose points up or down (a car on its side keeps its length).
     const f = tmp.a.set(0, 0, 1).applyQuaternion(this.q);
@@ -907,20 +1171,41 @@ export class Vehicle {
       fx = -rt.z / rl;
       fz = rt.x / rl;
     }
-    const hz = BODY_HALF_W + (BODY_HALF_L - BODY_HALF_W) * Math.min(1, flat);
-    const hx = BODY_HALF_W;
+    const G = this.geometry;
+    const hz = G.halfW + (G.halfL - G.halfW) * Math.min(1, flat);
+    const hx = G.halfW;
     // Lowest point of the body below its centre (it clears low things when it
     // flies over them). Read afresh for each obstacle: a landing lifts the car.
-    const under = 0.3 + 0.6 * (1 - Math.abs(this.up.y));
+    const under = G.under + 0.6 * (1 - Math.abs(this.up.y));
     const boxes = tmp.boxes;
     boxes.length = 0;
     // Sideways push-out shared by every obstacle this step: a chain of rail
     // posts under the body must not hand the car from one post to the next.
     this.pushLeft = MAX_PUSH;
+    this.climbs.length = 0;
     for (const o of list) {
       const bottom = this.p.y - under;
       // Lamp and umbrella poles fall over instead (knock.ts).
-      if (o.kind === 'post') continue;
+      if (o.kind === 'post' || o.knock) continue;
+      // A low trail rock: the wheels and the underbody ride on it (next step).
+      if (o.climb) {
+        const c = o.climb;
+        const near = c.reach + G.halfL + 1;
+        if ((o.x - this.p.x) ** 2 + (o.z - this.p.z) ** 2 < near * near) {
+          if (c.base === undefined) {
+            const R = c.reach;
+            c.base = stage.heightAt(o.x, o.z);
+            c.gx = (stage.heightAt(o.x + R, o.z) - stage.heightAt(o.x - R, o.z)) / (2 * R);
+            c.gz = (stage.heightAt(o.x, o.z + R) - stage.heightAt(o.x, o.z - R)) / (2 * R);
+          }
+          this.climbs.push(o);
+        }
+        continue;
+      }
+      if (o.soft) {
+        if (this.brush(o, o.soft, fx, fz, hz, hx, bottom, stage, dt)) inBrush = o;
+        continue;
+      }
       // Up on a deck the car passes under.
       if (o.y0 !== undefined && this.p.y + 1.2 < o.y0) continue;
       if (o.box) {
@@ -1011,6 +1296,235 @@ export class Vehicle {
       const cp = tmp.c.set(o.x, this.p.y, o.z).addScaledVector(n, orad);
       this.contact(cp, n, pen, o.kind);
     }
+    if (!inBrush) this.brushed = null;
+    this.inBush = inBrush ? inBrush.scale : 0;
+  }
+
+  /** Size (scale) of the bush the car is pushing through, 0 when in none.
+   *  Read by the off-road sound. */
+  inBush = 0;
+  /** The bush the car is pushing through (one knock per bush). */
+  private brushed: Obstacle | null = null;
+
+  /**
+   * Pushing through a bush: brush drag takes a share of the speed for each
+   * metre driven through it (a full-size bush, ~20% at any speed), and the
+   * first touch is a light knock. Returns whether the car is in it.
+   */
+  private brush(o: Obstacle, soft: { reach: number; h: number }, fx: number, fz: number, hz: number, hx: number, bottom: number, stage: Stage, dt: number): boolean {
+    const r = soft.reach * o.scale;
+    const dx = o.x - this.p.x;
+    const dz = o.z - this.p.z;
+    const a = dx * fx + dz * fz;
+    const b = dx * fz - dz * fx;
+    const ea = Math.max(0, Math.abs(a) - hz);
+    const eb = Math.max(0, Math.abs(b) - hx);
+    if (ea * ea + eb * eb >= r * r) return false;
+    if (bottom > stage.heightAt(o.x, o.z) + soft.h * o.scale) return false;
+    const hs = Math.hypot(this.v.x, this.v.z);
+    if (hs > 0.1) {
+      const k = 1 - Math.exp(-BRUSH_DRAG * o.scale * hs * dt);
+      this.v.x -= this.v.x * k;
+      this.v.z -= this.v.z * k;
+    }
+    if (this.brushed !== o) {
+      this.brushed = o;
+      // Where it meets the body, car local (+x left, +z forward).
+      const local = this.hitPoint.set(clamp(-b, -hx, hx), 0, clamp(a, -hz, hz));
+      const push = this.hitDir.set(dx * fz - dz * fx, 0, -(dx * fx + dz * fz)).normalize();
+      this.hit(local, push.x, 0, push.z, hs * BRUSH_KNOCK, 'hedge');
+    }
+    return true;
+  }
+
+  // ---------------------------------------------------------------- climbable rocks
+  /** Climbable rocks near the car (from the last obstacle test). */
+  private climbs: Obstacle[] = [];
+  /** Per wheel: the rock's slope under it along the heading, and how fast it lifts the rim (m/s). */
+  private rockSlope = [0, 0, 0, 0];
+  private rockRise = [0, 0, 0, 0];
+  /** The ground under the car smoothed (heaveDamping). */
+  private landY = NaN;
+  /** Body velocity last step (wheels with weight move against its change). */
+  private prevV = new THREE.Vector3();
+
+  /** Height of a climbable rock's dome at (x, z), -Infinity off every rock.
+   *  (The dome stands on the slope of the ground under it: no step at its
+   *  edge on a hillside.) */
+  private rockAt(x: number, z: number): number {
+    let best = -Infinity;
+    for (const o of this.climbs) {
+      const c = o.climb!;
+      const d2 = ((x - o.x) ** 2 + (z - o.z) ** 2) / (c.reach * c.reach);
+      if (d2 < 1) best = Math.max(best, c.base! + c.gx! * (x - o.x) + c.gz! * (z - o.z) + c.top * (1 - d2));
+    }
+    return best;
+  }
+
+  /** Where the axle of a wheel of radius `r` at (x, z), rolling along
+   *  (hx, hz), rides on the rocks, less `r`: the line the rim rolls along
+   *  (-Infinity off every rock). */
+  private rockUnderWheel(x: number, z: number, hx: number, hz: number, r: number): number {
+    let best = -Infinity;
+    for (const o of this.climbs) {
+      const c = o.climb!;
+      const near = c.reach + r;
+      if ((x - o.x) ** 2 + (z - o.z) ** 2 >= near * near) continue;
+      const R2 = c.reach * c.reach;
+      for (let k = 0; k < RIM_U.length; k++) {
+        const u = RIM_U[k] * r;
+        const ox = x + hx * u - o.x;
+        const oz = z + hz * u - o.z;
+        const d2 = (ox * ox + oz * oz) / R2;
+        if (d2 < 1) best = Math.max(best, c.base! + c.gx! * ox + c.gz! * oz + c.top * (1 - d2) - RIM_DROP[k] * r);
+      }
+    }
+    return best;
+  }
+
+  /** A wheel on (or coming off) a rock: `h` m above the ground it would
+   *  otherwise stand on. Keeps the slope and the lift rate for the tyre
+   *  forces, and knocks the suspension once when a wheel is hit hard. */
+  private rockRide(i: number, h: number, x: number, z: number, hx: number, hz: number, stage: Stage, dt: number): void {
+    const wh = this.wheels[i];
+    const prev = wh.rock;
+    wh.rock = h;
+    if (h <= 0) {
+      this.rockSlope[i] = this.rockRise[i] = 0;
+      wh.rockKnocked = false;
+      return;
+    }
+    const r = this.params.wheelRadius;
+    const e = 0.15;
+    const at = (s: number) => {
+      const px = x + hx * s;
+      const pz = z + hz * s;
+      return Math.max(this.rockUnderWheel(px, pz, hx, hz, r), stage.heightAt(px, pz));
+    };
+    this.rockSlope[i] = clamp((at(e) - at(-e)) / (2 * e), -1.5, 1.5);
+    const rise = Math.max(0, (h - prev) / dt);
+    this.rockRise[i] = rise;
+    if (!wh.rockKnocked && rise * ROCK_KNOCK > 5) {
+      wh.rockKnocked = true;
+      this.hit(wh.local, 0, 1, 0, rise * ROCK_KNOCK, 'landing');
+    }
+  }
+
+  /** The body's corners and underside against climbable rocks: it rests on
+   *  one it has beached on and scrapes over it, and a hard drop onto one is a
+   *  knock (as on the ground). */
+  private rockBody(m: number): void {
+    const G = this.geometry;
+    const bp = tmp.a;
+    const vb = tmp.d;
+    const n = tmp.c;
+    const step = (lp: THREE.Vector3) => {
+      bp.copy(lp).applyQuaternion(this.q).add(this.p);
+      const top = this.rockAt(bp.x, bp.z);
+      const pen = top - bp.y;
+      if (!(pen > 0)) return;
+      // The dome's own slope there (a nose into its flank is pushed back as well as up).
+      const e = 0.2;
+      const gx = this.rockAt(bp.x + e, bp.z);
+      const gx0 = this.rockAt(bp.x - e, bp.z);
+      const gz = this.rockAt(bp.x, bp.z + e);
+      const gz0 = this.rockAt(bp.x, bp.z - e);
+      const dx = Number.isFinite(gx) && Number.isFinite(gx0) ? (gx - gx0) / (2 * e) : 0;
+      const dz = Number.isFinite(gz) && Number.isFinite(gz0) ? (gz - gz0) / (2 * e) : 0;
+      n.set(-dx, 1, -dz).normalize();
+      this.pointVelocity(bp, vb);
+      const vn = vb.dot(n);
+      if (vn < -5) {
+        const nl = tmp.f.copy(n).applyQuaternion(tmp.q.copy(this.q).invert());
+        this.hit(lp, nl.x, nl.y, nl.z, -vn, 'ground');
+      }
+      const depth = pen * n.y;
+      const fn = Math.max(0, Math.min(depth, BODY_MAX_DEPTH) * 120000 * (1 - smoothstep(1, 3, vn)) - vn * 9000);
+      const vt = tmp.e.copy(vb).addScaledVector(n, -vn);
+      const vtl = vt.length();
+      const ff = tmp.f.copy(n).multiplyScalar(fn);
+      if (vtl > 0.01) ff.addScaledVector(vt, -Math.min(fn * 0.5, vtl * m * 2) / vtl);
+      this.addForceAt(ff, bp);
+      this.bodyScrape = Math.max(this.bodyScrape, vtl);
+    };
+    for (const lp of this.bodyPoints) step(lp);
+    const lp = tmp.w;
+    for (const [sx, sz] of BELLY) step(lp.set(sx * G.halfW, -G.under, sz * G.halfL + (G.boxZ ?? 0)));
+  }
+
+  /**
+   * A wheel with weight (params.wheelMass) for one step: it sits between the
+   * suspension above and the tyre below, which presses on the ground only
+   * where the ground (`g`, as a compression of the suspension) is above the
+   * wheel. Sets `suspF[i]` (pushing the body) and `wh.tyreForce` (pressing
+   * the ground) as their means over the step; returns the wheel's travel.
+   */
+  private wheelHop(wh: WheelState, i: number, g: number, accUp: number, dt: number, suspF: number[]): number {
+    const P = this.params;
+    const top = P.restLength + 0.05;
+    const gv = Number.isFinite(g) && Number.isFinite(wh.groundComp) ? (g - wh.groundComp) / dt : 0;
+    wh.groundComp = Number.isFinite(g) ? g : NaN;
+    const otherHub = this.wheels[i ^ 1].hub;
+    // Tipped well over (on its side, in a ditch): no wheel hop, the wheels are
+    // stiff legs as without weight. (Rays lying along a bank would squash the
+    // tyres flat and the wheels would chatter there, keeping the car astir.)
+    if (this.up.y < WHEEL_HOP_UP) {
+      const c = clamp(Number.isFinite(g) ? g : 0, 0, top);
+      const f = this.springForce(c, (c - wh.hub) / dt, otherHub);
+      wh.hub = c;
+      wh.hubV = 0;
+      wh.tyreForce = Number.isFinite(g) && g > 0 ? Math.max(f, 1) : 0;
+      suspF[i] = wh.tyreForce > 0 ? f : 0;
+      return c;
+    }
+    // (In the body's frame the wheel feels gravity and the body's own acceleration.)
+    const grav = 9.81 * this.up.y + accUp;
+    let c = wh.hub;
+    let cv = wh.hubV;
+    let fs = 0;
+    let ft = 0;
+    const S = 4;
+    const h = dt / S;
+    for (let s = 0; s < S; s++) {
+      const sq = g - c;
+      const fT = sq > 0 ? Math.max(0, P.tyreK * sq + P.tyreDamp * (gv - cv)) : 0;
+      let fS = this.springForce(c, cv, otherHub);
+      // Metal on metal: the tyre pushes the body straight up.
+      if (c >= top && fT > fS) fS = fT;
+      cv += ((fT - fS) / P.wheelMass - grav) * h;
+      c += cv * h;
+      if (c < 0) {
+        c = 0;
+        if (cv < 0) cv = 0;
+      } else if (c > top) {
+        c = top;
+        if (cv > 0) cv = 0;
+      }
+      fs += fS;
+      ft += fT;
+    }
+    wh.hub = c;
+    wh.hubV = cv;
+    wh.tyreForce = ft / S;
+    suspF[i] = fs / S;
+    return c;
+  }
+
+  /** The suspension's push at travel `c` (moving at `vel`), with the
+   *  anti-roll bar to the other wheel of the axle and the bump stop (as the
+   *  massless wheels' loop in step()). */
+  private springForce(c: number, vel: number, other: number): number {
+    const P = this.params;
+    const knee = 0.2;
+    const dv = Math.abs(vel) < knee ? vel : Math.sign(vel) * (knee + (Math.abs(vel) - knee) * 0.3);
+    let f = P.springK * c + P.damper * dv * (dv < 0 ? P.reboundRatio : 1) + P.antiRoll * (c - other);
+    if (c > P.restLength - P.bumpStop) {
+      const depth = c - (P.restLength - P.bumpStop);
+      let k = vel < 0 ? P.bumpStopRebound : P.bumpStopK;
+      if (P.bumpStopProg > 0) k *= 1 + (P.bumpStopProg * depth) / P.bumpStop;
+      f += depth * k;
+    }
+    return Math.max(0, f);
   }
 
   /** Car footprint (heading fx, fz; half extents hz along it, hx across) against a box. */
@@ -1139,6 +1653,12 @@ export class Vehicle {
   private crashAngular(r: THREE.Vector3, d: THREE.Vector3): number {
     const rxd = tmp.f.crossVectors(r, d);
     return this.crashInvInertia(rxd, tmp.g).cross(r).dot(d);
+  }
+
+  /** Wheels the car stands on: touching the ground under the body (not lying
+   *  along it) and carrying real weight. Under two, it's on its side or roof. */
+  wheelsDown(): number {
+    return this.standing;
   }
 
   get kmh(): number {

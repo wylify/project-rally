@@ -90,6 +90,12 @@ export class Input {
     return codes.some((c) => this.keys.has(c));
   }
 
+  /** Left or right held on the keyboard or a pad (-1, 0, 1): menu rows that run while held. */
+  get sideHeld(): number {
+    const pad = this.pad.sideHeld;
+    return this.down('ArrowLeft', 'KeyA') || pad < 0 ? -1 : this.down('ArrowRight', 'KeyD') || pad > 0 ? 1 : 0;
+  }
+
   /** True once per press (keyboard code, 'pad:N', 'nav:up/down', 'touch:x'). */
   consume(...codes: string[]): boolean {
     let hit = false;

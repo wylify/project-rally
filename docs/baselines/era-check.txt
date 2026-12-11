@@ -1,0 +1,10 @@
+{
+  shareA: 0.06128,
+  expectA: 0.0625,
+  shareB: 0.11118,
+  expectB: 0.1111111111111111,
+  bad: 0,
+  moved: 0
+}
+alpine borders, before and after A: [ "forest", "moor", "lakes", "skyridge" ] [ "forest", "moor", "lakes", "skyridge", "test-a" ]
+a seed A takes: seed:12+E2

@@ -6,10 +6,15 @@
 // lumpy leaf clumps, shaded with baked light (bright tops, dark undersides),
 // so it keeps its volume from every angle. Two variants, one instanced draw
 // per part per cell: ~700 triangles a tree.
+//
+// The buttresses and roots are instances of their own (one shared shape, one
+// extra draw per cell), each sheared to lie on the ground under it, so they
+// do not float on a slope. Kept short and low: the car has no collider for
+// them beyond the trunk's, so nothing that looks solid reaches far out.
 
 import * as THREE from 'three';
 import type { Biome } from './biomes';
-import { mulberry32 } from './noise';
+import { clamp, mulberry32 } from './noise';
 import { retroMaterial } from './retro';
 import { halfTextures, makeCanvas, thinCardTexture, toTexture } from './textures';
 
@@ -22,10 +27,28 @@ export interface JungleKit {
   crowns: THREE.BufferGeometry[];
   /** Hanging creepers per variant (null: a clean tree). */
   lianas: (THREE.BufferGeometry | null)[];
+  /** One buttress and its root (along +x), drawn once per footing. */
+  foot: THREE.BufferGeometry;
+  /** Where each variant's buttresses stand around its trunk. */
+  footings: Footing[][];
   lianaMat: THREE.ShaderMaterial;
   trunkMat: THREE.ShaderMaterial;
   crownMat: THREE.ShaderMaterial;
 }
+
+export interface Footing {
+  ang: number;
+  /** Scale outward and up. */
+  reach: number;
+  high: number;
+}
+
+/** The buttress as built: how far it flares out from the trunk and how high
+ *  it climbs (m), and its root's angle off it and length. */
+const FIN_OUT = 1.45;
+const FIN_HIGH = 4.4;
+const ROOT_ANG = 0.55;
+const ROOT_LEN = 1.9;
 
 
 /** Tileable leaf-litter detail, grey so vertex colour sets the hue. */
@@ -248,14 +271,15 @@ function tube(a: Arr, pts: THREE.Vector3[], radii: number[], sides: number, colo
 }
 
 /** A buttress: a curved sail of wood sweeping from high on the trunk down to a flared foot on the ground. */
-function fin(a: Arr, rnd: () => number, ang: number, reach: number, high: number, col: THREE.Color, lean: THREE.Vector3): void {
-  const dx = Math.cos(ang);
-  const dz = Math.sin(ang);
+function fin(a: Arr, reach: number, high: number, col: THREE.Color): void {
+  // Along +x; the footing turns it.
+  const dx = 1;
+  const dz = 0;
   const sx = -dz;
   const sz = dx;
   const ROWS = 6;
   const base = a.pos.length / 3;
-  const wob = (rnd() - 0.5) * 0.5;
+  const wob = 0.2;
   const nrmUp = new THREE.Vector3();
   for (let r = 0; r <= ROWS; r++) {
     const t = r / ROWS; // 0 at the trunk, 1 at the foot
@@ -263,16 +287,14 @@ function fin(a: Arr, rnd: () => number, ang: number, reach: number, high: number
     const d = 0.35 + reach * Math.pow(t, 1.25);
     const top = high * Math.pow(1 - t, 2.1) + 0.12;
     const bump = Math.sin(t * 5 + wob * 6) * 0.08;
-    const lx = lean.x * Math.pow(top / 14, 2);
-    const lz = lean.z * Math.pow(top / 14, 2);
     // Thickness: broad at the foot, slim up the trunk.
     const th = 0.1 + 0.32 * t;
-    const px = dx * d + lx + sx * bump;
-    const pz = dz * d + lz + sz * bump;
+    const px = dx * d + sx * bump;
+    const pz = dz * d + sz * bump;
     for (const [side, y, w] of [
-      [-1, -0.35, th * 2.2],
+      [-1, -0.6, th * 2.2],
       [0, top, 0],
-      [1, -0.35, th * 2.2],
+      [1, -0.6, th * 2.2],
     ] as [number, number, number][]) {
       a.pos.push(px + sx * side * w, y, pz + sz * side * w);
       // Sloping flanks face out and up; the ridge faces up.
@@ -293,23 +315,25 @@ function fin(a: Arr, rnd: () => number, ang: number, reach: number, high: number
   }
 }
 
-/** A root snaking out over the ground from the foot of the trunk. */
-function root(a: Arr, rnd: () => number, ang: number, len: number, col: THREE.Color): void {
+/** A thin root snaking out over the ground from the foot of the trunk, half
+ *  buried. Returns its tip, which the footing lays on the ground. */
+function root(a: Arr, rnd: () => number, ang: number, len: number, col: THREE.Color): THREE.Vector3 {
   const pts: THREE.Vector3[] = [];
   const radii: number[] = [];
   let x = Math.cos(ang) * 0.6;
   let z = Math.sin(ang) * 0.6;
   let dir = ang;
-  const n = 5;
+  const n = 4;
   for (let i = 0; i <= n; i++) {
     const t = i / n;
-    pts.push(new THREE.Vector3(x, 0.05 + 0.25 * (1 - t) * (1 - t) - t * 0.15, z));
-    radii.push(0.32 * (1 - t) + 0.07);
-    dir += (rnd() - 0.5) * 0.7;
+    pts.push(new THREE.Vector3(x, 0.08 - t * 0.14, z));
+    radii.push(0.2 * (1 - t) + 0.05);
+    dir += (rnd() - 0.5) * 0.5;
     x += Math.cos(dir) * (len / n);
     z += Math.sin(dir) * (len / n);
   }
   tube(a, pts, radii, 5, (t) => col.clone().multiplyScalar(0.8).lerp(new THREE.Color(0x4a4a24), t * 0.5));
+  return pts[n];
 }
 
 function finish(a: Arr): THREE.BufferGeometry {
@@ -320,8 +344,25 @@ function finish(a: Arr): THREE.BufferGeometry {
   return flat;
 }
 
+function paleBark(bark: THREE.Color): THREE.Color {
+  return bark.clone().lerp(new THREE.Color(0xb8b0a0), 0.35);
+}
+
+/** The shared buttress-and-root shape, and its two ground points (fin foot, root tip). */
+const FIN_TIP = new THREE.Vector3(0.35 + FIN_OUT, 0, 0);
+const ROOT_TIP = new THREE.Vector3();
+function buildFoot(bark: THREE.Color): THREE.BufferGeometry {
+  // (The same wiggle in every biome: ROOT_TIP is shared.)
+  const rnd = mulberry32(190);
+  const a: Arr = { pos: [], nor: [], uv: [], col: [], idx: [] };
+  const pale = paleBark(bark);
+  fin(a, FIN_OUT, FIN_HIGH, pale.clone().multiplyScalar(0.9));
+  ROOT_TIP.copy(root(a, rnd, ROOT_ANG, ROOT_LEN, pale));
+  return finish(a);
+}
+
 /** One tree: [trunk, crown] geometries, roughly 12 m across and 19.5 m high, base at y = 0. */
-function buildTree(seed: number, leaf1: THREE.Color, leaf2: THREE.Color, bark: THREE.Color, hangs: number): [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry | null] {
+function buildTree(seed: number, leaf1: THREE.Color, leaf2: THREE.Color, bark: THREE.Color, hangs: number): [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry | null, Footing[]] {
   const rnd = mulberry32(seed);
   const tr: Arr = { pos: [], nor: [], uv: [], col: [], idx: [] };
   const cr: Arr = { pos: [], nor: [], uv: [], col: [], idx: [] };
@@ -331,29 +372,32 @@ function buildTree(seed: number, leaf1: THREE.Color, leaf2: THREE.Color, bark: T
   const pts: THREE.Vector3[] = [];
   const radii: number[] = [];
   const N = 12;
+  // Down into the ground first, so the foot does not hang over a slope.
+  pts.push(new THREE.Vector3(0, -1.4, 0));
+  radii.push(1.05);
   for (let s = 0; s <= N; s++) {
     // Rings crowd near the foot, where the trunk flares.
     const t = Math.pow(s / N, 1.6);
     pts.push(new THREE.Vector3(lean.x * t * t, t * H, lean.z * t * t));
-    radii.push(0.46 + 0.28 * (1 - t) + 0.75 * Math.exp(-t * H / 1.1));
+    radii.push(0.46 + 0.28 * (1 - t) + 0.45 * Math.exp(-t * H / 1.1));
   }
-  const pale = bark.clone().lerp(new THREE.Color(0xb8b0a0), 0.35);
+  const pale = paleBark(bark);
   tube(tr, pts, radii, 10, (t, i) => {
     const k = (0.85 + 0.2 * t) * (0.92 + 0.16 * Math.sin(i * 2.1 + t * 9));
     // Mossy, earth-stained foot fading to clean pale bark.
     const c = pale.clone().multiplyScalar(k);
     return c.lerp(new THREE.Color(0x4a5a2a), Math.max(0, 0.4 - t * 3)).lerp(new THREE.Color(0x4a3a24), Math.max(0, 0.35 - t * 10));
   });
-  // Buttresses, and roots creeping out between them.
+  // Buttresses, each with a root creeping out beside it (see buildFoot).
+  const footings: Footing[] = [];
   const fins = 5 + Math.floor(rnd() * 2);
   const a0 = rnd() * 6.28;
   for (let f = 0; f < fins; f++) {
     const ang = a0 + (f / fins) * Math.PI * 2 + (rnd() - 0.5) * 0.4;
-    fin(tr, rnd, ang, 1.6 + rnd() * 1.2, 3.6 + rnd() * 2.6, pale.clone().multiplyScalar(0.9), lean);
-    if (rnd() < 0.8) root(tr, rnd, ang + Math.PI / fins + (rnd() - 0.5) * 0.3, 2.4 + rnd() * 2, pale);
+    footings.push({ ang, reach: 0.8 + rnd() * 0.4, high: 0.75 + rnd() * 0.45 });
   }
   // Limbs reaching out under the crown.
-  const top = pts[N];
+  const top = pts[pts.length - 1];
   const limbs = 3 + Math.floor(rnd() * 2);
   const crownC = new THREE.Vector3(top.x, 16.4, top.z);
   const centres: [number, number, number, number, number][] = []; // x y z r squash
@@ -396,7 +440,7 @@ function buildTree(seed: number, leaf1: THREE.Color, leaf2: THREE.Color, bark: T
     const hy = y - r * sq * 0.65;
     hangers.push([hx, hy, hz, Math.min(hy - 3, 3.5 + rnd() * 4.5)]);
   }
-  return [finish(tr), finish(cr), lianaGeo(rnd, hangers, leaf2.clone().lerp(new THREE.Color(0xffffff), 0.1).multiplyScalar(0.85))];
+  return [finish(tr), finish(cr), lianaGeo(rnd, hangers, leaf2.clone().lerp(new THREE.Color(0xffffff), 0.1).multiplyScalar(0.85)), footings];
 }
 
 /** Meshes and materials for the jungle trees of one biome. */
@@ -407,26 +451,65 @@ export function buildJungleKit(b: Biome): JungleKit {
   const trunks: THREE.BufferGeometry[] = [];
   const crowns: THREE.BufferGeometry[] = [];
   const lianas: (THREE.BufferGeometry | null)[] = [];
+  const footings: Footing[][] = [];
   // Two of the three shapes carry creepers, one lightly, so they come and go through the wood.
   const hangs = [7, 0, 4];
   for (let v = 0; v < 3; v++) {
-    const [t, c, l] = buildTree(b.seed + 140 + v * 7, v % 2 ? l1 : l2, v % 2 ? l2 : l1, bark, hangs[v]);
+    const [t, c, l, f] = buildTree(b.seed + 140 + v * 7, v % 2 ? l1 : l2, v % 2 ? l2 : l1, bark, hangs[v]);
     trunks.push(t);
     crowns.push(c);
     lianas.push(l);
+    footings.push(f);
   }
+  const foot = buildFoot(bark);
   const trunkMat = retroMaterial({ map: barkTexture(b.seed + 160), foliage: true, side: THREE.DoubleSide, texGain: 1.55, wind: 0.25 });
   const crownMat = retroMaterial({ map: leafTexture(b.seed + 150), foliage: true, side: THREE.DoubleSide, texGain: 2.0, wind: 0.25 });
   const lianaMat = retroMaterial({ map: lianaTexture(b.seed + 170), alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1.05, wind: 0.25 });
-  return { trunks, crowns, lianas, trunkMat, crownMat, lianaMat };
+  return { trunks, crowns, lianas, foot, footings, trunkMat, crownMat, lianaMat };
 }
 
 export function disposeJungleKit(k: JungleKit): void {
-  for (const g of [...k.trunks, ...k.crowns, ...k.lianas]) g?.dispose();
+  for (const g of [...k.trunks, ...k.crowns, ...k.lianas, k.foot]) g?.dispose();
   (k.lianaMat.uniforms.uMap?.value as THREE.Texture | null)?.dispose();
   k.lianaMat.dispose();
   (k.crownMat.uniforms.uMap?.value as THREE.Texture | null)?.dispose();
   (k.trunkMat.uniforms.uMap?.value as THREE.Texture | null)?.dispose();
   k.crownMat.dispose();
   k.trunkMat.dispose();
+}
+
+/**
+ * One matrix per buttress of a tree standing at `tree` (its instance matrix):
+ * turned and sized as the footing says, then sheared so that its fin foot and
+ * root tip both sit on the ground under them.
+ */
+export function footMatrices(footings: readonly Footing[], tree: THREE.Matrix4, ground: (x: number, z: number) => number, out: THREE.Matrix4[]): void {
+  const e = tree.elements;
+  const sy = Math.hypot(e[4], e[5], e[6]) || 1;
+  const base = ground(e[12], e[14]);
+  const local = new THREE.Matrix4();
+  const turn = new THREE.Matrix4();
+  const shear = new THREE.Matrix4();
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const w = new THREE.Vector3();
+  /** Ground under a point of the tree, above that under its middle, in tree units. */
+  const rise = (p: THREE.Vector3): number => {
+    w.copy(p).applyMatrix4(tree);
+    return clamp((ground(w.x, w.z) - base) / sy, -2.5, 2.5);
+  };
+  for (const f of footings) {
+    // (Geometry angles run from +x towards +z.)
+    local.makeRotationY(-f.ang).multiply(turn.makeScale(f.reach, f.high, f.reach));
+    a.copy(FIN_TIP).applyMatrix4(local);
+    b.copy(ROOT_TIP).applyMatrix4(local);
+    const ha = rise(a);
+    const hb = rise(b);
+    // The plane y = gx·x + gz·z through both points.
+    const det = a.x * b.z - a.z * b.x || 1e-6;
+    const gx = clamp((ha * b.z - hb * a.z) / det, -1.5, 1.5);
+    const gz = clamp((a.x * hb - b.x * ha) / det, -1.5, 1.5);
+    shear.set(1, 0, 0, 0, gx, 1, gz, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+    out.push(new THREE.Matrix4().multiplyMatrices(tree, shear).multiply(local));
+  }
 }

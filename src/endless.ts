@@ -22,14 +22,16 @@ import type { CloudLayer } from './cloud';
 import { CREEK_CLEAR, FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { HillGround, TunnelHill } from './features';
 import type { Ford, Landmark, Span, Switchbacks } from './features';
-import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen } from './stage';
+import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
 import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, type RoadFeature } from './relief';
 import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm } from './levels';
 import type { HairpinStyle, Level, Levels } from './levels';
-import { RoadPlanner, bankProfile, wearAt } from './roadgen';
+import { RoadPlanner, bankProfile, wearAt, type PlanOptions } from './roadgen';
 import { dressService, endsHeight, junctionHeights, onJunctionOf, padWeight } from './ends';
 import { pisteDistOf, planSki } from './ski';
 import { asianSolids, marketPlan } from './asian';
+import { MudField, mudLandOf, mudSurface, mudWetness, placeMud } from './mud';
+import type { MudLand, MudRoad, MudSpots } from './mud';
 import type { Aqueduct, EndProp, Junction, Pad, SkiRun } from './stage';
 import type { Hilltop } from './vistaMesh';
 import { easeFromStart, easeToGantry, forestEdgeAt, roadHalfAt, scatterRoadside } from './scenery';
@@ -42,12 +44,23 @@ export const TILE = 64; // cells per tile side
 export const TILE_M = TILE * CELL;
 const TV = TILE + 1; // vertices per tile side
 const STAMP_RADIUS = 42;
+/** Run-out beside a road that has one (EndlessTrack.runout): its rise per metre,
+ *  and the steepest the land beyond it may rise. */
+const RUNOUT_SLOPE = 0.25;
+const RUNOUT_WALL = 1;
+
+/** Ground `h` at distance `d` from a road of half width `hw` and height `ry`,
+ *  kept below a slope that rises gently for `ro` metres past the edge. */
+function runoutCap(h: number, ry: number, d: number, hw: number, ro: number): number {
+  const e = Math.max(0, d - hw);
+  return Math.min(h, ry + 0.05 + Math.min(e, ro) * RUNOUT_SLOPE + Math.max(0, e - ro) * RUNOUT_WALL);
+}
 const HILL: HillGround = { rise: 0, base: 0, w: 0, out: 0 };
 /** Terrain tiles exist this far from the road. */
 const NEAR_R = 170;
 /** Content is placed in pieces of this many centreline samples. */
 export const PIECE = 250;
-const START = 25;
+export const START = 25;
 /** With mountainsides beside the road: how far it keeps from any of itself more
  *  than MASSIF_AFTER samples old. */
 const MASSIF_APART = 170;
@@ -89,6 +102,8 @@ export interface EndlessConfig {
   biomeKm?: number;
   /** The landscapes it may pass into (see neighboursOf; unset: the original ones). */
   era?: number;
+  /** Overrides for the road planner's options (trail mode); unset: as the levels say. */
+  plan?: Partial<PlanOptions>;
 }
 
 /** Landscapes a run of era `era` may pass into from biome `id` (inland ones
@@ -168,7 +183,7 @@ export class Tile {
   reachMax = -1;
   populated = false;
   trees: EObstacle[] = [];
-  scrub: { x: number; z: number; s: number; r: number; leg: number }[] = [];
+  scrub: { x: number; z: number; s: number; r: number; leg: number; bush?: Obstacle }[] = [];
 
   constructor(key: number, ti: number, tj: number, land: (x: number, z: number) => number) {
     this.key = key;
@@ -262,21 +277,23 @@ export class EndlessTrack implements Track {
   checkpoints: number[] = [];
   // ---- set pieces
   fords: Ford[] = [];
+  /** Pools of mud (mud.ts), placed with each piece. */
+  readonly mud = new MudField();
   tunnels: Span[] = [];
   /** The hill over each tunnel. */
-  private hills: TunnelHill[] = [];
+  protected hills: TunnelHill[] = [];
   /** Road samples with a rock arch over them. */
   arches: number[] = [];
   switchbacks: Switchbacks[] = [];
   /** Ground level each switchback slope starts from (same order). */
-  private switchBases: number[] = [];
+  protected switchBases: number[] = [];
   /** Calls for set pieces, kept apart from the corner notes the generator rewinds. */
-  private featureNotes: PaceNote[] = [];
+  protected featureNotes: PaceNote[] = [];
   /** Stretches of road [0, slots) have their set pieces chosen. */
-  private slots = 0;
+  protected slots = 0;
   /** Where the next switchbacks may start. */
-  private nextSwitch = Infinity;
-  private switchRng: () => number;
+  protected nextSwitch = Infinity;
+  protected switchRng: () => number;
   waterLevel: number | null = null;
   // ---- the start area and big things in view
   /** The public road the run starts from, and the service park beside it. */
@@ -288,9 +305,9 @@ export class EndlessTrack implements Track {
   hilltops: (Hilltop & { p: number })[] = [];
   skiRuns: (SkiRun & { p: number })[] = [];
   /** Circles later road keeps out of: [x, z, r]. */
-  private keepOut: [number, number, number][] = [];
-  private tarmac: Surface;
-  private gravel: Surface;
+  protected keepOut: [number, number, number][] = [];
+  protected tarmac: Surface;
+  protected gravel: Surface;
   /** Height of whatever the next queries are for (no road passes over another here). */
   level = NaN;
   get signSeed(): number {
@@ -301,49 +318,53 @@ export class EndlessTrack implements Track {
   readonly blend: number;
 
   // ---- generator state
-  private heads: number[] = [];
-  private raw: number[] = [];
-  private gx = 0;
-  private gz = 0;
-  private gh = 0;
-  private lastDir = 1;
-  private fails = 0;
+  protected heads: number[] = [];
+  protected raw: number[] = [];
+  protected gx = 0;
+  protected gz = 0;
+  protected gh = 0;
+  protected lastDir = 1;
+  protected fails = 0;
   /** Accepted segments, so a dead end can be backed out of. */
-  private segments: { n: number; x: number; z: number; h: number; dir: number; notes: number }[] = [];
+  protected segments: { n: number; x: number; z: number; h: number; dir: number; notes: number }[] = [];
   /** Furthest the road has ever got, and how often it has backed up since passing it. */
-  private highWater = 0;
-  private stuck = 0;
-  private rng: () => number;
-  private planner: RoadPlanner;
+  protected highWater = 0;
+  protected stuck = 0;
+  protected rng: () => number;
+  protected planner: RoadPlanner;
   /** Cross-fall of the road per sample (as on the stages). */
   bank: number[] = [];
-  private hash = new Map<number, number[]>();
-  private maxSamples: number;
+  protected hash = new Map<number, number[]>();
+  protected maxSamples: number;
   /** Samples [0, final) have final road heights. */
   final = 0;
   /** Samples [0, stamped) are carved into the ground. */
   stamped = 0;
-  private reached = 0;
+  protected reached = 0;
   /** Pieces [0, pieces.length) have their content placed. */
   pieces: (Piece | null)[] = [];
 
   // ---- ground
   readonly tiles = new Map<number, Tile>();
-  private lastTile: Tile | null = null;
-  private obsGrid = new Map<number, EObstacle[]>();
-  private conds: Conditions[] = [];
-  private dressed: Biome[] = [];
-  private condRng: () => number;
-  private surfCache = new Map<number, { road: Surface; verge: Surface; ice: number }>();
+  protected lastTile: Tile | null = null;
+  protected obsGrid = new Map<number, EObstacle[]>();
+  /** The scattered scrub the car pushes through (bushesNear). */
+  private bushGrid = new Map<number, Obstacle[]>();
+  /** Rally only: the trail's scrub is just drawn. */
+  protected softScrub = true;
+  protected conds: Conditions[] = [];
+  protected dressed: Biome[] = [];
+  protected condRng: () => number;
+  protected surfCache = new Map<number, { road: Surface; verge: Surface; ice: number }>();
   // ---- biome legs
   /** Samples between biome changes (Infinity = the biome stays). */
   readonly legLen: number;
   /** Undressed biome of each leg (leg 0 is `base`). */
-  private legs: Biome[] = [];
-  private legRng: () => number;
+  protected legs: Biome[] = [];
+  protected legRng: () => number;
   /** Edges whose place is settled (edge n lies between legs n - 1 and n). */
-  private edges = new Map<number, LegEdge>();
-  private legDressed = new Map<number, { cond: Conditions; dressed: Biome }>();
+  protected edges = new Map<number, LegEdge>();
+  protected legDressed = new Map<number, { cond: Conditions; dressed: Biome }>();
   /** Where the car is (sample), for things far from the road. */
   focus = START;
 
@@ -362,7 +383,8 @@ export class EndlessTrack implements Track {
     this.legs.push(this.base);
     this.legRng = mulberry32(cfg.seed ^ 0x1b873593);
     this.rng = mulberry32(cfg.seed);
-    this.planner = new RoadPlanner(cfg.seed, { twist: TWIST_LEVELS[levels.twist].twist, elevation: HILL_LEVELS[levels.hills].elevation, levels });
+    const plan: PlanOptions = { twist: TWIST_LEVELS[levels.twist].twist, elevation: HILL_LEVELS[levels.hills].elevation, levels };
+    this.planner = new RoadPlanner(cfg.seed, cfg.plan ? { ...plan, ...cfg.plan } : plan);
     this.condRng = mulberry32(cfg.seed ^ 0x5bd1e995);
     // Switchbacks: on steep, twisty runs.
     this.switchRng = mulberry32(cfg.seed ^ 0x6c8e9cf5);
@@ -398,17 +420,17 @@ export class EndlessTrack implements Track {
   }
 
   /** The top hill level. */
-  private get wild(): boolean {
+  protected get wild(): boolean {
     return this.levels.hills === 5;
   }
 
   /** Mountainsides and valleys standing back from the road. */
-  private massif: Massif | null = null;
+  protected massif: Massif | null = null;
   /** Road samples the massif has been told of. */
-  private massifTo = 0;
+  protected massifTo = 0;
 
   /** The mountains at (x, z) over the land the road is laid on. */
-  private massifAt(x: number, z: number, shape?: number): number {
+  protected massifAt(x: number, z: number, shape?: number): number {
     const m = this.massif;
     if (!m) return 0;
     const k = m.share(x, z) * (this.coast ? smoothstep(60, 220, this.coast.inland(x, z)) : 1);
@@ -422,7 +444,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Heights between which the land counts as high ground (estimated once, from the land around the start). */
-  private highBand: [number, number] | null = null;
+  protected highBand: [number, number] | null = null;
 
   /** 0..1: how high up height y is in this country (for its bare rock). */
   altitude(y: number): number {
@@ -437,12 +459,12 @@ export class EndlessTrack implements Track {
   }
 
   /** Shelf roads: the land tilted across the road (relief.ts), and each settled sample's tilt. */
-  private shelf: Shelf | null = null;
-  private shelfT: number[] = [];
+  protected shelf: Shelf | null = null;
+  protected shelfT: number[] = [];
 
   /** How fully sample i is a shelf (0..1): by its landscape, unless it passes
    *  something that wants level ground. */
-  private shelfGate(i: number): number {
+  protected shelfGate(i: number): number {
     const share = (this.switching ? this.biomeAt(i) : this.base).shelf ?? 0;
     if (!share || i < START + 150) return 0;
     if (this.switchbacks.some((sw) => i > sw.a - 60 && i < sw.b + 60) || this.tunnelIdx(i, 80) || this.fords.some((f) => Math.abs(f.i - i) < 70)) return 0;
@@ -461,7 +483,7 @@ export class EndlessTrack implements Track {
   /** Lays the shelves along the road that can no longer be torn up, as the
    *  massif is (with the same margin before the ground is shown). Returns false
    *  once it is up to date. */
-  private settleShelf(): boolean {
+  protected settleShelf(): boolean {
     const sh = this.shelf;
     if (!sh) return false;
     const to = Math.min(this.xs.length - 40, this.complete ? this.xs.length : this.highWater - LOOKBACK);
@@ -502,7 +524,7 @@ export class EndlessTrack implements Track {
 
   /** Tells the massif of the road that can no longer be torn up, well ahead of
    *  the ground being shown. Returns false once it is up to date. */
-  private settleMassif(): boolean {
+  protected settleMassif(): boolean {
     const m = this.massif;
     if (!m) return false;
     const to = Math.min(this.xs.length, this.complete ? this.xs.length : this.highWater - LOOKBACK);
@@ -532,7 +554,7 @@ export class EndlessTrack implements Track {
   /** Rated runs: long hills raised under the road, as big as it takes for it to
    *  climb what the level asks (tried along a winding line like the road's,
    *  following the one it is steered along). */
-  private fitRelief(levels: Levels): void {
+  protected fitRelief(levels: Levels): void {
     const N = 7000;
     const px = new Float64Array(N);
     const pz = new Float64Array(N);
@@ -568,7 +590,7 @@ export class EndlessTrack implements Track {
   }
 
   // ---------------------------------------------------------------- width
-  private widths: number[] = [];
+  protected widths: number[] = [];
   /** Road half width at sample `i` (depends on the index only). */
   halfAt(i: number): number {
     if (i < 0) i = 0;
@@ -631,8 +653,8 @@ export class EndlessTrack implements Track {
     return out;
   }
 
-  private tmpMix = { k0: 0, k1: 0, t: 0 };
-  private tmpLeg: LegMix = { n0: 0, n1: 0, t: 0 };
+  protected tmpMix = { k0: 0, k1: 0, t: 0 };
+  protected tmpLeg: LegMix = { n0: 0, n1: 0, t: 0 };
   /** Road / verge surfaces and ice amount at sample `i` (cached, 8 blend steps). */
   surfacesAt(i: number): { road: Surface; verge: Surface; ice: number } {
     const m = this.mixAt(i, this.tmpMix);
@@ -672,12 +694,12 @@ export class EndlessTrack implements Track {
   }
 
   /** Where edge n would be, kept clear of the sector gantries. */
-  private nominalEdge(n: number): number {
+  protected nominalEdge(n: number): number {
     return START + n * this.legLen + (Math.min(this.sectorLen, SLOT) >> 1);
   }
 
   /** Edge n, between legs n - 1 and n (n >= 1). */
-  private edge(n: number): LegEdge {
+  protected edge(n: number): LegEdge {
     let e = this.edges.get(n);
     if (!e) this.edges.set(n, (e = { at: this.nominalEdge(n), half: LEG_BLEND, tunnel: false, settled: false }));
     return e;
@@ -737,7 +759,7 @@ export class EndlessTrack implements Track {
     return this.legs[n];
   }
 
-  private makeLeg(id: string): Biome {
+  protected makeLeg(id: string): Biome {
     const raw = BIOMES.find((b) => b.id === id)!;
     const startRaw = BIOMES.find((b) => b.id === this.base.id) ?? this.base;
     // A chosen season holds for the whole run; else each biome has its usual one.
@@ -773,7 +795,7 @@ export class EndlessTrack implements Track {
     return n === 0 ? this.dressedFor(k) : this.legCond(k, n).dressed;
   }
 
-  private legCond(k: number, n: number): { cond: Conditions; dressed: Biome } {
+  protected legCond(k: number, n: number): { cond: Conditions; dressed: Biome } {
     const key = k * 65536 + n;
     let e = this.legDressed.get(key);
     if (!e) {
@@ -787,7 +809,7 @@ export class EndlessTrack implements Track {
 
   /** Settles edge n in stretch k of the road: through a tunnel near its nominal
    *  place if the road is straight enough there for a bore. */
-  private settleEdge(n: number, k: number): boolean {
+  protected settleEdge(n: number, k: number): boolean {
     const e = this.edge(n);
     if (e.settled) return false;
     e.settled = true;
@@ -819,7 +841,7 @@ export class EndlessTrack implements Track {
 
   /** A rated road runs through a tunnel at one even slope: is that possible at
    *  sample i, with no jump called there and the road kept out of the water? */
-  private boreFits(i: number, half: number): boolean {
+  protected boreFits(i: number, half: number): boolean {
     const a = i - half - TUNNEL_EVEN;
     const b = i + half + TUNNEL_EVEN;
     if (this.notesIn(a - 40, b).some((n) => n.kind === 'jump' || n.kind === 'crest')) return false;
@@ -830,7 +852,7 @@ export class EndlessTrack implements Track {
     return ys.every((y) => y > this.waterLevel! + 0.5);
   }
 
-  private placeTunnel(i: number, half: number): void {
+  protected placeTunnel(i: number, half: number): void {
     const a = i - half - TUNNEL_EVEN;
     const b = i + half + TUNNEL_EVEN;
     evenTunnel(this.ys, i - half, i + half);
@@ -862,7 +884,7 @@ export class EndlessTrack implements Track {
   }
 
   // ---------------------------------------------------------------- water
-  private computeWater(): void {
+  protected computeWater(): void {
     if (this.coast) {
       this.waterLevel = SEA_LEVEL;
       return;
@@ -884,11 +906,11 @@ export class EndlessTrack implements Track {
     return this.base.shore ? g - 1500 * fbm(0, 3.7, this.base.seed + 500, 2) : g;
   }
 
-  private hkey(x: number, z: number): number {
+  protected hkey(x: number, z: number): number {
     return (Math.floor(x / 50) + 100000) * 200000 + (Math.floor(z / 50) + 100000);
   }
 
-  private pushSample(): void {
+  protected pushSample(): void {
     const idx = this.xs.length;
     this.xs.push(this.gx);
     this.zs.push(this.gz);
@@ -904,7 +926,7 @@ export class EndlessTrack implements Track {
     this.gz += Math.cos(this.gh);
   }
 
-  private popTo(n: number): void {
+  protected popTo(n: number): void {
     while (this.xs.length > n) {
       const idx = this.xs.length - 1;
       this.hash.get(this.hkey(this.xs[idx], this.zs[idx]))?.pop();
@@ -917,7 +939,7 @@ export class EndlessTrack implements Track {
     }
   }
 
-  private conflicts(px: number, pz: number, idx: number): boolean {
+  protected conflicts(px: number, pz: number, idx: number): boolean {
     const spacing = ratedSpacing(this.levels.hills);
     const R = spacing.apart;
     // Among mountainsides the road may not come back past ground it showed long
@@ -946,7 +968,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Whether a point is within 16 m of the road other than around sample i. */
-  private otherRoad(i: number): (x: number, z: number) => boolean {
+  protected otherRoad(i: number): (x: number, z: number) => boolean {
     return (x, z) => {
       const cx = Math.floor(x / 50);
       const cz = Math.floor(z / 50);
@@ -958,7 +980,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Right on top of older road (a crossing). */
-  private onRoad(px: number, pz: number, idx: number): boolean {
+  protected onRoad(px: number, pz: number, idx: number): boolean {
     const cx = Math.floor(px / 50);
     const cz = Math.floor(pz / 50);
     for (let i = -1; i <= 1; i++)
@@ -968,12 +990,12 @@ export class EndlessTrack implements Track {
   }
 
   /** Too close to itself, or to the sea. */
-  private blocked(px: number, pz: number, idx: number): boolean {
+  protected blocked(px: number, pz: number, idx: number): boolean {
     return this.conflicts(px, pz, idx) || (!!this.coast && this.coast.inland(px, pz) < SHORE_KEEP) || this.keptOut(px, pz);
   }
 
   /** Inside ground set aside for the start area, an aqueduct, a hilltop town or a ski run. */
-  private keptOut(x: number, z: number): boolean {
+  protected keptOut(x: number, z: number): boolean {
     for (const [cx, cz, r] of this.keepOut) if ((x - cx) ** 2 + (z - cz) ** 2 < r * r) return true;
     return false;
   }
@@ -982,7 +1004,7 @@ export class EndlessTrack implements Track {
    * A ladder of hairpins from the end of the road: legs run across the heading,
    * each one higher. It is never torn up again, so nothing before it is either.
    */
-  private buildSwitchbacks(): boolean {
+  protected buildSwitchbacks(): boolean {
     const start = this.xs.length;
     const saved = { x: this.gx, z: this.gz, h: this.gh, notes: this.notes.length };
     const h0 = this.gh;
@@ -1054,7 +1076,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Appends one straight + corner (same recipe as the fixed stages). */
-  private generateSegment(): void {
+  protected generateSegment(): void {
     // Runs that change biome have hairpins only in the mountains (or at the top hill level).
     if (this.xs.length >= this.nextSwitch && this.switching && !this.wild && !['alpine', 'moor'].includes(this.biomeAt(this.xs.length).id)) this.nextSwitch = this.xs.length + 300;
     if (this.xs.length >= this.nextSwitch) {
@@ -1145,7 +1167,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Degrees per km the road has turned over its last 2.5 km. */
-  private turningLately(): number | undefined {
+  protected turningLately(): number | undefined {
     const n = this.heads.length;
     if (n < 380) return undefined;
     const from = Math.max(85, n - 2500);
@@ -1166,7 +1188,7 @@ export class EndlessTrack implements Track {
     wearAt(this.notesIn(i - 400, i + 50), i, out);
   }
 
-  private backtrack(): boolean {
+  protected backtrack(): boolean {
     const floor = this.highWater - LOOKBACK;
     const depth = 2 + Math.min(this.stuck * 2, 16);
     let to: (typeof this.segments)[number] | undefined;
@@ -1191,7 +1213,7 @@ export class EndlessTrack implements Track {
   /** Final road heights for the next chunk. Each chunk is computed over a
    *  window reaching 300 m either side and blended into the provisional
    *  heights the previous window left, so the profile stays smooth. */
-  private finalizeChunk(): void {
+  protected finalizeChunk(): void {
     const n = this.xs.length;
     const f0 = this.final;
     const f1 = Math.min(this.complete ? n : this.highWater - LOOKBACK - 300, f0 + 400);
@@ -1218,6 +1240,7 @@ export class EndlessTrack implements Track {
         ys[i] += s <= 0 ? hgt * ((s + 13) / 13) ** 2 : hgt * (1 - smoothstep(0, 26, s));
       }
     }
+    this.shapeProfile(ys, w0);
     if (this.coast) for (let i = 0; i < len; i++) ys[i] = Math.max(ys[i], SEA_LEVEL + 2.2);
     if (f0 === 0) levelStart(ys, START + 10, Math.min(len - 1, START + 150));
     // Where this window disagrees with the road already settled behind it (new
@@ -1239,8 +1262,23 @@ export class EndlessTrack implements Track {
     if (f0 === 0) this.planStart();
   }
 
+  /** Hook (trail mode): reshapes the road profile `ys` of a window starting at
+   *  sample `w0` before it is settled (whoops, kickers, drops). Samples below
+   *  `highWater - LOOKBACK` (see `stableTo`) no longer move. Nothing here. */
+  protected shapeProfile(_ys: number[], _w0: number): void {}
+
+  /** Samples before this one keep their place and heading for good. */
+  protected get stableTo(): number {
+    return this.complete ? this.xs.length : this.highWater - LOOKBACK;
+  }
+
+  /** Hook (trail mode): no forest tree at (x, z), `d` from the road. */
+  protected treeClear(x: number, z: number, d: number): boolean {
+    return d < forestEdgeAt(this.base.seed, x, z);
+  }
+
   /** How the road leans through its corners, for samples [f0, f1). */
-  private computeBank(f0: number, f1: number): void {
+  protected computeBank(f0: number, f1: number): void {
     const from = Math.max(0, f0 - 300);
     const to = Math.min(this.heads.length, f1 + 300);
     const tarmac = this.base.roadKind === 'tarmac';
@@ -1257,7 +1295,7 @@ export class EndlessTrack implements Track {
    * The run starts from a public road: a T-junction just behind the start,
    * the service park on a gravel apron beside the public road.
    */
-  private planStart(): void {
+  protected planStart(): void {
     const x = this.xs[0];
     const z = this.zs[0];
     const ux = this.dzs[0];
@@ -1334,7 +1372,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Is some road (not samples [0, skipTo]) within r of (x, z)? */
-  private nearRoadBeyond(x: number, z: number, r: number, skipTo: number): boolean {
+  protected nearRoadBeyond(x: number, z: number, r: number, skipTo: number): boolean {
     const cx = Math.floor(x / 50);
     const cz = Math.floor(z / 50);
     const n = Math.ceil(r / 50);
@@ -1345,7 +1383,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Nearest road sample to (x, z) within about 100 m, or -1. */
-  private nearSample(x: number, z: number): { k: number; d: number } {
+  protected nearSample(x: number, z: number): { k: number; d: number } {
     let best = Infinity;
     let at = -1;
     const cx = Math.floor(x / 50);
@@ -1364,7 +1402,7 @@ export class EndlessTrack implements Track {
 
   // ---------------------------------------------------------------- big things in view
   /** Perhaps a Roman aqueduct, a walled hilltop town or a ski run by stretch `k`. */
-  private dressVistas(k: number): void {
+  protected dressVistas(k: number): void {
     if (k === 0) return;
     const rng = mulberry32((this.base.seed + 29) * 7919 + k * 104729);
     const bm = this.biomeAt(k * SLOT + (SLOT >> 1));
@@ -1388,7 +1426,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Fells the trees already grown where `gone` says, in tiles near (x, z). */
-  private fell(x: number, z: number, reach: number, gone: (o: EObstacle) => boolean): void {
+  protected fell(x: number, z: number, reach: number, gone: (o: EObstacle) => boolean): void {
     for (const t of this.tiles.values()) {
       if (Math.abs(t.x0 + TILE_M / 2 - x) > reach + TILE_M || Math.abs(t.z0 + TILE_M / 2 - z) > reach + TILE_M) continue;
       const out = t.trees.filter(gone);
@@ -1400,7 +1438,7 @@ export class EndlessTrack implements Track {
   }
 
   /** A line of arches across a valley near stretch [lo, hi], perhaps over the road. */
-  private placeAqueduct(lo: number, hi: number, rng: () => number): void {
+  protected placeAqueduct(lo: number, hi: number, rng: () => number): void {
     const S = 15;
     const g = (x: number, z: number) => this.country(x, z);
     let best: (Aqueduct & { p: number }) | null = null;
@@ -1485,7 +1523,7 @@ export class EndlessTrack implements Track {
   }
 
   /** A walled town on the highest hill standing proud 400-700 m off the road. */
-  private placeHilltop(lo: number, hi: number, rng: () => number): void {
+  protected placeHilltop(lo: number, hi: number, rng: () => number): void {
     const g = (x: number, z: number) => this.country(x, z);
     let best = { x: 0, z: 0, y: 0, score: -Infinity, i: 0 };
     for (let i = lo; i < hi; i += 40)
@@ -1525,7 +1563,7 @@ export class EndlessTrack implements Track {
   }
 
   /** A ski run down a slope falling across the road somewhere in [lo, hi]. */
-  private placeSkiRun(lo: number, hi: number, rng: () => number): void {
+  protected placeSkiRun(lo: number, hi: number, rng: () => number): void {
     for (let tries = 0; tries < 40; tries++) {
       const i = Math.floor(lo + rng() * (hi - lo));
       let straight = true;
@@ -1594,20 +1632,20 @@ export class EndlessTrack implements Track {
 
   // ---------------------------------------------------------------- set pieces
   /** Heading change per metre around sample i. */
-  private bend(i: number): number {
+  protected bend(i: number): number {
     const a = Math.max(0, i - 8);
     const b = Math.min(this.xs.length - 1, i + 8);
     return Math.abs(Math.atan2(this.dxs[a] * this.dzs[b] - this.dzs[a] * this.dxs[b], this.dxs[a] * this.dxs[b] + this.dzs[a] * this.dzs[b])) / Math.max(1, b - a);
   }
 
-  private addCall(note: PaceNote): void {
+  protected addCall(note: PaceNote): void {
     let k = this.featureNotes.length;
     while (k > 0 && this.featureNotes[k - 1].index > note.index) k--;
     this.featureNotes.splice(k, 0, note);
   }
 
   /** Adds a hill over the land and redoes the ground of the tiles it reaches. */
-  private raiseHill(hill: TunnelHill, half: number): void {
+  protected raiseHill(hill: TunnelHill, half: number): void {
     this.hills.push(hill);
     // The hill reaches well beyond the road's own carving.
     const r = half + (hill.tail ?? HILL_TAIL) + HILL_REACH + TILE_M;
@@ -1619,7 +1657,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Straight, and clear of gantries, switchbacks and the finish. */
-  private setPieceFits(i: number, half: number, lim: number): boolean {
+  protected setPieceFits(i: number, half: number, lim: number): boolean {
     for (let j = i - half; j <= i + half; j += 4) if (this.bend(j) > lim) return false;
     if (i > this.finishIndex - 150) return false;
     const gantry = START + Math.round((i - START) / this.sectorLen) * this.sectorLen;
@@ -1628,7 +1666,7 @@ export class EndlessTrack implements Track {
   }
 
   /** How high the land stands on both sides of sample i, the lower side counting most. */
-  private highGround(i: number): number {
+  protected highGround(i: number): number {
     let l = 0;
     let r = 0;
     const hw = this.halfAt(i);
@@ -1641,7 +1679,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Perhaps a tunnel, a ford or a rock arch somewhere in stretch `k` of the road. */
-  private dressSlot(k: number): void {
+  protected dressSlot(k: number): void {
     if (k === 0) return;
     // A biome change in this stretch goes through a tunnel if it can.
     if (this.switching) {
@@ -1729,7 +1767,7 @@ export class EndlessTrack implements Track {
    * dip on fairly level ground, with land falling away to one side for the
    * water to run off down, and in the woods if there are any.
    */
-  private bestDip(lo: number, hi: number, half: number, lim: number): number {
+  protected bestDip(lo: number, hi: number, half: number, lim: number): number {
     let best = -1;
     let bs = -Infinity;
     const land = (x: number, z: number) => this.land(x, z);
@@ -1755,7 +1793,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Samples that may be carved: those whose set pieces are settled. */
-  private get carvable(): number {
+  protected get carvable(): number {
     let to = this.complete && this.final >= this.xs.length ? this.final - 1 : Math.min(this.final - 1, this.slots * SLOT);
     // Switchbacks are carved only once both ends have their heights.
     for (const sw of this.switchbacks) if (sw.a < to && sw.b + 2 > this.final) to = Math.max(0, sw.a - 40);
@@ -1826,7 +1864,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Nearest any generated part of the road comes to (x, z), up to about 60 m. */
-  private roadWithin(x: number, z: number): number {
+  protected roadWithin(x: number, z: number): number {
     let best = 1e9;
     const cx = Math.floor(x / 50);
     const cz = Math.floor(z / 50);
@@ -1837,7 +1875,7 @@ export class EndlessTrack implements Track {
   }
 
   // ---------------------------------------------------------------- tiles
-  private getTile(ti: number, tj: number, create: boolean): Tile | undefined {
+  protected getTile(ti: number, tj: number, create: boolean): Tile | undefined {
     const k = tileKey(ti, tj);
     let t = this.tiles.get(k);
     if (!t && create) {
@@ -1848,7 +1886,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Tile holding the cell whose lower corner is vertex (gi, gj). */
-  private tileForCell(gi: number, gj: number): Tile | undefined {
+  protected tileForCell(gi: number, gj: number): Tile | undefined {
     const ti = Math.floor(gi / TILE);
     const tj = Math.floor(gj / TILE);
     const lt = this.lastTile;
@@ -1859,9 +1897,12 @@ export class EndlessTrack implements Track {
   }
 
   /** Tiles reached by sample i (terrain is wanted around the road). */
-  private reach(i: number): void {
-    const x = this.xs[i];
-    const z = this.zs[i];
+  protected reach(i: number): void {
+    this.reachPoint(this.xs[i], this.zs[i], i);
+  }
+
+  /** Tiles reached from (x, z), counted as reached by sample i. */
+  protected reachPoint(x: number, z: number, i: number): void {
     const ti0 = Math.floor((x - NEAR_R) / TILE_M);
     const ti1 = Math.floor((x + NEAR_R) / TILE_M);
     const tj0 = Math.floor((z - NEAR_R) / TILE_M);
@@ -1874,7 +1915,7 @@ export class EndlessTrack implements Track {
       }
   }
 
-  private stamp(i: number): void {
+  protected stamp(i: number): void {
     const px = this.xs[i];
     const pz = this.zs[i];
     const gi0 = Math.ceil((px - STAMP_RADIUS) / CELL);
@@ -1967,20 +2008,27 @@ export class EndlessTrack implements Track {
         // As on the stages: no embankment out over the shore.
         if (this.coast) w = Math.max(w, smoothstep(26, 10, this.coast.inland(x, z)) * smoothstep(hw + 3, hw + 12, d));
         const tunnel = this.tunnels.length > 0 && this.tunnelIdx(nn, 20);
-        const ditch = flatten || tunnel ? 0 : -0.55 * Math.exp(-(((d - (hw + 2.6)) / 1.3) ** 2));
+        const ro = this.runout(nn);
+        const ditch = flatten || tunnel || ro > 0 ? 0 : -0.55 * Math.exp(-(((d - (hw + 2.6)) / 1.3) ** 2));
         let h = lerp(ry, raw, w);
-        h = openVerge(h, ry, d, hw, this.levels.hills, this.base.seed, nn, ex * this.dzs[nn] - ez * this.dxs[nn] >= 0 ? 1 : -1, STAMP_RADIUS, sk);
+        const ov = this.openVergeAt(nn);
+        if (ov > 0) {
+          const held = openVerge(h, ry, d, hw, this.levels.hills, this.base.seed, nn, ex * this.dzs[nn] - ez * this.dxs[nn] >= 0 ? 1 : -1, STAMP_RADIUS, sk);
+          h = ov === 1 ? held : lerp(h, held, ov);
+        }
         h += ditch * (1 - w);
+        if (ro > 0) h = runoutCap(h, ry, d, hw, ro);
         // The public road at the start and the service park's apron.
         if (nn < 200 && (this.junctions.length || this.pads.length)) h = endsHeight(this.junctions, this.pads, x, z, h, () => nn > 90 && d < hw + 4);
         // Tunnels run under a hill, entered along rock cuttings.
+        h = this.groundNear(h, raw, d, nn, x, z);
         if (this.hills.length) h = this.onHills(x, z, h, nn, d);
         t.height[idx] = this.carveFords(x, z, h, nn, d);
       }
   }
 
   /** Ground `h` at (x, z) raised into the hills over the tunnels (nn: nearest road sample, d: distance to it). */
-  private onHills(x: number, z: number, h: number, nn: number, d: number): number {
+  protected onHills(x: number, z: number, h: number, nn: number, d: number): number {
     for (const hl of this.hills) {
       if (!hillAt(hl, x, z, HILL)) continue;
       let k = 1;
@@ -2004,7 +2052,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Digs the stream beds beside the fords out of height `h`. */
-  private carveFords(x: number, z: number, h: number, nn: number, d: number): number {
+  protected carveFords(x: number, z: number, h: number, nn: number, d: number): number {
     for (const f of this.fords) {
       if (nn >= 0 && Math.abs(nn - f.i) > 60 && d < 20) continue;
       h = creekGround(f, x, z, h);
@@ -2016,7 +2064,7 @@ export class EndlessTrack implements Track {
     return this.tileForCell(Math.floor(x / CELL), Math.floor(z / CELL));
   }
 
-  private sample(which: 'height' | 'pdist', x: number, z: number): number {
+  protected sample(which: 'height' | 'pdist', x: number, z: number): number {
     const fx = x / CELL;
     const fz = z / CELL;
     const gi = Math.floor(fx);
@@ -2080,7 +2128,7 @@ export class EndlessTrack implements Track {
     return dense > 0.3 ? { ...s, surface: cloudSurface(s.surface, dense) } : s;
   }
 
-  private clouds = new Map<string, CloudTrack>();
+  protected clouds = new Map<string, CloudTrack>();
   /** Stretches of road [from, to) left loose by a landslide (highland.ts). */
   loose: [number, number][] = [];
 
@@ -2104,7 +2152,7 @@ export class EndlessTrack implements Track {
     return 1 - smoothstep(t - 25, t + 15, this.ys[clamp(i, 0, this.ys.length - 1)]);
   }
 
-  private drySurfaceAt(x: number, z: number): SurfaceSample {
+  protected drySurfaceAt(x: number, z: number): SurfaceSample {
     const d = this.distanceToRoad(x, z);
     const idx = this.nearestIndex(x, z);
     const onRoad = d < this.halfAt(idx < 0 ? this.lastIdx : idx) + 0.3;
@@ -2116,6 +2164,10 @@ export class EndlessTrack implements Track {
       if (depth > 0) return { surface: FORD_WATER, onRoad, dist: d, depth };
     }
     if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06) return { surface: SURF_WATER, onRoad, dist: d };
+    if (this.mud.count) {
+      const m = this.mud.at(x, z);
+      if (m > 0) return { surface: mudSurface(onRoad ? s.road : s.verge, m), onRoad, dist: d, mud: m };
+    }
     // The public road at the start, and the service park's gravel.
     if (!onRoad && (idx < 0 || idx < START) && (this.junctions.length || this.pads.length)) {
       if (onJunctionOf(this.junctions, x, z, 0.3)) return { surface: this.tarmac, onRoad: true, dist: d };
@@ -2127,7 +2179,7 @@ export class EndlessTrack implements Track {
     }
     return { surface: onRoad ? s.road : s.verge, onRoad, dist: d };
   }
-  private lastIdx = 0;
+  protected lastIdx = 0;
 
   iceAt(i: number, x: number, z: number): boolean {
     return iceAtFor(this.base.seed, this.surfacesAt(i).ice, x, z);
@@ -2157,6 +2209,9 @@ export class EndlessTrack implements Track {
 
   // ---------------------------------------------------------------- obstacles
   addObstacle(o: EObstacle): void {
+    // Bushes are pushed through, cacti are knocked over (knock.ts).
+    if (o.kind === 'tree' && o.sp === 'shrub') o.soft = SHRUB_SOFT;
+    if (o.kind === 'tree' && o.sp === 'cactus') o.knock = true;
     const k = obsKey(Math.floor(o.x / 10), Math.floor(o.z / 10));
     let l = this.obsGrid.get(k);
     if (!l) this.obsGrid.set(k, (l = []));
@@ -2188,6 +2243,16 @@ export class EndlessTrack implements Track {
     return out;
   }
 
+  bushesNear(x: number, z: number, out: Obstacle[]): void {
+    const ci = Math.floor(x / 10);
+    const cj = Math.floor(z / 10);
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const l = this.bushGrid.get(obsKey(ci + i, cj + j));
+        if (l) for (const o of l) out.push(o);
+      }
+  }
+
   /** All obstacles with x in [x0, x1] and z in [z0, z1]. */
   obstaclesIn(x0: number, z0: number, x1: number, z1: number, out: EObstacle[]): EObstacle[] {
     out.length = 0;
@@ -2199,7 +2264,7 @@ export class EndlessTrack implements Track {
     return out;
   }
 
-  private tmpObs: Obstacle[] = [];
+  protected tmpObs: Obstacle[] = [];
   freeSpot(x: number, z: number, r: number): boolean {
     if (this.waterLevel !== null && this.heightAt(x, z) < this.waterLevel + 0.4) return false;
     if (this.clearSpot(x, z)) return false;
@@ -2222,7 +2287,7 @@ export class EndlessTrack implements Track {
 
   // ---------------------------------------------------------------- content placement
   /** Roadside dressing and obstacles for one piece of road. */
-  private placePiece(p: number): void {
+  protected placePiece(p: number): void {
     const a = p * PIECE;
     const b = Math.min((p + 1) * PIECE, this.final - 1);
     const piece: Piece = { index: p, a, b, props: [], tapes: [], obstacles: [], rails: [], landmarks: [], version: 0 };
@@ -2271,52 +2336,56 @@ export class EndlessTrack implements Track {
       }
     };
 
-    // Corners: chevrons, bales and spectators (by the corner's middle).
-    let crowdToggle = p;
-    for (const note of this.notesIn(a - 400, b)) {
-      if (note.kind) continue;
-      const mid = note.index + Math.floor(note.length / 2);
-      if (mid < a || mid >= b || mid < START + 60 || mid > end - 30 || mid >= n - 1 || this.tunnelIdx(mid, 16)) continue;
-      const outside = -note.dir;
-      if (note.severity <= 3) {
-        for (const k of [-10, 0, 10]) {
-          const i = clamp(mid + k, 0, n - 1);
-          const pt = sideOf(i, outside, this.halfAt(i) + 2.4);
-          if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.8)) continue;
-          const back = clamp(i - 28, 0, n - 1);
-          piece.props.push({ kind: 'chevron', ...pt, rot: headingTo(pt.x, pt.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
+    // Rally dressing: chevrons, bales and crowds by the corners, crowds at the
+    // start and sector boundaries, start boards (none on a trail).
+    if (this.rallyDressing) {
+      // Corners: chevrons, bales and spectators (by the corner's middle).
+      let crowdToggle = p;
+      for (const note of this.notesIn(a - 400, b)) {
+        if (note.kind) continue;
+        const mid = note.index + Math.floor(note.length / 2);
+        if (mid < a || mid >= b || mid < START + 60 || mid > end - 30 || mid >= n - 1 || this.tunnelIdx(mid, 16)) continue;
+        const outside = -note.dir;
+        if (note.severity <= 3) {
+          for (const k of [-10, 0, 10]) {
+            const i = clamp(mid + k, 0, n - 1);
+            const pt = sideOf(i, outside, this.halfAt(i) + 2.4);
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.8)) continue;
+            const back = clamp(i - 28, 0, n - 1);
+            piece.props.push({ kind: 'chevron', ...pt, rot: headingTo(pt.x, pt.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
+          }
         }
+        if (note.severity <= 2) {
+          for (let k = -12; k <= 12; k += 2.4) {
+            const i = clamp(Math.round(mid + k), 0, n - 1);
+            const pt = sideOf(i, outside, this.halfAt(i) + 1.5);
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.0)) continue;
+            piece.props.push({ kind: 'bale', ...pt, rot: Math.atan2(this.dxs[i], this.dzs[i]), seed: i });
+            add({ ...pt, r: 0.6, kind: 'bale', scale: 1 });
+          }
+        }
+        // Fewer crowds than on a fixed stage: it goes on for a long way.
+        if (note.moment || note.shape === 'hairpin' || note.shape === 'acute') {
+          crowd(mid, note.dir, 20 + Math.floor(rng() * 12));
+          crowd(clamp(mid - 25, 0, n - 1), -note.dir, 8 + Math.floor(rng() * 8));
+        } else if (note.severity <= 4 && crowdToggle++ % 3 === 0) crowd(mid, note.dir, 10 + Math.floor(rng() * 10));
       }
-      if (note.severity <= 2) {
-        for (let k = -12; k <= 12; k += 2.4) {
-          const i = clamp(Math.round(mid + k), 0, n - 1);
-          const pt = sideOf(i, outside, this.halfAt(i) + 1.5);
-          if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.0)) continue;
-          piece.props.push({ kind: 'bale', ...pt, rot: Math.atan2(this.dxs[i], this.dzs[i]), seed: i });
-          add({ ...pt, r: 0.6, kind: 'bale', scale: 1 });
-        }
+      // Start area and sector boundaries draw a crowd too.
+      const marks = [START, ...this.boundariesIn(a, b)];
+      if (Number.isFinite(end) && end >= a && end < b) marks.push(end);
+      for (const m of marks) {
+        if (m < a || m >= b || m >= n - 30) continue;
+        crowd(m + 6, 1, m === START ? 18 : 12);
+        crowd(m + 6, -1, m === START ? 18 : 10);
       }
-      // Fewer crowds than on a fixed stage: it goes on for a long way.
-      if (note.moment || note.shape === 'hairpin' || note.shape === 'acute') {
-        crowd(mid, note.dir, 20 + Math.floor(rng() * 12));
-        crowd(clamp(mid - 25, 0, n - 1), -note.dir, 8 + Math.floor(rng() * 8));
-      } else if (note.severity <= 4 && crowdToggle++ % 3 === 0) crowd(mid, note.dir, 10 + Math.floor(rng() * 10));
+      if (START >= a && START < b)
+        for (let i = START + 18; i < START + 70; i += 9)
+          for (const side of [-1, 1]) {
+            const pt = sideOf(i, side, this.halfAt(i) + 3.2);
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 2.5)) continue;
+            piece.props.push({ kind: 'board', ...pt, rot: Math.atan2(this.xs[i] - pt.x, this.zs[i] - pt.z), seed: i });
+          }
     }
-    // Start area and sector boundaries draw a crowd too.
-    const marks = [START, ...this.boundariesIn(a, b)];
-    if (Number.isFinite(end) && end >= a && end < b) marks.push(end);
-    for (const m of marks) {
-      if (m < a || m >= b || m >= n - 30) continue;
-      crowd(m + 6, 1, m === START ? 18 : 12);
-      crowd(m + 6, -1, m === START ? 18 : 10);
-    }
-    if (START >= a && START < b)
-      for (let i = START + 18; i < START + 70; i += 9)
-        for (const side of [-1, 1]) {
-          const pt = sideOf(i, side, this.halfAt(i) + 3.2);
-          if (!clearOf(pt.x, pt.z, this.halfAt(i) + 2.5)) continue;
-          piece.props.push({ kind: 'board', ...pt, rot: Math.atan2(this.xs[i] - pt.x, this.zs[i] - pt.z), seed: i });
-        }
 
     this.placeSetPieces(piece, add);
     this.placeLandmarks(piece, add);
@@ -2354,10 +2423,105 @@ export class EndlessTrack implements Track {
       }
       add({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale, sp, bright: 0.85 + h * 0.3, leg });
     });
+    this.placeMudIn(piece);
+  }
+
+  // ---------------------------------------------------------------- mud
+  /** The mud of the land at sample i as dressed there (hook: trails have their own). */
+  protected mudLandAt(i: number): MudLand | null {
+    return mudLandOf(this.dressedAt(this.sectorOf(i), this.legAt(i)));
+  }
+
+  /** Where across the road pools lie (hook). */
+  protected mudSpots(): MudSpots {
+    return { road: 0.6, verge: 0.4 };
+  }
+
+  /** Sideways offset of the line cars take (hook; the middle of the road). */
+  protected mudLine(_i: number): number {
+    return 0;
+  }
+
+  /** Whether a pool `r` across may lie at (x, z) by sample i (hook: add to it). */
+  protected mudAllowed(i: number, x: number, z: number, r: number): boolean {
+    if (i < START + 80 || (Number.isFinite(this.finishIndex) && i > this.finishIndex - 60)) return false;
+    if (this.tunnelIdx(i, 8) || this.fords.some((f) => Math.abs(f.i - i) < 30)) return false;
+    // (As clearSpot, less what reads the built ground.)
+    if ((this.pads.length && padWeight(this.pads, this.base.seed, x, z) > 0) || (this.junctions.length && onJunctionOf(this.junctions, x, z, 4))) return false;
+    if (this.skiRuns.some((sr) => pisteDistOf(sr, x, z) < sr.half + 10) || (this.aqueducts.length && this.underAqueduct(x, z, 6))) return false;
+    for (let k = Math.max(0, Math.floor(i / PIECE) - 2); k < Math.min(this.pieces.length, Math.floor(i / PIECE) + 2); k++) for (const m of this.pieces[k]?.landmarks ?? []) if ((x - m.x) ** 2 + (z - m.z) ** 2 < (Math.max(7, landmarkClear(m)) + r) ** 2) return false;
+    if (this.notesIn(i - 45, i + 20).some((n) => n.kind === 'jump')) return false;
+    // (Near the road the ground is the road's height; further out, the land's.)
+    const across = Math.abs((x - this.xs[i]) * -this.dzs[i] + (z - this.zs[i]) * this.dxs[i]);
+    const h = across > this.halfAt(i) + 6 ? this.country(x, z) : this.ys[i];
+    if (this.waterLevel !== null && h < this.waterLevel + 0.5) return false;
+    if (this.coast && h < SEA_LEVEL + 0.6) return false;
+    // No mud on tarmac (beside it, yes).
+    if (this.surfacesAt(i).road.name.endsWith('tarmac') && across < this.halfAt(i) + r * 0.6) return false;
+    return true;
+  }
+
+  /** Pools of mud over a piece, from a stream of their own (nothing else
+   *  moves for them), judged by the land as it lies (`country`) and the road's
+   *  own heights: the same however far the road was built when placed. */
+  protected placeMudIn(piece: Piece): void {
+    const mid = (piece.a + piece.b) >> 1;
+    const land = this.mudLandAt(mid);
+    if (!land) return;
+    const road: MudRoad = {
+      xs: this.xs,
+      zs: this.zs,
+      ys: this.ys,
+      dxs: this.dxs,
+      dzs: this.dzs,
+      halfAt: (i) => this.halfAt(i),
+      landAt: (x, z) => this.country(x, z),
+    };
+    const rng = mulberry32(((this.base.seed ^ 0x6d75640d) + piece.index * 7919) >>> 0);
+    placeMud(
+      road,
+      {
+        lo: piece.a,
+        hi: piece.b,
+        land,
+        wet: mudWetness(this.dressedAt(this.sectorOf(mid), this.legAt(mid))),
+        spots: this.mudSpots(),
+        lineAt: (i) => this.mudLine(i),
+        allow: (i, x, z, r) => this.mudAllowed(i, x, z, r),
+        owner: piece.index,
+      },
+      rng,
+      this.mud,
+    );
+  }
+
+  /** Hook (trail mode): last word on the ground `h` at distance `d` from road
+   *  sample `nn`, where the land alone would be `raw`, at (x, z). The road's ground, for rally. */
+  protected groundNear(h: number, _raw: number, _d: number, _nn: number, _x: number, _z: number): number {
+    return h;
+  }
+
+  /** Hook (trail mode): how much the ground beside sample i is held low for
+   *  the view (relief.ts openVerge), 0..1. 1: always, as on a rally road. */
+  protected openVergeAt(_i: number): number {
+    return 1;
+  }
+
+  /** Metres of gentle run-out beside the road at sample i: no ditch, and the
+   *  land rises no steeper than RUNOUT_SLOPE until that far past the edge
+   *  (a car leaving a trail meets a slope, not a ditch and a bank). 0: none. */
+  protected runout(_i: number): number {
+    return 0;
+  }
+
+  /** Whether pieces get the rally roadside dressing: chevrons, bales, tape,
+   *  spectators and start boards. A trail track says no. */
+  protected get rallyDressing(): boolean {
+    return true;
   }
 
   /** Tunnel walls, arch feet, trees along the creeks and switchback guard rails within a piece. */
-  private placeSetPieces(piece: Piece, add: (o: Omit<EObstacle, 'owner'>) => void): void {
+  protected placeSetPieces(piece: Piece, add: (o: Omit<EObstacle, 'owner'>) => void): void {
     const { a, b } = piece;
     for (const f of this.fords) {
       if (f.i < a || f.i >= b) continue;
@@ -2403,7 +2567,7 @@ export class EndlessTrack implements Track {
   }
 
   /** Aqueduct piers, ski lift pylons, snow cannons and the piste basher in a piece. */
-  private placeVistaSolids(piece: Piece, add: (o: Omit<EObstacle, 'owner'>) => void): void {
+  protected placeVistaSolids(piece: Piece, add: (o: Omit<EObstacle, 'owner'>) => void): void {
     const mine = (v: { p: number }) => v.p === piece.index;
     for (const a of this.aqueducts.filter(mine)) {
       const rot = Math.atan2(a.ux, a.uz);
@@ -2423,7 +2587,7 @@ export class EndlessTrack implements Track {
   }
 
   /** A windmill, a ruined castle, a pier or a little harbour, now and then. */
-  private placeLandmarks(piece: Piece, add: (o: Omit<EObstacle, 'owner'>) => void): void {
+  protected placeLandmarks(piece: Piece, add: (o: Omit<EObstacle, 'owner'>) => void): void {
     const { a, b, index } = piece;
     if (b - a < 100 || a < 200) return;
     const rng = mulberry32(this.base.seed * 23 + index * 4513 + 7);
@@ -2550,7 +2714,7 @@ export class EndlessTrack implements Track {
         const f = this.forestAt(x, z);
         const r = rng();
         if (rng() > f * 0.98 + 0.006) continue;
-        if (this.distanceToRoad(x, z) < forestEdgeAt(b.seed, x, z)) continue;
+        if (this.treeClear(x, z, this.distanceToRoad(x, z))) continue;
         // In a breather the woods stand back and the view opens.
         if (this.inCalm(this.nearestIndex(x, z)) && this.distanceToRoad(x, z) < 55 + rng() * 55) continue;
         this.normalAt(x, z, nrm);
@@ -2591,7 +2755,16 @@ export class EndlessTrack implements Track {
         const lb = this.legBiome(leg);
         if (!lb.species.shrub && !lb.species.cactus) continue;
         const sp = this.pickSpecies(r, lb);
-        if (sp === 'shrub') t.scrub.push({ x, z, s, r, leg });
+        if (sp === 'shrub') {
+          const bush: Obstacle | undefined = this.softScrub ? { x, z, r: 0.35 * s, kind: 'tree', scale: s, sp, soft: SHRUB_SOFT } : undefined;
+          if (bush) {
+            const k = obsKey(Math.floor(x / 10), Math.floor(z / 10));
+            let l = this.bushGrid.get(k);
+            if (!l) this.bushGrid.set(k, (l = []));
+            l.push(bush);
+          }
+          t.scrub.push({ x, z, s, r, leg, bush });
+        }
         else {
           // Cacti and the odd tree among the scrub: solid, like the forest.
           const o: EObstacle = { x, z, r: 0.35 * s, kind: 'tree', scale: s, sp, bright: 0.8 + r * 0.3, owner: -1 - t.key, leg };
@@ -2606,6 +2779,13 @@ export class EndlessTrack implements Track {
   unpopulateTile(t: Tile): void {
     if (!t.populated) return;
     this.removeObstacles(t.trees);
+    for (const { bush } of t.scrub) {
+      if (!bush) continue;
+      const k = obsKey(Math.floor(bush.x / 10), Math.floor(bush.z / 10));
+      const l = this.bushGrid.get(k)?.filter((o) => o !== bush);
+      if (l?.length) this.bushGrid.set(k, l);
+      else this.bushGrid.delete(k);
+    }
     t.trees = [];
     t.scrub = [];
     t.populated = false;
@@ -2621,6 +2801,7 @@ export class EndlessTrack implements Track {
     const pc = this.pieces[p];
     if (!pc) return;
     this.removeObstacles(pc.obstacles);
+    this.mud.drop(p);
     this.pieces[p] = null;
   }
 

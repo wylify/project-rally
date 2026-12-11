@@ -1,6 +1,7 @@
-// Runs the engine DSP on the audio thread.
+// Runs the engine DSP on the audio thread. BugVoice is that DSP plus the Baja
+// Bug's extras; a rally car's profile passes through it untouched.
 
-import { EngineDsp } from './engineDsp';
+import { BugVoice } from './bugDsp';
 import type { EngineEvent, EngineState } from './engineDsp';
 import type { EngineProfile } from './profiles';
 
@@ -16,11 +17,11 @@ export type EngineMessage = { type: 'state'; state: EngineState } | EngineEvent;
 export type BangMessage = { bang: number };
 
 class EngineProcessor extends AudioWorkletProcessor {
-  private dsp: EngineDsp;
+  private dsp: BugVoice;
 
   constructor(options: { processorOptions: { profile: EngineProfile } }) {
     super(options);
-    this.dsp = new EngineDsp(sampleRate, options.processorOptions.profile);
+    this.dsp = new BugVoice(sampleRate, options.processorOptions.profile);
     this.port.onmessage = (e: MessageEvent<EngineMessage>) => {
       if (e.data.type === 'state') this.dsp.setState(e.data.state);
       else this.dsp.event(e.data);

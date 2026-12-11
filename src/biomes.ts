@@ -11,6 +11,8 @@ export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 export type HouseStyle = 'nordic' | 'chalet' | 'adobe' | 'farm' | 'med' | 'stone' | 'tuscan' | 'tropic' | 'asian';
 export type Barrier = 'none' | 'fence' | 'wall' | 'armco' | 'mixed';
 
+import type { MudLand } from './mud';
+
 export interface Surface {
   name: string;
   grip: number; // peak friction coefficient
@@ -131,6 +133,8 @@ export interface Biome {
   shelf?: number;
   /** How far steep ground high up turns to pale grey-beige rock (0..1; unset: fully). */
   highRock?: number;
+  /** Pools of mud on and beside its roads (mud.ts); unset: none. */
+  mud?: MudLand;
   // ---- set by seasons.ts
   season?: Season;
   /** Leaves / dust / mud on the road (0..1), from the season. */
@@ -155,6 +159,7 @@ export const BIOMES: Biome[] = [
     id: 'forest',
     name: 'Forest Gravel',
     seed: 1337,
+    mud: { amount: 2.5, color: 0x5a4630, depth: 0.22, dark: 0.84 },
     road: { name: 'gravel', grip: 0.82, rolling: 0.018, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.025 },
     verge: { name: 'grass', grip: 0.62, rolling: 0.06, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
     skyTop: 0x3c72b8,
@@ -209,6 +214,7 @@ export const BIOMES: Biome[] = [
     id: 'alpine',
     name: 'Alpine Snow',
     seed: 4242,
+    mud: { amount: 1, color: 0x544636, depth: 0.16, dark: 0.82 },
     road: { name: 'packed snow', grip: 0.55, rolling: 0.02, slipPeak: 0.2, falloff: 0.88, bumpiness: 0.02 },
     verge: { name: 'deep snow', grip: 0.4, rolling: 0.11, slipPeak: 0.24, falloff: 0.82, bumpiness: 0.05 },
     skyTop: 0x4c78b0,
@@ -325,6 +331,7 @@ export const BIOMES: Biome[] = [
     id: 'farmland',
     name: 'Farmland Lanes',
     seed: 2718,
+    mud: { amount: 3, color: 0x6a5236, depth: 0.24, dark: 0.86 },
     road: { name: 'gravel', grip: 0.84, rolling: 0.018, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.022 },
     verge: { name: 'grass', grip: 0.64, rolling: 0.06, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.05 },
     skyTop: 0x4a7cc4,
@@ -379,6 +386,7 @@ export const BIOMES: Biome[] = [
     id: 'coast',
     name: 'Coastal Tarmac',
     seed: 6060,
+    mud: { amount: 0.7, color: 0x76664c, depth: 0.16, dark: 0.9 },
     road: { name: 'tarmac', grip: 1.04, rolling: 0.012, slipPeak: 0.14, falloff: 0.78, bumpiness: 0.008 },
     verge: { name: 'dry scrub', grip: 0.6, rolling: 0.07, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.05 },
     skyTop: 0x2c6ec8,
@@ -439,6 +447,7 @@ export const BIOMES: Biome[] = [
     id: 'moor',
     name: 'Highland Moor',
     seed: 8128,
+    mud: { amount: 3, color: 0x4a3a28, depth: 0.26, dark: 0.82 },
     road: { name: 'gravel', grip: 0.8, rolling: 0.02, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.03 },
     verge: { name: 'peat', grip: 0.55, rolling: 0.08, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
     skyTop: 0x4c6c9c,
@@ -499,6 +508,7 @@ export const BIOMES: Biome[] = [
     id: 'lakes',
     name: 'Lakeland Jumps',
     seed: 1919,
+    mud: { amount: 2.5, color: 0x564632, depth: 0.22, dark: 0.84 },
     road: { name: 'gravel', grip: 0.86, rolling: 0.017, slipPeak: 0.18, falloff: 0.85, bumpiness: 0.02 },
     verge: { name: 'grass', grip: 0.62, rolling: 0.06, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
     skyTop: 0x3a74c0,
@@ -614,6 +624,7 @@ export const BIOMES: Biome[] = [
     id: 'tuscany',
     name: 'Tuscan Hills',
     seed: 5150,
+    mud: { amount: 1, color: 0x8a6a48, depth: 0.16, dark: 0.9 },
     road: { name: 'white gravel', grip: 0.83, rolling: 0.018, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.022 },
     verge: { name: 'dry grass', grip: 0.6, rolling: 0.06, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.05 },
     skyTop: 0x3a78c8,
@@ -672,6 +683,7 @@ export const BIOMES: Biome[] = [
     id: 'jungle',
     name: 'Rainforest Mud',
     seed: 6464,
+    mud: { amount: 4, color: 0x48301f, depth: 0.28, dark: 0.74 },
     road: { name: 'red mud', grip: 0.74, rolling: 0.024, slipPeak: 0.19, falloff: 0.85, bumpiness: 0.03 },
     verge: { name: 'undergrowth', grip: 0.55, rolling: 0.09, slipPeak: 0.22, falloff: 0.8, bumpiness: 0.07 },
     skyTop: 0x3a6aa0,
@@ -729,6 +741,7 @@ export const BIOMES: Biome[] = [
     id: 'karst',
     name: 'Karst Towers',
     seed: 7373,
+    mud: { amount: 1.5, color: 0x7e5640, depth: 0.2, dark: 0.88 },
     road: { name: 'gravel', grip: 0.82, rolling: 0.019, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.024 },
     verge: { name: 'grass', grip: 0.6, rolling: 0.065, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
     skyTop: 0x5a86b8,
@@ -846,6 +859,7 @@ export const BIOMES: Biome[] = [
     id: 'asia',
     name: 'Bamboo Hills',
     seed: 9292,
+    mud: { amount: 2.5, color: 0x645038, depth: 0.22, dark: 0.84 },
     road: { name: 'clay gravel', grip: 0.8, rolling: 0.02, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.026 },
     verge: { name: 'wet grass', grip: 0.58, rolling: 0.07, slipPeak: 0.21, falloff: 0.79, bumpiness: 0.06 },
     skyTop: 0x4a7cb4,
@@ -908,6 +922,7 @@ export const BIOMES: Biome[] = [
     name: 'Cloud Forest',
     seed: 1717,
     era: 1,
+    mud: { amount: 3.5, color: 0x4e3624, depth: 0.26, dark: 0.8 },
     road: { name: 'wet clay', grip: 0.76, rolling: 0.023, slipPeak: 0.19, falloff: 0.85, bumpiness: 0.026 },
     verge: { name: 'moss', grip: 0.52, rolling: 0.09, slipPeak: 0.22, falloff: 0.8, bumpiness: 0.06 },
     skyTop: 0x3a72b8,
@@ -971,6 +986,7 @@ export const BIOMES: Biome[] = [
     name: 'Sky Ridges',
     seed: 2929,
     era: 1,
+    mud: { amount: 0.6, color: 0x5a4a38, depth: 0.16, dark: 0.84 },
     road: { name: 'gravel', grip: 0.8, rolling: 0.02, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.028 },
     verge: { name: 'scree', grip: 0.56, rolling: 0.08, slipPeak: 0.21, falloff: 0.8, bumpiness: 0.07 },
     // Thin air: a deep blue overhead.
@@ -1036,6 +1052,7 @@ export const BIOMES: Biome[] = [
     name: 'Cloud Line',
     seed: 3838,
     era: 1,
+    mud: { amount: 2.5, color: 0x5a4a38, depth: 0.22, dark: 0.86 },
     road: { name: 'gravel', grip: 0.79, rolling: 0.021, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.026 },
     verge: { name: 'wet grass', grip: 0.55, rolling: 0.075, slipPeak: 0.21, falloff: 0.79, bumpiness: 0.06 },
     skyTop: 0x2a62b4,
@@ -1108,33 +1125,51 @@ export const ORIGINAL = BIOMES.filter((b) => !b.era);
  *  (the inland ones: beaches have their own roll among them). Never change it. */
 const ORIGINAL_WEIGHT = 12;
 
+/** Salt of the rally landscapes' draw. Never change it. */
+const RALLY_SALT = 0x6a09e667;
+
 /** A stable number in (0, 1] for a seed and a name. */
-function draw(seed: number, name: string): number {
+function draw(seed: number, name: string, salt: number): number {
   let h = 2166136261;
   for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
-  return 1 - mulberry32((seed ^ h ^ 0x6a09e667) >>> 0)();
+  return 1 - mulberry32((seed ^ h ^ salt) >>> 0)();
+}
+
+/** Anything that can enter an era draw: a rally biome, a trail biome... */
+export interface EraEntrant {
+  id: string;
+  /** 0 / unset: one of the originals. */
+  era?: number;
+  /** Share of seeds against the other newer entrants (default 1). */
+  weight?: number;
 }
 
 /**
- * The newer landscape (era 1..`era`) that takes this seed over, if any.
+ * The newer entrant (era 1..`era`) of `list` that takes this seed over, if any.
  *
- * The original landscapes run as one entrant, each newer one on its own, in a
- * weighted draw where every entrant scores the seed by its own name. A new
- * biome only takes the seeds it scores best on, so every other seed keeps
- * the stage it had, and a stage that a biome of era `e` takes is the same
- * with any `era` >= `e`.
+ * The originals (era 0) run as one entrant of weight `originalWeight`, each
+ * newer one on its own, in a weighted draw where every entrant scores the seed
+ * by its own name. A new entrant only takes the seeds it scores best on, so
+ * every other seed keeps what it had, and a seed that an entrant of era `e`
+ * takes is the same with any `era` >= `e`. Each family of lists (rally, trail)
+ * has its own `salt`, so their draws are unrelated.
  */
-export function newerBiome(seed: number, era: number): Biome | undefined {
+export function pickByEra<T extends EraEntrant>(list: readonly T[], seed: number, era: number, originalWeight: number, salt: number): T | undefined {
   if (era <= 0) return undefined;
-  let best: Biome | undefined;
-  let bestScore = -Math.log(draw(seed, 'original')) / ORIGINAL_WEIGHT;
-  for (const b of BIOMES) {
+  let best: T | undefined;
+  let bestScore = -Math.log(draw(seed, 'original', salt)) / originalWeight;
+  for (const b of list) {
     if (!b.era || b.era > era) continue;
-    const score = -Math.log(draw(seed, b.id)) / (b.weight ?? 1);
+    const score = -Math.log(draw(seed, b.id, salt)) / (b.weight ?? 1);
     if (score < bestScore) {
       bestScore = score;
       best = b;
     }
   }
   return best;
+}
+
+/** The newer rally landscape (era 1..`era`) that takes this seed over, if any (see `pickByEra`). */
+export function newerBiome(seed: number, era: number): Biome | undefined {
+  return pickByEra(BIOMES, seed, era, ORIGINAL_WEIGHT, RALLY_SALT);
 }

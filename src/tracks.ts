@@ -75,7 +75,7 @@ export const TRACKS: TrackSpec[] = [
   base({ id: 'ski-winter', name: 'Ski Station', biome: 'alpine', season: 'winter', seed: 31981, twist: 0.6, elevation: 0.9, climb: 110, width: [3.0, 3.7], town: 0.25, farms: 0.1, puddles: 0.3, ditch: 0.3, barrier: 'armco', ski: 1, hilltop: true, tunnels: 1, length: 3300 }),
   base({ id: 'asia-spring', name: 'Pagoda Hills', biome: 'asia', season: 'spring', seed: 81234, twist: 0.6, elevation: 0.95, climb: 80, width: [2.9, 3.6], town: 0.5, farms: 0.45, bridges: 2, jumps: 1, puddles: 0.8, ditch: 0.7, hilltop: true, length: 3500 }),
   base({ id: 'asia-autumn', name: 'Bamboo Valley', biome: 'asia', season: 'autumn', seed: 90817, twist: 0.7, elevation: 1.2, width: [2.8, 3.5], town: 0.35, farms: 0.3, bridges: 1, puddles: 0.9, ditch: 0.8, viaducts: 1, fords: 1, length: 3400 }),
-  base({ id: 'harbour-autumn', name: 'Harbour Run', biome: 'coast', season: 'autumn', seed: 98765, twist: 0.55, elevation: 0.4, width: [3.1, 3.9], town: 0.45, farms: 0.25, bridges: 1, jumps: 1, puddles: 0.8, ditch: 0.5, coast: { side: -1, cliffs: 0.25 }, arches: 1, surfaces: [[0, 'tarmac'], [0.62, 'gravel']], length: 3200 }),
+  base({ id: 'harbour-autumn', name: 'Harbor Run', biome: 'coast', season: 'autumn', seed: 98765, twist: 0.55, elevation: 0.4, width: [3.1, 3.9], town: 0.45, farms: 0.25, bridges: 1, jumps: 1, puddles: 0.8, ditch: 0.5, coast: { side: -1, cliffs: 0.25 }, arches: 1, surfaces: [[0, 'tarmac'], [0.62, 'gravel']], length: 3200 }),
   base({ id: 'cloudforest-summer', name: 'Misty Ascent', biome: 'cloudforest', season: 'summer', seed: 12917, twist: 0.65, elevation: 1.3, climb: 150, width: [2.8, 3.5], town: 0.2, farms: 0.3, bridges: 1, puddles: 1, ditch: 0.8, fords: 1, switchbacks: 0.3, length: 3600 }),
   base({ id: 'skyridge-summer', name: 'Above the Clouds', biome: 'skyridge', season: 'summer', seed: 40503, twist: 0.72, elevation: 1.5, climb: 210, width: [3.0, 3.6], farms: 0, puddles: 0.3, ditch: 0.3, barrier: 'wall', switchbacks: 0.5, surfaces: [[0, 'tarmac'], [0.35, 'gravel']], length: 3800 }),
   base({ id: 'cloudline-spring', name: 'Through the Veil', biome: 'cloudline', season: 'spring', seed: 27449, twist: 0.55, elevation: 1.35, climb: -140, width: [2.9, 3.6], town: 0.25, farms: 0.35, bridges: 1, jumps: 1, puddles: 0.8, ditch: 0.6, surfaces: [[0.5, 'tarmac']], length: 3500 }),
@@ -341,7 +341,7 @@ export const CHAMPIONSHIPS: Championship[] = [
     blurb: 'three rounds by the sea · lowest total time wins',
     stages: [
       { spec: 'beach-summer', time: 'noon', weather: 'clear', title: 'BEACH' },
-      { spec: 'harbour-autumn', time: 'morning', weather: 'cloudy', title: 'HARBOUR' },
+      { spec: 'harbour-autumn', time: 'morning', weather: 'cloudy', title: 'HARBOR' },
       { spec: 'coast-sea', time: 'sunset', weather: 'clear', title: 'CLIFFS' },
     ],
   },

@@ -85,6 +85,9 @@ export class Damage {
   right = 0;
   roof = 0;
   engine = 0;
+  /** The engine sits in the back (the trail bug): rear knocks hurt it, front
+   *  ones barely. */
+  rearEngine = false;
   /** -1 pulls left .. 1 pulls right. */
   steering = 0;
   susp: [number, number, number, number] = [0, 0, 0, 0];
@@ -150,7 +153,7 @@ export class Damage {
       else this.rear = clamp01(this.rear + add * 0.5);
     } else if (h.z > 1.1 && h.nz < -0.4) {
       this.front = clamp01(this.front + add);
-      this.engine = clamp01(this.engine + amount * 0.7);
+      this.engine = clamp01(this.engine + amount * (this.rearEngine ? 0.12 : 0.7));
       if (amount > 0.1) {
         if (h.x > -0.25) this.headL = true;
         if (h.x < 0.25) this.headR = true;
@@ -159,6 +162,7 @@ export class Damage {
       if (amount > 0.4 && h.x < -0.4) this.mirrorR = true;
     } else if (h.z < -1.1 && h.nz > 0.4) {
       this.rear = clamp01(this.rear + add);
+      if (this.rearEngine) this.engine = clamp01(this.engine + amount * 0.7);
       if (amount > 0.12) {
         if (h.x > -0.25) this.tailL = true;
         if (h.x < 0.25) this.tailR = true;
@@ -170,6 +174,9 @@ export class Damage {
       this.right = clamp01(this.right + add);
       if (amount > 0.1 && h.z > -0.3) this.mirrorR = true;
     }
+
+    // A side-on knock into the engine bay reaches a rear engine too.
+    if (this.rearEngine && !onRoof && h.kind !== 'ground' && h.z < -1.1 && h.nz <= 0.4) this.engine = clamp01(this.engine + amount * 0.35);
 
     // A knock near a wheel bends its suspension; near the front it also knocks
     // the tracking out, so the car pulls towards the side that was hit.

@@ -126,6 +126,13 @@ const vertex = /* glsl */ `
     attribute float aCell;
     varying float vCell;
   #endif
+  #ifdef GRIME
+    attribute vec2 aGrime;
+    varying vec2 vGrime;
+  #endif
+  #ifdef MUD
+    varying vec3 vMudAt;
+  #endif
   #ifdef CARDS
     // Per tree: its picture's rectangle in the shared card texture, and its
     // width, height and how much it sways.
@@ -139,6 +146,12 @@ const vertex = /* glsl */ `
   void main() {
     #ifdef ATLAS
       vCell = aCell;
+    #endif
+    #ifdef GRIME
+      vGrime = aGrime;
+    #endif
+    #ifdef MUD
+      vMudAt = position;
     #endif
     vec4 local = vec4(position, 1.0);
     #ifdef CARDS
@@ -237,6 +250,7 @@ const fragment = /* glsl */ `
   uniform float uReflect;
   uniform float uSpec;
   uniform float uGloss;
+  uniform float uLift;
   uniform float uTime;
   #ifdef TERRAIN
     varying vec2 vMix;
@@ -250,11 +264,21 @@ const fragment = /* glsl */ `
   #ifdef ATLAS
     varying float vCell;
   #endif
+  #ifdef GRIME
+    uniform sampler2D uGrime;
+    varying vec2 vGrime;
+  #endif
+  #ifdef MUD
+    uniform float uMud;
+    uniform vec4 uMudY; // the plane under the car: its up and height
+    uniform vec3 uMudCol;
+    varying vec3 vMudAt;
+  #endif
   varying vec3 vColor;
   varying vec3 vNormal;
   varying vec3 vWorld;
   varying vec3 vUvw;
-  #if defined(ROAD_EDGE) || defined(TERRAIN)
+  #if defined(ROAD_EDGE) || defined(TERRAIN) || defined(MUD)
     float rhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float rnoise(vec2 p) {
       vec2 i = floor(p), f = fract(p);
@@ -306,6 +330,21 @@ const fragment = /* glsl */ `
         if (t.a < 0.3) discard;
       #endif
       base *= t.rgb * uTexGain;
+    #endif
+    #ifdef GRIME
+      // Dirt over the paint (its own atlas); scuffs in the vertex colour stay.
+      vec4 grime = texture2D(uGrime, vGrime);
+      base = mix(base, vColor * grime.rgb, grime.a);
+    #endif
+    #ifdef MUD
+      // Mud thrown up from the wheels: up the sides from the bottom, the
+      // higher the more there is, in blotches fixed to the body.
+      if (uMud > 0.002) {
+        float blot = rnoise(vMudAt.xz * 7.0 + vMudAt.y * 4.0) * 0.6 + rnoise(vMudAt.zy * 19.0 + 3.1) * 0.4;
+        float reach = 0.22 + 0.9 * uMud;
+        float k = (1.0 - smoothstep(reach * 0.3, reach, dot(vWorld, uMudY.xyz) - uMudY.w + (blot - 0.5) * 0.45)) * smoothstep(0.0, 0.3, uMud);
+        base = mix(base, uMudCol * (0.7 + 0.45 * blot), k * 0.92);
+      }
     #endif
     #ifdef ROAD_EDGE
       // Loose, shadowed stones along the broken edge.
@@ -426,12 +465,22 @@ const fragment = /* glsl */ `
           light += vec3(1.0, 0.45, 0.12) * (uFlame * (0.5 + 2.6 * dusk) * lit / (1.0 + df * df * 0.22));
         }
         vec3 c = base * light;
+        #ifdef LIFT
+          // A cool self-light that grows as the sun goes: none at noon (sun luminance 0.85), full at night.
+          c += base * uLift * (1.0 - smoothstep(0.3, 0.75, dot(uSunColor, vec3(0.33)))) * vec3(0.55, 0.62, 0.8);
+        #endif
       #endif
       #ifdef REFLECT
         vec3 R = reflect(V, N);
         float fres = 0.06 + 0.94 * pow(1.0 - max(dot(-V, N), 0.0), 4.0);
-        c = mix(c, skyColor(R) * 0.95, fres * uReflect);
-        c += uSunColor * pow(max(dot(R, uSunDir), 0.0), uGloss) * uSpec;
+        #ifdef GRIME
+          // Mud and dust are matt.
+          float shine = 1.0 - grime.a * 0.85;
+        #else
+          float shine = 1.0;
+        #endif
+        c = mix(c, skyColor(R) * 0.95, fres * uReflect * shine);
+        c += uSunColor * pow(max(dot(R, uSunDir), 0.0), uGloss) * uSpec * shine;
       #endif
     #endif
 
@@ -457,6 +506,8 @@ export interface RetroOptions {
   /** Sun highlight strength and tightness. */
   spec?: number;
   gloss?: number;
+  /** Self-light at dusk and night (0 by day): lifts a dark shape off the dark. */
+  lift?: number;
   alphaTest?: boolean;
   /** Wrap lighting for leaves and grass cards (normals point away from the trunk). */
   foliage?: boolean;
@@ -473,7 +524,20 @@ export interface RetroOptions {
   atlas?: THREE.Texture;
   /** Tree cards from one shared texture: instances carry `aCard` and `aDim` (sway is wind × aDim.z). */
   cards?: boolean;
+  /** Dirt laid over the colour (the trail bug): geometry carries `aGrime`, the
+   *  texture's alpha is how much dirt. */
+  grime?: THREE.Texture;
+  /** Mud thrown up over it (the player's car): `mudUniforms`. */
+  mud?: boolean;
 }
+
+/** How muddy the player's car is (shared by its materials): 0..1, the height
+ *  of the ground under it, and the colour of the mud. */
+export const mudUniforms = {
+  uMud: { value: 0 },
+  uMudY: { value: new THREE.Vector4(0, 1, 0, -1e4) },
+  uMudCol: { value: new THREE.Color(0x4a3a2a) },
+};
 
 export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   const defines: Record<string, string> = {};
@@ -482,6 +546,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.worldUv) defines.WORLD_UV = '';
   if (opts.fog === false) defines.NOFOG = '';
   if (opts.reflect || opts.spec) defines.REFLECT = '';
+  if (opts.lift) defines.LIFT = '';
   if (opts.alphaTest) defines.ALPHATEST = '';
   if (opts.foliage) defines.FOLIAGE = '';
   if (opts.wind) defines.WIND = '';
@@ -490,6 +555,8 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.water) defines.WATER = '';
   if (opts.roadEdge) defines.ROAD_EDGE = '';
   if (opts.cards) defines.CARDS = '';
+  if (opts.grime) defines.GRIME = '';
+  if (opts.mud) defines.MUD = '';
   if (opts.atlas) {
     defines.ATLAS = '';
     defines.ATLAS_N = ATLAS_CELLS.toFixed(1);
@@ -512,7 +579,10 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
       uReflect: { value: opts.reflect ?? 0 },
       uSpec: { value: opts.spec ?? 0 },
       uGloss: { value: opts.gloss ?? 60 },
+      uLift: { value: opts.lift ?? 0 },
       uWind: { value: opts.wind ?? 0 },
+      ...(opts.grime ? { uGrime: { value: opts.grime } } : {}),
+      ...(opts.mud ? mudUniforms : {}),
     },
     defines,
     vertexShader: retroCommon + vertex,

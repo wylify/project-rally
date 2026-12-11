@@ -7,7 +7,9 @@ import { addVistas } from './vistaMesh';
 import { addEnds } from './endsMesh';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, ROCKINESS, Stage } from './stage';
+import { ROAD_HALF, ROCKINESS, SHRUB_SOFT, Stage } from './stage';
+import { cacti } from './trail/cactus';
+import { LOOSE_BRAKE, addWearRuts, wearRutMaterial } from './wearRuts';
 import type { Bridge, Obstacle, Prop } from './stage';
 import type { River } from './river';
 import { knock } from './knock';
@@ -27,7 +29,8 @@ import { addLandmarks } from './landmarkMesh';
 import { addDecor } from './asianMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footing, paletteFor } from './structures';
 import { surfaceAtlas } from './atlas';
-import { buildJungleKit, jungleAsCards, type JungleKit } from './jungleTree';
+import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
+import { buildJungleKit, footMatrices, jungleAsCards, type JungleKit } from './jungleTree';
 
 const CHUNK = 96; // cells per terrain chunk side (a multiple of BLOCK): big, as each chunk is a draw call
 const CELL = 2.5;
@@ -331,7 +334,7 @@ let unitCard: THREE.BufferGeometry | null = null;
  * Trees of every kind in one draw call per cell: each instance carries its
  * card's place in the shared texture, its size and its sway.
  */
-export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: CardInst[], cell: number): void {
+export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: CardInst[], cell: number): THREE.InstancedMesh[] {
   unitCard ??= crossCard(1, 1, 3);
   const groups = new Map<number, number[]>();
   list.forEach((it, i) => {
@@ -346,6 +349,7 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
   const p = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
   const c = new THREE.Color();
+  const out: THREE.InstancedMesh[] = [];
   for (const g of groups.values()) {
     const geo = unitCard.clone();
     const card = new Float32Array(g.length * 4);
@@ -371,11 +375,15 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), top);
     mesh.computeBoundingSphere();
     root.add(mesh);
+    // Which of `list` each instance draws (knock-down trees find theirs).
+    mesh.userData.cards = g;
+    out.push(mesh);
   }
+  return out;
 }
 
 /** Jungle giants are real meshes: three shape variants, trunk and crown drawn instanced per cell. */
-export function instancedJungle(root: THREE.Object3D, kit: JungleKit, list: Inst[], cell: number): void {
+export function instancedJungle(root: THREE.Object3D, kit: JungleKit, list: Inst[], cell: number, ground: (x: number, z: number) => number): void {
   for (let v = 0; v < kit.trunks.length; v++) {
     const part = list.filter((_, i) => i % kit.trunks.length === v);
     if (!part.length) continue;
@@ -383,6 +391,35 @@ export function instancedJungle(root: THREE.Object3D, kit: JungleKit, list: Inst
     instanced(root, kit.crowns[v], kit.crownMat, part, cell);
     const lia = kit.lianas[v];
     if (lia) instanced(root, lia, kit.lianaMat, part, cell);
+  }
+  jungleFeet(root, kit, list, cell, ground);
+}
+
+/** The buttresses and roots under those trees, laid on the ground: one draw per cell. */
+function jungleFeet(root: THREE.Object3D, kit: JungleKit, list: Inst[], cell: number, ground: (x: number, z: number) => number): void {
+  const cells = new Map<number, { m: THREE.Matrix4[]; bright: number[] }>();
+  const tree = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const s = new THREE.Vector3();
+  const p = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  list.forEach((it, i) => {
+    const k = (Math.floor(it.x / cell) + 500) * 1000 + Math.floor(it.z / cell) + 500;
+    let g = cells.get(k);
+    if (!g) cells.set(k, (g = { m: [], bright: [] }));
+    tree.compose(p.set(it.x, it.y, it.z), q.setFromAxisAngle(up, it.rot), s.set(it.s, it.s * (it.sy ?? 1), it.s));
+    footMatrices(kit.footings[i % kit.footings.length], tree, ground, g.m);
+    while (g.bright.length < g.m.length) g.bright.push(it.bright ?? 1);
+  });
+  const c = new THREE.Color();
+  for (const g of cells.values()) {
+    const mesh = new THREE.InstancedMesh(kit.foot, kit.trunkMat, g.m.length);
+    g.m.forEach((m, i) => {
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, c.setScalar(g.bright[i]));
+    });
+    mesh.computeBoundingSphere();
+    root.add(mesh);
   }
 }
 
@@ -587,6 +624,9 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     if (o.kind !== 'tree') continue;
     const h = ((o.x * 13.1 + o.z * 7.7) % 1 + 1) % 1;
     const sp = (o.sp as Species | undefined) ?? (b.species.palm && sandAt(o.x, o.z) > 0.4 ? 'palm' : pick(h));
+    // What is drawn is what the car meets: bushes give way, cacti fall over.
+    if (sp === 'shrub') o.soft = SHRUB_SOFT;
+    else if (sp === 'cactus') o.knock = true;
     trees.push({ x: o.x, z: o.z, y: stage.heightAt(o.x, o.z) - 0.15, rot: h * 6.28, s: o.scale, sp, bright: 0.85 + h * 0.3 });
   }
   /** Inside a tunnel cutting, a stream or a landmark: nothing grows here. */
@@ -603,10 +643,10 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     }
     return stage.landmarks.some((m) => (x - m.x) ** 2 + (z - m.z) ** 2 < landmarkClear(m) ** 2);
   };
-  // Everything with a trunk scattered below gets a collider too (bushes stay soft).
+  // Everything scattered below gets a collider too (bushes soft, cacti knocked over).
   const solids: Obstacle[] = [];
   const solid = (x: number, z: number, s: number, sp: Species) => {
-    if (sp !== 'shrub') solids.push({ x, z, r: 0.35 * s, kind: 'tree', scale: s });
+    solids.push({ x, z, r: 0.35 * s, kind: 'tree', scale: s, sp, ...(sp === 'shrub' ? { soft: SHRUB_SOFT } : sp === 'cactus' ? { knock: true } : {}) });
   };
   // Background forest: dense patches with clearings.
   const W = (stage.nx - 1) * CELL;
@@ -1254,7 +1294,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         if ((c === 2 || c === 4) && !town && !bridge) tmp.multiplyScalar(kind === 'tarmac' ? 1 : rut);
         // Brake streaks in the wheel tracks before slow corners, and the line worn through them.
         if (!town && !bridge && stage.brake) {
-          if (c === 2 || c === 4) tmp.multiplyScalar(1 - 0.32 * stage.brake[i]);
+          if (c === 2 || c === 4) tmp.multiplyScalar(1 - ((kind ?? b.roadKind) === 'tarmac' ? 0.32 : LOOSE_BRAKE) * stage.brake[i]);
           const cut = stage.cut[i];
           const loose = (kind ?? b.roadKind) !== 'tarmac';
           if (cut !== 0 && loose) {
@@ -1386,6 +1426,15 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     }
   }
 
+  // ---------------------------------------------------------------- brake ruts
+  {
+    const loose = (i: number) => (stage.roadKindAt(i) ?? b.roadKind) !== 'tarmac';
+    addWearRuts(root, stage, 0, stage.length - 1, (i) => {
+      if (!loose(i) || stage.tunnelIdx(i) || (stage.town && i >= stage.town[0] && i <= stage.town[1]) || stage.bridges.some((br) => Math.abs(br.i - i) <= br.half + 1)) return null;
+      return { brake: stage.brake[i], cut: stage.cut[i], hw: stage.hw[i] };
+    }, wearRutMaterial(b.roadKind === 'snow'), b.seed);
+  }
+
   // ---------------------------------------------------------------- trees & bushes
   {
     // Every kind of tree, and the undergrowth, from one shared texture: one
@@ -1443,8 +1492,11 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       for (const it of list) all.push({ ...it, card: atlas.rects[bushCard], w: 2.4, h: 1.6, wind: 0.6 });
     }
     // Big cells: a tree is a handful of triangles, a draw call is what costs.
-    instancedCards(root, cardMat, all, TREE_CELL);
-    if (giants.length) instancedJungle(root, buildJungleKit(b), giants, TREE_CELL);
+    const cards = instancedCards(root, cardMat, all, TREE_CELL);
+    // (`trees` carry their species; the undergrowth added since does not.)
+    cacti.attach(root, (x, z) => stage.heightAt(x, z));
+    cacti.register(root, all, cards, (owner, at, parts) => knock.add(owner, 'cactus', at, parts));
+    if (giants.length) instancedJungle(root, buildJungleKit(b), giants, TREE_CELL, (x, z) => stage.heightAt(x, z));
   }
 
   // ---------------------------------------------------------------- grass & flowers
@@ -1687,6 +1739,11 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       const hex = frozen ? 0xa8bccc : new THREE.Color(b.roadColor2).multiplyScalar(0.55).getHex();
       for (const p of stage.puddles) addPuddle(pg, p, hex);
       root.add(new THREE.Mesh(pg.geometry(['color']), onGround(retroMaterial({ water: true, gloss: frozen ? 0.05 : 0.35 }), 3)));
+    }
+    // Mud in the dips (mud.ts): one mesh for the stage.
+    if (stage.mud.count) {
+      const geo = mudGeometry(stage, stage.mud.patches, (p) => (p.on ? b.roadColor : b.groundColor));
+      if (geo) root.add(mudMesh(geo, mudMaterial()));
     }
     // Round bales on the fields (some wrapped in plastic).
     const rb = stage.props.filter((p) => p.kind === 'roundBale');

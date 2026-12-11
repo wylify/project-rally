@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Project Rally — Trail marks preview</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #10141c; color: #f4f2ea; font: 700 12px 'Arial Black', Arial, sans-serif; overflow: hidden; }
+      canvas { display: block; width: 100vw; height: 100vh; image-rendering: pixelated; }
+      #info { position: fixed; left: 12px; top: 10px; margin: 0; font: 700 12px/1.5 ui-monospace, Menlo, monospace; text-shadow: 1px 1px 0 #000, 0 0 4px #000; pointer-events: none; white-space: pre; }
+      #bar { position: fixed; left: 0; right: 0; bottom: 12px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding: 0 8px; }
+      button { font: inherit; color: inherit; background: #1c2536; border: 2px solid #55688c; padding: 6px 10px; cursor: pointer; }
+      button.on { background: #b81e24; border-color: #ffd24a; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <pre id="info"></pre>
+    <div id="bar"></div>
+    <script type="module" src="/src/trail/marksPreview.ts"></script>
+  </body>
+</html>

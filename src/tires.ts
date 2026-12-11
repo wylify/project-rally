@@ -32,7 +32,7 @@ export const TIRE_SPECS: Record<TireId, TireSpec> = {
   allround: {
     id: 'allround',
     name: 'ALL-ROUND',
-    blurb: 'Rally gravel tyre · no weakness, no strength',
+    blurb: 'Rally gravel tire · no weakness, no strength',
     mods: { tarmac: SAME, wetTarmac: SAME, loose: SAME, wetLoose: SAME, sand: SAME, mud: SAME, snow: SAME, ice: SAME },
   },
   sport: {
@@ -100,7 +100,7 @@ const DRY: Record<string, number> = {
   scree: 0.56,
 };
 const SAND = new Set(['sand', 'soft sand', 'sandy grass', 'sand road']);
-const MUD = new Set(['puddle', 'red mud', 'peat', 'wet grass', 'wet clay', 'moss']);
+const MUD = new Set(['mud pool', 'puddle', 'red mud', 'peat', 'wet grass', 'wet clay', 'moss']);
 const SNOW = new Set(['packed snow', 'deep snow']);
 
 /** 0 = dry, 1 = soaked, from how far grip has dropped below the dry value. */

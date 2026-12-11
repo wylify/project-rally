@@ -1,4 +1,5 @@
-// The ghost car: one bare-bones shape for every car. It is pale and very
+// The ghost car: one bare-bones shape for every rally car (the trail bug brings
+// its own, trail/ghost.ts). It is pale and very
 // see-through, so it is a single mesh (one draw call) with no texture, no
 // inside, no underside and wheels that do not turn.
 
@@ -62,9 +63,10 @@ function ghostGeometry(): THREE.BufferGeometry {
 
 export class GhostModel {
   private material = retroMaterial({ opacity: 0.4 });
-  readonly root = new THREE.Mesh(ghostGeometry(), this.material);
+  readonly root: THREE.Mesh;
 
-  constructor() {
+  constructor(geometry: THREE.BufferGeometry = ghostGeometry()) {
+    this.root = new THREE.Mesh(geometry, this.material);
     // Drawn after the car's shadow, like the car itself.
     this.root.renderOrder = 2;
     this.root.visible = false;

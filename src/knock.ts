@@ -17,8 +17,10 @@ import type { Track as Stage } from './stage';
 import type { Vehicle } from './vehicle';
 
 export type KnockKind = 'marker' | 'chevron' | 'board' | 'sign' | 'lamp' | 'tapePost' | 'umbrella' | 'gate';
+/** A built-in kind, or one added with `registerKnockKind` (trail smoke sticks...). */
+export type AnyKnockKind = KnockKind | (string & {});
 
-interface KindSpec {
+export interface KindSpec {
   /** Reach around its base the car touches (m). */
   r: number;
   /** Height of its top above the ground (the car can fly over it). */
@@ -30,6 +32,15 @@ interface KindSpec {
   fling: number;
   /** A beam between the first two legs: its underside and top above the base. */
   beam?: [number, number];
+  /** Comes apart instead of falling over as one piece (trail cairns): told
+   *  where it stood and by which car, it draws the pieces itself. Nothing is
+   *  left to tumble here. */
+  breaks?: (at: { x: number; y: number; z: number; rot: number; s: number; parts: Part[] }, car: Vehicle) => void;
+  /** Knock felt (car.impact) when it breaks, if not the default for its mass:
+   *  under 2 plays no crash sound (it has a sound of its own). */
+  impact?: number;
+  /** A restart: the kind clears what its `breaks` drew. */
+  reset?: () => void;
 }
 
 /** How far the car's roof stands above its centre (m). */
@@ -46,6 +57,21 @@ const KINDS: Record<KnockKind, KindSpec> = {
   // A light truss: r and h are each leg's.
   gate: { r: 0.3, h: 5.6, mass: 120, fling: 0.3, beam: [4.45, 5.55] },
 };
+
+/** Kinds added from outside this file (trail mode); the built-in ones keep their names. */
+const EXTRA = new Map<string, KindSpec>();
+
+/** Adds a kind of knock-down prop. Names of the built-in kinds are refused. */
+export function registerKnockKind(name: string, spec: KindSpec): void {
+  if (name in KINDS) throw new Error(`knock kind ${name} is built in`);
+  EXTRA.set(name, spec);
+}
+
+function kindSpec(name: AnyKnockKind): KindSpec {
+  const k = KINDS[name as KnockKind] ?? EXTRA.get(name);
+  if (!k) throw new Error(`unknown knock kind ${name}`);
+  return k;
+}
 
 /** One drawn piece of a prop: an instance of an InstancedMesh, or (index -1) a mesh of its own. */
 export interface Part {
@@ -74,7 +100,7 @@ interface Body {
 }
 
 interface Item {
-  name: KnockKind;
+  name: AnyKnockKind;
   kind: KindSpec;
   knocked: boolean;
   x: number;
@@ -124,8 +150,6 @@ const postKey = (x: number, z: number) => `${Math.round(x * 100)},${Math.round(z
 const cellKey = (ix: number, iz: number) => (ix + 5e5) * 1e6 + iz + 5e5;
 const UP = new THREE.Vector3(0, 1, 0);
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-const BODY_HALF_W = 0.88;
-const BODY_HALF_L = 2.05;
 
 const m4 = new THREE.Matrix4();
 const qa = new THREE.Quaternion();
@@ -155,13 +179,13 @@ export class Knockables {
 
   /** Registers a prop standing at (x, y, z), turned `rot`, scaled `s`; `legs` are
    *  local (x, z) points the car hits instead of its base. `owner` must sit at the origin. */
-  add(owner: THREE.Object3D, kind: KnockKind, at: { x: number; y: number; z: number; rot: number; s: number }, parts: Part[], legs?: { x: number; z: number }[]): void {
+  add(owner: THREE.Object3D, kind: AnyKnockKind, at: { x: number; y: number; z: number; rot: number; s: number }, parts: Part[], legs?: { x: number; z: number }[]): void {
     const ix = Math.floor(at.x / CELL);
     const iz = Math.floor(at.z / CELL);
     const c = Math.cos(at.rot);
     const sn = Math.sin(at.rot);
     const world = (legs ?? [{ x: 0, z: 0 }]).flatMap((l) => [at.x + (l.x * c + l.z * sn) * at.s, at.z + (-l.x * sn + l.z * c) * at.s]);
-    const it: Item = { name: kind, kind: KINDS[kind], knocked: false, x: at.x, y: at.y, z: at.z, rot: at.rot, s: at.s, parts, legs: world, owner, key: cellKey(ix, iz), body: null };
+    const it: Item = { name: kind, kind: kindSpec(kind), knocked: false, x: at.x, y: at.y, z: at.z, rot: at.rot, s: at.s, parts, legs: world, owner, key: cellKey(ix, iz), body: null };
     let cell = this.grid.get(it.key);
     if (!cell) this.grid.set(it.key, (cell = []));
     cell.push(it);
@@ -247,6 +271,7 @@ export class Knockables {
     }
     this.tapeDown.clear();
     this.tapeFalling.length = 0;
+    for (const k of EXTRA.values()) k.reset?.();
   }
 
   /** Builds the tape lines between posts as one mesh under `owner`, each run able to drop. */
@@ -338,12 +363,13 @@ export class Knockables {
     const sp = Math.hypot(car.v.x, car.v.z);
     if (sp < 1) return;
     // The body's footprint, as the car's obstacle test sees it.
+    const { halfW, halfL } = car.geometry;
     const f = va.set(0, 0, 1).applyQuaternion(car.q);
     const flat = Math.hypot(f.x, f.z);
     if (flat < 0.05) return;
     const fx = f.x / flat;
     const fz = f.z / flat;
-    const hz = BODY_HALF_W + (BODY_HALF_L - BODY_HALF_W) * Math.min(1, flat);
+    const hz = halfW + (halfL - halfW) * Math.min(1, flat);
     const bottom = car.p.y - 0.3 - 0.6 * (1 - Math.abs(car.up.y));
     const cx = Math.floor(car.p.x / CELL);
     const cz = Math.floor(car.p.z / CELL);
@@ -359,7 +385,7 @@ export class Knockables {
             const dz = it.legs[k + 1] - car.p.z;
             const a = dx * fx + dz * fz;
             const b = dx * fz - dz * fx;
-            if (Math.abs(a) > hz + r || Math.abs(b) > BODY_HALF_W + r) continue;
+            if (Math.abs(a) > hz + r || Math.abs(b) > halfW + r) continue;
             this.knock(it, car, sp, b, fx, fz, it.legs[k], it.legs[k + 1], it.y + 0.45);
             break;
           }
@@ -399,6 +425,10 @@ export class Knockables {
 
   /** Knocks `it` over, struck at (hx, hz). */
   private knock(it: Item, car: Vehicle, sp: number, across: number, fx: number, fz: number, hx: number, hz: number, hy: number): void {
+    if (it.kind.breaks) {
+      this.shatter(it, car);
+      return;
+    }
     const m = it.kind.mass;
     const M = car.params.mass;
     const share = it.kind.fling;
@@ -424,6 +454,11 @@ export class Knockables {
     // A thud: light for a pole, a real knock for a lamp post (which also dents).
     const sev = m < 5 ? 2.6 : m < 50 ? 3.6 : Math.min(12, 3 + sp * 0.45);
     car.impact = Math.max(car.impact, sev);
+    // Light things sound much quieter than something solid.
+    if (m < 50 && sev > car.softImpact) {
+      car.softImpact = sev;
+      car.softVolume = m <= 5 ? 0.3 : 0.55;
+    }
     if (m >= 50 && sp > 4 && car.hits.length < 32) {
       const inv = qa.copy(car.q).invert();
       const at = vb.set(hx, hy, hz).sub(car.p).applyQuaternion(inv);
@@ -436,6 +471,20 @@ export class Knockables {
     this.down.push(it);
     if (it.name === 'tapePost') this.dropTape(it.x, it.z);
     this.trim();
+  }
+
+  /** A prop that breaks up: the car feels it and the prop draws its own pieces. */
+  private shatter(it: Item, car: Vehicle): void {
+    it.kind.breaks!(it, car);
+    const m = it.kind.mass;
+    const loss = Math.min(0.5, (m / (car.params.mass + m)) * 1.3);
+    car.v.x -= car.v.x * loss;
+    car.v.z -= car.v.z * loss;
+    car.impact = Math.max(car.impact, it.kind.impact ?? (m < 5 ? 2.6 : 3.6));
+    this.show(it, false);
+    it.knocked = true;
+    // (Listed as down, so a restart stands it up again.)
+    this.down.push(it);
   }
 
   /** Lets go of the tape tied to the post at (x, z). */
@@ -606,6 +655,7 @@ export class Knockables {
 /** Where along a line (0 at its first end, 1 at its second) it crosses the car's
  *  footprint, or null if it misses. */
 function crossing(x0: number, z0: number, x1: number, z1: number, car: Vehicle, fx: number, fz: number, hz: number): number | null {
+  const { halfW } = car.geometry;
   // Ends in the footprint's axes (a along the nose, b across).
   const ax = x0 - car.p.x;
   const az = z0 - car.p.z;
@@ -619,8 +669,8 @@ function crossing(x0: number, z0: number, x1: number, z1: number, car: Vehicle, 
   for (const [p, q] of [
     [-da, a0 + hz],
     [da, hz - a0],
-    [-db, b0 + BODY_HALF_W],
-    [db, BODY_HALF_W - b0],
+    [-db, b0 + halfW],
+    [db, halfW - b0],
   ]) {
     if (Math.abs(p) < 1e-9) {
       if (q < 0) return null;

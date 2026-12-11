@@ -38,6 +38,43 @@ whose Safari has no full screen for web pages; the Home Screen app there drops t
   (no villages or surface changes in endless).
   Code: `src/endless.ts` (road, ground tiles, sectors) and `src/endlessMesh.ts` (streamed scenery).
 
+## Trail mode
+
+The ◂ ▸ arrows at the top of the main menu switch the game between **RALLY** and **TRAIL**. Trail is off-road
+racing in a Baja Bug, a rear-engined buggy, across four landscapes: desert, moorland, alpine meadows and jungle.
+
+- **No road to follow.** A trail is mostly open ground. Roads and tracks come and go, fading in and out over a few
+  hundred meters; elsewhere earlier cars' tire tracks, a worn strip, the lie of the land and the odd cairn show the
+  way. Bushes grow on the line, and in places the trail splits into two ways to the next gate: a rough short cut
+  or a smoother way round, neither always faster.
+- **Smoke gates.** Pairs of smoke sticks, about three per km, mark the route. Every gate must be passed, in order,
+  any way you like between them; orange gates warn of a jump, a drop or whoops ahead and count like the others. The
+  arrow at the top points to the next gate and says how far it is. A gate shows which way to go through it: colored
+  boards and a V of white stones on the way in, smoke leaning away from you. Miss one and the arrow sends you back;
+  the finish, a smoke gate of its own color, only counts once every gate is passed.
+- **Stages.** TRAIL STAGES has six ready-made trails, each a **speed** (fast, open, jumps and whoops),
+  **terrain** (steep and technical) or **mixed** trail. Before each start a stage screen shows the trail, its
+  conditions and your best. TRAIL BUILDER makes a trail from any seed with style, gates, road, jumps, hills, time,
+  weather and season (or sections that change along the way), shares it as a `TRAIL-` code and saves it under
+  SAVED TRAILS, or starts an endless run. Pasting a rally code into it (or a trail code into rally's) switches mode.
+- **The bug.** BUGGY in the TRAIL menu picks its colors and racing number. Cacti fall over, bushes slow you a little,
+  cairns break apart, and the bug climbs small rocks. Mud pools slow you down in the moor and jungle. On its side or
+  roof for 3 s the bug is set back on its wheels where it lies; R does the same, or puts a stuck bug back on the
+  trail. Settings → NAVIGATION sets the arrow and the minimap (off in trail by default); there is no co-driver.
+  Press T during a run to tune how the bug drives; tuned runs are not saved as records. Records, ghosts and saved
+  trails are part of a save backup.
+
+Code: `src/trail/`. `track.ts` builds a trail (route, trail kinds, gates, features) and `view.ts` draws it over the
+endless road's streaming; `mode.ts` runs a trail (gates, resets, menus); `buggy*.ts`, `liveries.ts` and `vehicle.ts`
+are the bug; `biomes.ts` the landscapes; `specs.ts` the six stages; `style.ts` speed, terrain and mixed.
+
+**Adding a landscape** (the same rules as a rally biome): append it to `TRAIL_BIOMES` in `src/trail/biomes.ts`
+(never insert, reorder or remove), leaning on a rally biome for palette, sky, trees and grip, with `era` one above
+the newest. Add its menu scene in `src/trail/menuScenes.ts`, then run
+`deno run -A --unstable-sloppy-imports scripts/trail-era-check.ts` and
+`deno run -A --unstable-sloppy-imports scripts/trail-fingerprint.ts` and check every older seed and stage is
+unchanged. A trail seed stores the era it was made with, so a new landscape only takes seeds made after it.
+
 ## Road levels
 
 Stages, seeds and endless runs are rated on two scales, measured on the road from start to finish.

@@ -1,16 +1,18 @@
 // The game's sound, all synthesised. The engine and exhaust run sample by sample
-// on the audio thread (sound/engineDsp.ts); tyres, weather and crashes are in
+// on the audio thread (sound/engineDsp.ts, with sound/bugDsp.ts on top for the
+// Baja Bug); tyres, weather and crashes are in
 // sound/world.ts. This file wires them together, mixes them for the camera in
 // use and turns what the car is doing into sound events.
 
 import workletUrl from './sound/engine.worklet.ts?worker&url';
-import { EngineDsp } from './sound/engineDsp';
+import { BugVoice } from './sound/bugDsp';
 import type { EngineEvent, EngineState } from './sound/engineDsp';
 import type { BangMessage, EngineMessage } from './sound/engine.worklet';
 import { Trackside } from './sound/trackside';
 import type { TracksideFrame } from './sound/trackside';
 import { engineProfile } from './sound/profiles';
 import { WorldSound, groundOf } from './sound/world';
+import { OffroadAudio, RALLY_RIDE, TRAIL_RIDE } from './sound/offroad';
 import type { Ground } from './sound/world';
 import type { CamMode } from './camera';
 import type { Vehicle } from './vehicle';
@@ -49,6 +51,11 @@ const MIX: Record<CamMode, [number, number, number, number]> = {
 
 export class CarAudio {
   private ctx: AudioContext | null = null;
+  /** Jumps, landings, bushes and cacti, and on a trail the rough ride too
+   *  (src/sound/offroad.ts). Null until sound starts. */
+  private offroad: OffroadAudio | null = null;
+  private offroadOn = false;
+  private worldGain: GainNode | null = null;
   private volumeGain!: GainNode;
   private exhaustTone!: BiquadFilterNode;
   private exhaustGain!: GainNode;
@@ -81,7 +88,7 @@ export class CarAudio {
   private compression = [0, 0, 0, 0];
   private knockCooldown = 0;
   private crashedAt = -1;
-  private crashSeverity = 0;
+  private crashLoudness = 0;
 
   /** Weak devices (ULTRA LOW): mix at 24 kHz, half the work for the engine
    *  synth and half the memory for the noise loops. Read when sound starts. */
@@ -153,9 +160,12 @@ export class CarAudio {
     worldGain.connect(this.effectsVolume);
     // Crashes skip the steady layers' trim, and echo off the surroundings.
     const crash = ctx.createGain();
+    crash.gain.value = 0.7;
     crash.connect(this.effectsVolume);
     crash.connect(this.echoIn);
     this.world = new WorldSound(ctx, worldGain, crash);
+    this.worldGain = worldGain;
+    this.setOffroad(this.offroadOn);
     this.trackside = new Trackside(ctx, this.effectsVolume);
 
     void this.startEngine(ctx);
@@ -180,7 +190,7 @@ export class CarAudio {
         console.warn('Engine worklet unavailable, using the fallback', e);
       }
     }
-    const dsp = new EngineDsp(ctx.sampleRate, engineProfile(this.carId));
+    const dsp = new BugVoice(ctx.sampleRate, engineProfile(this.carId));
     const node = ctx.createScriptProcessor(1024, 0, 2);
     const a = new Float32Array(128);
     const b = new Float32Array(128);
@@ -231,9 +241,32 @@ export class CarAudio {
     this.applyVolume();
   }
 
+  /** The off-road ride (a trail run) or a rally car's. */
+  setOffroad(on: boolean): void {
+    this.offroadOn = on;
+    const ride = on ? TRAIL_RIDE : RALLY_RIDE;
+    if (this.offroad && this.offroad.ride !== ride) {
+      this.offroad.dispose();
+      this.offroad = null;
+    }
+    if (!this.offroad && this.ctx && this.worldGain) {
+      this.offroad = new OffroadAudio(this.ctx, this.worldGain, this.effectsVolume, ride);
+      // A landing pushes the engine back for a moment, like a crash does, so
+      // it is heard through the master limiter.
+      this.offroad.onJump = (kind, strength) => this.duckFor(kind === 'landing' ? 0.25 + 0.55 * strength : 0.15 * strength, 0.1 + 0.2 * strength);
+      this.offroad.setActive(this.active);
+    }
+  }
+
+  /** After a teleport (a reset): no false landing. */
+  resetOffroad(): void {
+    this.offroad?.events.reset();
+  }
+
   /** Silent in menus, while paused and when the tab is hidden. */
   setActive(on: boolean): void {
     if (on === this.active) return;
+    this.offroad?.setActive(on);
     this.active = on;
     const ctx = this.ctx;
     if (!ctx) return;
@@ -296,10 +329,12 @@ export class CarAudio {
       this.fallSpeed = Math.max(0, -car.v.y);
     } else {
       if (this.airTime > 0.3) {
-        this.world.thump(0.2 + this.fallSpeed / 10);
+        // (The jump sounds of sound/offroad.ts are the landing.)
+        if (!this.offroad) this.world.thump(0.2 + this.fallSpeed / 10);
         this.knockCooldown = 0.6;
       } else if (knock > 3.2 && this.knockCooldown <= 0) {
-        this.world.thump((knock - 2.5) / 8);
+        // (The buggy's rough ride makes its own knocks.)
+        if (!this.offroad?.ride.rough) this.world.thump((knock - 2.5) / 8);
         this.knockCooldown = 0.8;
       }
       this.airTime = 0;
@@ -324,6 +359,7 @@ export class CarAudio {
     this.exhaustTone.frequency.setTargetAtTime(bright, t, 0.1);
     this.closeGain.gain.setTargetAtTime(close, t, 0.1);
     this.trackside?.update(dt, scene.trackside);
+    this.offroad?.update(dt, car);
     const around = this.trackside!.echo;
     // The camera sets how much echo you hear; the place sets which kind.
     this.slapSend.gain.setTargetAtTime(echo * around.slap * 1.1, t, 0.5);
@@ -339,20 +375,32 @@ export class CarAudio {
     });
   }
 
-  impact(strength: number): void {
+  /** `volume` below 1 is for light things knocked over. */
+  impact(strength: number, volume = 1): void {
     const ctx = this.ctx;
     if (!ctx || !this.world || strength < 2) return;
     // Even a modest knock should be felt; 12 m/s and up is the full crash.
     const severity = Math.min(1, 0.2 + (strength - 2) / 12);
     // Grinding along a wall is one crash, not dozens on top of each other.
-    if (ctx.currentTime - this.crashedAt < 0.18 && severity <= this.crashSeverity) return;
+    const loudness = severity * volume;
+    if (ctx.currentTime - this.crashedAt < 0.18 && loudness <= this.crashLoudness) return;
     this.crashedAt = ctx.currentTime;
-    this.crashSeverity = severity;
-    this.world.impact(severity);
+    this.crashLoudness = loudness;
+    this.world.impact(severity, volume);
     const t = ctx.currentTime;
     this.duck.gain.cancelScheduledValues(t);
-    this.duck.gain.setTargetAtTime(1 - 0.6 * severity, t, 0.008);
+    this.duck.gain.setTargetAtTime(1 - 0.6 * loudness, t, 0.008);
     this.duck.gain.setTargetAtTime(1, t + 0.12 + 0.2 * severity, 0.18);
+  }
+
+  /** Pull the engine down by `depth` (0..1) and let it come back after `hold` s. */
+  private duckFor(depth: number, hold: number): void {
+    const ctx = this.ctx;
+    if (!ctx || depth <= 0) return;
+    const t = ctx.currentTime;
+    this.duck.gain.cancelScheduledValues(t);
+    this.duck.gain.setTargetAtTime(1 - Math.min(0.8, depth), t, 0.01);
+    this.duck.gain.setTargetAtTime(1, t + hold, 0.15);
   }
 
   glass(): void {
