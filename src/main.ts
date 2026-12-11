@@ -78,7 +78,7 @@ import type { TrailView } from './trail/view';
 import type { TrailSpec } from './trail/types';
 import { carryWheels, putWheelsBack } from './wheelPose';
 import * as trail from './trail/mode';
-import { BUGGY_LIVERIES, chosenLivery, chosenNumber, numberFor, previewLivery, validNumber, wearChosenLivery } from './trail/bugPaint';
+import { BUGGY_LIVERIES, chosenLivery, chosenNumber, previewLivery, validNumber, wearChosenLivery } from './trail/bugPaint';
 
 THREE.ColorManagement.enabled = false;
 
@@ -191,6 +191,10 @@ setHalfTextures(settings.graphics === 'ultra');
 // ------------------------------------------------------------------ cars
 // Models are built when first needed and then kept.
 const garageCars = new Map<string, { model: CarModel; wreck: Wreck }>();
+/** The racing number being tried on the car picker (undefined: the picker is shut). */
+let triedNumber: number | null | undefined;
+/** The number a rally car wears: the player's pick, else its own. */
+const rallyNumber = (spec: CarSpec): number => validNumber(triedNumber === undefined ? settings.rallyNumber : triedNumber) ?? spec.number;
 function garageCar(spec: CarSpec): { model: CarModel; wreck: Wreck } {
   let c = garageCars.get(spec.id);
   if (!c) {
@@ -198,6 +202,7 @@ function garageCar(spec: CarSpec): { model: CarModel; wreck: Wreck } {
     c = { model, wreck: new Wreck(model) };
     garageCars.set(spec.id, c);
   }
+  c.model.setNumber(rallyNumber(spec));
   return c;
 }
 
@@ -1210,7 +1215,7 @@ function openMainMenu(sel: number | string = 0): void {
   if (isTrail) stages.push({ label: 'BUGGY', sub: `${chosenLivery().name} · #${chosenNumber()}`, action: () => openBuggyMenu() }, ...trail.trailMenuItems(trailHost));
   else {
     stages.push(
-      { label: 'CAR', sub: carSpec.name, action: () => openCarMenu() },
+      { label: 'CAR', sub: `${carSpec.name} · #${rallyNumber(carSpec)}`, action: () => openCarMenu() },
       { label: 'STAGES', sub: `${TRACKS.length} ready-made stages · pick one and set a time`, action: () => openStageList() },
       { label: 'CHAMPIONSHIP', sub: `${CHAMPIONSHIPS.length} series of stages against rival drivers`, action: () => openChampList() },
       { label: 'RALLY BUILDER', sub: `make your own stage (up to ${MAX_KM} km), or drive an endless road`, action: () => openBuilder() },
@@ -2154,53 +2159,104 @@ function menuFocus(dt: number): void {
 function previewCar(index: number): void {
   garage.index = (index + CARS.length) % CARS.length;
   const spec = CARS[garage.index];
-  $('carName').textContent = spec.name;
+  garageCar(spec);
+  // (The car's name sits between the arrows of its row, so not up here too.)
+  $('carName').textContent = 'RALLY CAR';
   $('carBlurb').textContent = `${garage.index + 1}/${CARS.length} · ${spec.blurb} · ${spec.driver}`;
+}
+
+/** The picker's two rows, for rally's cars and the trail buggy alike: ◀ ▶ step
+ *  through what there is (pressing the row keeps what is shown), and the racing
+ *  number on it. */
+function setPickerMenu(p: {
+  label: 'CAR' | 'COLOR';
+  name: string;
+  step: (dir: number) => void;
+  keep: () => void;
+  /** The number it wears with none picked. */
+  own: number;
+  /** The picked number (null: none). Read afresh: a held ◀ ▶ keeps calling the row it was pressed on. */
+  pick: () => number | null;
+  setPick: (n: number | null) => void;
+  back: () => void;
+}, sel: number): void {
+  const shown = () => validNumber(p.pick()) ?? p.own;
+  const random = () => p.setPick((shown() + 1 + Math.floor(Math.random() * 99)) % 100);
+  setMenu($('carList'), [
+    { label: p.label, sub: p.name, step: p.step, action: p.keep },
+    {
+      // Hold ◀ ▶ to run, press to type one.
+      label: 'NUMBER',
+      sub: String(shown()),
+      hold: true,
+      chosen: p.pick() !== null,
+      step: (d) => p.setPick((shown() + d + 100) % 100),
+      buttons: [{ label: 'RND', title: 'a random number', action: random }],
+      reset: () => p.setPick(null),
+      action: () => {
+        if (padMode()) return random();
+        const v = prompt('Racing number (0-99):', String(shown()));
+        if (v === null) return;
+        const n = validNumber(Number(v.trim()));
+        if (v.trim() && n !== null) p.setPick(n);
+        else toast('A number from 0 to 99');
+      },
+    },
+    { label: 'BACK', action: p.back },
+  ], sel);
 }
 
 function openCarMenu(sel = 0): void {
   state = 'menu';
   menuBack = () => openMainMenu('CAR');
   showOverlay('cars');
-  $('cars').classList.remove('bug');
   if (!garage.open) {
     garage.open = true;
+    triedNumber = validNumber(settings.rallyNumber);
     previewCar(CARS.indexOf(carSpec));
   }
-  const step = (d: number, again: number) => () => {
-    previewCar(garage.index + d);
-    openCarMenu(again);
-  };
-  setMenu($('carList'), [
-    {
-      label: 'DRIVE THIS CAR',
-      sub: CARS[garage.index] === carSpec ? 'selected' : '',
-      action: () => {
-        const spec = CARS[garage.index];
-        closeShowroom();
-        // A run left behind the menu belongs to the old car: clear it away.
-        if (spec !== carSpec) unloadWorld();
-        if (spec !== carSpec) stage = null;
-        showCar(spec);
-        settings.car = spec.id;
-        saveSettings();
-        openMainMenu('CAR');
-      },
+  setPickerMenu({
+    label: 'CAR',
+    name: CARS[garage.index].name,
+    step: (d) => {
+      previewCar(garage.index + d);
+      openCarMenu(0);
     },
-    { label: 'NEXT CAR ▶', action: step(1, 1) },
-    { label: '◀ PREVIOUS CAR', action: step(-1, 2) },
-    { label: 'BACK', action: () => openMainMenu('CAR') },
-  ], sel);
+    keep: () => {
+      const spec = CARS[garage.index];
+      settings.car = spec.id;
+      settings.rallyNumber = triedNumber ?? null;
+      saveSettings();
+      closeShowroom();
+      // A run left behind the menu belongs to the old car: clear it away.
+      if (spec !== carSpec) unloadWorld();
+      if (spec !== carSpec) stage = null;
+      showCar(spec);
+      openMainMenu('CAR');
+    },
+    own: CARS[garage.index].number,
+    pick: () => triedNumber ?? null,
+    setPick: (n) => {
+      triedNumber = n;
+      previewCar(garage.index);
+      openCarMenu(1);
+    },
+    back: () => openMainMenu('CAR'),
+  }, sel);
 }
 
 /** Leaves the car picker (the player's own car goes back on the road). */
 function closeShowroom(): void {
-  // The trail buggy goes back to the colours it was chosen in.
-  if (garage.bug) wearChosenLivery();
+  if (!garage.open) return;
+  // The buggy goes back to the colors it was chosen in, the car to its number.
+  const bug = garage.bug;
   garage.open = garage.bug = false;
+  triedNumber = undefined;
+  if (bug) wearChosenLivery();
+  else garageCar(carSpec);
 }
 
-// ------------------------------------------------------------------ the trail buggy's colours
+// ------------------------------------------------------------------ the trail buggy's colors
 // The car picker's turntable, with the one buggy repainted in each colourway.
 /** The racing number picked on the turntable (null: each colourway's own). */
 let bugPick: number | null = null;
@@ -2217,57 +2273,34 @@ function openBuggyMenu(sel = 0): void {
   state = 'menu';
   menuBack = () => openMainMenu('BUGGY');
   showOverlay('cars');
-  $('cars').classList.add('bug');
   if (!garage.open) {
     garage.open = garage.bug = true;
     bugPick = validNumber(settings.trailBuggyNumber);
     previewBug(settings.trailBuggyColor);
   }
-  const step = (d: number, again: number) => () => {
-    previewBug(garage.index + d);
-    openBuggyMenu(again);
-  };
-  const shown = numberFor(garage.index, bugPick);
-  const pickNumber = (n: number | null) => {
-    bugPick = n;
-    previewBug(garage.index);
-    openBuggyMenu(1);
-  };
-  setMenu($('carList'), [
-    {
-      // ◀ ▶ step through the colors; pressing the row keeps these ones.
-      label: 'COLOR',
-      sub: BUGGY_LIVERIES[garage.index].name,
-      step: (d) => step(d, 0)(),
-      action: () => {
-        settings.trailBuggyColor = garage.index;
-        settings.trailBuggyNumber = bugPick;
-        saveSettings();
-        closeShowroom();
-        openMainMenu('BUGGY');
-      },
+  setPickerMenu({
+    label: 'COLOR',
+    name: BUGGY_LIVERIES[garage.index].name,
+    step: (d) => {
+      previewBug(garage.index + d);
+      openBuggyMenu(0);
     },
-    {
-      // On the doors and the roof: hold ◀ ▶ to run, press to type one.
-      label: 'NUMBER',
-      sub: String(shown),
-      hold: true,
-      chosen: bugPick !== null,
-      // (Read afresh: a held ◀ ▶ keeps calling the row it was pressed on.)
-      step: (d) => pickNumber((numberFor(garage.index, bugPick) + d + 100) % 100),
-      buttons: [{ label: 'RND', title: 'a random number', action: () => pickNumber((numberFor(garage.index, bugPick) + 1 + Math.floor(Math.random() * 99)) % 100) }],
-      reset: () => pickNumber(null),
-      action: () => {
-        if (padMode()) return pickNumber((shown + 1 + Math.floor(Math.random() * 99)) % 100);
-        const v = prompt('Racing number (0-99):', String(shown));
-        if (v === null) return;
-        const n = validNumber(Number(v.trim()));
-        if (v.trim() && n !== null) pickNumber(n);
-        else toast('A number from 0 to 99');
-      },
+    keep: () => {
+      settings.trailBuggyColor = garage.index;
+      settings.trailBuggyNumber = bugPick;
+      saveSettings();
+      closeShowroom();
+      openMainMenu('BUGGY');
     },
-    { label: 'BACK', action: () => openMainMenu('BUGGY') },
-  ], sel);
+    own: BUGGY_LIVERIES[garage.index].number,
+    pick: () => bugPick,
+    setPick: (n) => {
+      bugPick = n;
+      previewBug(garage.index);
+      openBuggyMenu(1);
+    },
+    back: () => openMainMenu('BUGGY'),
+  }, sel);
 }
 
 // ------------------------------------------------------------------ damage

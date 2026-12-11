@@ -180,21 +180,20 @@
       #builder.endless .bside .pbox { display: none; }
       /* Car picker: the turntable shows behind a small panel. */
       #cars { background: none; align-items: flex-end; justify-content: flex-start; }
-      #cars .panel { min-width: min(320px, 100%); }
       #cars h2 { margin-bottom: 2px; font-size: 24px; font-style: italic; color: var(--accent); }
       @media (orientation: portrait) { #cars { justify-content: center; } }
-      /* The buggy's picker: one width, and room for the longest description, so
-         nothing moves while stepping through. Both rows are label | ◀ value ▶,
+      /* One width, and room for the longest description, so nothing moves
+         while stepping through. Both rows are label | ◀ value ▶,
          the arrows in the same places (NUMBER's extra buttons sit before them). */
-      #cars.bug .panel { width: min(460px, 100%); min-width: 0; }
-      #cars.bug .sub { line-height: 1.35; min-height: 2.7em; }
-      #cars.bug .item { position: relative; flex-wrap: nowrap; column-gap: 8px; }
-      #cars.bug .item small.stepper .val { width: 8.4em; min-width: 0; flex: none; white-space: nowrap; }
-      #cars.bug .item small.stepper > button:not(.act, .reset) { width: 36px; height: 30px; flex: none; padding: 0; }
-      #cars.bug .item small.stepper button.act, #cars.bug .item small.stepper button.reset { order: -1; height: 30px; }
-      #cars.bug .item small.stepper button.reset { order: -2; margin: 0; }
-      #cars.bug .item.chosen > span::before { content: none; }
-      #cars.bug .item.chosen small { opacity: 0.7; color: inherit; }
+      #cars .panel { width: min(460px, 100%); min-width: 0; }
+      #cars .sub { line-height: 1.35; min-height: 2.7em; }
+      #cars .item { position: relative; flex-wrap: nowrap; column-gap: 8px; }
+      #cars .item small.stepper .val { width: 8.4em; min-width: 0; flex: none; white-space: nowrap; }
+      #cars .item small.stepper > button:not(.act, .reset) { width: 36px; height: 30px; flex: none; padding: 0; }
+      #cars .item small.stepper button.act, #cars .item small.stepper button.reset { order: -1; height: 30px; }
+      #cars .item small.stepper button.reset { order: -2; margin: 0; }
+      #cars .item.chosen > span::before { content: none; }
+      #cars .item.chosen small { opacity: 0.7; color: inherit; }
       /* Menu backdrop (src/menuScene.ts): a parked car in a landscape. The menus dim it less, and on
          wide screens the main menu moves left so the car has the right-hand side. */
       .veil { position: fixed; inset: 0; background: #0a0e18; pointer-events: none; opacity: 1; }
@@ -373,11 +372,11 @@
       /* Narrow: each row's arrows go under its label, to the panel's two edges,
          and NUMBER's extra buttons stay up on the label's line. */
       @media (max-width: 560px) {
-        #cars.bug .item > span { height: 30px; line-height: 30px; }
-        #cars.bug .item small.stepper .val { flex: 1; width: auto; }
-        #cars.bug .item small.stepper button.act, #cars.bug .item small.stepper button.reset { position: absolute; top: clamp(5px, 1.4vmin, 10px); }
-        #cars.bug .item small.stepper button.act { right: 8px; }
-        #cars.bug .item small.stepper button.reset { right: 64px; }
+        #cars .item > span { height: 30px; line-height: 30px; }
+        #cars .item small.stepper .val { flex: 1; width: auto; }
+        #cars .item small.stepper button.act, #cars .item small.stepper button.reset { position: absolute; top: clamp(5px, 1.4vmin, 10px); }
+        #cars .item small.stepper button.act { right: 8px; }
+        #cars .item small.stepper button.reset { right: 64px; }
       }
       @media (max-height: 380px) { .controls { display: none; } .panel .sub { margin-bottom: 4px; } }
       #fps { position: fixed; left: calc(8px + var(--safe-l)); bottom: calc(8px + var(--safe-b)); z-index: 30; font-size: 12px; font-weight: 800; padding: 2px 6px; background: rgba(0, 0, 0, 0.55); text-shadow: 1px 1px 0 #000; pointer-events: none; }

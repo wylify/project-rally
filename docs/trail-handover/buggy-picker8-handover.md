@@ -15,9 +15,18 @@
   dot before NUMBER. The ✕ now tells you the number is your own pick.
 - Keyboard, controller (checked with a simulated pad) and touch buttons work. Touch was checked by
   pressing the buttons in a phone-sized window, not on a real phone.
-- Rally's CAR screen is unchanged.
 
 Screenshots: `buggy-picker8-shots/`.
+
+## Rally's CAR screen (added afterwards)
+- Same layout as the buggy's: **CAR** ◀ NAME ▶ (press the row to keep it) and **NUMBER** with RND and ✕.
+  NEXT CAR, PREVIOUS CAR and DRIVE THIS CAR are gone, and so is its "selected" note. The title says
+  **RALLY CAR**.
+- **Racing number 0-99** on the rally cars: doors, roof, hood plate and registration plates (RR 1xx).
+  One pick counts for every rally car, as on the buggy; ✕ goes back to each car's own. Saved as
+  `settings.rallyNumber`. The main menu shows it next to the car's name.
+- The two screens share their rows and styles (`setPickerMenu` in `src/main.ts`, `#cars` in `index.html`).
+- Checked at 1280×800, 768×1024, 375×812, 320×568, 667×375 and 568×320: nothing moves or overflows.
 
 ## US English: what changed on screen
 Only text the game shows. Saved settings, share codes and internal names are as before.
