@@ -115,11 +115,20 @@ export class HudLayout {
     }
 
     // The co-driver call first: it matters more than the map. Both move, and
-    // shrink if even that is not enough.
-    const shown = this.note.innerHTML;
-    this.note.innerHTML = LONG_CALL;
-    taken.push(this.place(this.noteBox, this.note, (fit) => (this.note.style.scale = fit < 1 ? String(fit) : ''), area, taken, keepClear));
-    this.note.innerHTML = shown;
+    // shrink if even that is not enough. On a trail the navigation arrow is
+    // there instead.
+    const arrowBox = document.getElementById('arrowBox');
+    const arrow = arrowBox?.firstElementChild as HTMLElement | undefined;
+    if (arrowBox) arrowBox.style.translate = '';
+    if (arrow) arrow.style.scale = '';
+    if (arrowBox && arrow && arrow.getBoundingClientRect().width) {
+      taken.push(this.place(arrowBox, arrow, (fit) => (arrow.style.scale = fit < 1 ? String(fit) : ''), area, taken, keepClear));
+    } else {
+      const shown = this.note.innerHTML;
+      this.note.innerHTML = LONG_CALL;
+      taken.push(this.place(this.noteBox, this.note, (fit) => (this.note.style.scale = fit < 1 ? String(fit) : ''), area, taken, keepClear));
+      this.note.innerHTML = shown;
+    }
     this.place(this.map, this.map, (fit) => (fit < 1 ? this.map.style.setProperty('--mm-fit', String(fit)) : this.map.style.removeProperty('--mm-fit')), area, taken, keepClear);
   }
 
