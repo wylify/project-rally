@@ -391,6 +391,10 @@ export class EndlessView {
   protected shores = new Map<number, THREE.Group>();
   protected surfMat = surfMaterial(0.72);
   protected firstPiece = 0;
+  /** Nothing from this sample on is let go behind the car, however far on it
+   *  is (a trail keeps its next gate still to pass, and the ground round it,
+   *  for a car that comes back for it). */
+  keepFrom = Infinity;
   ahead = 0;
   protected reach = 1;
   protected farR = 0;
@@ -1427,7 +1431,7 @@ export class EndlessView {
     // Forget what is far behind.
     // A short view keeps less behind the car too.
     const short = this.reach < 0.6;
-    const behind = progress - (short ? 450 : BEHIND);
+    const behind = Math.min(progress - (short ? 450 : BEHIND), this.keepFrom);
     const keepNear = short ? 450 : 700;
     while (this.firstPiece < tr.pieces.length && (this.firstPiece + 1) * PIECE < behind) {
       const v = this.pieceViews.get(this.firstPiece);

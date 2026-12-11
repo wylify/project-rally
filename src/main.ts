@@ -3339,11 +3339,18 @@ function simStep(inp: DriveInput): void {
     raceTime += DT;
     recorder.record(DT, car.p, car.q);
   }
+  if (trailRun) {
+    // Trail: followed off the trail too (any route between gates is allowed).
+    progress = trailRun.follow(car.p.x, car.p.z, progress);
+    if (progress > maxProgress) maxProgress = progress;
+    if (stage.surfaceAt(car.p.x, car.p.z).onRoad && car.up.y > 0.7) lastGood = progress;
+  } else {
   const idx = stage.nearestIndex(car.p.x, car.p.z);
   if (idx >= 0 && Math.abs(idx - progress) < 150) {
     progress = idx;
     if (progress > maxProgress) maxProgress = progress;
     if (stage.surfaceAt(car.p.x, car.p.z).onRoad && car.up.y > 0.7) lastGood = idx;
+  }
   }
   if (state === 'running') checkWrongWay();
   if (state === 'running' && trailRun) {
@@ -3546,7 +3553,9 @@ function frame(now: number): void {
     // (Short views build less far ahead, so "behind" starts closer.)
     const behind = tr.placedTo < Math.min(progress + Math.min(500, endless.view.ahead - 100), tr.final - 2);
     const t0 = performance.now();
-    endless.view.update(progress, car.p.x, car.p.z, chase.camera.position.x, chase.camera.position.z, t0 + (behind ? 14 : state === 'running' || state === 'countdown' ? 2.5 : 6));
+    // (Trail: a gate still to pass stays built however far on the car goes.)
+    if (trailRun) endless.view.keepFrom = trailRun.keepFrom();
+    endless.view.update(progress,car.p.x, car.p.z, chase.camera.position.x, chase.camera.position.z, t0 + (behind ? 14 : state === 'running' || state === 'countdown' ? 2.5 : 6));
     // (In the menus the backdrop has the light.)
     if (state !== 'menu') updateEndlessLook();
     updateEndlessLabel();
@@ -3762,7 +3771,7 @@ function checkWrongWay(): void {
   // Trail: a car cutting across between gates may cross the route against
   // its heading, so it is the wrong way only when also heading away from the
   // next gate.
-  const against = sp > 3 && (vx * stage.dxs[i] + vz * stage.dzs[i]) / (sp * Math.hypot(stage.dxs[i], stage.dzs[i]) || 1) < -0.5 && (!trailRun || trailRun.awayFromGate(car));
+  const against = trailRun ? trailRun.wrongWay(car, progress) : sp > 3 && (vx * stage.dxs[i] + vz * stage.dzs[i]) / (sp * Math.hypot(stage.dxs[i], stage.dzs[i]) || 1) < -0.5;
   wrongWayTime = against ? wrongWayTime + DT : Math.max(0, wrongWayTime - DT * 3);
   if (wrongWayTime > 1.2) {
     if (!wrongWayShown) {

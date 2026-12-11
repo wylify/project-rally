@@ -1890,8 +1890,11 @@ export class EndlessTrack implements Track {
 
   /** Tiles reached by sample i (terrain is wanted around the road). */
   protected reach(i: number): void {
-    const x = this.xs[i];
-    const z = this.zs[i];
+    this.reachPoint(this.xs[i], this.zs[i], i);
+  }
+
+  /** Tiles reached from (x, z), counted as reached by sample i. */
+  protected reachPoint(x: number, z: number, i: number): void {
     const ti0 = Math.floor((x - NEAR_R) / TILE_M);
     const ti1 = Math.floor((x + NEAR_R) / TILE_M);
     const tj0 = Math.floor((z - NEAR_R) / TILE_M);

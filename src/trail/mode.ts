@@ -45,6 +45,11 @@ import { STYLE_NAME, trailStyleOf } from './style';
 export const TRAIL_SECTOR_KM = 2;
 /** Metres outside the trail's corridor at which the car is put back on its own. */
 export const TRAIL_OUT_OF_BOUNDS = 150;
+/** Half width (m) of the corridor along the straight way from one gate to
+ *  the next (TrailRun.offBy): a detour of up to ~190 m off it is in bounds. */
+const CORRIDOR_HALF = 40;
+/** Within this (m) of the next gate there is no WRONG WAY: the car is at it. */
+const GATE_CLOSE = 80;
 
 // ------------------------------------------------------------------ storage
 const BEST = `${TRAIL_STORE}best:`;
@@ -263,45 +268,107 @@ export class TrailRun {
     return at;
   }
 
-  /** Where the endless "driven back too far" reset measures from: the
-   *  furthest the car has been, but never past a gate it still has to pass
-   *  (going back for a missed gate is allowed). */
+  /** Where the endless "driven back too far" reset measures from: the last
+   *  gate passed (the start before the first). Anywhere on from it is fair:
+   *  a line of the player's own between gates may pass close to the trail
+   *  well short of where the car has been, and going back for a missed gate
+   *  is allowed. */
   backLimit(maxProgress: number): number {
-    const g = this.nextGate();
-    return g ? Math.min(maxProgress, g.index) : maxProgress;
+    return Math.min(maxProgress, Math.max(this.track.startIndex, this.lastGate));
   }
 
   /** How far outside the trail's corridor (m): 0 on it. Only far out
-   *  (TRAIL_OUT_OF_BOUNDS) puts the car back on its own. */
+   *  (TRAIL_OUT_OF_BOUNDS) puts the car back on its own. The corridor is the
+   *  trail itself and, as players take their own line, the straight way from
+   *  the last gate passed (or the start) to the next one (or the finish),
+   *  CORRIDOR_HALF either side of it: whichever the car is nearer. */
   offBy(x: number, z: number, progress: number): number {
     const tr = this.track;
     const d = tr.distanceToRoad(x, z);
-    if (d < 1e8) return Math.max(0, d - tr.halfAt(progress));
-    // The road's distance field reaches ~90 m out: further, the nearest of
-    // the route's samples within OFF_SCAN of the car's progress.
-    let best = Infinity;
-    let at = progress;
-    const n = Math.min(tr.xs.length, tr.final);
-    for (let i = Math.max(0, progress - OFF_SCAN); i < Math.min(n, progress + OFF_SCAN); i += 3) {
-      const q = (tr.xs[i] - x) ** 2 + (tr.zs[i] - z) ** 2;
-      if (q < best) {
-        best = q;
-        at = i;
+    let off: number;
+    if (d < 1e8) off = Math.max(0, d - tr.halfAt(progress));
+    else {
+      // The road's distance field reaches ~40 m out: further, the nearest of
+      // the route's samples within OFF_SCAN of the car's progress.
+      let best = Infinity;
+      let at = progress;
+      const n = Math.min(tr.xs.length, tr.final);
+      for (let i = Math.max(0, progress - OFF_SCAN); i < Math.min(n, progress + OFF_SCAN); i += 3) {
+        const q = (tr.xs[i] - x) ** 2 + (tr.zs[i] - z) ** 2;
+        if (q < best) {
+          best = q;
+          at = i;
+        }
       }
+      off = best === Infinity ? 0 : Math.max(0, Math.sqrt(best) - tr.halfAt(at));
     }
-    return best === Infinity ? 0 : Math.max(0, Math.sqrt(best) - tr.halfAt(at));
+    if (off <= 0) return 0;
+    // The way from the last gate to the next.
+    const to = gateTarget(this);
+    if (!to) return off;
+    const a = Math.max(tr.startIndex, this.lastGate);
+    const ax = tr.xs[a];
+    const az = tr.zs[a];
+    const sx = to.x - ax;
+    const sz = to.z - az;
+    const L2 = sx * sx + sz * sz;
+    const u = L2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * sx + (z - az) * sz) / L2)) : 0;
+    const way = Math.hypot(x - ax - sx * u, z - az - sz * u) - CORRIDOR_HALF;
+    return Math.max(0, Math.min(off, way));
+  }
+
+  /** Sample from which the trail's scenery is kept however far on the car
+   *  goes (EndlessView.keepFrom): from a little before the next gate still to
+   *  pass, so a gate missed and come back for is still there, smoke, ground
+   *  and all. */
+  keepFrom(): number {
+    const g = this.nextGate();
+    return g ? g.index - 150 : Infinity;
+  }
+
+  /** The car's place along the trail (its `progress`) after it moved to
+   *  (x, z), from where it was (`progress`). */
+  follow(x: number, z: number, progress: number): number {
+    const idx = this.track.nearestIndex(x, z);
+    if (idx >= 0 && Math.abs(idx - progress) < 150) return idx;
+    // Further off the trail than its ground's nearest-sample map reaches
+    // (~40 m), or nearest a stretch of it far along (a line cut across a
+    // bend): the nearest sample within OFF_SCAN, so the trail ahead keeps
+    // being built, gates, finish and ground, wherever the car goes.
+    return this.nearest(x, z, progress);
+  }
+
+  /** Whether the car, at `progress`, is driving the wrong way (what the
+   *  WRONG WAY warning counts up on). */
+  wrongWay(car: Pick<Vehicle, 'p' | 'v' | 'forward'>, progress: number): boolean {
+    const tr = this.track;
+    const i = Math.max(0, Math.min(tr.length - 1, progress));
+    const vx = car.v.x;
+    const vz = car.v.z;
+    const sp = Math.hypot(vx, vz);
+    if (sp <= 3 || (vx * tr.dxs[i] + vz * tr.dzs[i]) / (sp * Math.hypot(tr.dxs[i], tr.dzs[i]) || 1) >= -0.5) return false;
+    // Backing off a rock or out of a ditch is not going the wrong way.
+    if (car.forward.x * vx + car.forward.z * vz < 0) return false;
+    // Past the next gate (its line, or further along the trail) without
+    // having gone through it: the way on is back to it, along the trail or
+    // not, and the HUD says so (GATE MISSED · GO BACK).
+    const g = this.nextGate();
+    if (g && (progress > g.index || pastGate(tr, g, car.p.x, car.p.z) > 0)) return false;
+    return this.awayFromGate(car);
   }
 
   /** Whether the car is heading away from the next gate (or the finish):
-   *  more than ~120 degrees off the way to it. With no gate ahead, true. */
-  awayFromGate(car: Vehicle): boolean {
+   *  more than ~120 degrees off the way to it. False while neither is known
+   *  yet (the trail ahead still being built), and close to it (GATE_CLOSE),
+   *  where a car turning round to take it from the right side is not lost. */
+  awayFromGate(car: Pick<Vehicle, 'p' | 'v'>): boolean {
     const at = gateTarget(this);
-    if (!at) return true;
+    if (!at) return false;
     const dx = at.x - car.p.x;
     const dz = at.z - car.p.z;
     const d = Math.hypot(dx, dz);
     const sp = Math.hypot(car.v.x, car.v.z);
-    if (d < 15 || sp < 0.1) return false;
+    if (d < GATE_CLOSE || sp < 0.1) return false;
     return (car.v.x * dx + car.v.z * dz) / (d * sp) < -0.5;
   }
 }
