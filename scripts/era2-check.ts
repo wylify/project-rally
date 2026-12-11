@@ -78,7 +78,17 @@ for (const b of era2) {
         }
         for (const p of y.pads) if (grade(p.a, p.b) > 0.12) throw new Error(`pad ${p.i} not flat (${grade(p.a, p.b).toFixed(3)})`);
         for (const r of y.raised) if (grade(r.a, r.b) > 0.2) throw new Error(`raised yard ${r.a} ramp too steep (${grade(r.a, r.b).toFixed(3)})`);
+        if (b.family === 'japan')
+          console.log(`             japan: torii ${y.torii.map((t) => `${t.b - t.a}m`).join(',') || 0} sheds ${y.sheds.map((h) => `${h.b - h.a}m`).join(',') || 0} gutters ${y.gutters.length} dykes ${y.dykes.map((d) => `${d.b - d.a}m/${st.halfAt((d.a + d.b) >> 1).toFixed(1)}`).join(',') || 0} ladder ${st.switchbacks ? `${st.switchbacks.legs.length} legs` : '-'}`);
+        for (const h of y.sheds) for (let i = h.a; i <= h.b; i += 3) if (!(st.ceilingAt(st.xs[i], st.zs[i]) < 1e5)) throw new Error(`shed ${h.a}: no roof at ${i}`);
+        for (const g of y.gutters) {
+          // A wheel just inside the gutter drops; one on the road doesn't.
+          const i = (g.a + g.b) >> 1;
+          const at = (off: number) => st.physicsHeightAt(st.xs[i] - st.dzs[i] * g.side * off, st.zs[i] + st.dxs[i] * g.side * off, 0) - st.heightAt(st.xs[i] - st.dzs[i] * g.side * off, st.zs[i] + st.dxs[i] * g.side * off);
+          if (at(st.halfAt(i) + 0.3) > -0.15 || Math.abs(at(st.halfAt(i) - 0.5)) > 0.01) throw new Error(`gutter ${g.a}: no dip (${at(st.halfAt(i) + 0.3).toFixed(3)})`);
+        }
       } else console.log('             yards: none');
+      if (b.id === 'touge' && spec.ladder && !st.switchbacks) console.log('             (ladder asked for, none laid)');
       const onPlot = st.obstacles.filter((o) => (o.kind === 'tree' || o.kind === 'rock') && st.fabricIndex.covers(o.x, o.z));
       if (onPlot.length) throw new Error(`${onPlot.length} trees or rocks on plots`);
       // The town kit (WP3a): every building of a front or second row is solid.
@@ -114,7 +124,7 @@ for (const b of era2) {
     console.log(`               plots the finished road crosses: ${crossed}`);
     console.log(`               fabric: ${t.fabrics.size} stretches, ${ep.length} plots, ${[...t.fabrics.values()].reduce((a, f) => a + f.links.length, 0)} links`);
     const ty = t.yards;
-    console.log(`               yards: halls ${ty.halls.length} pads ${ty.pads.length} rails ${ty.rails.length} raised ${ty.raised.length}`);
+    console.log(`               yards: halls ${ty.halls.length} pads ${ty.pads.length} rails ${ty.rails.length} raised ${ty.raised.length} torii ${ty.torii.length} sheds ${ty.sheds.length} gutters ${ty.gutters.length} dykes ${ty.dykes.length}`);
     for (const h of ty.halls) {
       for (let i = h.a; i <= h.b; i += 3) if (!(t.ceilingAt(t.xs[i], t.zs[i]) < 1e5)) throw new Error(`endless hall ${h.a}: no roof at ${i}`);
       let g = 0;

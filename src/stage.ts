@@ -23,7 +23,7 @@ import { densityAt, denseHook, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
-import { HALL_ROOF, HALL_WALL, inHall, onRails, planYards, railBump, shapeYards, yardClear, yardHalf, yardNotes, type YardPlan } from './yards';
+import { gutterDip, inShell, markGutters, onRails, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import type { Fullness } from './districts';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
@@ -102,6 +102,8 @@ export interface TrackSpec {
   viaducts?: number;
   /** Where a stack of switchback hairpins starts (0..1). */
   switchbacks?: number;
+  /** Era 2: the switchbacks are a touge ladder (allowed on less steep, less twisty levels). */
+  ladder?: boolean;
   /** Roman aqueducts striding across a valley (perhaps over the road). */
   aqueducts?: number;
   /** A walled town on top of a hill in the distance. */
@@ -371,7 +373,7 @@ export interface PaceNote {
   severity: number; // 1 (hairpin) .. 6 (flat-out kink); 0 for non-corner calls
   length: number;
   /** Non-corner calls: jump, crest, bridge, village, narrows. */
-  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | 'hall' | 'rails' | 'ramp' | RoadKind;
+  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | 'hall' | 'rails' | 'ramp' | 'torii' | 'shed' | RoadKind;
   /** Extra call after a corner, e.g. "DON'T CUT". */
   extra?: string;
   /** A corner that tightens: the severity it starts at ("4 TIGHTENS 2"). */
@@ -851,9 +853,9 @@ export class Stage implements Track {
     const full = this.fullness;
     const free = (a: number, b: number) => this.taken.every(([x, y]) => b < x || a > y) && !this.tunnelIdx(a, 60) && !this.tunnelIdx(b, 60) && !this.checkpoints.some((c) => c > a - 50 && c < b + 50);
     const plan = planYards(this, this.biome, () => full, this.notes, this.startIndex + 140, this.finishIndex - 140, this.spec.seed, free);
-    if (!plan.halls.length && !plan.pads.length && !plan.rails.length && !plan.raised.length) return;
+    if (yardsEmpty(plan)) return;
     this.yards = plan;
-    this.spans.push(...plan.halls);
+    this.spans.push(...plan.halls, ...plan.torii, ...plan.sheds);
     for (let j = 0; j < this.length; j++) {
       const w = yardHalf(plan, j, this.hw[j]);
       if (w === this.hw[j]) continue;
@@ -862,12 +864,15 @@ export class Stage implements Track {
       this.rough[j] = 0;
     }
     for (const r of plan.rails) for (let j = r.i - 20; j <= r.i + 20; j++) this.rough[j] = 0;
+    for (const g of plan.gutters) for (let j = g.a; j <= g.b; j++) this.ditchD[j] = 0;
+    markGutters(plan, this.notes);
     this.notes.push(...yardNotes(plan, this.notes));
     this.notes.sort((a, b) => a.index - b.index);
     for (const h of plan.halls) this.taken.push([h.a - 60, h.b + 60]);
     for (const p of plan.pads) this.taken.push([p.a - 20, p.b + 20]);
     for (const r of plan.rails) this.taken.push([r.i - 40, r.i + 40]);
     for (const y of plan.raised) this.taken.push([y.a - 30, y.b + 30]);
+    for (const s of [...plan.torii, ...plan.sheds, ...plan.dykes]) this.taken.push([s.a - 40, s.b + 40]);
   }
 
   /** The yards' heights in the road; no crest or jump left on them. */
@@ -881,7 +886,8 @@ export class Stage implements Track {
   private yardIdx(i: number, pad = 0): boolean {
     const y = this.yards;
     if (!y) return false;
-    return y.halls.some((h) => i >= h.a - pad && i <= h.b + pad) || y.pads.some((p) => i >= p.a - pad && i <= p.b + pad) || y.rails.some((r) => Math.abs(r.i - i) <= 12 + pad);
+    const on = (s: { a: number; b: number }) => i >= s.a - pad && i <= s.b + pad;
+    return y.halls.some(on) || y.pads.some(on) || y.torii.some(on) || y.sheds.some(on) || y.dykes.some(on) || y.rails.some((r) => Math.abs(r.i - i) <= 12 + pad);
   }
 
   /** Era 2: what stands beside the road where the land is built up (fabric.ts). */
@@ -901,9 +907,9 @@ export class Stage implements Track {
     const y = this.yards;
     if (!y) return false;
     if (y.rails.length && onRails(y.rails, x, z, 3)) return true;
-    if (!y.halls.length) return false;
+    if (!y.halls.length && !y.sheds.length && !y.torii.length) return false;
     const i = this.nearestIndex(x, z);
-    return i >= 0 && inHall(y, i, this.distanceToRoad(x, z), this.hw[i]);
+    return i >= 0 && inShell(y, i, this.distanceToRoad(x, z), this.hw[i]);
   }
 
   /** Kept free of trees: in or near a field or the village. The margin is
@@ -944,6 +950,11 @@ export class Stage implements Track {
     if (!this.town) return false;
     const i = this.nearestIndex(x, z);
     return i >= this.town[0] - 15 && i <= this.town[1] + 15 && this.distanceToRoad(x, z) < margin;
+  }
+
+  /** The land at (x, z) before the road is laid into it (yards.ts). */
+  landAt(x: number, z: number): number {
+    return this.terrainRaw(x, z);
   }
 
   sideOf(i: number, side: number, off: number): { x: number; z: number } {
@@ -1952,9 +1963,10 @@ export class Stage implements Track {
   }
 
   ceilingAt(x: number, z: number): number {
-    if (this.yards?.halls.length) {
+    if (this.yards?.halls.length || this.yards?.sheds.length) {
       const i = this.nearestIndex(x, z);
-      if (i >= 0 && inHall(this.yards, i, this.distanceToRoad(x, z), this.hw[i] - 1)) return this.ys[i] + HALL_ROOF;
+      const roof = i >= 0 ? roofOver(this.yards, i, this.distanceToRoad(x, z), this.hw[i]) : Infinity;
+      if (roof < Infinity) return this.ys[i] + roof;
     }
     if (!this.tunnels.length) return Infinity;
     const i = this.nearestIndex(x, z);
@@ -1964,13 +1976,8 @@ export class Stage implements Track {
 
   /** Colliders for tunnel walls and arch feet, and guard rails on the switchbacks. */
   private placeSetPieces(): void {
-    // Hall walls, open at both ends.
-    for (const h of this.yards?.halls ?? [])
-      for (let i = h.a; i <= h.b; i++)
-        for (const side of [-1, 1]) {
-          const p = this.sideOf(i, side, this.hw[i] + HALL_WALL + 0.4);
-          this.addObstacle({ ...p, r: 0.5, kind: 'wall', scale: 1, h: HALL_ROOF, tx: this.dxs[i], tz: this.dzs[i] });
-        }
+    // Hall walls, rock-shed walls and columns, torii posts.
+    if (this.yards) for (const c of yardColliders(this.yards, this, 0, this.length)) this.addObstacle({ ...c, kind: 'wall', scale: 1 });
     for (const t of this.tunnels)
       for (let i = t.a - 2; i <= t.b + 2; i++)
         for (const side of [-1, 1]) {
@@ -3311,7 +3318,14 @@ export class Stage implements Track {
   /** Height the wheels feel: ground plus small surface bumps. */
   physicsHeightAt(x: number, z: number, bumpiness: number): number {
     const h = this.heightAt(x, z) + valueNoise(x * 0.35, z * 0.35, 7) * bumpiness * 0.45;
-    return this.yards?.rails.length ? h + railBump(this.yards.rails, x, z) : h;
+    const y = this.yards;
+    if (!y) return h;
+    let d = y.rails.length ? railBump(y.rails, x, z) : 0;
+    if (y.gutters.length) {
+      const i = this.nearestIndex(x, z);
+      if (i >= 0) d += gutterDip(y, i, (x - this.xs[i]) * -this.dzs[i] + (z - this.zs[i]) * this.dxs[i], this.hw[i]);
+    }
+    return h + d;
   }
 
   normalAt(x: number, z: number, out: { x: number; y: number; z: number }): void {

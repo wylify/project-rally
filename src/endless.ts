@@ -24,7 +24,7 @@ import type { HillGround, TunnelHill } from './features';
 import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features';
 import { ENDLESS_BLOCK, denseHook, endlessFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
-import { HALL_ROOF, HALL_WALL, inHall, onRails, planYards, railBump, shapeYards, yardClear, yardHalf, yardNotes, type YardPlan } from './yards';
+import { emptyYards, gutterDip, inShell, markGutters, onRails, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
 import type { Fullness } from './districts';
@@ -360,7 +360,7 @@ export class EndlessTrack implements Track {
   /** Road samples with a rock arch over them. */
   arches: number[] = [];
   /** Era 2: halls, drift pads, rail crossings and raised yards (yards.ts), stretch by stretch. */
-  yards: YardPlan = { halls: [], pads: [], rails: [], raised: [] };
+  yards: YardPlan = emptyYards();
   switchbacks: Switchbacks[] = [];
   /** Ground level each switchback slope starts from (same order). */
   protected switchBases: number[] = [];
@@ -947,6 +947,11 @@ export class EndlessTrack implements Track {
 
   // ---------------------------------------------------------------- land
   /** The ground before the road is cut into it. */
+  /** The land at (x, z) before the road is laid into it (yards.ts). */
+  landAt(x: number, z: number): number {
+    return this.land(x, z);
+  }
+
   land(x: number, z: number): number {
     const b = this.base;
     let h = terrainRawFor(b, x, z);
@@ -1773,38 +1778,48 @@ export class EndlessTrack implements Track {
       const mid = (a + e) >> 1;
       const gantry = START + Math.round((mid - START) / this.sectorLen) * this.sectorLen;
       if (Math.abs(mid - gantry) < (e - a) / 2 + 40) return false;
-      if (this.shelf && [a - 60, mid, e + 60].some((j) => Math.abs(this.shelfAt(j)) > 0.1)) return false;
       // Not over a jump (crests are levelled out and their calls dropped).
       return !this.notesIn(a - 60, e + 20).some((n) => n.kind === 'jump');
     };
     const plan = planYards(this, b, (i) => this.fullnessAt(i), this.notesIn(lo, hi), lo, hi, this.cfg.seed ^ Math.imul(k + 1, 0x2545f491), free);
-    if (!plan.halls.length && !plan.pads.length && !plan.rails.length && !plan.raised.length) return;
+    // A shelf road's land was tilted before these: only gutters there, nothing that reshapes the road.
+    if (this.shelf) {
+      const onShelf = (s: { a: number; b: number }) => [s.a - 60, (s.a + s.b) >> 1, s.b + 60].some((j) => Math.abs(this.shelfAt(j)) > 0.1);
+      for (const k of ['halls', 'pads', 'raised', 'torii', 'sheds', 'dykes'] as const) (plan[k] as { a: number; b: number }[]) = plan[k].filter((s) => !onShelf(s));
+      plan.rails = plan.rails.filter((r) => !onShelf({ a: r.i - 20, b: r.i + 20 }));
+    }
+    if (yardsEmpty(plan)) return;
     for (let j = lo - 40; j < hi + 40; j++) {
       const base = this.halfAt(j);
       const w = yardHalf(plan, j, base);
       if (w !== base) this.widths[j] = w;
     }
     // No lean through them, eased off either side.
-    const flat = (j: number) => plan.halls.some((h) => j > h.a - 25 && j < h.b + 25) || plan.pads.some((p) => j > p.a - 25 && j < p.b + 25) || plan.raised.some((y) => j > y.a - 25 && j < y.b + 25);
+    const flat = (j: number) => [...plan.halls, ...plan.pads, ...plan.raised, ...plan.torii, ...plan.sheds, ...plan.dykes].some((s) => j > s.a - 25 && j < s.b + 25);
     for (let j = lo - 40; j < hi + 40; j++) if (this.bank[j] && flat(j)) this.bank[j] = 0;
     shapeYards(plan, this.ys);
     this.featureNotes = this.featureNotes.filter((n) => !(n.kind === 'crest' && yardClear(plan, n.index + 40)));
     for (const n of this.notesIn(lo - 60, hi + 60)) if (n.crest && yardClear(plan, n.index)) n.crest = false;
+    markGutters(plan, this.notesIn(lo - 10, hi + 40));
     for (const n of yardNotes(plan, this.notesIn(lo - 10, hi + 40))) this.addCall(n);
     this.yards.halls.push(...plan.halls);
     this.yards.pads.push(...plan.pads);
     this.yards.rails.push(...plan.rails);
     this.yards.raised.push(...plan.raised);
-    this.spans.push(...plan.halls);
+    this.yards.torii.push(...plan.torii);
+    this.yards.sheds.push(...plan.sheds);
+    this.yards.gutters.push(...plan.gutters);
+    this.yards.dykes.push(...plan.dykes);
+    this.spans.push(...plan.halls, ...plan.torii, ...plan.sheds);
   }
 
   /** Hall shells and the railway either side of a crossing keep plots off. */
   private yardBlocks(x: number, z: number): boolean {
     const y = this.yards;
     if (y.rails.length && onRails(y.rails, x, z, 3)) return true;
-    if (!y.halls.length) return false;
+    if (!y.halls.length && !y.sheds.length && !y.torii.length) return false;
     const i = this.nearestIndex(x, z);
-    return i >= 0 && inHall(y, i, this.distanceToRoad(x, z), this.halfAt(i));
+    return i >= 0 && inShell(y, i, this.distanceToRoad(x, z), this.halfAt(i));
   }
 
   /** Perhaps a tunnel, a ford or a rock arch somewhere in stretch `k` of the road. */
@@ -1943,9 +1958,10 @@ export class EndlessTrack implements Track {
   }
 
   ceilingAt(x: number, z: number): number {
-    if (this.yards.halls.length) {
+    if (this.yards.halls.length || this.yards.sheds.length) {
       const i = this.nearestIndex(x, z);
-      if (i >= 0 && inHall(this.yards, i, this.distanceToRoad(x, z), this.halfAt(i) - 1)) return this.ys[i] + HALL_ROOF;
+      const roof = i >= 0 ? roofOver(this.yards, i, this.distanceToRoad(x, z), this.halfAt(i)) : Infinity;
+      if (roof < Infinity) return this.ys[i] + roof;
     }
     if (!this.tunnels.length) return Infinity;
     const i = this.nearestIndex(x, z);
@@ -2228,7 +2244,13 @@ export class EndlessTrack implements Track {
 
   physicsHeightAt(x: number, z: number, bumpiness: number): number {
     const h = this.heightAt(x, z) + valueNoise(x * 0.35, z * 0.35, 7) * bumpiness * 0.45;
-    return this.yards.rails.length ? h + railBump(this.yards.rails, x, z) : h;
+    const y = this.yards;
+    let d = y.rails.length ? railBump(y.rails, x, z) : 0;
+    if (y.gutters.length) {
+      const i = this.nearestIndex(x, z);
+      if (i >= 0) d += gutterDip(y, i, (x - this.xs[i]) * -this.dzs[i] + (z - this.zs[i]) * this.dxs[i], this.halfAt(i));
+    }
+    return h + d;
   }
 
   normalAt(x: number, z: number, out: { x: number; y: number; z: number }): void {
@@ -2674,9 +2696,8 @@ export class EndlessTrack implements Track {
     const at = (i: number, side: number, off: number) => ({ x: this.xs[i] - this.dzs[i] * side * off, z: this.zs[i] + this.dxs[i] * side * off });
     for (const t of this.tunnels)
       for (let i = Math.max(a, t.a - 2); i <= Math.min(b - 1, t.b + 2); i++) for (const side of [-1, 1]) add({ ...at(i, side, this.halfAt(i) + TUNNEL_WALL + 0.45), r: 0.5, kind: 'wall', scale: 1, h: 9, tx: this.dxs[i], tz: this.dzs[i] });
-    // Hall walls, open at both ends.
-    for (const h of this.yards.halls)
-      for (let i = Math.max(a, h.a); i <= Math.min(b - 1, h.b); i++) for (const side of [-1, 1]) add({ ...at(i, side, this.halfAt(i) + HALL_WALL + 0.4), r: 0.5, kind: 'wall', scale: 1, h: HALL_ROOF, tx: this.dxs[i], tz: this.dzs[i] });
+    // Hall walls, rock-shed walls and columns, torii posts.
+    for (const c of yardColliders(this.yards, this, a, b)) add({ ...c, kind: 'wall', scale: 1 });
     for (const i of this.arches)
       if (i >= a && i < b)
         for (const side of [-1, 1])

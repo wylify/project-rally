@@ -19,7 +19,7 @@ import type { District, Fullness } from './districts';
 import { densityAt, districtAt } from './districts';
 import type { CoveredSpan } from './features';
 import type { Fabric } from './fabric';
-import { HALL_ROOF, HALL_WALL, TRACK_GAP, type YardPlan } from './yards';
+import { HALL_ROOF, HALL_WALL, TORII_BEAM, TRACK_GAP, yardColliders, type YardPlan } from './yards';
 import { clamp, stream } from './noise';
 import type { Track } from './stage';
 
@@ -233,6 +233,19 @@ export abstract class SetPieces<S extends Built = Built> {
           boxes.push({ x: rc.x - rc.uz * o, y: r.ys[rc.i] + 0.05, z: rc.z + rc.ux * o, rot: Math.atan2(rc.ux, rc.uz), w: 0.12, h: 0.15, d: 60, c: 0x9aa4b0 });
         }
     }
+    // Torii posts (red), rock-shed columns and wall (grey), gutters (blue), dyke edges (green).
+    for (const c of yardColliders(y, { xs: r.xs, zs: r.zs, dxs: r.dxs, dzs: r.dzs, halfAt: (i) => this.half(i) }, a, e)) if (c.h !== HALL_ROOF) boxes.push({ x: c.x, y: r.heightAt(c.x, c.z), z: c.z, rot: 0, w: c.r * 2, h: c.h, d: c.r * 2, c: c.h === TORII_BEAM ? 0xe03020 : 0x909090 });
+    for (const g of y.gutters)
+      for (let i = Math.max(a, g.a); i <= Math.min(e - 1, g.b); i += 2) {
+        const p = this.side(i, g.side, this.half(i) + 0.3);
+        boxes.push({ x: p.x, y: r.ys[i] - 0.2, z: p.z, rot: Math.atan2(r.dxs[i], r.dzs[i]), w: 0.6, h: 0.25, d: 2, c: 0x3060ff });
+      }
+    for (const d of y.dykes)
+      for (let i = Math.max(a, d.a); i <= Math.min(e - 1, d.b); i += 6)
+        for (const sd of [-1, 1]) {
+          const p = this.side(i, sd, this.half(i) + 0.8);
+          boxes.push({ x: p.x, y: r.ys[i] - 0.8, z: p.z, rot: 0, w: 0.3, h: 1, d: 0.3, c: 0x30c050 });
+        }
     for (const p of y.pads) if (p.i >= a && p.i < e) for (const c of p.cones) boxes.push({ x: c.x, y: r.heightAt(c.x, c.z), z: c.z, rot: 0, w: 0.4, h: 0.7, d: 0.4, c: 0xffd020 });
     for (const yd of y.raised)
       for (const i of [yd.a, yd.a + yd.ramp, yd.b - yd.ramp, yd.b])

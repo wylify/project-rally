@@ -10,13 +10,13 @@
 // each stage's corners, grip and hills.
 
 import { BIOMES, ORIGINAL, newerBiome } from './biomes';
-import { familySpec } from './districts';
+import { familySpec, stageFullness } from './districts';
 import { buildSpec, decodeBuild } from './builder';
 import type { Biome, Season } from './biomes';
 import type { RoadKind } from './features';
 import { HAIRPIN_LABEL, HILL_LEVELS, TWIST_LEVELS, decodeLevels, encodeLevels, hillLabel, twistLabel } from './levels';
 import type { HairpinStyle, Level, Levels } from './levels';
-import { clamp, mulberry32 } from './noise';
+import { clamp, mulberry32, stream } from './noise';
 import { SEASONS, SEASON_LABEL } from './seasons';
 import { ROAD_HALF } from './stage';
 import type { Stage, TrackSpec } from './stage';
@@ -145,7 +145,7 @@ export function withLevels(spec: TrackSpec, choice: { twist?: number; hills?: nu
   const most = Math.round((hill.target * 0.65 * spec.length) / 1000);
   const out: TrackSpec = { ...spec, id: `${spec.id}~${encodeLevels(levels)}`, levels, twist: TWIST_LEVELS[levels.twist].twist, elevation: hill.elevation, climb: clamp(spec.climb, -most, most) };
   // Ladders of hairpins belong on steep, twisty stages.
-  if (!spec.summit && (levels.hills < 4 || levels.twist < 3)) delete out.switchbacks;
+  if (!spec.summit && (levels.hills < (spec.ladder ? 3 : 4) || levels.twist < (spec.ladder ? 2 : 3))) delete out.switchbacks;
   if (levels.hills === 1) delete out.ski;
   return out;
 }
@@ -267,6 +267,15 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
     if (f.season) spec.season = f.season;
     // A harbour: quays and low ground at the water, no cliffs.
     if (spec.coast) spec.coast = { ...spec.coast, cliffs: Math.min(spec.coast.cliffs, 0.08) };
+    // Touge: a ladder of hairpins up to the pass top, where there is one.
+    const top = stageFullness(b, seed, f.pace, 80, 80 + f.length)?.districts.find((d) => d.kind === 'passtop' && d.to - d.from >= 300);
+    // (It climbs up to the pass top, and the layout wants room after it.)
+    // Without one, a touge still climbs a ladder somewhere in its middle.
+    const at = top ? Math.min(top.from - 80 - 250, f.length - 1050) : b.id === 'touge' && f.length >= 2600 ? Math.round(f.length * (0.25 + stream(seed, 0x7a11e5)() * 0.2)) : -1;
+    if (at >= 150) {
+      spec.switchbacks = at / f.length;
+      spec.ladder = true;
+    } else delete spec.switchbacks;
   }
   return spec;
 }
