@@ -22,6 +22,7 @@ import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span,
 import { densityAt, denseHook, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import type { Fabric } from './fabric';
+import { HALL_ROOF, HALL_WALL, inHall, onRails, planYards, railBump, shapeYards, yardClear, yardHalf, yardNotes, type YardPlan } from './yards';
 import type { Fullness } from './districts';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
@@ -369,7 +370,7 @@ export interface PaceNote {
   severity: number; // 1 (hairpin) .. 6 (flat-out kink); 0 for non-corner calls
   length: number;
   /** Non-corner calls: jump, crest, bridge, village, narrows. */
-  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | RoadKind;
+  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | 'hall' | 'rails' | 'ramp' | RoadKind;
   /** Extra call after a corner, e.g. "DON'T CUT". */
   extra?: string;
   /** A corner that tightens: the severity it starts at ("4 TIGHTENS 2"). */
@@ -494,6 +495,8 @@ export interface Track {
   loose?: [number, number][];
   /** Era-2 landscapes: how full the road is along it (districts.ts). */
   fullness?: Fullness | null;
+  /** Era 2: halls, drift pads, rail crossings and raised yards (yards.ts). */
+  yards?: YardPlan | null;
   /** Covered spans over the road besides tunnels: halls, torii rows, rock sheds. */
   spans?: CoveredSpan[];
   /** Pools of mud (mud.ts). */
@@ -664,6 +667,8 @@ export class Stage implements Track {
   tunnels: Span[] = [];
   /** Halls, torii rows and rock sheds over the road (era 2; none yet). */
   spans: CoveredSpan[] = [];
+  /** Era 2: halls, drift pads, rail crossings and raised yards (yards.ts). */
+  yards: YardPlan | null = null;
   /** How full the stage is along its length (era-2 landscapes only). */
   fullness: Fullness | null = null;
   /** Road samples with a rock arch over them. */
@@ -724,6 +729,7 @@ export class Stage implements Track {
     this.checkpoints = [0.25, 0.5, 0.75].map((f) => Math.round(this.startIndex + span * f));
     this.computeWidths();
     this.pickFeatures();
+    if (this.fullness) this.pickYards();
     this.pave();
     // A seaside village on a low coast gets a cove to sit in.
     if (this.coast && this.town && (spec.coast?.cliffs ?? 1) < 0.4) {
@@ -737,6 +743,8 @@ export class Stage implements Track {
     this.pickFords();
     this.evenTunnels();
     this.ys = capGrade(this.ys, levels.hills, gradeEase(this.biome.roadKind));
+    // (After the grade cap: a loading ramp is short and steep.)
+    if (this.yards) this.shapeYardRoad(this.yards);
     this.fitLandToRoad();
     this.raiseMassif(levels.hills);
     this.makeBridges();
@@ -836,14 +844,63 @@ export class Stage implements Track {
     for (let i = 0; i < this.ys.length; i++) this.ys[i] = lerp(this.ys[i], smooth[i], most * smoothstep(0.4, 0.9, densityAt(f, i)));
   }
 
+  /** Era 2: halls, drift pads, rail crossings and raised yards, picked once the
+   *  widths and the older features are known; widens the road for them. */
+  private pickYards(): void {
+    const full = this.fullness;
+    const free = (a: number, b: number) => this.taken.every(([x, y]) => b < x || a > y) && !this.tunnelIdx(a, 60) && !this.tunnelIdx(b, 60) && !this.checkpoints.some((c) => c > a - 50 && c < b + 50);
+    const plan = planYards(this, this.biome, () => full, this.notes, this.startIndex + 140, this.finishIndex - 140, this.spec.seed, free);
+    if (!plan.halls.length && !plan.pads.length && !plan.rails.length && !plan.raised.length) return;
+    this.yards = plan;
+    this.spans.push(...plan.halls);
+    for (let j = 0; j < this.length; j++) {
+      const w = yardHalf(plan, j, this.hw[j]);
+      if (w === this.hw[j]) continue;
+      this.hw[j] = w;
+      this.ditchD[j] = 0;
+      this.rough[j] = 0;
+    }
+    for (const r of plan.rails) for (let j = r.i - 20; j <= r.i + 20; j++) this.rough[j] = 0;
+    this.notes.push(...yardNotes(plan, this.notes));
+    this.notes.sort((a, b) => a.index - b.index);
+    for (const h of plan.halls) this.taken.push([h.a - 60, h.b + 60]);
+    for (const p of plan.pads) this.taken.push([p.a - 20, p.b + 20]);
+    for (const r of plan.rails) this.taken.push([r.i - 40, r.i + 40]);
+    for (const y of plan.raised) this.taken.push([y.a - 30, y.b + 30]);
+  }
+
+  /** The yards' heights in the road; no crest or jump left on them. */
+  private shapeYardRoad(plan: YardPlan): void {
+    shapeYards(plan, this.ys);
+    this.notes = this.notes.filter((n) => !((n.kind === 'crest' || n.kind === 'jump' || n.crest) && yardClear(plan, n.index + 14)));
+    this.jumpAt = this.jumpAt.filter((j) => !yardClear(plan, j));
+  }
+
+  /** In a hall, on a drift pad or at a rail crossing (within `pad` samples)? */
+  private yardIdx(i: number, pad = 0): boolean {
+    const y = this.yards;
+    if (!y) return false;
+    return y.halls.some((h) => i >= h.a - pad && i <= h.b + pad) || y.pads.some((p) => i >= p.a - pad && i <= p.b + pad) || y.rails.some((r) => Math.abs(r.i - i) <= 12 + pad);
+  }
+
   /** Era 2: what stands beside the road where the land is built up (fabric.ts). */
   fabric: Fabric | null = null;
   readonly fabricIndex = new FabricIndex();
 
   private layFabric(): void {
     const full = this.fullness;
-    this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, { blocked: (x, z) => this.blockedByStructure(x, z) });
+    this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, { blocked: (x, z) => this.blockedByStructure(x, z) || this.yardBlocks(x, z) });
     this.fabricIndex.add(this.fabric);
+  }
+
+  /** Hall shells and the railway either side of a crossing keep plots off. */
+  private yardBlocks(x: number, z: number): boolean {
+    const y = this.yards;
+    if (!y) return false;
+    if (y.rails.length && onRails(y.rails, x, z, 3)) return true;
+    if (!y.halls.length) return false;
+    const i = this.nearestIndex(x, z);
+    return i >= 0 && inHall(y, i, this.distanceToRoad(x, z), this.hw[i]);
   }
 
   /** Kept free of trees: in or near a field or the village. The margin is
@@ -1892,6 +1949,10 @@ export class Stage implements Track {
   }
 
   ceilingAt(x: number, z: number): number {
+    if (this.yards?.halls.length) {
+      const i = this.nearestIndex(x, z);
+      if (i >= 0 && inHall(this.yards, i, this.distanceToRoad(x, z), this.hw[i] - 1)) return this.ys[i] + HALL_ROOF;
+    }
     if (!this.tunnels.length) return Infinity;
     const i = this.nearestIndex(x, z);
     if (i < 0 || !this.tunnelIdx(i, 2) || this.distanceToRoad(x, z) > this.hw[i] + TUNNEL_WALL + 0.5) return Infinity;
@@ -1900,6 +1961,13 @@ export class Stage implements Track {
 
   /** Colliders for tunnel walls and arch feet, and guard rails on the switchbacks. */
   private placeSetPieces(): void {
+    // Hall walls, open at both ends.
+    for (const h of this.yards?.halls ?? [])
+      for (let i = h.a; i <= h.b; i++)
+        for (const side of [-1, 1]) {
+          const p = this.sideOf(i, side, this.hw[i] + HALL_WALL + 0.4);
+          this.addObstacle({ ...p, r: 0.5, kind: 'wall', scale: 1, h: HALL_ROOF, tx: this.dxs[i], tz: this.dzs[i] });
+        }
     for (const t of this.tunnels)
       for (let i = t.a - 2; i <= t.b + 2; i++)
         for (const side of [-1, 1]) {
@@ -2628,7 +2696,7 @@ export class Stage implements Track {
     const sw = this.switchbacks;
     for (let i = 0; i < n; i++) {
       let k = 1;
-      if (this.inTownIdx(i) || this.tunnelIdx(i, 30) || i < this.startIndex + 40 || (sw && i > sw.a - 30 && i < sw.b + 30)) k = 0;
+      if (this.inTownIdx(i) || this.tunnelIdx(i, 30) || i < this.startIndex + 40 || (sw && i > sw.a - 30 && i < sw.b + 30) || this.yardIdx(i, 25)) k = 0;
       for (const br of this.bridges) k = Math.min(k, smoothstep(br.half + 8, br.half + 30, Math.abs(i - br.i)));
       for (const c of this.crossings) k = Math.min(k, smoothstep(60, 110, Math.min(Math.abs(i - c.a), Math.abs(i - c.b))));
       for (const f of this.fords) k = Math.min(k, smoothstep(20, 50, Math.abs(i - f.i)));
@@ -3239,7 +3307,8 @@ export class Stage implements Track {
 
   /** Height the wheels feel: ground plus small surface bumps. */
   physicsHeightAt(x: number, z: number, bumpiness: number): number {
-    return this.heightAt(x, z) + valueNoise(x * 0.35, z * 0.35, 7) * bumpiness * 0.45;
+    const h = this.heightAt(x, z) + valueNoise(x * 0.35, z * 0.35, 7) * bumpiness * 0.45;
+    return this.yards?.rails.length ? h + railBump(this.yards.rails, x, z) : h;
   }
 
   normalAt(x: number, z: number, out: { x: number; y: number; z: number }): void {
@@ -3862,7 +3931,7 @@ export class Stage implements Track {
     for (let i = Math.max(1, i0); i <= Math.min(this.length - 2, i1); i += step) {
       const p = this.sideOf(i, side, this.hw[i] + off);
       // Stop where another part of the road (or a building) is too close.
-      if (this.distanceToRoad(p.x, p.z) < this.hw[i] + off - 0.7 || this.blockedByStructure(p.x, p.z) || this.inTownIdx(i) || this.nearBridge(i, kind) || this.tunnelIdx(i, 6) || this.fords.some((f) => Math.abs(f.i - i) < 16)) {
+      if (this.distanceToRoad(p.x, p.z) < this.hw[i] + off - 0.7 || this.blockedByStructure(p.x, p.z) || this.inTownIdx(i) || this.nearBridge(i, kind) || this.tunnelIdx(i, 6) || this.yardIdx(i, 4) || this.fords.some((f) => Math.abs(f.i - i) < 16)) {
         flush();
         continue;
       }
@@ -4014,7 +4083,7 @@ export class Stage implements Track {
         more,
         spots: { road: 0.62, verge: 0.38 },
         allow: (i, x, z, r) => {
-          if (this.inTownIdx(i) || this.tunnelIdx(i, 8) || this.jumpAt.some((j) => Math.abs(j - i) < 45)) return false;
+          if (this.inTownIdx(i) || this.tunnelIdx(i, 8) || this.yardIdx(i, 8) || this.jumpAt.some((j) => Math.abs(j - i) < 45)) return false;
           if (this.bridges.some((br) => Math.abs(br.i - i) < br.half + 8 || (br.over !== undefined && Math.abs(br.over - i) < br.half + 14))) return false;
           if (this.fords.some((f) => Math.abs(f.i - i) < 30) || this.crossings.some((c) => Math.abs(c.a - i) < 30 || Math.abs(c.b - i) < 30)) return false;
           const kind = this.paving.length ? this.roadKindAt(i) ?? b.roadKind : b.roadKind;

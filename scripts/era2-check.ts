@@ -55,6 +55,28 @@ for (const b of era2) {
             const z = p.z - a * p.w * sn + e * p.d * c;
             if (st.distanceToRoad(x, z) < st.halfAt(st.nearestIndex(x, z))) throw new Error(`plot ${p.id} (${p.kind}, ${p.w.toFixed(0)}x${p.d.toFixed(0)} m) reaches onto the road`);
           }
+      // Yard features: counts, and their checks.
+      const y = st.yards;
+      if (y) {
+        const grade = (a: number, b: number) => {
+          let g = 0;
+          for (let i = a; i < b; i++) g = Math.max(g, Math.abs(st.ys[i + 1] - st.ys[i]));
+          return g;
+        };
+        console.log(`             yards: halls ${y.halls.map((h) => `${h.b - h.a}m`).join(',') || 0} pads ${y.pads.map((p) => p.half.toFixed(1)).join(',') || 0} rails ${y.rails.map((r) => r.tracks).join(',') || 0} raised ${y.raised.map((r) => `${r.h.toFixed(1)}m/${r.ramp}`).join(',') || 0} · calls ${st.notes.filter((n) => n.kind === 'hall' || n.kind === 'rails' || n.kind === 'ramp').map((n) => n.extra ?? n.kind).join(' | ')}`);
+        for (const h of y.halls) {
+          // Level inside, under its roof, with nothing of the road through its walls.
+          if (grade(h.a, h.b) > 0.08) throw new Error(`hall ${h.a} too steep inside (${grade(h.a, h.b).toFixed(3)})`);
+          for (let i = h.a; i <= h.b; i += 3) if (!(st.ceilingAt(st.xs[i], st.zs[i]) < 1e5)) throw new Error(`hall ${h.a}: no roof at ${i}`);
+        }
+        const walls = st.obstacles.filter((o) => o.kind === 'wall' && o.h === 7.5);
+        for (const w of walls) {
+          const i = st.nearestIndex(w.x, w.z);
+          if (st.distanceToRoad(w.x, w.z) < st.halfAt(i) + 1) throw new Error(`hall wall on the road at ${i}`);
+        }
+        for (const p of y.pads) if (grade(p.a, p.b) > 0.12) throw new Error(`pad ${p.i} not flat (${grade(p.a, p.b).toFixed(3)})`);
+        for (const r of y.raised) if (grade(r.a, r.b) > 0.2) throw new Error(`raised yard ${r.a} ramp too steep (${grade(r.a, r.b).toFixed(3)})`);
+      } else console.log('             yards: none');
       const onPlot = st.obstacles.filter((o) => (o.kind === 'tree' || o.kind === 'rock') && st.fabricIndex.covers(o.x, o.z));
       if (onPlot.length) throw new Error(`${onPlot.length} trees or rocks on plots`);
     } catch (e) {
@@ -75,6 +97,16 @@ for (const b of era2) {
     console.log(`endless 10 km: ${(t.length / 1000).toFixed(1)} km, lands ${[...seen].join(' > ')}, blocks ${shapes.join(' ')}`);
     const ep = t.fabricIndex.plots;
     console.log(`               fabric: ${t.fabrics.size} stretches, ${ep.length} plots, ${[...t.fabrics.values()].reduce((a, f) => a + f.links.length, 0)} links`);
+    const ty = t.yards;
+    console.log(`               yards: halls ${ty.halls.length} pads ${ty.pads.length} rails ${ty.rails.length} raised ${ty.raised.length}`);
+    for (const h of ty.halls) {
+      for (let i = h.a; i <= h.b; i += 3) if (!(t.ceilingAt(t.xs[i], t.zs[i]) < 1e5)) throw new Error(`endless hall ${h.a}: no roof at ${i}`);
+      let g = 0;
+      for (let i = h.a; i < h.b; i++) g = Math.max(g, Math.abs(t.ys[i + 1] - t.ys[i]));
+      if (g > 0.08) throw new Error(`endless hall ${h.a} too steep inside (${g.toFixed(3)})`);
+    }
+    for (const p of ep)
+      for (const h of ty.halls) if (p.i > h.a - 10 && p.i < h.b + 10 && t.distanceToRoad(p.x, p.z) < t.halfAt(p.i) + 3) throw new Error(`endless plot ${p.id} inside hall ${h.a}`);
   } catch (e) {
     fails++;
     console.log('endless: FAILED', e);

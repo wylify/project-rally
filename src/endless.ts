@@ -24,6 +24,7 @@ import type { HillGround, TunnelHill } from './features';
 import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features';
 import { ENDLESS_BLOCK, denseHook, endlessFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
+import { HALL_ROOF, HALL_WALL, inHall, onRails, planYards, railBump, shapeYards, yardClear, yardHalf, yardNotes, type YardPlan } from './yards';
 import type { Fabric, Plot } from './fabric';
 import type { Fullness } from './districts';
 import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
@@ -311,7 +312,7 @@ export class EndlessTrack implements Track {
       this.fabricPrev = [];
       return;
     }
-    const f = layFabric(this, b, (i) => this.fullnessAt(i), a, e, this.cfg.seed, { blocked: (x, z) => this.clearSpot(x, z, false), prior: this.fabricPrev, firstId: this.fabricIndex.plots.length });
+    const f = layFabric(this, b, (i) => this.fullnessAt(i), a, e, this.cfg.seed, { blocked: (x, z) => this.clearSpot(x, z, false) || this.yardBlocks(x, z), prior: this.fabricPrev, firstId: this.fabricIndex.plots.length });
     this.fabrics.set(k, f);
     this.fabricIndex.add(f);
     this.fabricPrev = f.plots;
@@ -332,6 +333,8 @@ export class EndlessTrack implements Track {
   protected hills: TunnelHill[] = [];
   /** Road samples with a rock arch over them. */
   arches: number[] = [];
+  /** Era 2: halls, drift pads, rail crossings and raised yards (yards.ts), stretch by stretch. */
+  yards: YardPlan = { halls: [], pads: [], rails: [], raised: [] };
   switchbacks: Switchbacks[] = [];
   /** Ground level each switchback slope starts from (same order). */
   protected switchBases: number[] = [];
@@ -1730,6 +1733,54 @@ export class EndlessTrack implements Track {
     return Math.min(l, r) + 0.3 * Math.max(l, r);
   }
 
+  /** Era 2: halls, drift pads, rail crossings and raised yards in stretch `k`
+   *  of an era-2 land, once its heights are final and its older set pieces chosen. */
+  protected dressYards(k: number): void {
+    const lo = k * SLOT + 90;
+    const hi = Math.min((k + 1) * SLOT, this.final) - 90;
+    if (hi - lo < 200 || hi > this.finishIndex - 150) return;
+    const b = this.biomeAt((lo + hi) >> 1);
+    if (!b.family || this.biomeAt(lo - 100).id !== b.id || this.biomeAt(hi + 100).id !== b.id) return;
+    const free = (a: number, e: number): boolean => {
+      if (this.tunnels.some((t) => t.a < e + 80 && t.b > a - 80) || this.fords.some((f) => f.i > a - 80 && f.i < e + 80) || this.arches.some((i) => i > a - 90 && i < e + 90)) return false;
+      if (this.switchbacks.some((sw) => a < sw.b + 150 && e > sw.a - 150)) return false;
+      const mid = (a + e) >> 1;
+      const gantry = START + Math.round((mid - START) / this.sectorLen) * this.sectorLen;
+      if (Math.abs(mid - gantry) < (e - a) / 2 + 40) return false;
+      if (this.shelf && [a - 60, mid, e + 60].some((j) => Math.abs(this.shelfAt(j)) > 0.1)) return false;
+      // Not over a jump (crests are levelled out and their calls dropped).
+      return !this.notesIn(a - 60, e + 20).some((n) => n.kind === 'jump');
+    };
+    const plan = planYards(this, b, (i) => this.fullnessAt(i), this.notesIn(lo, hi), lo, hi, this.cfg.seed ^ Math.imul(k + 1, 0x2545f491), free);
+    if (!plan.halls.length && !plan.pads.length && !plan.rails.length && !plan.raised.length) return;
+    for (let j = lo - 40; j < hi + 40; j++) {
+      const base = this.halfAt(j);
+      const w = yardHalf(plan, j, base);
+      if (w !== base) this.widths[j] = w;
+    }
+    // No lean through them, eased off either side.
+    const flat = (j: number) => plan.halls.some((h) => j > h.a - 25 && j < h.b + 25) || plan.pads.some((p) => j > p.a - 25 && j < p.b + 25) || plan.raised.some((y) => j > y.a - 25 && j < y.b + 25);
+    for (let j = lo - 40; j < hi + 40; j++) if (this.bank[j] && flat(j)) this.bank[j] = 0;
+    shapeYards(plan, this.ys);
+    this.featureNotes = this.featureNotes.filter((n) => !(n.kind === 'crest' && yardClear(plan, n.index + 40)));
+    for (const n of this.notesIn(lo - 60, hi + 60)) if (n.crest && yardClear(plan, n.index)) n.crest = false;
+    for (const n of yardNotes(plan, this.notesIn(lo - 10, hi + 40))) this.addCall(n);
+    this.yards.halls.push(...plan.halls);
+    this.yards.pads.push(...plan.pads);
+    this.yards.rails.push(...plan.rails);
+    this.yards.raised.push(...plan.raised);
+    this.spans.push(...plan.halls);
+  }
+
+  /** Hall shells and the railway either side of a crossing keep plots off. */
+  private yardBlocks(x: number, z: number): boolean {
+    const y = this.yards;
+    if (y.rails.length && onRails(y.rails, x, z, 3)) return true;
+    if (!y.halls.length) return false;
+    const i = this.nearestIndex(x, z);
+    return i >= 0 && inHall(y, i, this.distanceToRoad(x, z), this.halfAt(i));
+  }
+
   /** Perhaps a tunnel, a ford or a rock arch somewhere in stretch `k` of the road. */
   protected dressSlot(k: number): void {
     if (k === 0) return;
@@ -1866,6 +1917,10 @@ export class EndlessTrack implements Track {
   }
 
   ceilingAt(x: number, z: number): number {
+    if (this.yards.halls.length) {
+      const i = this.nearestIndex(x, z);
+      if (i >= 0 && inHall(this.yards, i, this.distanceToRoad(x, z), this.halfAt(i) - 1)) return this.ys[i] + HALL_ROOF;
+    }
     if (!this.tunnels.length) return Infinity;
     const i = this.nearestIndex(x, z);
     if (i < 0 || !this.tunnelIdx(i, 2) || this.distanceToRoad(x, z) > this.halfAt(i) + TUNNEL_WALL + 0.5) return Infinity;
@@ -2146,7 +2201,8 @@ export class EndlessTrack implements Track {
   }
 
   physicsHeightAt(x: number, z: number, bumpiness: number): number {
-    return this.heightAt(x, z) + valueNoise(x * 0.35, z * 0.35, 7) * bumpiness * 0.45;
+    const h = this.heightAt(x, z) + valueNoise(x * 0.35, z * 0.35, 7) * bumpiness * 0.45;
+    return this.yards.rails.length ? h + railBump(this.yards.rails, x, z) : h;
   }
 
   normalAt(x: number, z: number, out: { x: number; y: number; z: number }): void {
@@ -2499,7 +2555,7 @@ export class EndlessTrack implements Track {
   /** Whether a pool `r` across may lie at (x, z) by sample i (hook: add to it). */
   protected mudAllowed(i: number, x: number, z: number, r: number): boolean {
     if (i < START + 80 || (Number.isFinite(this.finishIndex) && i > this.finishIndex - 60)) return false;
-    if (this.tunnelIdx(i, 8) || this.fords.some((f) => Math.abs(f.i - i) < 30)) return false;
+    if (this.tunnelIdx(i, 8) || this.fords.some((f) => Math.abs(f.i - i) < 30) || this.yards.halls.some((h) => i > h.a - 8 && i < h.b + 8)) return false;
     // (As clearSpot, less what reads the built ground.)
     if ((this.pads.length && padWeight(this.pads, this.base.seed, x, z) > 0) || (this.junctions.length && onJunctionOf(this.junctions, x, z, 4))) return false;
     if (this.skiRuns.some((sr) => pisteDistOf(sr, x, z) < sr.half + 10) || (this.aqueducts.length && this.underAqueduct(x, z, 6))) return false;
@@ -2592,6 +2648,9 @@ export class EndlessTrack implements Track {
     const at = (i: number, side: number, off: number) => ({ x: this.xs[i] - this.dzs[i] * side * off, z: this.zs[i] + this.dxs[i] * side * off });
     for (const t of this.tunnels)
       for (let i = Math.max(a, t.a - 2); i <= Math.min(b - 1, t.b + 2); i++) for (const side of [-1, 1]) add({ ...at(i, side, this.halfAt(i) + TUNNEL_WALL + 0.45), r: 0.5, kind: 'wall', scale: 1, h: 9, tx: this.dxs[i], tz: this.dzs[i] });
+    // Hall walls, open at both ends.
+    for (const h of this.yards.halls)
+      for (let i = Math.max(a, h.a); i <= Math.min(b - 1, h.b); i++) for (const side of [-1, 1]) add({ ...at(i, side, this.halfAt(i) + HALL_WALL + 0.4), r: 0.5, kind: 'wall', scale: 1, h: HALL_ROOF, tx: this.dxs[i], tz: this.dzs[i] });
     for (const i of this.arches)
       if (i >= a && i < b)
         for (const side of [-1, 1])
@@ -2926,6 +2985,7 @@ export class EndlessTrack implements Track {
       // Set pieces are chosen once a whole stretch has its heights.
       if ((this.slots + 1) * SLOT <= this.final || (genEnd && this.final >= this.xs.length && this.slots * SLOT < this.final)) {
         this.dressSlot(this.slots);
+        if (this.fabricOn) this.dressYards(this.slots);
         this.dressVistas(this.slots);
         this.slots++;
         continue;

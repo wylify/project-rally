@@ -19,6 +19,7 @@ import type { District, Fullness } from './districts';
 import { densityAt, districtAt } from './districts';
 import type { CoveredSpan } from './features';
 import type { Fabric } from './fabric';
+import { HALL_ROOF, HALL_WALL, TRACK_GAP, type YardPlan } from './yards';
 import { clamp, stream } from './noise';
 import type { Track } from './stage';
 
@@ -31,6 +32,8 @@ export type SetRoad = Track & {
   /** Endless: the fullness around a sample, built block by block. */
   fullnessAt?(i: number): Fullness | null;
   spans?: CoveredSpan[];
+  /** Era 2 road features: halls, drift pads (with their cones), rail crossings, raised yards. */
+  yards?: YardPlan | null;
   /** Stage: the whole stage's fabric (fabric.ts). */
   fabric?: Fabric | null;
   /** Endless: the fabric of each stretch of STRETCH m, by stretch number. */
@@ -164,6 +167,7 @@ export abstract class SetPieces<S extends Built = Built> {
     const out = s ?? ({ group: new THREE.Group() } as S);
     out.group.add(this.debugPosts(a, e));
     out.group.add(debugFabric(fabric));
+    if (this.road.yards) out.group.add(this.debugYards(a, e));
     return out;
   }
 
@@ -205,6 +209,48 @@ export abstract class SetPieces<S extends Built = Built> {
       mesh.setMatrixAt(n, m);
       const spanned = r.spans?.some((t) => i >= t.a && i <= t.b);
       mesh.setColorAt(n, spanned ? c.set(0xffffff) : c.setHSL(0.33 * (1 - d), 0.85, 0.5));
+    });
+    return mesh;
+  }
+
+  /** ?debug=districts: hall walls (orange, roof high), rails across the road
+   *  (steel), cones on the drift pads (yellow), raised yards (cyan posts). */
+  private debugYards(a: number, e: number): THREE.Object3D {
+    const r = this.road;
+    const y = r.yards!;
+    const boxes: { x: number; y: number; z: number; rot: number; w: number; h: number; d: number; c: number }[] = [];
+    for (const h of y.halls)
+      for (let i = Math.max(a, h.a); i <= Math.min(e - 1, h.b); i += 2)
+        for (const sd of [-1, 1]) {
+          const p = this.side(i, sd, this.half(i) + HALL_WALL + 0.4);
+          boxes.push({ x: p.x, y: r.ys[i], z: p.z, rot: Math.atan2(r.dxs[i], r.dzs[i]), w: 0.4, h: HALL_ROOF, d: 2, c: 0xff8a20 });
+        }
+    for (const rc of y.rails) {
+      if (rc.i < a || rc.i >= e) continue;
+      for (let t = 0; t < rc.tracks; t++)
+        for (const g of [-0.72, 0.72]) {
+          const o = (t - (rc.tracks - 1) / 2) * TRACK_GAP + g;
+          boxes.push({ x: rc.x - rc.uz * o, y: r.ys[rc.i] + 0.05, z: rc.z + rc.ux * o, rot: Math.atan2(rc.ux, rc.uz), w: 0.12, h: 0.15, d: 60, c: 0x9aa4b0 });
+        }
+    }
+    for (const p of y.pads) if (p.i >= a && p.i < e) for (const c of p.cones) boxes.push({ x: c.x, y: r.heightAt(c.x, c.z), z: c.z, rot: 0, w: 0.4, h: 0.7, d: 0.4, c: 0xffd020 });
+    for (const yd of y.raised)
+      for (const i of [yd.a, yd.a + yd.ramp, yd.b - yd.ramp, yd.b])
+        if (i >= a && i < e) {
+          const p = this.side(i, -1, this.half(i) + 1.2);
+          boxes.push({ x: p.x, y: r.ys[i], z: p.z, rot: 0, w: 0.3, h: 4, d: 0.3, c: 0x30e0f0 });
+        }
+    const mesh = new THREE.InstancedMesh(UNIT_BOX, DEBUG_MAT, Math.max(1, boxes.length));
+    mesh.userData.shared = true;
+    mesh.count = boxes.length;
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const c = new THREE.Color();
+    boxes.forEach((b, n) => {
+      m.compose(new THREE.Vector3(b.x, b.y, b.z), q.setFromAxisAngle(up, b.rot), new THREE.Vector3(b.w, b.h, b.d));
+      mesh.setMatrixAt(n, m);
+      mesh.setColorAt(n, c.set(b.c));
     });
     return mesh;
   }

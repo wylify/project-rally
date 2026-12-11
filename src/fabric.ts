@@ -116,6 +116,7 @@ export interface FabricRoad {
   halfAt(i: number): number;
   heightAt(x: number, z: number): number;
   distanceToRoad(x: number, z: number): number;
+  nearestIndex(x: number, z: number): number;
   waterLevel: number | null;
 }
 
@@ -335,7 +336,9 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
         for (let a = 0; fits && a <= nx; a++)
           for (let e = 0; e <= nz; e++) {
             const p = toWorld(c.x, c.z, rot, (a / nx - 0.5) * w, (e / nz - 0.5) * dep);
-            if (road.distanceToRoad(p.x, p.z) < road.halfAt(ci) + 1.2 || wet(p.x, p.z) || o.blocked?.(p.x, p.z)) {
+            // (The width where the road is nearest: drift pads widen it at a corner.)
+            const ni = road.nearestIndex(p.x, p.z);
+            if (road.distanceToRoad(p.x, p.z) < Math.max(road.halfAt(ci), road.halfAt(ni < 0 ? ci : ni)) + 1.2 || wet(p.x, p.z) || o.blocked?.(p.x, p.z)) {
               fits = false;
               break;
             }
