@@ -194,6 +194,7 @@ function drive(spec: TrailSpec, kind: RouteKind, plan: TrailTrack): Result {
   const wps = route(kind, plan);
   // (DEBUGLEG=n prints the route round waypoint n.)
   const dbg = Deno.env.get('DEBUGLEG');
+  const trace = !!Deno.env.get('TRACEP');
   if (dbg) for (let i = Math.max(0, +dbg - 4); i < Math.min(wps.length, +dbg + 3); i++) console.log('   wp', i, wps[i].x.toFixed(0), wps[i].z.toFixed(0), wps[i].through ?? '');
   const forever = !Number.isFinite(t.finishIndex);
   const planGates = plan.gates.filter((g) => g.index < (forever ? FOREVER : t.finishIndex) - 30);
@@ -248,7 +249,10 @@ function drive(spec: TrailSpec, kind: RouteKind, plan: TrailTrack): Result {
       car.p.y = t.heightAt(car.p.x, car.p.z) + 0.5;
       time += DT;
       // As simStep in main.ts.
+      const was = progress;
       progress = run.follow(car.p.x, car.p.z, progress);
+      // (TRACEP=1 prints each jump of the car's place along the trail.)
+      if (trace && Math.abs(progress - was) > 60) console.log('    jump', was, '->', progress, 'nearestIndex', t.nearestIndex(car.p.x, car.p.z), 'car', car.p.x.toFixed(0), car.p.z.toFixed(0), 'passed', run.passed, 'wp', wp);
       if (progress > maxProgress) maxProgress = progress;
       const wrongNow = run.wrongWay(car, progress);
       wrongWayTime = wrongNow ? wrongWayTime + DT : Math.max(0, wrongWayTime - DT * 3);
@@ -277,7 +281,7 @@ function drive(spec: TrailSpec, kind: RouteKind, plan: TrailTrack): Result {
         if (d > g.half + 3) r.outOfOrder.push(`gate ${k + 1} (sample ${g.index}) registered with the car ${d.toFixed(1)} m from its middle (half width ${g.half.toFixed(1)})`);
         expectNext = k + 1;
       }
-      if (!forever && progress >= t.finishIndex && run.canFinish()) {
+      if (!forever && (progress >= t.finishIndex || run.crossedFinish(prev, car.p)) && run.canFinish()) {
         r.finished = true;
         wp = wps.length;
       }

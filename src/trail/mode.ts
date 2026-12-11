@@ -161,6 +161,12 @@ export function parseTrailCode(text: string): TrailSpec | null {
 // ------------------------------------------------------------------ the run
 /** Samples either side of the car's progress searched for the route, far off it. */
 const OFF_SCAN = 600;
+/** Samples back from the last gate passed that the car's place along the
+ *  trail may still be judged at when off the trail (TrailRun.follow). */
+const FOLLOW_BACK = 60;
+/** Room beyond the trail's edge either side still counted as through the
+ *  finish (m): its gantry's posts stand out there. */
+const FINISH_REACH = 6;
 
 /** Metres past a gate (along the trail) from which it counts as missed:
  *  the HUD says to go back for it. */
@@ -253,12 +259,12 @@ export class TrailRun {
   /** The trail sample nearest (x, z): searched within OFF_SCAN of `progress`
    *  (the car's place along the trail), so a stretch of trail looping back
    *  close by never counts. */
-  nearest(x: number, z: number, progress: number): number {
+  nearest(x: number, z: number, progress: number, floor = 0): number {
     const tr = this.track;
     let best = Infinity;
     let at = progress;
     const n = Math.min(tr.xs.length, tr.final);
-    for (let k = Math.max(0, progress - OFF_SCAN); k < Math.min(n, progress + OFF_SCAN); k++) {
+    for (let k = Math.max(floor, progress - OFF_SCAN); k < Math.min(n, progress + OFF_SCAN); k++) {
       const q = (tr.xs[k] - x) ** 2 + (tr.zs[k] - z) ** 2;
       if (q < best) {
         best = q;
@@ -329,13 +335,36 @@ export class TrailRun {
   /** The car's place along the trail (its `progress`) after it moved to
    *  (x, z), from where it was (`progress`). */
   follow(x: number, z: number, progress: number): number {
-    const idx = this.track.nearestIndex(x, z);
+    const tr = this.track;
+    const idx = tr.nearestIndex(x, z);
     if (idx >= 0 && Math.abs(idx - progress) < 150) return idx;
+    // The stretch of trail the car is on its way along: from a little before
+    // the last gate passed to a little past the next one (or the finish).
+    // Off the trail, the car's place is only ever looked for in there, so a
+    // pass of the trail from earlier on that comes close (a trail winding
+    // back near itself) never holds it back short of the gates and finish
+    // still to come.
+    const from = Math.max(tr.startIndex, this.lastGate - FOLLOW_BACK);
+    const g = this.nextGate();
+    const to = g ? g.index + GATE_MISSED_PAST * 2 : Infinity;
+    // On the trail at a place far from the last one, but in that stretch (a
+    // line cut across a long bend): there.
+    if (idx >= from && idx <= to) return idx;
     // Further off the trail than its ground's nearest-sample map reaches
-    // (~40 m), or nearest a stretch of it far along (a line cut across a
-    // bend): the nearest sample within OFF_SCAN, so the trail ahead keeps
-    // being built, gates, finish and ground, wherever the car goes.
-    return this.nearest(x, z, progress);
+    // (~40 m), or nearest a stretch of it far along: the nearest sample
+    // within OFF_SCAN, so the trail ahead keeps being built, gates, finish
+    // and ground, wherever the car goes.
+    return this.nearest(x, z, Math.max(progress, from), from);
+  }
+
+  /** Whether the car's move from `from` to `to` (one physics step) went over
+   *  the finish line, between its posts, with every gate passed: the finish
+   *  counts however the car's place along the trail was judged. */
+  crossedFinish(from: { x: number; z: number }, to: { x: number; z: number }): boolean {
+    const tr = this.track;
+    const f = tr.finishIndex;
+    if (!this.canFinish() || !Number.isFinite(f) || f >= tr.xs.length) return false;
+    return throughGate(tr, { index: f, half: tr.halfAt(f) + FINISH_REACH, warn: false }, from.x, from.z, to.x, to.z);
   }
 
   /** Whether the car, at `progress`, is driving the wrong way (what the

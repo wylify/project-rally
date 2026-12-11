@@ -133,6 +133,39 @@ the generator cuts shelf roads into slopes (a bank on one side, a drop on the ot
 lake where the generator session already changed causeway sides. If the user still sees a wall **on this branch**,
 it is the generator's ground shape, for the generator session.
 
+## Follow-up after the reshaped stages (Heather Tracks finish)
+
+After the generator rework was merged into `trail/wp0`, the bench failed one
+drive: Heather Tracks with detours. All 23 gates counted, but the finish was
+never built and never counted.
+
+**Why.** The reshaped Heather Tracks winds back close to an earlier part of
+itself near the end. When the car was well off the trail (more than ~40 m),
+the game looked for "where along the trail am I" anywhere within 600 m
+either way, and the earlier pass of the trail was nearer. The car's place
+slid back to about two thirds of the way along, so the game stopped building
+the trail ahead, and the finish line, 2.7 km further on by the trail, never
+appeared and could not count.
+
+**Fix** (`src/trail/mode.ts`, one line in `src/main.ts`):
+- Off the trail, the car's place is only looked for from a little before the
+  last gate passed (60 m) onward. A gate already passed is behind you, so an
+  earlier stretch of trail can no longer hold you back. Driving back along
+  the trail itself (the WRONG WAY case) works as before.
+- If the car is right on the trail somewhere between the last gate and just
+  past the next one, that place is taken at once, even if it is a long way
+  along (a corner cut across a long bend).
+- Once every gate is passed, driving through the finish gantry (between its
+  posts) always counts, however the car's place along the trail was judged.
+
+**Checks after the fix:** player bench 84/84 (0 fails), typecheck clean,
+trail-gates-test 47/47, trail-codes-check 0 fails, trail-recover-test only the
+known High Pasture steep-bank case (left alone), trail-fingerprint identical
+to `docs/baselines/trail-fingerprint-wip.txt` with 0 streaming mismatches,
+trail-bench every gate on all 6 stages with 0 buggy resets, rally baselines
+(era, tire, crash, fingerprint 120) byte-identical. `TRACEP=1` on the player
+bench now prints every jump of the car's place along the trail.
+
 ## Things to know
 
 - **A little more streaming work.** More ground patches get built (along gate corridors and earlier near the car),

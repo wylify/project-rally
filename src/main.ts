@@ -3431,7 +3431,7 @@ function simStep(inp: DriveInput): void {
     if (trailRun.step(prevP, car.p, raceTime)) showGateTime(trailRun);
     // No sector splits on a trail: the smoke gates are its checkpoints, and
     // the finish counts only once all are passed (the hint says so).
-    if (progress >= stage.finishIndex && trailRun.canFinish()) finishRun();
+    if ((progress >= stage.finishIndex || trailRun.crossedFinish(prevP, car.p)) && trailRun.canFinish()) finishRun();
   } else if (state === 'running') {
     while (splitIdx < stage.checkpoints.length && progress >= stage.checkpoints[splitIdx] && progress - stage.checkpoints[splitIdx] < 40) {
       splits.push(raceTime);
