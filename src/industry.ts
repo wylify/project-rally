@@ -1,27 +1,101 @@
-// Set pieces of the industrial lands (Rust Yards, Docklands): halls, cranes,
-// containers, rail yards, gas stations, the works' skyline and their life.
-// WP0: the frame only (nothing is placed yet). WP3 fills it, on the plots
-// that fabric.ts (WP0b) lays out from the road. See docs/new-biomes-plan.md.
+// Set pieces of the industrial lands (Rust Yards, Docklands): the hall shells
+// the road drives through, rails and crossing signs, loading platforms,
+// drift-pad cones, brick terraces and sheds, the works' districts, quays and
+// ships, a skyline of chimneys and cranes, sodium lamps at night, smoke and
+// steam. WP3. The plots come from fabric.ts (WP0b) through the town kit
+// (WP3a); this module is the family's style on top of it.
+// See docs/biome-handover/wp3-industry.md.
 
+import * as THREE from 'three';
+import { knock } from './knock';
 import type { Biome } from './biomes';
 import { SetPieces } from './setpieces';
-import { buildTown } from './townKitMesh';
-import type { TownHooks } from './townKitMesh';
 import type { Built, SetRoad, StretchCtx } from './setpieces';
+import { buildTown } from './townKitMesh';
+import type { Kit, TownHooks } from './townKitMesh';
+import { coneMesh, hall, padCones, platform, railCrossing } from './industryMesh';
+import { flicker, glowMaterial, newFx, shaftMaterial } from './industryParts';
+import type { Fx } from './industryParts';
+import { drawInto, industryHooks } from './industryTown';
+import { districtLandmarks } from './industryDistricts';
+import type { CellOwners } from './industryHarbour';
+import { smokeFor, tickSmoke, skyline } from './industrySky';
+import type { Smoke } from './industrySky';
 
 /** Salt of this module's stretch seeds. Never change it once shipped. */
 const SALT = 0x1d0f4e7a;
 
-export class Industry extends SetPieces<Built> {
+interface IndustryBuilt extends Built {
+  smoke?: Smoke;
+  /** Sample range the stretch covers. */
+  a: number;
+  e: number;
+}
+
+export class Industry extends SetPieces<IndustryBuilt> {
+  private time = 0;
+  /** Which stretch dresses each 120 m cell of the quay. */
+  private readonly cells: CellOwners = new Map();
+
   constructor(road: SetRoad, b: Biome, seed: number) {
     super(road, b, seed, 'industrial', SALT);
     this.start();
   }
 
-  /** The style: pieces of the town kit this family replaces (townKitMesh.ts, TownHooks). WP3 fills it. */
-  protected readonly hooks: Partial<TownHooks> = {};
+  /** The style: pieces of the town kit this family replaces (townKitMesh.ts, TownHooks). */
+  protected readonly hooks: Partial<TownHooks> = industryHooks();
 
-  protected build(ctx: StretchCtx): Built | null {
-    return buildTown(ctx, this.road, this.hooks);
+  protected build(ctx: StretchCtx): IndustryBuilt | null {
+    const fx: Fx = newFx();
+    const road = this.road;
+    const yards = road.yards;
+    let seed = 0;
+    drawInto(fx);
+    let built: Built | null;
+    try {
+      built = buildTown(ctx, road, this.hooks, (k: Kit) => {
+        seed = ctx.k;
+        if (yards) {
+          for (const h of yards.halls) if (h.b >= ctx.a && h.a <= ctx.e) hall(k, fx, h, ctx.a, ctx.e);
+          for (const rc of yards.rails) if (rc.i >= ctx.a && rc.i < ctx.e) railCrossing(k, rc, ctx.a, ctx.e);
+          for (const y of yards.raised) if (y.b >= ctx.a && y.a <= ctx.e) platform(k, y, ctx.a, ctx.e);
+        }
+        districtLandmarks(k, fx, ctx, road, (i) => this.district(i), (i) => this.density(i), this.cells);
+        skyline(k, fx, ctx, road, (i) => this.density(i));
+      });
+    } finally {
+      drawInto(null);
+    }
+    void seed;
+    if (!built) return null;
+    const s = built as IndustryBuilt;
+    s.a = ctx.a;
+    s.e = ctx.e;
+    const g = s.group;
+    // Glow, light shafts, cones and smoke are meshes of their own (a few draw calls a stretch).
+    const add = (geo: THREE.BufferGeometry | null, mat: THREE.Material) => {
+      if (!geo) return;
+      const m = new THREE.Mesh(geo, mat);
+      g.add(m);
+    };
+    add(fx.glow.geometry(), glowMaterial());
+    add(fx.shafts.geometry(), shaftMaterial());
+    if (yards) coneMesh(g, padCones(yards.pads, ctx.a, ctx.e, (x, z) => road.heightAt(x, z)));
+    s.smoke = smokeFor(g, fx.smoke, ctx.biome) ?? undefined;
+    return s;
+  }
+
+  protected tick(s: IndustryBuilt, dt: number, index: number, camera: THREE.Vector3): void {
+    if (s.smoke && index >= s.a - 700 && index <= s.e + 700) tickSmoke(s.smoke, this.time, dt, camera);
+  }
+
+  update(dt: number, index: number, camera: THREE.Vector3): void {
+    this.time += dt;
+    flicker(this.time);
+    super.update(dt, index, camera);
+  }
+
+  protected release(s: IndustryBuilt): void {
+    knock.forget(s.group);
   }
 }
