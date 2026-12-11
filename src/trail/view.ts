@@ -24,6 +24,7 @@ import type { Pal } from '../endlessMesh';
 import { strip } from '../ground';
 import type { DV, Drape } from '../ground';
 import { retroUniforms } from '../retro';
+import { TILE_M } from '../endless';
 import type { Piece, Tile } from '../endless';
 import type { CardInst, Inst } from '../stageMesh';
 import { fbm, lerp, mulberry32, smoothstep, valueNoise } from '../noise';
@@ -92,6 +93,9 @@ const TRACK_CHUNK = 30;
  *  small things are dropped: about 84% fogged, and a pixel there is several
  *  metres across, so nothing visible goes. */
 const DETAIL_FOG = 0.85;
+/** Tiles whose middle is this near the car (m) are built once the trail
+ *  first reaching them is carved (TrailView.tileReady). */
+const NEAR_TILE = 450;
 
 /** A piece's small-things mesh and its ground circle (x, z, radius). */
 interface Detail {
@@ -216,6 +220,23 @@ export class TrailView extends EndlessView {
       details.push({ mesh: o, x: sph.center.x, z: sph.center.z, r: sph.radius });
     }
     group.userData.details = details;
+  }
+
+  /** A tile near the car is built as soon as the stretch of trail that first
+   *  reaches it is carved, not only once every later stretch passing near it
+   *  is too: a trail winds back on itself (switchbacks, a loop round a hill,
+   *  a player's own line across open ground), and the tile beside the car
+   *  would otherwise wait for a stretch kilometres on, leaving the low far
+   *  land showing through as a hole with a wall of grass round it. A later
+   *  stretch carved into it rebuilds it (its version changes), long before
+   *  the car gets there. */
+  protected override tileReady(t: Tile, carX: number, carZ: number): boolean {
+    if (super.tileReady(t, carX, carZ)) return true;
+    const tr = this.track;
+    if (tr.stamped <= t.reachMin + 45) return false;
+    const dx = t.x0 + TILE_M / 2 - carX;
+    const dz = t.z0 + TILE_M / 2 - carZ;
+    return dx * dx + dz * dz < NEAR_TILE * NEAR_TILE;
   }
 
   override update(progress: number, carX: number, carZ: number, camX: number, camZ: number, deadline: number): boolean {

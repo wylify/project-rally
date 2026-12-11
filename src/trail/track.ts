@@ -631,10 +631,29 @@ export class TrailTrack extends EndlessTrack {
     let k = this.gates.length;
     while (k > 0 && this.gates[k - 1].index > g.index) k--;
     this.gates.splice(k, 0, g);
+    // Ground along the straight way to it from the gate before, and on to the next.
+    this.reachWay(k > 0 ? this.gates[k - 1].index : START, g.index);
+    if (k + 1 < this.gates.length) this.reachWay(g.index, this.gates[k + 1].index);
     // The background forest may have grown here before the gate was decided:
     // fell what stands in its mouth (populateTile does the same for a tile
     // grown after it, so the trees left never depend on which came first).
     this.fell(this.xs[g.index], this.zs[g.index], g.half + 30, (o) => this.inGateMouth(o.x, o.z));
+  }
+
+  /** Terrain wanted along the straight way from sample a to sample b (one
+   *  gate to the next): players take their own line between gates, and the
+   *  out-of-bounds corridor follows it too (TrailRun.offBy), so the ground
+   *  is built there as well as round the trail. Counted as reached by the
+   *  samples between, so it streams in and out with them. */
+  private reachWay(a: number, b: number): void {
+    const ax = this.xs[a];
+    const az = this.zs[a];
+    const L = Math.hypot(this.xs[b] - ax, this.zs[b] - az);
+    const n = Math.ceil(L / 40);
+    for (let k = 1; k < n; k++) {
+      const u = k / n;
+      this.reachPoint(ax + (this.xs[b] - ax) * u, az + (this.zs[b] - az) * u, Math.round(a + (b - a) * u));
+    }
   }
 
   /** In some gate's mouth: within its width and 3 m more of the trail, about
@@ -850,6 +869,7 @@ export class TrailTrack extends EndlessTrack {
       // The finish is near enough to be the last mark.
       if (end - from <= gmax) {
         this.gatesDone = true;
+        if (end < this.xs.length) this.reachWay(this.gates.length ? this.gates[this.gates.length - 1].index : START, end);
         break;
       }
       const lo = from + this.gateMin;
