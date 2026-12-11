@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { SURF, surfaceAtlas } from './atlas';
 import { retroMaterial } from './retro';
+import { settings } from './settings';
 import { GB } from './structures';
 import type { P3 } from './highlandMesh';
 import { beam } from './highlandMesh';
@@ -144,3 +145,6 @@ export function flicker(time: number): void {
 }
 
 export { beam };
+
+/** Lower graphics settings draw less of the extras (machinery, skyline, cargo), as the kit drops its third row. */
+export const lowGraphics = (): boolean => settings.graphics !== 'high';

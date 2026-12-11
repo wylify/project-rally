@@ -10,7 +10,7 @@ import { rope, beam } from './highlandMesh';
 import type { P3 } from './highlandMesh';
 import { stream } from './noise';
 import type { StretchCtx, SetRoad } from './setpieces';
-import { mul, bar, frustum } from './industryParts';
+import { mul, bar, frustum, lowGraphics } from './industryParts';
 import type { Fx } from './industryParts';
 import { hullShape } from './industryTown';
 import type { Kit } from './townKitMesh';
@@ -174,7 +174,7 @@ function ship(k: Kit, r: () => number, cx: number, cz: number, L: number, B: num
   gb.box(ax, deck + 14.5, 0, 0.2, 5, 0.2, 0x4a4a4e);
   // Deck cargo: container stacks forward of the bridge, or a pair of deck cranes.
   if (boxes) {
-    const bays = Math.floor((L * 0.55) / 12.4);
+    const bays = Math.floor((L * (lowGraphics() ? 0.3 : 0.55)) / 12.4);
     const rows = Math.max(2, Math.floor((B - 2) / 2.6));
     for (let bi = 0; bi < bays; bi++)
       for (let ri = 0; ri < rows; ri++) {

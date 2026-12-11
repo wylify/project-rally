@@ -8,7 +8,7 @@ import { SURF, surfaceAtlas } from './atlas';
 import type { Biome } from './biomes';
 import { retroMaterial } from './retro';
 import { GB } from './structures';
-import { sharedMat, frustum, mul } from './industryParts';
+import { sharedMat, frustum, mul, lowGraphics } from './industryParts';
 import type { Fx, SmokeSource } from './industryParts';
 import type { SetRoad, StretchCtx } from './setpieces';
 import type { Kit } from './townKitMesh';
@@ -154,7 +154,8 @@ export function skyline(k: Kit, fx: Fx, ctx: StretchCtx, roadIn: SetRoad, densit
   const mid = (ctx.a + ctx.e) >> 1;
   const d = density(mid);
   const r = ctx.rng;
-  const n = d < 0.15 ? (r() < 0.35 ? 1 : 0) : 1 + Math.floor(d * 2.5 + r());
+  let n = d < 0.15 ? (r() < 0.35 ? 1 : 0) : 1 + Math.floor(d * 2.5 + r());
+  if (lowGraphics()) n = Math.min(n, 1);
   if (!n) return;
   const { gb, win, night, b } = k;
   const tint = (hex: number) => haze(b, hex, 0.52);

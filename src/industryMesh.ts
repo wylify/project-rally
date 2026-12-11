@@ -12,7 +12,7 @@ import { stream } from './noise';
 import { retroMaterial } from './retro';
 import { GB } from './structures';
 import type { P3 } from './highlandMesh';
-import { beam, bar, frustum, mul, framePoint, yawOf, RUST, BRICK_RED, SAFETY, sharedMat } from './industryParts';
+import { beam, bar, frustum, mul, framePoint, yawOf, lowGraphics, RUST, BRICK_RED, SAFETY, sharedMat } from './industryParts';
 import type { Frame, Fx, V3 } from './industryParts';
 import type { Kit } from './townKitMesh';
 import { obox } from './townKitMesh';
@@ -146,7 +146,7 @@ export function hall(k: Kit, fx: Fx, h: CoveredSpan, lo: number, hi: number): vo
         }
       }
       // Machinery between the road and the wall.
-      if (c >= start + 2 && c <= end - 2 && rb() < 0.62) {
+      if (c >= start + 2 && c <= end - 2 && rb() < (lowGraphics() ? 0.3 : 0.62)) {
         const at = Math.round(c + (rb() - 0.5) * 3);
         const s = sd * (half(at) + 1.35);
         machine(gb, rb, P(at, s, 0), yawOf(r, at), Math.floor(rb() * 5));
