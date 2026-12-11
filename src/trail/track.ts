@@ -220,6 +220,13 @@ const FINISH_RUN = 260;
  *  gullies) is smoothed only where it would pass those limits. Far out
  *  (BANK_FREE m from the trail, over the last 9 m) the land is let go, to meet the ground the
  *  trail never reaches. */
+/** Round 6: a causeway runs this far above a lake (it was 2.8: a grass
+ *  ridge over a mirror), with SHALLOW deep muddy shallows SHALLOW_WIDE metres
+ *  out at its sides. (Above WATER_CLEAR, and the car is not reset in the
+ *  shallows: that is under water - 0.2 at its middle.) */
+const CAUSEWAY = 1.3;
+const SHALLOW = 0.3;
+const SHALLOW_WIDE = 3;
 const CORRIDOR = 8;
 const ALONG_MAX = 0.38;
 /** The steepest grade through a hairpin (a turn of 90 degrees or more within 30 m). */
@@ -388,7 +395,7 @@ export class TrailTrack extends EndlessTrack {
     this.base.swell = fitSwell((a) => {
       this.base.swell = a;
       this.computeWater();
-      const floor = this.waterLevel === null ? -Infinity : this.waterLevel + 2.8;
+      const floor = this.waterLevel === null ? -Infinity : this.waterLevel + CAUSEWAY;
       const raw = new Array<number>(N);
       for (let s = 0; s < N; s++) raw[s] = Math.max(floor, this.land(px[s], pz[s]));
       return climbingPerKm(landProfile(raw, rel.grade), 0, N);
@@ -420,7 +427,7 @@ export class TrailTrack extends EndlessTrack {
     const from = this.final;
     super.finalizeChunk();
     const water = this.waterLevel;
-    const floor = water === null ? -Infinity : water + 2.8;
+    const floor = water === null ? -Infinity : water + CAUSEWAY;
     const raw = this.raw;
     const n = raw.length;
     // (Two box blurs of radius 10: a triangle 41 m wide.)
@@ -475,7 +482,12 @@ export class TrailTrack extends EndlessTrack {
     // (By a lake the trail keeps to its causeway.)
     const water = this.waterLevel;
     if (water !== null) open = lerp(road, open, smoothstep(water + 0.8, water + 3.5, raw));
-    return lerp(road, open, k);
+    const g = lerp(road, open, k);
+    // (Round 6: beside a causeway, a strip of muddy shallows a wheel can
+    // wade, before the bank drops to the lake bed: water laps at its sides.)
+    if (water === null || g >= water - SHALLOW) return g;
+    const out = Math.abs(s) - hw - 1.5 - SHALLOW_WIDE;
+    return Math.max(g, water - SHALLOW - BANK * Math.max(0, out));
   }
 
   /** Per settled sample: the land's lean across the trail (m per m, toward
@@ -969,7 +981,7 @@ export class TrailTrack extends EndlessTrack {
     const grade = this.trailBiome.relief.grade;
     const water = this.waterLevel;
     const raw = this.raw.slice(w0, w0 + n);
-    if (water !== null) for (let k = 0; k < n; k++) raw[k] = Math.max(raw[k], water + 2.8);
+    if (water !== null) for (let k = 0; k < n; k++) raw[k] = Math.max(raw[k], water + CAUSEWAY);
     const land = landProfile(raw, grade);
     for (let k = 0; k < n; k++) {
       const f = this.layout.followAt(w0 + k) * smoothstep(START + 60, START + 200, w0 + k);

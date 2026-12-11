@@ -36,6 +36,8 @@ import { SmokeField } from './smoke';
 import { tyreTrackGeometry, tyreTrackMaterial, tyreTrackMesh } from './tyreTracks';
 import type { TrailTrack } from './track';
 
+/** Wet earth on a causeway's banks (round 6). */
+const MUD = 0x4a3722;
 /** Clarity below which no ribbon or verge is drawn (open ground). */
 const NO_ROAD = 0.04;
 /** Clarity from which a road's ribbon and verges are drawn whole. */
@@ -106,7 +108,7 @@ export class TrailView extends EndlessView {
   protected trackMat = tyreTrackMaterial();
   protected tt: TrailTrack;
   /** tintRoad is asked per vertex: the sample's values, worked out once. */
-  protected tintAt = { i: -1, clarity: 1, two: false, wash: false };
+  protected tintAt = { i: -1, clarity: 1, cw: 0, two: false, wash: false };
   protected verge = new THREE.Color();
   protected land = new THREE.Color();
   protected nrm = { x: 0, y: 1, z: 0 };
@@ -254,35 +256,146 @@ export class TrailView extends EndlessView {
     return o;
   }
 
-  /** Where a road fades (round 3) it breaks up: cells of the ribbon and its
-   *  verges are left out in patches, its edges and verges first and its
-   *  middle last, so the road peters out into the ground (and picks up from
-   *  it) over the whole fade, never as a clean edge across. */
+  /** Where a road fades it wears away into the ground (round 6; round 3 left
+   *  out whole 2 m cells, which read as square patches). Each cell of the
+   *  ribbon and its verges is split finer and every triangle is trimmed along
+   *  a smooth, irregular outline (presence): the verges and edges go first,
+   *  then grass takes the crown between the wheel ruts, the ruts last; and
+   *  toward that outline the road's colour (and a verge's earth) melts into
+   *  the ground's own, so no edge is left to see. */
   protected override stripAt(drape: Drape, prev: DV[], next: DV[], i: number, what: 'road' | 'verge'): void {
-    const c = this.tt.clarityAt(i);
-    if (c >= WHOLE) return strip(drape, prev, next);
-    const there = smoothstep(NO_ROAD, WHOLE, c);
-    const seed = this.tt.spec.seed;
+    const c = Math.max(this.tt.clarityAt(i), this.causewayAt(i));
+    if (c >= WHOLE + 0.05) return strip(drape, prev, next);
     const n = prev.length - 1;
+    const cell = (a: DV, b: DV, cc: DV, d: DV) => {
+      this.wornTri(drape, a, b, cc, what);
+      this.wornTri(drape, b, d, cc, what);
+    };
     for (let k = 0; k < n; k++) {
-      const x = (prev[k].x + prev[k + 1].x + next[k].x + next[k + 1].x) / 4;
-      const z = (prev[k].z + prev[k + 1].z + next[k].z + next[k + 1].z) / 4;
-      // 0 in the middle of the road .. 1 at its edges and on the verges.
-      const edge = what === 'verge' ? 1 : Math.abs(k + 0.5 - n / 2) / (n / 2);
-      const worn = fbm(x / PATCH, z / PATCH, seed + 43, 2) * 0.5 + 0.5 + valueNoise(x / 2.3, z / 2.3, seed + 47) * 0.12;
-      if (worn + edge * 0.3 > there * 1.3) continue;
-      drape.tri(prev[k], prev[k + 1], next[k]);
-      drape.tri(prev[k + 1], next[k + 1], next[k]);
+      // (Split 2 x 2: the outline follows the noise at about a metre.)
+      const a = prev[k];
+      const b = prev[k + 1];
+      const cc = next[k];
+      const d = next[k + 1];
+      const ab = this.mid(a, b);
+      const cd = this.mid(cc, d);
+      const ac = this.mid(a, cc);
+      const bd = this.mid(b, d);
+      const m = this.mid(ac, bd);
+      cell(a, ab, ac, m);
+      cell(ab, b, m, bd);
+      cell(ac, m, cc, cd);
+      cell(m, bd, cd, d);
     }
+  }
+
+  /** Halfway between two strip vertices (one object per pair, so the cells
+   *  either side of an edge share it). */
+  private mids = new WeakMap<DV, Map<DV, DV>>();
+  private mid(p: DV, q: DV): DV {
+    const [u, v] = p.x < q.x || (p.x === q.x && p.z <= q.z) ? [p, q] : [q, p];
+    let row = this.mids.get(u);
+    if (!row) this.mids.set(u, (row = new Map()));
+    let m = row.get(v);
+    if (!m) row.set(v, (m = { x: (u.x + v.x) / 2, z: (u.z + v.z) / 2, a: u.a.map((x, k) => (x + v.a[k]) / 2) }));
+    return m;
+  }
+
+  /** How much of the road is left at a strip vertex: > 0 drawn, < 0 worn
+   *  through to the ground. Its clarity there (fading 200-400 m), patchy wear
+   *  some 9 m across with a little grain, the edges and verges first, and the
+   *  crown between the wheel ruts before the ruts. */
+  private presence = new WeakMap<DV, number>();
+  private presenceOf(v: DV, what: 'road' | 'verge'): number {
+    let p = this.presence.get(v);
+    if (p !== undefined) return p;
+    const tr = this.tt;
+    const j = tr.nearestIndex(v.x, v.z);
+    // (A causeway is a built way: it does not wear away.)
+    const there = Math.max(smoothstep(NO_ROAD, WHOLE, tr.clarityAt(j < 0 ? 0 : j)), j < 0 ? 0 : this.causewayAt(j));
+    const seed = tr.spec.seed;
+    const worn = fbm(v.x / PATCH, v.z / PATCH, seed + 43, 2) * 0.5 + 0.5 + valueNoise(v.x / 2.3, v.z / 2.3, seed + 47) * 0.12;
+    let edge = 1;
+    let rut = 1;
+    if (what === 'road') {
+      // (a[3]: across the ribbon, 0..1 from edge to edge, the verge strip included.)
+      const u = v.a[3] * 2 - 1;
+      edge = Math.abs(u);
+      const hw = tr.halfAt(j < 0 ? 0 : j);
+      const r = (0.45 * hw) / (hw + 0.9);
+      rut = Math.min(1, Math.abs(Math.abs(u) - r) / r);
+    }
+    p = there * 1.5 - worn - 0.3 * edge - 0.5 * (1 - there) * rut;
+    this.presence.set(v, p);
+    return p;
+  }
+
+  /** A strip vertex as drawn: its colour (and a verge's ground mix) melted
+   *  toward the ground under it as its presence runs out. */
+  private faded = new WeakMap<DV, DV>();
+  private fadedOf(v: DV, p: number, what: 'road' | 'verge'): DV {
+    const f = smoothstep(0, 0.35, p);
+    if (f >= 1) return v;
+    let out = this.faded.get(v);
+    if (out) return out;
+    const tr = this.tt;
+    const j = Math.max(0, tr.nearestIndex(v.x, v.z));
+    const pal = this.palAt(j);
+    tr.normalAt(v.x, v.z, this.nrm);
+    const [m0, m1] = this.groundAt(pal, v.x, v.z, tr.heightAt(v.x, v.z), this.nrm.y, tr.distanceToRoad(v.x, v.z), this.land, tr.halfAt(j));
+    this.land.multiplyScalar(this.shadeAt(v.x, v.z, pal));
+    const a = v.a.slice();
+    a[0] = lerp(this.land.r, a[0], f);
+    a[1] = lerp(this.land.g, a[1], f);
+    a[2] = lerp(this.land.b, a[2], f);
+    if (what === 'verge') {
+      a[3] = lerp(m0, a[3], f);
+      a[4] = lerp(m1, a[4], f);
+    }
+    out = { x: v.x, z: v.z, a };
+    this.faded.set(v, out);
+    return out;
+  }
+
+  /** One triangle of a fading strip, trimmed to where the road is left. */
+  private wornTri(drape: Drape, a: DV, b: DV, c: DV, what: 'road' | 'verge'): void {
+    const vs = [a, b, c];
+    const ps = vs.map((v) => this.presenceOf(v, what));
+    if (ps[0] < 0 && ps[1] < 0 && ps[2] < 0) return;
+    const fs = vs.map((v, k) => this.fadedOf(v, ps[k], what));
+    if (ps[0] >= 0 && ps[1] >= 0 && ps[2] >= 0) return drape.tri(fs[0], fs[1], fs[2]);
+    // (Clipped where presence crosses 0, between the vertices: the outline
+    // runs smoothly through the cells, and is the ground's colour there.)
+    const poly: DV[] = [];
+    for (let k = 0; k < 3; k++) {
+      const q = (k + 1) % 3;
+      if (ps[k] >= 0) poly.push(fs[k]);
+      if (ps[k] >= 0 !== ps[q] >= 0) {
+        const t = ps[k] / (ps[k] - ps[q]);
+        // (Its colour, and a verge's mix, all the ground's: the outside vertex's.)
+        const out = fs[ps[k] >= 0 ? q : k];
+        const own = what === 'verge' ? 5 : 3;
+        poly.push({ x: lerp(fs[k].x, fs[q].x, t), z: lerp(fs[k].z, fs[q].z, t), a: fs[k].a.map((x, m) => (m < own ? out.a[m] : lerp(x, fs[q].a[m], t))) });
+      }
+    }
+    for (let k = 1; k + 1 < poly.length; k++) drape.tri(poly[0], poly[k], poly[k + 1]);
   }
 
   /** Open ground: no ribbon and no verge strip, the land shows through. */
   protected override drawRoadAt(i: number): boolean {
-    return this.tt.clarityAt(i) >= NO_ROAD;
+    return this.tt.clarityAt(i) >= NO_ROAD || this.causewayAt(i) > 0.5;
   }
 
   /** The ground's colour, with its light verge band beside the trail only as
    *  far as the trail can be seen. */
+  private gravel = new THREE.Color();
+  /** How much the trail at i is a causeway over a lake (round 6): 1 on one
+   *  (it runs low over the water), 0 on dry land. */
+  private causewayAt(i: number): number {
+    const tr = this.tt;
+    const water = tr.waterLevel;
+    return water === null ? 0 : smoothstep(water + 2.6, water + 1.8, tr.ys[i]);
+  }
   protected override groundAt(p: Pal, x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw: number): [number, number] {
     const tr = this.tt;
     const i = tr.nearestIndex(x, z);
@@ -295,15 +408,26 @@ export class TrailView extends EndlessView {
       out.lerp(p.verge, v);
       r[1] = Math.max(r[1], v * 0.95);
     }
+    // A causeway over a lake (round 6): its banks are muddy at the water's
+    // edge, no grass down into a mirror.
+    const cw = i >= 0 && d < hw + 14 && tr.waterLevel !== null ? this.causewayAt(i) : 0;
+    if (cw > 0) {
+      const w = cw * smoothstep(tr.waterLevel! + 1.1, tr.waterLevel! + 0.35, y);
+      out.lerp(this.gravel.setHex(MUD), 0.9 * w);
+      r[1] = Math.max(r[1], 0.9 * w);
+    }
     // Where no road shows, the ground along the line earlier cars took is
     // worn: churned, trampled or muddy, in patches (round 4).
-    const faint = 1 - smoothstep(0.25, 0.6, c);
+    const faint = 1 - smoothstep(0.3, WHOLE, c);
     const worn = WORN[tr.trailBiome.id];
     if (worn && faint > 0 && i >= 0 && d < WORN_OUT + 3) {
       const across = (x - tr.xs[i]) * -tr.dzs[i] + (z - tr.zs[i]) * tr.dxs[i];
       const off = Math.abs(across - tr.lineAt(i));
-      const patchy = 0.6 + 0.4 * smoothstep(-0.35, 0.35, fbm(x / 11, z / 11, tr.spec.seed + 53, 2));
-      const w = faint * smoothstep(WORN_OUT, WORN_IN, off) * patchy;
+      const patchy = 0.7 + 0.3 * smoothstep(-0.35, 0.35, fbm(x / 11, z / 11, tr.spec.seed + 53, 2));
+      // (Round 6: from where the ribbon starts to wear, so the line carries
+      // on through a fade, and plainer on a slope, where scree and rock
+      // would hide it.)
+      const w = Math.min(1, faint * smoothstep(WORN_OUT, WORN_IN, off) * patchy * (1 + 0.6 * smoothstep(0.97, 0.82, ny)));
       if (w > 0) {
         if (worn.color === 'dark') out.multiplyScalar(1 - worn.amount * w);
         else out.lerp(this.wornCol.setHex(worn.color), worn.amount * w);
@@ -318,7 +442,8 @@ export class TrailView extends EndlessView {
     const tr = this.tt;
     if (t.i !== i) {
       t.i = i;
-      t.clarity = tr.clarityAt(i);
+      t.cw = this.causewayAt(i);
+      t.clarity = lerp(tr.clarityAt(i), 1, t.cw);
       const kind = tr.kindAt(i);
       t.two = kind === 'twoTrack';
       t.wash = kind === 'wash';
@@ -328,6 +453,8 @@ export class TrailView extends EndlessView {
     if (t.two && c === 3) col.lerp(this.verge, 0.6);
     // The wash's sandy floor runs out to its banks.
     if (t.wash && c !== 0 && c !== 6) col.lerp(this.verge, 0.25);
+    // (A causeway's gravel, laid paler and stonier than the trail's earth.)
+    if (t.cw > 0) col.lerp(this.gravel.copy(this.palAt(i).rock).lerp(this.verge, 0.2), 0.45 * t.cw);
     const fade = 1 - t.clarity;
     if (fade <= 0) return;
     // Toward the very ground it lies on, as the trail fades out: its edges
@@ -396,6 +523,23 @@ export class TrailView extends EndlessView {
       }
       side = -side;
     }
+    // Along a causeway over a lake (round 6): now and then a stone heap at
+    // its edge, half in the water, as such a way is marked.
+    const water = tr.waterLevel;
+    if (water !== null)
+      for (let i = pc.a + 6; i < pc.b; i += 14 + Math.floor(rng() * 16)) {
+        const r = rng();
+        if (r > 0.6) continue;
+        const sd = r < 0.3 ? -1 : 1;
+        const off = sd * (tr.halfAt(i) + 1.6 + r);
+        const x = tr.xs[i] - tr.dzs[i] * off;
+        const z = tr.zs[i] + tr.dxs[i] * off;
+        // (Only where the water is close on that side.)
+        const ox = tr.xs[i] - tr.dzs[i] * sd * (tr.halfAt(i) + 6);
+        const oz = tr.zs[i] + tr.dxs[i] * sd * (tr.halfAt(i) + 6);
+        if (ground(ox, oz) > water || tr.ys[i] > water + 2.5) continue;
+        cairns.push({ x, y: ground(x, z) - 0.2, z, rot: r * 40, s: 0.9 + r * 0.6 });
+      }
     // An old flag from an earlier event, left a little off the way into some
     // open-ground gates, faded.
     for (const g of tr.gatesIn(pc.a, pc.b)) {
