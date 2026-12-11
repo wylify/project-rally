@@ -278,6 +278,7 @@ function useVehicle(buggy: boolean): void {
   ghostMesh = buggy ? buggyGhost() : rallyGhost;
   scene.add(ghostMesh.root);
   inBuggy = buggy;
+  damage.rearEngine = buggy;
   // Wider tyres, wider prints.
   mudFx.width = buggy ? 0.3 : 0.22;
   if (buggy) {
@@ -2313,7 +2314,8 @@ function showDamage(dt: number): void {
   debris.update(dt, stage);
   // A hurt engine smokes.
   if (damage.engine > 0.55 && Math.random() < dt * 30 * damage.engine) {
-    smokeAt.set(0, 0.35, 1.6).applyQuaternion(renderQ).add(renderP);
+    // (The bug's is in the back, over its bare flat four.)
+    smokeAt.set(0, inBuggy ? 0.2 : 0.35, inBuggy ? -1.8 : 1.6).applyQuaternion(renderQ).add(renderP);
     smoke.emit(smokeAt, car.v, 0.4);
   }
   smoke.update(dt);

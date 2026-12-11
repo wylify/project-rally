@@ -70,6 +70,8 @@ export interface TrailBiome extends EraEntrant {
   relief: { climb: number; grade: number };
   /** Smoke colours: left stick, right stick, warning stick. */
   smoke: [number, number, number];
+  /** Smoke colour of the finish gate: one that none of `smoke` uses. */
+  finishSmoke: number;
   /** Surfaces of the trail kinds, where they differ from the base biome's road. */
   surfaces?: Partial<Record<TrailKind, Surface>>;
   /** Pools of mud and bogs (mud.ts): per km when soaked; unset: none. */

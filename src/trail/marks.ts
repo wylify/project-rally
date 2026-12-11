@@ -216,11 +216,12 @@ export function buildGateSticks(owner: THREE.Object3D, gates: readonly Gate[], r
 }
 
 /**
- * The finish: a smoke gate of its own, chequered sticks and smoke, standing on
- * sample `index` square to the trail, `half` out each side. Returns what
+ * The finish: a smoke gate of its own, sticks with chequered boards and smoke
+ * in one `color`, standing on sample `index` square to the trail, `half` out
+ * each side. Returns what
  * smoke.ts takes. (Only the look: where the run ends is mode.ts's.)
  */
-export function buildFinishSticks(owner: THREE.Object3D, index: number, half: number, road: RoadLine, ground: (x: number, z: number) => number) {
+export function buildFinishSticks(owner: THREE.Object3D, index: number, half: number, road: RoadLine, ground: (x: number, z: number) => number, color: number) {
   const [dx, dz] = gateFacing(road, { index, half, warn: false });
   const list: Inst[] = [-1, 1].map((k) => {
     const x = road.xs[index] - dz * k * half;
@@ -232,7 +233,7 @@ export function buildFinishSticks(owner: THREE.Object3D, index: number, half: nu
   return list.map((it, i) => {
     const part = knockPart(refs[i].mesh as THREE.InstancedMesh, refs[i].index, k.finishStick);
     knock.add(owner, 'smokeStick', it, [part]);
-    return { x: it.x, y: it.y, z: it.z, color: 0xffffff, checker: true, part: refs[i], leanX: dx * SMOKE_ON, leanZ: dz * SMOKE_ON };
+    return { x: it.x, y: it.y, z: it.z, color, part: refs[i], leanX: dx * SMOKE_ON, leanZ: dz * SMOKE_ON };
   });
 }
 
