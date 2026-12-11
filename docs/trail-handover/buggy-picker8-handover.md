@@ -28,6 +28,11 @@ Screenshots: `buggy-picker8-shots/`.
 - The two screens share their rows and styles (`setPickerMenu` in `src/main.ts`, `#cars` in `index.html`).
 - Checked at 1280×800, 768×1024, 375×812, 320×568, 667×375 and 568×320: nothing moves or overflows.
 
+## ULTRA LOW (added afterwards)
+Both picker screens now show the car with full-size textures on ULTRA LOW too. The car is built again at
+the small size as the screen closes, so driving is as before. The scenery behind it stays small, and the
+picture is still drawn at ULTRA LOW's 240 lines.
+
 ## US English: what changed on screen
 Only text the game shows. Saved settings, share codes and internal names are as before.
 

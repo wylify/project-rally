@@ -195,14 +195,35 @@ const garageCars = new Map<string, { model: CarModel; wreck: Wreck }>();
 let triedNumber: number | null | undefined;
 /** The number a rally car wears: the player's pick, else its own. */
 const rallyNumber = (spec: CarSpec): number => validNumber(triedNumber === undefined ? settings.rallyNumber : triedNumber) ?? spec.number;
+/** On while the car picker is up: its cars are built with full-size textures
+ *  even on ULTRA LOW, and built again for the road as it closes. */
+let showroomDetail = false;
+/** Builds or repaints a car at the detail the screen up now wants. */
+function atCarDetail<T>(make: () => T): T {
+  const half = halfTextures();
+  if (showroomDetail) setHalfTextures(false);
+  try {
+    return make();
+  } finally {
+    setHalfTextures(half);
+  }
+}
+function setShowroomDetail(on: boolean): void {
+  if (on === showroomDetail) return;
+  showroomDetail = on;
+  if (halfTextures()) rebuildCars();
+}
 function garageCar(spec: CarSpec): { model: CarModel; wreck: Wreck } {
   let c = garageCars.get(spec.id);
   if (!c) {
-    const model = new CarModel(spec);
-    c = { model, wreck: new Wreck(model) };
+    c = atCarDetail(() => {
+      const model = new CarModel(spec);
+      return { model, wreck: new Wreck(model) };
+    });
     garageCars.set(spec.id, c);
   }
-  c.model.setNumber(rallyNumber(spec));
+  const { model } = c;
+  atCarDetail(() => model.setNumber(rallyNumber(spec)));
   return c;
 }
 
@@ -312,7 +333,7 @@ function rebuildCars(): void {
     disposeGroup(c.model.root);
   }
   garageCars.clear();
-  const bk = trail.rebuildBuggy(disposeGroup);
+  const bk = atCarDetail(() => trail.rebuildBuggy(disposeGroup));
   ({ model: carMesh, wreck } = inBuggy ? bk : garageCar(carSpec));
   carMesh.root.visible = visible;
   scene.add(carMesh.root);
@@ -2213,6 +2234,7 @@ function openCarMenu(sel = 0): void {
   if (!garage.open) {
     garage.open = true;
     triedNumber = validNumber(settings.rallyNumber);
+    setShowroomDetail(true);
     previewCar(CARS.indexOf(carSpec));
   }
   setPickerMenu({
@@ -2252,6 +2274,7 @@ function closeShowroom(): void {
   const bug = garage.bug;
   garage.open = garage.bug = false;
   triedNumber = undefined;
+  setShowroomDetail(false);
   if (bug) wearChosenLivery();
   else garageCar(carSpec);
 }
@@ -2276,6 +2299,7 @@ function openBuggyMenu(sel = 0): void {
   if (!garage.open) {
     garage.open = garage.bug = true;
     bugPick = validNumber(settings.trailBuggyNumber);
+    setShowroomDetail(true);
     previewBug(settings.trailBuggyColor);
   }
   setPickerMenu({
