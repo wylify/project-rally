@@ -67,6 +67,8 @@ export const BUGGY_PARAMS: Partial<VehicleParams> = {
   // drive and braking +15%): surer up climbs and round corners.
   gripScale: 1.57,
   driveGrip: 1.03,
+  // Tall tyres and high clearance: deep mud holds it back less (mud.ts).
+  mudDrag: 0.7,
   // Big wheels: a shorter final drive keeps the pull, a bigger motor the pace.
   peakTorque: 420,
   redline: 6800,

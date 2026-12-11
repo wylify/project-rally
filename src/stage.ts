@@ -27,6 +27,7 @@ import type { Levels } from './levels';
 import { RoadPlanner, bankProfile, wearAt } from './roadgen';
 import type { PlannedCorner, PlannedEvent } from './roadgen';
 import { asianSolids } from './asian';
+import { MudField, mudLandOf, mudSurface, mudWetness, placeMud } from './mud';
 import { dressService, endsHeight, junctionHeights, onJunctionOf, padWeight } from './ends';
 
 export const ROAD_HALF = 3.7;
@@ -449,6 +450,8 @@ export interface SurfaceSample {
   dist: number;
   /** Depth of water standing over it (fords), if any. */
   depth?: number;
+  /** Depth of mud there (mud.ts), if any. */
+  mud?: number;
 }
 
 /** What the car, camera and game loop need from a road: the fixed Stage and
@@ -479,6 +482,8 @@ export interface Track {
   cloudAt?(i: number): CloudLayer | null;
   /** Stretches of road [from, to) left loose by a landslide (highland.ts). */
   loose?: [number, number][];
+  /** Pools of mud (mud.ts). */
+  readonly mud?: MudField;
   /** Height of the body the next queries are for (NaN: the top surface).
    *  Where the road passes under itself it picks the deck or the road below. */
   level?: number;
@@ -611,6 +616,8 @@ export class Stage implements Track {
   bridges: Bridge[] = [];
   rivers: River[] = [];
   puddles: Puddle[] = [];
+  /** Pools of mud on and beside the road (mud.ts). */
+  readonly mud = new MudField();
   /** Village stretch of the road [from, to], or null. */
   town: [number, number] | null = null;
   /** Where the road was laid out as a village street. */
@@ -729,6 +736,7 @@ export class Stage implements Track {
     this.placeVistas(mulberry32(spec.seed * 59 + 17));
     this.levelPads();
     this.placePuddles(rng);
+    this.placeMud();
     this.notes.sort((a, c) => a.index - c.index);
     this.wearRoad();
   }
@@ -3258,6 +3266,10 @@ export class Stage implements Track {
       const ice = b.ice && this.iceAt(x, z) ? b.ice.surface : null;
       return { surface: ice ?? br.surface, onRoad: true, dist: d };
     }
+    if (this.mud.count) {
+      const m = this.mud.at(x, z);
+      if (m > 0) return { surface: mudSurface(onRoad ? b.road : b.verge, m), onRoad, dist: d, mud: m };
+    }
     // The public roads at the ends, and the gravel of the aprons.
     if (!onRoad && (ni < 0 || ni < this.startIndex || ni > this.finishIndex)) {
       if (this.onJunction(x, z)) return { surface: this.townSurf, onRoad: true, dist: d };
@@ -3920,6 +3932,52 @@ export class Stage implements Track {
       l.push(pd);
       c++;
     }
+  }
+
+  /** Pools of mud in the dips, on the road and its verges (mud.ts), from a
+   *  stream of their own: nothing else on the stage moves for them. The
+   *  builder's PUDDLES sets how many (none: no mud either). */
+  private placeMud(): void {
+    const b = this.biome;
+    const land = mudLandOf(b);
+    const more = this.spec.puddles <= 0.05 ? 0 : 0.5 + 0.7 * this.spec.puddles;
+    if (!land || !more) return;
+    const road = {
+      xs: this.xs,
+      zs: this.zs,
+      ys: this.ys,
+      dxs: this.dxs,
+      dzs: this.dzs,
+      halfAt: (i: number) => this.hw[i],
+      landAt: (x: number, z: number) => this.groundAt(x, z),
+    };
+    const ends = [this.startIndex + 60, this.finishIndex - 40];
+    placeMud(
+      road,
+      {
+        lo: ends[0],
+        hi: ends[1],
+        land,
+        wet: mudWetness(b),
+        more,
+        spots: { road: 0.62, verge: 0.38 },
+        allow: (i, x, z, r) => {
+          if (this.inTownIdx(i) || this.tunnelIdx(i, 8) || this.jumpAt.some((j) => Math.abs(j - i) < 45)) return false;
+          if (this.bridges.some((br) => Math.abs(br.i - i) < br.half + 8 || (br.over !== undefined && Math.abs(br.over - i) < br.half + 14))) return false;
+          if (this.fords.some((f) => Math.abs(f.i - i) < 30) || this.crossings.some((c) => Math.abs(c.a - i) < 30 || Math.abs(c.b - i) < 30)) return false;
+          const kind = this.paving.length ? this.roadKindAt(i) ?? b.roadKind : b.roadKind;
+          // No mud on tarmac (beside it, yes), nor in sand.
+          if (kind === 'sand' || (kind === 'tarmac' && this.distanceToRoad(x, z) < this.hw[i] + r * 0.6)) return false;
+          const h = this.groundAt(x, z);
+          if (this.waterLevel !== null && h < this.waterLevel + 0.4) return false;
+          if (this.coast && h < SEA_LEVEL + 0.6) return false;
+          if (this.puddles.length && this.puddleAt(x, z)) return false;
+          return true;
+        },
+      },
+      mulberry32(this.spec.seed * 67 + 29),
+      this.mud,
+    );
   }
 
   puddleAt(x: number, z: number): boolean {

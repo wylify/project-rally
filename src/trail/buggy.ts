@@ -159,7 +159,7 @@ export class BuggyModel implements VehicleModel {
     const low = halfTextures();
     this.art = liveryAtlas(low);
     this.art.repaint(colors, BuggyModel.firstNumber());
-    const paint = retroMaterial({ map: this.paint.texture, texGain: 1, spec: 0.16, gloss: 28, lift: NIGHT_LIFT, grime: this.art.texture });
+    const paint = retroMaterial({ map: this.paint.texture, texGain: 1, spec: 0.16, gloss: 28, lift: NIGHT_LIFT, grime: this.art.texture, mud: true });
     paint.addEventListener('dispose', () => {
       this.paint.texture.dispose();
       this.art.texture.dispose();
@@ -224,7 +224,7 @@ export class BuggyModel implements VehicleModel {
 
     // Suspension. Instance colours tint a white tube and a white spring.
     const bar = tint(new THREE.CylinderGeometry(1, 1, 1, low ? 4 : 6, 1, false).rotateX(Math.PI / 2).translate(0, 0, 0.5), 0xffffff);
-    const metal = retroMaterial({ spec: 0.18, gloss: 30, lift: NIGHT_LIFT });
+    const metal = retroMaterial({ spec: 0.18, gloss: 30, lift: NIGHT_LIFT, mud: true });
     this.links = new THREE.InstancedMesh(bar, metal, TUBES * 4);
     this.springs = new THREE.InstancedMesh(springGeometry(low), metal, 4);
     for (const m of [this.links, this.springs]) {

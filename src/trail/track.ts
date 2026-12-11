@@ -36,6 +36,8 @@ import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from '../noise';
 import { boxBlur, fitSwell, limitGrade } from '../relief';
 import { easeFromStart, easeToGantry, forestEdgeAt } from '../scenery';
 import type { PaceNote, SurfaceSample } from '../stage';
+import { mudLandOf } from '../mud';
+import type { MudLand, MudSpots } from '../mud';
 import type { TimeOfDay, Weather } from '../weather';
 import { trailBiomeById } from './biomes';
 import { markClimbable } from './rocks';
@@ -710,7 +712,7 @@ export class TrailTrack extends EndlessTrack {
 
   protected override drySurfaceAt(x: number, z: number): SurfaceSample {
     let s = super.drySurfaceAt(x, z);
-    if (s.depth || s.surface.name === 'tarmac') return s;
+    if (s.depth || s.mud || s.surface.name === 'tarmac') return s;
     const i = this.lastIdx;
     if (i < START + 30) return s;
     // The land either side of the trail is driven, as ground (cutting between
@@ -734,6 +736,40 @@ export class TrailTrack extends EndlessTrack {
       surf = list[key] = kind === 'wash' ? mix(both.verge, both.road, 0.35) : mix(ground, both.road, c / 8);
     }
     return { ...s, surface: surf };
+  }
+
+  // ---------------------------------------------------------------- mud
+
+  /** A trail landscape's own mud (none where it has none), as wet as the
+   *  conditions there (the builder's weather and season count). */
+  protected override mudLandAt(i: number): MudLand | null {
+    return mudLandOf(this.dressedAt(this.sectorOf(i), this.legAt(i)), this.trailBiome.mud ?? null);
+  }
+
+  /** On the line, just off it (through or round: the driver's choice) and in
+   *  the low ground around. */
+  protected override mudSpots(): MudSpots {
+    return { line: 0.32, off: 0.38, open: 0.3 };
+  }
+
+  protected override mudLine(i: number): number {
+    return this.lineAt(i);
+  }
+
+  /** Never in a gate's mouth, nor on a jump, drop, rock garden or whoops. */
+  protected override mudAllowed(i: number, x: number, z: number, r: number): boolean {
+    if (!super.mudAllowed(i, x, z, r) || this.nearGantry(i - 30, i + 30)) return false;
+    for (const g of this.gatesIn(i - r - 40, i + r + 40)) {
+      const reach = g.half + r + 8;
+      if ((x - this.xs[g.index]) ** 2 + (z - this.zs[g.index]) ** 2 < reach * reach) return false;
+    }
+    for (let k = Math.floor((i - 60) / SLOT); k <= Math.floor((i + 60) / SLOT); k++)
+      for (const f of this.bySlot.get(k) ?? []) {
+        if (f.kind === 'neck' || f.kind === 'washboard') continue;
+        const before = f.kind === 'bigJump' || f.kind === 'kicker' || f.kind === 'drop' ? 45 : 12;
+        if (i > f.from - before - r && i < f.to + 15 + r) return false;
+      }
+    return true;
   }
 
   // ---------------------------------------------------------------- small bumps

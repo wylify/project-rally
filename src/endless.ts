@@ -30,6 +30,8 @@ import { RoadPlanner, bankProfile, wearAt, type PlanOptions } from './roadgen';
 import { dressService, endsHeight, junctionHeights, onJunctionOf, padWeight } from './ends';
 import { pisteDistOf, planSki } from './ski';
 import { asianSolids, marketPlan } from './asian';
+import { MudField, mudLandOf, mudSurface, mudWetness, placeMud } from './mud';
+import type { MudLand, MudRoad, MudSpots } from './mud';
 import type { Aqueduct, EndProp, Junction, Pad, SkiRun } from './stage';
 import type { Hilltop } from './vistaMesh';
 import { easeFromStart, easeToGantry, forestEdgeAt, roadHalfAt, scatterRoadside } from './scenery';
@@ -275,6 +277,8 @@ export class EndlessTrack implements Track {
   checkpoints: number[] = [];
   // ---- set pieces
   fords: Ford[] = [];
+  /** Pools of mud (mud.ts), placed with each piece. */
+  readonly mud = new MudField();
   tunnels: Span[] = [];
   /** The hill over each tunnel. */
   protected hills: TunnelHill[] = [];
@@ -2156,6 +2160,10 @@ export class EndlessTrack implements Track {
       if (depth > 0) return { surface: FORD_WATER, onRoad, dist: d, depth };
     }
     if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06) return { surface: SURF_WATER, onRoad, dist: d };
+    if (this.mud.count) {
+      const m = this.mud.at(x, z);
+      if (m > 0) return { surface: mudSurface(onRoad ? s.road : s.verge, m), onRoad, dist: d, mud: m };
+    }
     // The public road at the start, and the service park's gravel.
     if (!onRoad && (idx < 0 || idx < START) && (this.junctions.length || this.pads.length)) {
       if (onJunctionOf(this.junctions, x, z, 0.3)) return { surface: this.tarmac, onRoad: true, dist: d };
@@ -2398,6 +2406,76 @@ export class EndlessTrack implements Track {
       }
       add({ x, z, r: isRock ? 1.1 * scale : 0.35 * scale, kind: isRock ? 'rock' : 'tree', scale, sp, bright: 0.85 + h * 0.3, leg });
     });
+    this.placeMudIn(piece);
+  }
+
+  // ---------------------------------------------------------------- mud
+  /** The mud of the land at sample i as dressed there (hook: trails have their own). */
+  protected mudLandAt(i: number): MudLand | null {
+    return mudLandOf(this.dressedAt(this.sectorOf(i), this.legAt(i)));
+  }
+
+  /** Where across the road pools lie (hook). */
+  protected mudSpots(): MudSpots {
+    return { road: 0.6, verge: 0.4 };
+  }
+
+  /** Sideways offset of the line cars take (hook; the middle of the road). */
+  protected mudLine(_i: number): number {
+    return 0;
+  }
+
+  /** Whether a pool `r` across may lie at (x, z) by sample i (hook: add to it). */
+  protected mudAllowed(i: number, x: number, z: number, r: number): boolean {
+    if (i < START + 80 || (Number.isFinite(this.finishIndex) && i > this.finishIndex - 60)) return false;
+    if (this.tunnelIdx(i, 8) || this.fords.some((f) => Math.abs(f.i - i) < 30)) return false;
+    // (As clearSpot, less what reads the built ground.)
+    if ((this.pads.length && padWeight(this.pads, this.base.seed, x, z) > 0) || (this.junctions.length && onJunctionOf(this.junctions, x, z, 4))) return false;
+    if (this.skiRuns.some((sr) => pisteDistOf(sr, x, z) < sr.half + 10) || (this.aqueducts.length && this.underAqueduct(x, z, 6))) return false;
+    for (let k = Math.max(0, Math.floor(i / PIECE) - 2); k < Math.min(this.pieces.length, Math.floor(i / PIECE) + 2); k++) for (const m of this.pieces[k]?.landmarks ?? []) if ((x - m.x) ** 2 + (z - m.z) ** 2 < (Math.max(7, landmarkClear(m)) + r) ** 2) return false;
+    if (this.notesIn(i - 45, i + 20).some((n) => n.kind === 'jump')) return false;
+    // (Near the road the ground is the road's height; further out, the land's.)
+    const across = Math.abs((x - this.xs[i]) * -this.dzs[i] + (z - this.zs[i]) * this.dxs[i]);
+    const h = across > this.halfAt(i) + 6 ? this.country(x, z) : this.ys[i];
+    if (this.waterLevel !== null && h < this.waterLevel + 0.5) return false;
+    if (this.coast && h < SEA_LEVEL + 0.6) return false;
+    // No mud on tarmac (beside it, yes).
+    if (this.surfacesAt(i).road.name.endsWith('tarmac') && across < this.halfAt(i) + r * 0.6) return false;
+    return true;
+  }
+
+  /** Pools of mud over a piece, from a stream of their own (nothing else
+   *  moves for them), judged by the land as it lies (`country`) and the road's
+   *  own heights: the same however far the road was built when placed. */
+  protected placeMudIn(piece: Piece): void {
+    const mid = (piece.a + piece.b) >> 1;
+    const land = this.mudLandAt(mid);
+    if (!land) return;
+    const road: MudRoad = {
+      xs: this.xs,
+      zs: this.zs,
+      ys: this.ys,
+      dxs: this.dxs,
+      dzs: this.dzs,
+      halfAt: (i) => this.halfAt(i),
+      landAt: (x, z) => this.country(x, z),
+    };
+    const rng = mulberry32(((this.base.seed ^ 0x6d75640d) + piece.index * 7919) >>> 0);
+    placeMud(
+      road,
+      {
+        lo: piece.a,
+        hi: piece.b,
+        land,
+        wet: mudWetness(this.dressedAt(this.sectorOf(mid), this.legAt(mid))),
+        spots: this.mudSpots(),
+        lineAt: (i) => this.mudLine(i),
+        allow: (i, x, z, r) => this.mudAllowed(i, x, z, r),
+        owner: piece.index,
+      },
+      rng,
+      this.mud,
+    );
   }
 
   /** Hook (trail mode): last word on the ground `h` at distance `d` from road
@@ -2690,6 +2768,7 @@ export class EndlessTrack implements Track {
     const pc = this.pieces[p];
     if (!pc) return;
     this.removeObstacles(pc.obstacles);
+    this.mud.drop(p);
     this.pieces[p] = null;
   }
 

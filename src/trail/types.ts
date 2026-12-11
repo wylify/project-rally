@@ -18,6 +18,7 @@
 //   biomes.ts       pickByEra (seed -> biome draw, with TRAIL_SALT)
 //   settings.ts     menuMode, trailBuggyColor
 
+import type { MudLand } from '../mud';
 import type * as THREE from 'three';
 import type { EraEntrant } from '../biomes';
 import type { Season, Surface } from '../biomes';
@@ -71,6 +72,8 @@ export interface TrailBiome extends EraEntrant {
   smoke: [number, number, number];
   /** Surfaces of the trail kinds, where they differ from the base biome's road. */
   surfaces?: Partial<Record<TrailKind, Surface>>;
+  /** Pools of mud and bogs (mud.ts): per km when soaked; unset: none. */
+  mud?: MudLand;
 }
 
 // ---------------------------------------------------------------- the route

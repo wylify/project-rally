@@ -23,6 +23,8 @@ import { vistaMeshes } from './vistaMesh';
 import type { VistaGround } from './vistaMesh';
 import { GB, addRail } from './structures';
 import { surfaceAtlas } from './atlas';
+import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
+import type { MudPatch } from './mud';
 import type { Prop, Stage } from './stage';
 import { knock } from './knock';
 import { fleet, surfGeometry, surfMaterial } from './coastMesh';
@@ -390,6 +392,8 @@ export class EndlessView {
   /** Surf and boats, in stretches of coast `SHORE_M` long. */
   protected shores = new Map<number, THREE.Group>();
   protected surfMat = surfMaterial(0.72);
+  /** The pools of mud of every piece (mudMesh.ts). */
+  protected mudMat = mudMaterial();
   protected firstPiece = 0;
   /** Nothing from this sample on is let go behind the car, however far on it
    *  is (a trail keeps its next gate still to pass, and the ground round it,
@@ -414,6 +418,7 @@ export class EndlessView {
     reach = 1,
   ) {
     this.kit = new Kit(track.base, track.switching);
+    this.kit.shared.add(this.mudMat);
     this.sand.setHex(track.base.sandColor ?? 0xd0bc8c).multiplyScalar(1.2);
     if (track.base.groundKind === 'snow') this.sand.lerp(new THREE.Color(0xdee4ec), 0.6);
     this.wetSand.copy(this.sand).multiplyScalar(0.7);
@@ -921,6 +926,14 @@ export class EndlessView {
     }
     yield;
 
+    // ---- mud (mud.ts): the piece's pools, one mesh
+    if (tr.mud.count) {
+      const own = tr.mud.patches.filter((m) => m.owner === pc.index);
+      const geo = own.length ? mudGeometry(tr, own, (m) => this.mudUnder(m, midPal)) : null;
+      if (geo) group.add(mudMesh(geo, this.mudMat));
+      yield;
+    }
+
     // ---- marker poles
     if (this.markerPoles) {
       const list: Inst[] = [];
@@ -1144,6 +1157,11 @@ export class EndlessView {
   /** Last word on a road ribbon vertex colour (before shading): sample `i`,
    *  column `c` (0 and 6 are the outer verge edges, 3 the centre). */
   protected tintRoad(_i: number, _c: number, _x: number, _z: number, _col: THREE.Color): void {}
+
+  /** Colour of the ground a pool of mud lies on (hook). */
+  protected mudUnder(m: MudPatch, p: Pal): number {
+    return (m.on ? p.road : p.ca).getHex();
+  }
 
   /** More meshes for a piece, added to its group after everything else
    *  (yield now and then to spread the work over frames). */
