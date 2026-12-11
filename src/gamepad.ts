@@ -201,7 +201,8 @@ export class GamepadInput {
   private prevButtons: boolean[] = [];
   private prevActs: Partial<Record<PadControl, boolean>> = {};
   private navHeld = 0;
-  private sideHeld = 0;
+  /** Left or right held on the stick or D-pad (-1, 0, 1). */
+  sideHeld = 0;
   private navTimer = 0;
   private lastRumble = 0;
   connectedName: string | null = null;

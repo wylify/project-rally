@@ -11,6 +11,8 @@ export interface BuggyLivery {
   name: string;
   /** One line for the colour picker: what makes this one different. */
   blurb: string;
+  /** Its racing number (0-99, on the doors and roof) unless the player picks another. */
+  number: number;
   colors: BuggyColors;
 }
 
@@ -23,60 +25,70 @@ export interface BuggyLivery {
 export const BUGGY_LIVERIES: BuggyLivery[] = [
   {
     id: 'tangerine',
+    number: 27,
     name: 'TANGERINE',
     blurb: 'cream and teal hockey-stick stripe · cream fenders',
     colors: { body: 0xee6a14, accent: 0xf4e9cb, stripe: 0x167f8c, wheel: 0xf2efe4, cage: 0x24252b, art: 'hockey' },
   },
   {
     id: 'lagoon',
+    number: 11,
     name: 'LAGOON',
     blurb: 'surf two-tone · cream wave along the doors',
     colors: { body: 0x1b9fae, accent: 0xf3eedd, stripe: 0xf0642a, wheel: 0xf3eedd, cage: 0x20252a, art: 'wave' },
   },
   {
     id: 'lemon',
+    number: 3,
     name: 'LEMON DROP',
     blurb: 'chequered band down the sides and over the nose',
     colors: { body: 0xf4c31a, accent: 0x2a2b30, stripe: 0xd93a22, wheel: 0x3a3c43, cage: 0x1c1d21, art: 'checker' },
   },
   {
     id: 'cherry',
+    number: 13,
     name: 'CHERRY BOMB',
     blurb: 'hot-rod flames off the nose · gold wheels',
     colors: { body: 0xc81f2c, accent: 0xf1f1ee, stripe: 0x1d3f8f, wheel: 0xe0a52c, cage: 0x1e1e22, art: 'flames' },
   },
   {
     id: 'grape',
+    number: 66,
     name: 'NIGHT GRAPE',
     blurb: 'matt purple · lime lightning bolt · lime wheels',
     colors: { body: 0x5b3aa6, accent: 0x9fd83a, stripe: 0xf5f0ff, wheel: 0x9fd83a, cage: 0x1b1a22, art: 'bolt', finish: 'matt', plate: 0x9fd83a },
   },
   {
     id: 'sandstorm',
+    number: 44,
     name: 'SANDSTORM',
     blurb: 'desert camouflage · olive bars · black wheels',
     colors: { body: 0xc6a76c, accent: 0xa98a55, stripe: 0x5f5a34, wheel: 0x2c2b28, cage: 0x4b4a30, art: 'camo', finish: 'matt', plate: 0xe2d6b0 },
   },
   {
     id: 'faded',
+    number: 57,
     name: 'SUN-FADED',
     blurb: 'chalky old paint · primer patches · red-oxide door',
     colors: { body: 0x83a9b9, accent: 0xd9d1bb, stripe: 0x9a4a32, wheel: 0x9c9a94, cage: 0x3b3a38, art: 'faded', finish: 'matt', plate: 0xe8e0c8 },
   },
   {
     id: 'quicksilver',
+    number: 8,
     name: 'QUICKSILVER',
     blurb: 'polished metal · black fenders · blue pinstripes and wheels',
     colors: { body: 0xa3aab4, accent: 0x26282e, stripe: 0x1f6ad0, wheel: 0x1f6ad0, cage: 0x1d1e22, art: 'pinstripe', finish: 'metal' },
   },
   {
     id: 'raid',
+    number: 21,
     name: 'DUNE RAID',
     blurb: 'rally-raid slashes · sponsor panel · red bars',
     colors: { body: 0xefefea, accent: 0xe2302a, stripe: 0x1c3c94, wheel: 0x1c1d22, cage: 0xc8261f, art: 'raid', plate: 0xf3cb1c },
   },
   {
     id: 'mint',
+    number: 58,
     name: 'MINT JULEP',
     blurb: 'fifties scallops · cream wheels · red pinstripe',
     colors: { body: 0x8ed4b6, accent: 0xf2ead2, stripe: 0xc23b2b, wheel: 0xf2ead2, cage: 0x2a2a2e, art: 'scallops' },
