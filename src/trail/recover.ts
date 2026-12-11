@@ -51,6 +51,8 @@ export function onSideOrRoof(car: Vehicle): boolean {
 const MAX_SLOPE = 0.4;
 /** Biggest step up or down within the ring around the spot (m): a drop or a bank. */
 const MAX_STEP = 1.6;
+/** Slope a righted car should prefer within reach, so it stays put. */
+const GENTLE_SLOPE = 0.25;
 /** Rings searched around the car (m from where it lies). */
 const RINGS = [0, 1.5, 3, 4.5, 6, 8, 10];
 const DIRS = 16;
@@ -62,21 +64,21 @@ const n = { x: 0, y: 1, z: 0 };
 
 /** Whether a car with half length `half` can stand at (x, z): dry, not too
  *  steep, no drop or bank close by, nothing hard within reach. */
-export function spotClear(g: RecoverGround, x: number, z: number, half: number): boolean {
+export function spotClear(g: RecoverGround, x: number, z: number, half: number, maxSlope = MAX_SLOPE): boolean {
   const h = g.heightAt(x, z);
   if (!Number.isFinite(h)) return false;
   if (g.waterLevel !== null && h < g.waterLevel + 0.4) return false;
   if ((g.surfaceAt(x, z).depth ?? 0) > WET) return false;
   if (g.ceilingAt && Number.isFinite(g.ceilingAt(x, z))) return false;
   g.normalAt(x, z, n);
-  if (n.y < 1 / Math.hypot(1, MAX_SLOPE)) return false;
+  if (n.y < 1 / Math.hypot(1, maxSlope)) return false;
   // The ground round the car: no slope steeper than MAX_SLOPE under its
   // length, and no drop or bank just beyond.
   for (const r of [half, half + 2.5])
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * Math.PI * 2;
       const dh = g.heightAt(x + Math.cos(a) * r, z + Math.sin(a) * r) - h;
-      if (Math.abs(dh) > (r <= half ? MAX_SLOPE * r : MAX_STEP + MAX_SLOPE * half)) return false;
+      if (Math.abs(dh) > (r <= half ? maxSlope * r : MAX_STEP + maxSlope * half)) return false;
       if (g.waterLevel !== null && h + dh < g.waterLevel + 0.2) return false;
     }
   // Rocks, trees, cacti, walls, posts (bushes are soft, the car pushes through).
@@ -115,16 +117,19 @@ export function uprightSpot(g: RecoverGround, car: Vehicle, gate?: Gate | null):
   // (Before its line: stay before it. Already past it: no further.)
   const past = near ? pastGate(g, near, x0, z0) : 0;
   const limit = past < 0 ? -0.5 : past;
-  for (const r of RINGS) {
-    for (let k = 0; k < (r ? DIRS : 1); k++) {
-      const step = Math.ceil(k / 2) * (k % 2 ? 1 : -1);
-      const a = toward + (step / DIRS) * Math.PI * 2;
-      const x = x0 + Math.cos(a) * r;
-      const z = z0 + Math.sin(a) * r;
-      if (near && pastGate(g, near, x, z) > limit) continue;
-      if (spotClear(g, x, z, half)) return { x, z };
+  // A gentle spot first (righted on a steep one it would roll away), then
+  // anything the car can stand on.
+  for (const slope of [GENTLE_SLOPE, MAX_SLOPE])
+    for (const r of RINGS) {
+      for (let k = 0; k < (r ? DIRS : 1); k++) {
+        const step = Math.ceil(k / 2) * (k % 2 ? 1 : -1);
+        const a = toward + (step / DIRS) * Math.PI * 2;
+        const x = x0 + Math.cos(a) * r;
+        const z = z0 + Math.sin(a) * r;
+        if (near && pastGate(g, near, x, z) > limit) continue;
+        if (spotClear(g, x, z, half, slope)) return { x, z };
+      }
     }
-  }
   return null;
 }
 
