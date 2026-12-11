@@ -148,7 +148,7 @@ export class TrailView extends EndlessView {
     return false;
   }
 
-  /** No finish gantry: the finish is a chequered smoke gate (dressPiece). */
+  /** No finish gantry: the finish is a smoke gate (dressPiece). */
   protected override get finishGantry(): boolean {
     return false;
   }
@@ -535,10 +535,10 @@ export class TrailView extends EndlessView {
       // (Coloured loose-stick geometries are made on first use.)
       for (const m of marksShared()) this.kit.shared.add(m);
     }
-    // The finish: its own chequered smoke gate.
+    // The finish: its own smoke gate.
     const fin = tr.finishIndex;
     if (fin >= pc.a && fin < pc.b && fin < tr.final) {
-      this.smoke.build(group, buildFinishSticks(group, fin, Math.max(4, tr.halfAt(fin) + 2), tr, ground));
+      this.smoke.build(group, buildFinishSticks(group, fin, Math.max(4, tr.halfAt(fin) + 2), tr, ground, tr.trailBiome.finishSmoke));
       for (const m of marksShared()) this.kit.shared.add(m);
     }
     yield;

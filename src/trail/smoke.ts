@@ -18,8 +18,11 @@ export const SMOKE_ANIMATED = 6;
 /** Height of a column (m). */
 export const SMOKE_HEIGHT = 11;
 /** How long the smoke in the air hangs on once its stick is knocked down (s). */
-export const SMOKE_FADE = 3.2;
+export const SMOKE_FADE = 1.7;
 
+/** How far the smoke left in the air climbs over SMOKE_FADE (m): its source
+ *  gone, the whole of it moves on up, off the stick. */
+const LIFT = 5.5;
 /** Rows of quads up a column, for the bend. */
 const ROWS = 6;
 /** Half widths at the bottom and the top (m). */
@@ -34,8 +37,6 @@ export interface SmokeColumnAt {
   y: number;
   z: number;
   color: number;
-  /** Chequered black and white smoke (the finish), instead of `color`. */
-  checker?: boolean;
   /** The stick under it: knocked over, it stops smoking, and the smoke already
    *  up drifts off and fades. */
   part?: Part;
@@ -83,8 +84,6 @@ const vertex = /* glsl */ `
   attribute vec2 aLean;
   attribute float aGone;
   varying float vGone;
-  attribute float aChecker;
-  varying float vChecker;
   varying vec2 vUv;
   varying float vSeed;
   varying float vClock;
@@ -100,16 +99,19 @@ const vertex = /* glsl */ `
     vec2 right = vec2(to.y, -to.x) / flat2;
     // Far off, a column is drawn fatter so it still reads as the route sign.
     float far = 1.0 + 0.9 * smoothstep(60.0, 220.0, flat2);
-    // Cut off from its stick, the smoke spreads as it goes.
-    float w = mix(${W0.toFixed(2)}, ${W1.toFixed(2)}, pow(h, 0.7)) * far * on * (1.0 + aGone * 0.3);
+    // Cut off from its stick: the lower end draws out thin while the rest
+    // spreads as it goes.
+    float t = aGone / ${SMOKE_FADE.toFixed(2)};
+    float thin = mix(1.0, mix(0.35, 1.0, smoothstep(0.05, 0.7, h)), smoothstep(0.0, 0.4, t));
+    float w = mix(${W0.toFixed(2)}, ${W1.toFixed(2)}, pow(h, 0.7)) * far * on * thin * (1.0 + t * h * 1.1);
     float wob = (sin(aClock * 1.3 + aSeed * 40.0 - h * 5.0) * 0.45 + sin(aClock * 2.2 + aSeed * 17.0 - h * 11.0) * 0.2) * h;
     vec2 drift = (uSmokeWind + aLean) * ${LEAN.toFixed(2)} * pow(h, 1.6);
     vec3 world = base;
     world.y += ${SMOKE_BASE.toFixed(2)} + h * ${SMOKE_HEIGHT.toFixed(2)} * on;
-    world.xz += (drift + uSmokeWind * aGone * 1.4 + right * (position.x * w + wob)) * on;
-    world.y += aGone * 0.5 * on;
+    // (The top is caught by the wind more than the bottom.)
+    world.xz += (drift + uSmokeWind * aGone * (0.8 + 2.6 * h) + right * (position.x * w + wob * (1.0 + t))) * on;
+    world.y += t * ${LIFT.toFixed(2)} * on;
     vGone = aGone;
-    vChecker = aChecker;
     vUv = vec2(position.x * 0.5 + 0.5, h);
     vSeed = aSeed;
     vClock = aClock;
@@ -125,7 +127,6 @@ const fragment = /* glsl */ `
   uniform float uFogShare;
   varying vec2 vUv;
   varying float vGone;
-  varying float vChecker;
   varying float vSeed;
   varying float vClock;
   varying vec3 vColor;
@@ -142,12 +143,16 @@ const fragment = /* glsl */ `
     float rise = smoothstep(0.0, 0.025, h) * (1.0 - smoothstep(0.55, 1.0, h + (0.5 - a.a) * 0.3));
     float dist = length(vWorld - cameraPosition);
     float alpha = side * rise * mix(0.55, 1.0, body) * mix(1.0, 0.7, h);
-    // No new smoke from a downed stick: the empty air climbs up the column,
-    // raggedly, while what is left thins out.
+    // No new smoke from a downed stick: what is left (h is still where each
+    // bit of it was) thins away from the bottom, raggedly, and the whole of it
+    // dissolves.
     if (vGone > 0.0) {
-      float front = vGone / ${SMOKE_FADE.toFixed(2)} * 0.7;
-      alpha *= smoothstep(front - 0.18, front + 0.08, h + (b.a - 0.5) * 0.12);
-      alpha *= 1.0 - smoothstep(0.25, 1.0, vGone / ${SMOKE_FADE.toFixed(2)});
+      float t = vGone / ${SMOKE_FADE.toFixed(2)};
+      float front = t * 0.65 - 0.2 * (1.0 - smoothstep(0.0, 0.3, t));
+      alpha *= smoothstep(front, front + 0.3, h + (b.a - 0.5) * 0.35);
+      // Holes open in it as it goes.
+      alpha *= mix(1.0, smoothstep(0.1, 0.8, body + 0.25 - 0.25 * t), t);
+      alpha *= 1.0 - smoothstep(0.2, 1.0, t);
     }
     // Thin out when the camera is about to pass through it.
     alpha *= smoothstep(1.0, 5.0, dist);
@@ -156,11 +161,8 @@ const fragment = /* glsl */ `
     // Lit by the day, with a floor so the colour still reads at night.
     vec3 light = clamp(uAmbient + uSunColor * 0.65, vec3(0.45), vec3(1.15));
     float shade = 0.72 + 0.5 * (a.r * 0.6 + b.r * 0.4) - 0.1 * x * sign(uSunDir.x);
-    vec3 tone = vColor;
-    // The finish: rising black and white squares, two across.
-    if (vChecker > 0.5) tone *= mod(floor(h * 9.0 - vClock * 1.2) + step(0.0, x), 2.0) < 0.5 ? 0.07 : 1.0;
-    vec3 c = tone * shade * light;
-    c = mix(c, vec3(0.92) * light, (vChecker > 0.5 ? 0.04 : 0.16) * h);
+    vec3 c = vColor * shade * light;
+    c = mix(c, vec3(0.92) * light, 0.16 * h);
 
     // The retro haze, held back a little (it is a signal), but complete before
     // the far clip like everything else.
@@ -237,8 +239,6 @@ export class SmokeField {
     const gone = new THREE.InstancedBufferAttribute(new Float32Array(at.length), 1);
     gone.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aGone', gone);
-    const checker = new Float32Array(at.length);
-    geo.setAttribute('aChecker', new THREE.InstancedBufferAttribute(checker, 1));
     const seed = new Float32Array(at.length);
     const lean = new Float32Array(at.length * 2);
     geo.setAttribute('aClock', clock);
@@ -252,7 +252,6 @@ export class SmokeField {
       // A different still frame for each.
       const r = (this.count++ * 0.618034) % 1;
       seed[i] = r;
-      checker[i] = s.checker ? 1 : 0;
       lean[i * 2] = s.leanX ?? 0;
       lean[i * 2 + 1] = s.leanZ ?? 0;
       clock.setX(i, r * 20);
@@ -264,7 +263,7 @@ export class SmokeField {
     });
     // The shader widens and leans them past their instance points.
     mesh.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-    mesh.boundingSphere.radius += W1 * 2 + LEAN * 1.5 + SMOKE_FADE * 2;
+    mesh.boundingSphere.radius += W1 * 2 + LEAN * 1.5 + LIFT;
     this.columns.set(mesh, list);
     mesh.addEventListener('dispose', () => {
       this.columns.delete(mesh);
