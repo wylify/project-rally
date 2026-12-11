@@ -54,7 +54,24 @@ const CORRIDOR_HALF = 40;
 const GATE_CLOSE = 80;
 
 // ------------------------------------------------------------------ storage
-const BEST = `${TRAIL_STORE}best:`;
+// `best2:` since the 0.27.0 stage freeze: records under `best:` came from
+// routes that no longer exist, and are cleared once (clearOldTrailBests).
+const BEST = `${TRAIL_STORE}best2:`;
+const OLD_BEST = `${TRAIL_STORE}best:`;
+
+/** Deletes trail records from before the stage freeze. Safe to call often. */
+export function clearOldTrailBests(): void {
+  try {
+    const old: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(OLD_BEST)) old.push(k);
+    }
+    for (const k of old) localStorage.removeItem(k);
+  } catch {
+    // Storage unavailable: nothing to clear.
+  }
+}
 const SAVED = `${TRAIL_STORE}saved`;
 
 /** Record key of a trail: fixed stages by id, seeds by seed, landscape and

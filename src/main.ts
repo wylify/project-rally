@@ -4195,3 +4195,4 @@ warnBeforeLeaving(() => state === 'countdown' || state === 'running' || state ==
 
 // Offline / installable app support (production builds only).
 initServiceWorker();
+trail.clearOldTrailBests();

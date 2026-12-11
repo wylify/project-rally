@@ -511,8 +511,8 @@ Where so, the note wins.
 - **C1** grip and engine, and the rear-engine feel: playtest rounds with the user, using the T panel.
 - **Sound by ear:** cactus, off-road, engine.
 - **A real phone.**
-- **Freeze the 6 stages** (trail fingerprint baseline) and clear the old trail records, which are invalid since
-  the routes changed.
+- **Freeze the 6 stages: DONE (0.27.0).** `docs/baselines/trail-fingerprint.txt` is the frozen baseline; trail
+  records moved to `trail:best2:` and the old ones are cleared on start.
 - **Release:** version 0.27.0; README "Trail mode" section is written (add the builder, colours and resets once
   merged); What's New draft below.
 - **Merge to `main` and push** (the user's call).

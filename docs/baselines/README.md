@@ -40,3 +40,12 @@ older column is unchanged and the streamed and one-go builds still match on ever
 crash bench and the 120-seed fingerprint are identical; only the colour of rally mud changed.
 `trail-fingerprint-wip.txt` was re-recorded: the ground of trails with side ways changed. Streamed and one-go
 builds still match on every trail.
+
+**Trail stages frozen for 0.27.0:** `trail-fingerprint-wip.txt` became `trail-fingerprint.txt`, unchanged. From now on
+trail work must leave it byte-identical, like the rally baselines:
+
+    deno run -A --unstable-sloppy-imports scripts/trail-fingerprint.ts > out.txt
+    diff out.txt docs/baselines/trail-fingerprint.txt
+
+Trail records moved to the `trail:best2:` prefix at the freeze; records under the old `trail:best:` prefix came
+from routes that no longer exist and are deleted on start.
