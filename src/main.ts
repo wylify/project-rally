@@ -44,6 +44,7 @@ import { Flames } from './flames';
 import { BUG_ENGINE } from './sound/profiles';
 import { Dust } from './particles';
 import { MudFx } from './mudMesh';
+import { TireMarks } from './tireMarks';
 import { CHANGELOG, VERSION, markSeen, unseenReleases } from './version';
 import type { Release } from './version';
 import { Precip } from './precip';
@@ -169,6 +170,9 @@ const mudSpray = new Dust(0x6a5038);
 const mudFx = new MudFx(mudSpray);
 let mudColor = -1;
 scene.add(mudFx.root);
+/** Tyre marks on the ground (tireMarks.ts); off on ULTRA LOW. */
+const tireMarks = new TireMarks();
+scene.add(tireMarks.mesh);
 
 /** Set when the device check picked ULTRA LOW for this device (told on the home page). */
 let autoUltra = false;
@@ -265,6 +269,7 @@ function repairCar(): void {
   spray.clear();
   // (Serviced: washed as well.)
   mudFx.reset();
+  tireMarks.reset();
   updateDamageHud();
 }
 
@@ -307,6 +312,7 @@ function useVehicle(buggy: boolean): void {
   damage.rearEngine = buggy;
   // Wider tyres, wider prints.
   mudFx.width = buggy ? 0.3 : 0.22;
+  tireMarks.width = buggy ? 0.34 : 0.24;
   if (buggy) {
     ({ model: carMesh, wreck } = trail.buggyKit());
     makeBuggy(car);
@@ -427,6 +433,7 @@ function applyGraphics(rebuild: boolean): void {
   setHalfTextures(settings.graphics === 'ultra');
   if (halfTextures() !== wasHalf) rebuildCars();
   audio.lowRate = settings.graphics === 'ultra';
+  tireMarks.enabled = settings.graphics !== 'ultra';
   pipeline.verticalRes = renderHeight();
   pipeline.glow = g.glow;
   retroCfg.resolution = renderHeight();
@@ -3824,6 +3831,7 @@ function frame(now: number): void {
       const firstMud = stage.mud?.count ? stage.mud.patches[0].color : stage.biome.mud?.color ?? -1;
       if (firstMud !== mudColor && firstMud >= 0) mudFx.setColor((mudColor = firstMud));
       mudFx.update(dt, car, stage);
+      tireMarks.update(dt, car, stage);
       if (life) life.update(dt, progress, renderP, chase.camera.position);
       // Fallen rocks the car runs into take a little of its speed.
       if (highland) car.v.multiplyScalar(Math.pow(0.95, highland.update(dt, progress, renderP, car.v, chase.camera.position)));
@@ -4156,7 +4164,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { car, input, mudFx, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(i + 4); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
+(window as unknown as { game: unknown }).game = { car, input, mudFx, tireMarks, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(i + 4); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {
