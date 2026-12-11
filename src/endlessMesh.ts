@@ -37,6 +37,7 @@ import type { CardInst, Inst } from './stageMesh';
 import { retroMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
+import { mapleCards, sakuraCards, sugiCards } from './nipponTrees';
 import { BLOCK, Drape, RUT, blockStep, blockTriangles, onGround, strip, vergeSection } from './ground';
 import type { DV } from './ground';
 
@@ -188,7 +189,7 @@ class Kit {
     };
     this.terrainMat = s(retroMaterial(ground));
     this.vergeMat = s(onGround(retroMaterial(ground), 1));
-    for (const sp of ['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm', 'cypress', 'jungle', 'bamboo'] as Species[]) {
+    for (const sp of ['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm', 'cypress', 'jungle', 'bamboo', 'sakura', 'sugi'] as Species[]) {
       const [w, h] = TREE_DIM[sp];
       this.treeGeo.set(sp, s(crossCard(w, h, sp === 'shrub' ? 2 : 3)));
     }
@@ -289,7 +290,7 @@ class Kit {
     let set = this.cardSets.get(key);
     if (!set) {
       const sp = bm.species;
-      const kinds = (['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm', 'cypress', 'jungle', 'bamboo'] as Species[]).filter((k) => k !== 'jungle' || jungleAsCards()).filter((k) => (sp[k] ?? 0) > 0 || k === 'pine');
+      const kinds = (['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm', 'cypress', 'jungle', 'bamboo', 'sakura', 'sugi'] as Species[]).filter((k) => k !== 'jungle' || jungleAsCards()).filter((k) => (sp[k] ?? 0) > 0 || k === 'pine');
       const texs: THREE.Texture[] = [];
       const at = new Map<Species, number[]>();
       for (const k of kinds) {
@@ -331,6 +332,12 @@ class Kit {
       const texs: THREE.Texture[] =
         sp === 'pine'
           ? [T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, snow), T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, snow)]
+          : sp === 'leafy' && b.family === 'japan'
+            ? mapleCards(b)
+          : sp === 'sakura'
+            ? sakuraCards(b)
+          : sp === 'sugi'
+            ? sugiCards(b)
           : sp === 'leafy' || sp === 'birch'
             ? T.broadleafCards(b, sp === 'birch')
               : sp === 'palm'

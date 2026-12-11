@@ -1,28 +1,681 @@
-// Set pieces of Japan in blossom (Sakura Pass, Sakura Valley): towns and
-// their web of wires, shrines and torii, rice terraces, rock sheds, the
-// railway, Mount Fuji on the horizon, and petals falling under the trees.
-// WP0: the frame only (nothing is placed yet). WP4 and WP5 fill it, on the
-// plots that fabric.ts (WP0b) lays out from the road. See docs/new-biomes-plan.md.
+// Set pieces of Japan in blossom (Sakura Pass, Sakura Valley): the look of
+// towns and their web of wires (nipponMesh.ts, through the town kit's hooks),
+// the districts' own scenery (cedar groves with their shrine steps, sakura
+// avenues meeting over the road with lanterns and picnic mats, paddies with
+// scarecrows, shrine approaches, lakes with boathouses and swan boats, mirrors
+// and chevrons on the pass, onsen steam, a castle on its hill), and Mount Fuji
+// on the horizon (nipponFuji.ts). Falling petals and life are WP5's.
+// See docs/new-biomes-plan.md §2 and docs/biome-handover/wp4-japan.md.
 
+import * as THREE from 'three';
+import { SURF, surfaceAtlas } from './atlas';
 import type { Biome } from './biomes';
+import type { District } from './districts';
+import type { FabricRoad } from './fabric';
+import { clamp, stream } from './noise';
+import { retroMaterial } from './retro';
+import { settings } from './settings';
 import { SetPieces } from './setpieces';
+import type { Built, SetRoad, StretchCtx } from './setpieces';
+import { TREE_DIM, TREE_WIND, instancedCards, treeCardTextures } from './stageMesh';
+import type { CardInst, Species } from './stageMesh';
+import { GB } from './structures';
+import * as T from './textures';
+import { layoutPlot, toWorld } from './townKit';
 import { buildTown } from './townKitMesh';
 import type { TownHooks } from './townKitMesh';
-import type { Built, SetRoad, StretchCtx } from './setpieces';
+import { Fuji, snowLineFor } from './nipponFuji';
+import { NIPPON_HOOKS, blob, jizo, redBridges, seasonOf, stoneLantern } from './nipponMesh';
+import { boathouse, busStop, castle, chevron, cornerMirror, hokora, moss, persimmon, picnic, scarecrow, shrineSteps, swanBoat } from './nipponSites';
 
 /** Salt of this module's stretch seeds. Never change it once shipped. */
 const SALT = 0x5ab1c3d7;
+const FUJI_SALT = 0x3f7a1c95;
 
-export class Nippon extends SetPieces<Built> {
+interface Steam {
+  mesh: THREE.InstancedMesh;
+  src: { x: number; y: number; z: number; s: number; n: number }[];
+}
+
+interface NBuilt extends Built {
+  steam: Steam | null;
+}
+
+const PUFF = new THREE.IcosahedronGeometry(1, 0);
+const PUFF_MAT = new THREE.MeshBasicMaterial({ color: 0xf4f6f8, transparent: true, opacity: 0.3, depthWrite: false });
+
+const mats = new Map<string, THREE.Material>();
+function material(key: string, make: () => THREE.Material): THREE.Material {
+  let m = mats.get(key);
+  if (!m) mats.set(key, (m = make()));
+  return m;
+}
+
+export class Nippon extends SetPieces<NBuilt> {
+  private fuji: Fuji;
+  private bearing0: number;
+  private headAcc = 0;
+  private lastHead = NaN;
+  private time = 0;
+  private cardSet: { mat: THREE.Material; rects: Map<Species, [number, number, number, number][]> } | null = null;
+  /** Stretches whose trees already stand in the road's collision grid. */
+  private solidDone = new Set<number>();
+
   constructor(road: SetRoad, b: Biome, seed: number) {
     super(road, b, seed, 'japan', SALT);
+    this.bearing0 = stream(seed, FUJI_SALT)() * Math.PI * 2;
+    this.fuji = new Fuji(this.bearing0, snowLineFor(b.season));
+    this.root.add(this.fuji.mesh);
     this.start();
   }
 
-  /** The style: pieces of the town kit this family replaces (townKitMesh.ts, TownHooks). WP4 fills it. */
-  protected readonly hooks: Partial<TownHooks> = {};
+  /** The style: pieces of the town kit this family replaces (townKitMesh.ts, TownHooks). */
+  protected readonly hooks: Partial<TownHooks> = NIPPON_HOOKS;
 
-  protected build(ctx: StretchCtx): Built | null {
-    return buildTown(ctx, this.road, this.hooks);
+  update(dt: number, index: number, camera: THREE.Vector3): void {
+    super.update(dt, index, camera);
+    this.time += dt;
+    const r = this.road;
+    const i = clamp(Math.floor(index), 0, r.length - 1);
+    const show = this.biomeAt(i).vista === 'fuji';
+    // A fixed bearing on a stage; on an endless road it turns slowly with the road.
+    let bearing = this.bearing0;
+    if (r.biomeAt) {
+      const h = Math.atan2(r.dxs[i], r.dzs[i]);
+      if (!Number.isNaN(this.lastHead)) {
+        let d = h - this.lastHead;
+        if (d > Math.PI) d -= Math.PI * 2;
+        if (d < -Math.PI) d += Math.PI * 2;
+        this.headAcc += Math.abs(d) < 1 ? d : 0;
+      }
+      this.lastHead = h;
+      bearing += this.headAcc * 0.35;
+    }
+    this.fuji.place(camera, bearing, show, dt);
   }
+
+  dispose(): void {
+    super.dispose();
+    this.root.remove(this.fuji.mesh);
+    this.fuji.dispose();
+  }
+
+  protected tick(s: NBuilt, dt: number, _index: number, camera: THREE.Vector3): void {
+    void dt;
+    const st = s.steam;
+    if (!st || !st.src.length) return;
+    const near = st.src[0];
+    if ((near.x - camera.x) ** 2 + (near.z - camera.z) ** 2 > 260 * 260) return;
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const sc = new THREE.Vector3();
+    const p = new THREE.Vector3();
+    let n = 0;
+    for (const src of st.src)
+      for (let j = 0; j < src.n; j++) {
+        const t = (this.time * 0.14 + j / src.n + src.s) % 1;
+        const grow = 0.6 + t * 2.6 * (src.n > 5 ? 1 : 0.6);
+        const size = grow * (1 - t * t * t);
+        p.set(src.x + t * 3.2 + Math.sin(j * 7.1 + src.s * 9) * 0.6, src.y + t * 8, src.z + t * 1.4 + Math.cos(j * 5.3 + src.s * 7) * 0.6);
+        m4.compose(p, q, sc.setScalar(Math.max(0.01, size)));
+        st.mesh.setMatrixAt(n++, m4);
+      }
+    st.mesh.count = n;
+    st.mesh.instanceMatrix.needsUpdate = true;
+    st.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(near.x, near.y + 6, near.z), 400);
+  }
+
+  protected release(_s: NBuilt): void {}
+
+  // ------------------------------------------------------------------ one stretch
+
+  protected build(ctx: StretchCtx): NBuilt | null {
+    const dist = new Map<number, string | null>();
+    for (const p of ctx.fabric.plots) dist.set(p.id, p.district);
+    const hooks: Partial<TownHooks> = {
+      ...this.hooks,
+      link: (k, l) => {
+        redBridges(l.a.plot !== undefined && dist.get(l.a.plot) === 'onsen');
+        this.hooks.link!(k, l);
+        redBridges(false);
+      },
+    };
+    const town = buildTown(ctx, this.road, hooks);
+    const group = town?.group ?? new THREE.Group();
+    const steam = new Scene(this, ctx, group).run();
+    if (!town && group.children.length === 0) return null;
+    return { group, steam };
+  }
+
+  // ------------------------------------------------------------------ what scenery needs of the module
+
+  /** The cards of the tree kinds this module plants, packed once. */
+  cards(): { mat: THREE.Material; rects: Map<Species, [number, number, number, number][]> } {
+    if (this.cardSet) return this.cardSet;
+    const b = this.b;
+    const kinds: Species[] = ['sakura', 'sugi', 'leafy'];
+    const texs: THREE.Texture[] = [];
+    const at = new Map<Species, number[]>();
+    for (const sp of kinds) {
+      const own = treeCardTextures(b, sp);
+      at.set(sp, own.map((_, i) => texs.length + i));
+      texs.push(...own);
+    }
+    const atlas = T.packCards(texs);
+    for (const t of texs) t.dispose();
+    const mat = retroMaterial({ map: atlas.tex, cards: true, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1 });
+    const rects = new Map<Species, [number, number, number, number][]>();
+    for (const [sp, idx] of at) rects.set(sp, idx.map((i) => atlas.rects[i]));
+    return (this.cardSet = { mat, rects });
+  }
+
+  // Helpers the scene reads.
+  get roadRef(): SetRoad {
+    return this.road;
+  }
+  get biomeRef(): Biome {
+    return this.b;
+  }
+  halfAtI(i: number): number {
+    return this.half(i);
+  }
+  densityAtI(i: number): number {
+    return this.density(i);
+  }
+  districtAtI(i: number): District | null {
+    return this.district(i);
+  }
+  biomeAtI(i: number): Biome {
+    return this.biomeAt(i);
+  }
+  sideAt(i: number, side: number, off: number): { x: number; z: number } {
+    return this.side(i, side, off);
+  }
+  markPlaced(kind: string, x: number, z: number): void {
+    this.mark(kind, x, z);
+  }
+  solidsDone(k: number): boolean {
+    if (this.solidDone.has(k)) return true;
+    this.solidDone.add(k);
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------- the scenery of a stretch
+
+interface Run {
+  kind: string | null;
+  from: number;
+  to: number;
+}
+
+/** What one stretch holds beyond the town kit's plots: district scenery, trees, little things by the road. */
+class Scene {
+  private gb = new GB();
+  private win = new GB();
+  private cards: CardInst[] = [];
+  private swans: { x: number; y: number; z: number; yaw: number }[] = [];
+  private steamSrc: Steam['src'] = [];
+  private road: FabricRoad & SetRoad;
+  private b: Biome;
+  private r: () => number;
+  private fabricIndex: { covers(x: number, z: number, m: number): boolean } | undefined;
+  private spots: { x: number; z: number; r: number }[] = [];
+  private fresh: boolean;
+  private season: string;
+  private night: boolean;
+  private bare: boolean;
+
+  constructor(
+    private n: Nippon,
+    private ctx: StretchCtx,
+    private group: THREE.Group,
+  ) {
+    this.road = n.roadRef as FabricRoad & SetRoad;
+    this.b = ctx.biome;
+    this.r = ctx.rng;
+    this.fabricIndex = (n.roadRef as unknown as { fabricIndex?: Scene['fabricIndex'] }).fabricIndex;
+    this.fresh = !n.solidsDone(ctx.k);
+    this.season = seasonOf(n.biomeRef);
+    this.night = !!n.biomeRef.night;
+    this.bare = n.biomeRef.bareTrees === true;
+  }
+
+  private get half(): (i: number) => number {
+    return (i) => this.n.halfAtI(i);
+  }
+
+  /** Is (x, z) free ground for scenery at sample i: dry, off the road, off the plots, clear of what stands there already. */
+  private free(x: number, z: number, i: number, margin: number, radius = 0): boolean {
+    const road = this.road;
+    const wl = road.waterLevel;
+    if (wl !== null && road.heightAt(x, z) < wl + 0.5) return false;
+    if (road.distanceToRoad(x, z) < this.half(i) + margin) return false;
+    if (this.fabricIndex?.covers(x, z, 2.5)) return false;
+    for (const s of this.spots) if ((s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + radius) ** 2) return false;
+    return true;
+  }
+
+  private claim(x: number, z: number, r: number): void {
+    this.spots.push({ x, z, r });
+  }
+
+  /** The car hits it (a trunk, a lantern base...). Added once per stretch. */
+  private solid(x: number, z: number, r: number, h: number): void {
+    if (!this.fresh) return;
+    const add = (this.road as unknown as { addObstacle?: (o: unknown) => void }).addObstacle;
+    if (typeof add !== 'function') return;
+    add.call(this.road, { x, z, r, kind: 'wall', scale: 1, y1: this.road.heightAt(x, z) + h, owner: -1e9 });
+  }
+
+  private tree(sp: Species, x: number, z: number, s: number, bright = 1): void {
+    const set = this.n.cards();
+    const rects = set.rects.get(sp)!;
+    const [w, h] = TREE_DIM[sp];
+    const rot = this.r() * 6.28;
+    const n = this.cards.length;
+    this.cards.push({ x, z, y: this.road.heightAt(x, z) - 0.15, rot, s, bright: bright * (0.85 + this.r() * 0.25), card: rects[n % rects.length], w, h, wind: TREE_WIND[sp] });
+  }
+
+  private runs(): Run[] {
+    const { a, e } = this.ctx;
+    const out: Run[] = [];
+    for (let i = a; i < e; i += 4) {
+      const d = this.n.districtAtI(i);
+      const kind = d && this.n.densityAtI(i) >= 0.55 ? d.kind : null;
+      const last = out[out.length - 1];
+      if (last && last.kind === kind) last.to = i + 4;
+      else out.push({ kind, from: i, to: i + 4 });
+    }
+    return out;
+  }
+
+  run(): Steam | null {
+    const { a, e } = this.ctx;
+    for (const run of this.runs()) {
+      switch (run.kind) {
+        case 'avenue':
+          this.avenue(run);
+          break;
+        case 'cedar':
+          this.cedar(run);
+          break;
+        case 'terraces':
+          this.terraces(run);
+          break;
+        case 'lake':
+          this.lake(run);
+          break;
+        case 'castle':
+          this.castle(run);
+          break;
+        case 'onsen':
+          this.onsen(run);
+          break;
+        default:
+          break;
+      }
+    }
+    this.pass();
+    this.fringe();
+    this.fabricDressing();
+    return this.finish(a, e);
+  }
+
+  // ---------------------------------------------------------------- districts
+
+  /** Two rows of sakura close beside the road, crowns meeting over it; lanterns, mats, petals on the ground. */
+  private avenue(run: Run): void {
+    const road = this.road;
+    const spring = this.season === 'spring';
+    const pink = this.b.blossom?.color ?? 0xf4b8cc;
+    const pink2 = this.b.blossom?.color2 ?? 0xe89ab4;
+    const autumn = this.season === 'autumn';
+    const leaf = autumn ? [0xd0501e, 0xa02a14] : this.season === 'summer' ? [0x4a9a34, 0x2e7024] : [pink, pink2];
+    const gb = this.gb;
+    const first = Math.ceil(Math.max(run.from, this.ctx.a) / 7) * 7;
+    for (let i = first; i < Math.min(run.to, this.ctx.e); i += 7) {
+      const row: { x: number; z: number }[] = [];
+      for (const side of [-1, 1]) {
+        const off = this.half(i) + 3.3 + this.r() * 0.5;
+        const p = this.n.sideAt(i, side, off);
+        if (!this.free(p.x, p.z, i, 2.6, 1.5)) continue;
+        this.claim(p.x, p.z, 1.6);
+        this.tree('sakura', p.x, p.z, 0.98 + this.r() * 0.22);
+        this.solid(p.x, p.z, 0.45, 6);
+        row.push(p);
+        this.n.markPlaced('sakura', p.x, p.z);
+        // Fallen petals under the crown, spring only.
+        if (spring) {
+          gb.at(p.x, 0, p.z, 0);
+          gb.surf = SURF.GRAIN;
+          for (let k = 0; k < 7; k++) {
+            const px = (this.r() - 0.5) * 7;
+            const pz = (this.r() - 0.5) * 7;
+            const gy = road.heightAt(p.x + px, p.z + pz) + 0.05;
+            const s = 0.25 + this.r() * 0.35;
+            gb.quad([px - s, gy, pz - s * 0.7], [px + s, gy, pz - s * 0.6], [px + s * 0.8, gy, pz + s], [px - s * 0.9, gy, pz + s * 0.8], this.r() < 0.5 ? pink : 0xfce4ec);
+          }
+        }
+      }
+      if (row.length === 2 && !this.bare) {
+        // The crowns reaching across: a roof of blossom over the road. Drawn unlit (lit from beneath by the sky)
+        // so its underside stays leafy; it darkens with the day.
+        const cy = road.ys[i] + 6.3;
+        const b = this.b;
+        const k = b.night ? 0.2 : clamp(0.62 + 0.5 * b.sunDir[1], 0.7, 1.05);
+        const tone = (c: number) => new THREE.Color(c).lerp(new THREE.Color(b.sun), 0.18).multiplyScalar(k).getHex();
+        this.win.at(road.xs[i], 0, road.zs[i], 0);
+        for (const o of [-3.4, -0.9, 1.7, 4.0]) {
+          const q = this.n.sideAt(i, 1, o);
+          blob(this.win, q.x - road.xs[i], cy + (this.r() - 0.5) * 0.5, q.z - road.zs[i], 2.3 + this.r() * 0.7, tone(leaf[0]), tone(leaf[1]), 0.6);
+        }
+      }
+      if (i % 28 === 0 && row.length) {
+        // A stone lantern on the verge, a row of paper lanterns hung on every other pair.
+        const q = row[0];
+        const toward = this.n.sideAt(i, Math.sign((q.x - road.xs[i]) * -road.dzs[i] + (q.z - road.zs[i]) * road.dxs[i]) || 1, this.half(i) + 1.7);
+        if (this.free(toward.x, toward.z, i, 1.2, 0.5)) {
+          stoneLantern(gb, this.win, toward.x, road.heightAt(toward.x, toward.z), toward.z, this.night, 1);
+          this.solid(toward.x, toward.z, 0.35, 1.8);
+          this.claim(toward.x, toward.z, 0.6);
+        }
+      }
+      if (i % 35 === 0 && this.r() < 0.7) {
+        // Hanami: a mat on the grass beyond the trees, people on it.
+        const side = this.r() < 0.5 ? -1 : 1;
+        const p = this.n.sideAt(i, side, this.half(i) + 9 + this.r() * 6);
+        if (this.free(p.x, p.z, i, 6, 2)) {
+          picnic(gb, p.x, road.heightAt(p.x, p.z) + 0.03, p.z, this.r() * 6.28, this.r);
+          this.claim(p.x, p.z, 2);
+        }
+      }
+    }
+  }
+
+  /** A dense grove of sugi on both sides, moss under them, a flight of stone steps up to a small shrine. */
+  private cedar(run: Run): void {
+    const road = this.road;
+    const first = Math.ceil(Math.max(run.from, this.ctx.a) / 5) * 5;
+    for (let i = first; i < Math.min(run.to, this.ctx.e); i += 5)
+      for (const side of [-1, 1])
+        for (let row = 0; row < 3; row++) {
+          if (this.r() < 0.18) continue;
+          const off = this.half(i) + 3.4 + row * 5.2 + this.r() * 3.4;
+          const p = this.n.sideAt(i, side, off);
+          if (!this.free(p.x, p.z, i, 2.6, 1.6)) continue;
+          this.claim(p.x, p.z, 1.6);
+          const s = 0.9 + this.r() * 0.6;
+          this.tree('sugi', p.x, p.z, s);
+          if (row === 0) this.solid(p.x, p.z, 0.5, 14);
+          if (row === 0 && this.r() < 0.3) moss(this.gb, p.x + 1.5, road.heightAt(p.x + 1.5, p.z) + 0.02, p.z, this.r);
+        }
+    // Steps up to a shrine in the grove: once per run, on the side where the land rises.
+    const mid = Math.floor((Math.max(run.from, this.ctx.a) + Math.min(run.to, this.ctx.e)) / 2);
+    if (mid < this.ctx.a + 8 || mid > this.ctx.e - 8 || this.r() > 0.8) return;
+    let best: { side: number; rise: number } | null = null;
+    for (const side of [-1, 1]) {
+      const p = this.n.sideAt(mid, side, this.half(mid) + 16);
+      const rise = road.heightAt(p.x, p.z) - road.ys[mid];
+      if (!best || rise > best.rise) best = { side, rise };
+    }
+    if (!best) return;
+    const p0 = this.n.sideAt(mid, best.side, this.half(mid) + 2.2);
+    const p1 = this.n.sideAt(mid, best.side, this.half(mid) + 15);
+    if (!this.free(p0.x, p0.z, mid, 1.5) || !this.free(p1.x, p1.z, mid, 6, 3)) return;
+    const y0 = road.heightAt(p0.x, p0.z);
+    const y1 = Math.max(y0 + 1.6, road.heightAt(p1.x, p1.z) + 0.2);
+    shrineSteps(this.gb, this.win, p0.x, y0 + 0.02, p0.z, p1.x, y1, p1.z, this.night);
+    const f = Math.atan2(p0.x - p1.x, p0.z - p1.z);
+    const sp = this.n.sideAt(mid, best.side, this.half(mid) + 19);
+    hokora(this.gb, this.win, sp.x, y1, sp.z, f, this.night, this.b.groundKind === 'snow');
+    this.claim(sp.x, sp.z, 5);
+    this.claim(p1.x, p1.z, 5);
+    this.n.markPlaced('steps', p1.x, p1.z);
+  }
+
+  /** A wayside shrine on a terrace corner, a scarecrow in every few paddies. */
+  private terraces(run: Run): void {
+    const road = this.road;
+    const mid = Math.floor((Math.max(run.from, this.ctx.a) + Math.min(run.to, this.ctx.e)) / 2);
+    if (this.r() < 0.5) {
+      const side = this.r() < 0.5 ? -1 : 1;
+      const p = this.n.sideAt(mid, side, this.half(mid) + 5.5);
+      if (this.free(p.x, p.z, mid, 3, 3)) {
+        hokora(this.gb, this.win, p.x, road.heightAt(p.x, p.z) + 0.05, p.z, Math.atan2(road.xs[mid] - p.x, road.zs[mid] - p.z), this.night, this.b.groundKind === 'snow');
+        this.claim(p.x, p.z, 4);
+      }
+    }
+  }
+
+  /** A boathouse on the shore with its pier, and swan boats on the water beside it. */
+  private lake(run: Run): void {
+    const road = this.road;
+    const wl = road.waterLevel;
+    if (wl === null) return;
+    const from = Math.max(run.from, this.ctx.a + 10);
+    const to = Math.min(run.to, this.ctx.e - 10);
+    for (let i = from; i < to; i += 10) {
+      for (const side of [-1, 1]) {
+        let prev: { x: number; z: number } | null = null;
+        for (let off = 10; off <= 90; off += 6) {
+          const p = this.n.sideAt(i, side, this.half(i) + off);
+          const wet = road.heightAt(p.x, p.z) < wl + 0.2;
+          if (wet && prev) {
+            if (!this.free(prev.x, prev.z, i, 4, 8)) break;
+            const yaw = Math.atan2(p.x - prev.x, p.z - prev.z);
+            const gy = Math.max(road.heightAt(prev.x, prev.z), wl + 0.2);
+            boathouse(this.gb, this.win, prev.x, gy, prev.z, yaw, wl, 9, this.night, this.b.groundKind === 'snow');
+            this.claim(prev.x, prev.z, 8);
+            this.n.markPlaced('boathouse', prev.x, prev.z);
+            // Boats moored alongside the pier, and a few drifting out.
+            for (let k = 0; k < 4; k++) {
+              const lat = (k % 2 ? 1 : -1) * (2.4 + (k >> 1) * 0.1);
+              const fwd = 5 + k * 2.2;
+              const bx = prev.x + Math.sin(yaw) * (2.6 + fwd) + Math.cos(yaw) * lat;
+              const bz = prev.z + Math.cos(yaw) * (2.6 + fwd) - Math.sin(yaw) * lat;
+              if (road.heightAt(bx, bz) < wl - 0.3) this.swans.push({ x: bx, y: wl + 0.05, z: bz, yaw: yaw + (this.r() - 0.5) * 1.2 + (k > 1 ? Math.PI * 0.5 : 0) });
+            }
+            return;
+          }
+          if (!wet) prev = p;
+          else break;
+        }
+      }
+    }
+  }
+
+  /** The castle keep on a hill off the road: the highest free ground within 40-120 m. */
+  private castle(run: Run): void {
+    const road = this.road;
+    const mid = Math.floor((run.from + run.to) / 2);
+    // Only the stretch holding the middle of the run builds it.
+    if (mid < this.ctx.a || mid >= this.ctx.e) return;
+    let best: { x: number; z: number; h: number; score: number } | null = null;
+    for (const side of [-1, 1])
+      for (let off = 38; off <= 110; off += 12)
+        for (let j = -40; j <= 40; j += 16) {
+          const i = clamp(mid + j, 0, road.length - 1);
+          const p = this.n.sideAt(i, side, this.half(i) + off);
+          if (!this.free(p.x, p.z, i, 20, 10)) continue;
+          const h = road.heightAt(p.x, p.z);
+          const score = h - road.ys[i] - off * 0.04;
+          if (!best || score > best.score) best = { ...p, h, score };
+        }
+    if (!best) return;
+    let low = best.h;
+    for (const [dx, dz] of [[-8, -8], [8, -8], [-8, 8], [8, 8]]) low = Math.min(low, road.heightAt(best.x + dx, best.z + dz));
+    const yaw = Math.atan2(road.xs[mid] - best.x, road.zs[mid] - best.z);
+    castle(this.gb, this.win, best.x, best.h + 1.2, best.z, yaw, Math.max(2.2, best.h - low + 1.6), this.night, this.b.groundKind === 'snow');
+    this.claim(best.x, best.z, 14);
+    this.n.markPlaced('castle', best.x, best.z);
+    if (this.fresh) for (let k = 0; k < 8; k++) this.solid(best.x + Math.cos(k * 0.785) * 6.6, best.z + Math.sin(k * 0.785) * 6.6, 3, 12);
+  }
+
+  /** Steam from the inns' bath houses and from vents by the road. */
+  private onsen(run: Run): void {
+    const road = this.road;
+    for (const p of this.ctx.fabric.plots) {
+      if (p.district !== 'onsen' || p.row !== 0 || p.kind !== 'building' || p.i < run.from || p.i >= run.to) continue;
+      if (this.r() < 0.45) continue;
+      const lay = layoutPlot(p, 'japan');
+      const b = lay.buildings[0];
+      if (!b) continue;
+      const c = toWorld(p.x, p.z, p.rot, b.lx + b.w * 0.3, b.lz - b.d * 0.25);
+      this.steamSrc.push({ x: c.x, y: p.y + b.h + 4.2, z: c.z, s: this.r(), n: 7 });
+    }
+    const i = Math.floor((run.from + run.to) / 2);
+    if (i >= this.ctx.a && i < this.ctx.e && this.r() < 0.8) {
+      const side = this.r() < 0.5 ? -1 : 1;
+      const q = this.n.sideAt(i, side, this.half(i) + 3.5 + this.r() * 3);
+      if (this.free(q.x, q.z, i, 2.5, 1.5)) this.steamSrc.push({ x: q.x, y: road.heightAt(q.x, q.z) + 0.2, z: q.z, s: this.r(), n: 5 });
+    }
+  }
+
+  // ---------------------------------------------------------------- the pass: mirrors and chevrons at corners
+
+  private pass(): void {
+    if (this.b.id !== 'touge' && !this.runs().some((r) => r.kind === 'passtop')) return;
+    const road = this.road;
+    const { a, e } = this.ctx;
+    const turnAt = (i: number): number => {
+      const i0 = clamp(i - 12, 0, road.length - 1);
+      const i1 = clamp(i + 12, 0, road.length - 1);
+      const cross = road.dxs[i0] * road.dzs[i1] - road.dzs[i0] * road.dxs[i1];
+      const dot = road.dxs[i0] * road.dxs[i1] + road.dzs[i0] * road.dzs[i1];
+      return Math.atan2(cross, dot);
+    };
+    let placed = 0;
+    for (let i = a + 6; i < e - 6 && placed < 5; i += 6) {
+      const t = turnAt(i);
+      if (Math.abs(t) < 0.55 || Math.abs(t) < Math.abs(turnAt(i - 6)) || Math.abs(t) < Math.abs(turnAt(i + 6))) continue;
+      // The outside of the corner is the side opposite its turn.
+      const outside = t < 0 ? 1 : -1;
+      const i0 = clamp(i - 12, 0, road.length - 1);
+      const i1 = clamp(i + 12, 0, road.length - 1);
+      const cx = road.xs[i1] - road.xs[i0];
+      const cz = road.zs[i1] - road.zs[i0];
+      const signs = Math.abs(t) > 0.9 ? [-8, 0, 8] : [-6, 6];
+      for (const j of signs) {
+        const k = clamp(i + j, 0, road.length - 1);
+        const p = this.n.sideAt(k, outside, this.half(k) + 1.8);
+        if (!this.free(p.x, p.z, k, 1.4, 0.8)) continue;
+        const yaw = Math.atan2(road.xs[k] - p.x, road.zs[k] - p.z);
+        const lx = Math.cos(yaw);
+        const lz = -Math.sin(yaw);
+        chevron(this.gb, p.x, road.heightAt(p.x, p.z), p.z, yaw, lx * cx + lz * cz < 0);
+        this.claim(p.x, p.z, 0.8);
+        this.solid(p.x, p.z, 0.25, 1.4);
+      }
+      if (Math.abs(t) > 0.9 || this.r() < 0.4) {
+        // The convex mirror on the inside of the bend, where the driver cannot see round it.
+        const m = this.n.sideAt(i, -outside, this.half(i) + 2.2);
+        if (this.free(m.x, m.z, i, 1.6, 0.8)) {
+          cornerMirror(this.gb, m.x, road.heightAt(m.x, m.z), m.z, Math.atan2(road.xs[i] - m.x, road.zs[i] - m.z));
+          this.claim(m.x, m.z, 0.8);
+          this.solid(m.x, m.z, 0.2, 3.3);
+        }
+      }
+      placed++;
+    }
+  }
+
+  // ---------------------------------------------------------------- the fringe: small things by the road
+
+  private fringe(): void {
+    const road = this.road;
+    const { a, e } = this.ctx;
+    const winter = this.b.groundKind === 'snow';
+    for (let i = a + 8; i < e - 8; i += 24) {
+      const d = this.n.densityAtI(i);
+      if (d >= 0.65 || this.r() > 0.12 + d * 0.9) continue;
+      const side = this.r() < 0.5 ? -1 : 1;
+      const roll = this.r();
+      const mark = (kind: string, x: number, z: number) => this.n.markPlaced(kind, x, z);
+      if (roll < 0.25) {
+        // Three Jizō in a row by a bend of the road.
+        const p = this.n.sideAt(i, side, this.half(i) + 1.9);
+        if (!this.free(p.x, p.z, i, 1.4, 1.2)) continue;
+        for (let k = 0; k < 3; k++) jizo(this.gb, p.x + road.dxs[i] * (k - 1) * 0.7, road.heightAt(p.x, p.z), p.z + road.dzs[i] * (k - 1) * 0.7, 0.9);
+        this.claim(p.x, p.z, 1.6);
+        mark('jizo', p.x, p.z);
+      } else if (roll < 0.4) {
+        const p = this.n.sideAt(i, side, this.half(i) + 4.5);
+        if (!this.free(p.x, p.z, i, 3, 3.5)) continue;
+        hokora(this.gb, this.win, p.x, road.heightAt(p.x, p.z) + 0.04, p.z, Math.atan2(road.xs[i] - p.x, road.zs[i] - p.z), this.night, winter);
+        this.claim(p.x, p.z, 4);
+        mark('hokora', p.x, p.z);
+      } else if (roll < 0.62 && d > 0.15) {
+        // A bus stop with a vending machine, facing the road.
+        const p = this.n.sideAt(i, side, this.half(i) + 2.6);
+        if (!this.free(p.x, p.z, i, 1.8, 3)) continue;
+        busStop(this.gb, this.win, p.x, road.heightAt(p.x, p.z), p.z, Math.atan2(road.xs[i] - p.x, road.zs[i] - p.z) + Math.PI, [0xd83a30, 0x2a6ac0, 0x3aa05a][Math.floor(this.r() * 3)], this.night);
+        this.claim(p.x, p.z, 3.2);
+        this.solid(p.x, p.z, 1.2, 2.6);
+        mark('busstop', p.x, p.z);
+      } else {
+        // A persimmon tree by a farmhouse, off the verge.
+        const p = this.n.sideAt(i, side, this.half(i) + 6 + this.r() * 10);
+        if (!this.free(p.x, p.z, i, 4, 2.4)) continue;
+        persimmon(this.gb, p.x, road.heightAt(p.x, p.z), p.z, this.season, this.r, this.bare);
+        this.claim(p.x, p.z, 2.4);
+        this.solid(p.x, p.z, 0.3, 3);
+        mark('persimmon', p.x, p.z);
+      }
+    }
+  }
+
+  /** Things that stand on the fabric's plots: scarecrows in the paddies. */
+  private fabricDressing(): void {
+    const road = this.road;
+    for (const p of this.ctx.fabric.plots) {
+      if (p.kind !== 'field' || p.district !== 'terraces' || p.seed % 3 !== 0) continue;
+      const q = toWorld(p.x, p.z, p.rot, (this.r() - 0.5) * (p.w - 3), (this.r() - 0.5) * (p.d - 3));
+      scarecrow(this.gb, q.x, p.y + 0.18, q.z, this.r() * 6.28, this.season);
+      this.n.markPlaced('scarecrow', q.x, q.z);
+    }
+    void road;
+  }
+
+  // ---------------------------------------------------------------- the meshes
+
+  private finish(_a: number, _e: number): Steam | null {
+    const group = this.group;
+    const atlas = surfaceAtlas();
+    const lit = material('nippon-lit', () => retroMaterial({ side: THREE.DoubleSide, atlas }));
+    const win = material(this.night ? 'nippon-win-night' : 'nippon-win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: this.night ? 1.6 : 1.9 }));
+    const add = (g: GB, m: THREE.Material) => {
+      const geometry = g.geometry();
+      if (geometry) group.add(new THREE.Mesh(geometry, m));
+    };
+    add(this.gb, lit);
+    add(this.win, win);
+    // Trees: one instanced draw for the stretch, however many kinds.
+    if (this.cards.length && settings.graphics !== 'low') instancedCards(group, this.n.cards().mat, this.cards, 1e6);
+    else if (this.cards.length) instancedCards(group, this.n.cards().mat, this.cards.filter((_, i) => i % 2 === 0), 1e6);
+    if (this.swans.length) {
+      const mesh = new THREE.InstancedMesh(swanGeo(), lit, this.swans.length);
+      const m4 = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const up = new THREE.Vector3(0, 1, 0);
+      const one = new THREE.Vector3(1, 1, 1);
+      this.swans.forEach((s, i) => mesh.setMatrixAt(i, m4.compose(new THREE.Vector3(s.x, s.y, s.z), q.setFromAxisAngle(up, s.yaw), one)));
+      mesh.userData.shared = true;
+      mesh.computeBoundingSphere();
+      group.add(mesh);
+    }
+    if (!this.steamSrc.length) return null;
+    const total = this.steamSrc.reduce((a, s) => a + s.n, 0);
+    const mesh = new THREE.InstancedMesh(PUFF, PUFF_MAT, total);
+    mesh.userData.shared = true;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 3;
+    group.add(mesh);
+    return { mesh, src: this.steamSrc };
+  }
+}
+
+let swan: THREE.BufferGeometry | null = null;
+function swanGeo(): THREE.BufferGeometry {
+  return (swan ??= swanBoat());
 }
