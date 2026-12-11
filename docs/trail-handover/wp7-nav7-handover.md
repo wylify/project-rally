@@ -39,7 +39,7 @@ If you turn the minimap on and leave both at the top, on a computer the map sits
 ## Checks
 
 Typecheck clean. Gate test 47/47. Arrow test (new, `scripts/trail-arrow-test.ts`) 0 fails.
-Code check 0 fails. Trail fingerprint 0 mismatches. Player bench: see the commit report.
+Code check 0 fails. Trail fingerprint 0 mismatches. Player bench 0 fails.
 Rally era check, tyre bench and crash bench identical.
 
 Seen in the browser at computer and phone size (pictures in `wp7-nav7-shots/`).
