@@ -126,6 +126,8 @@ export interface Settings {
   trailBuggyColor: number;
   /** Trail buggy racing number, 0-99; null: the colourway's own. */
   trailBuggyNumber: number | null;
+  /** Racing number on the rally cars, 0-99 (null: each car's own). */
+  rallyNumber: number | null;
   /** TRAIL BUILDER: a stage from a seed, or an endless run. */
   trailBuilder: 'seed' | 'endless';
   /** TRAIL BUILDER seed stage: its seed, landscape ('auto': the seed's) and length (0: the seed's). */
@@ -215,6 +217,7 @@ const defaults: Settings = {
   menuMode: 'rally',
   trailBuggyColor: 0,
   trailBuggyNumber: null,
+  rallyNumber: null,
   trailBuilder: 'seed',
   trailSeed: 4101,
   trailBiome: 'auto',

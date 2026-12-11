@@ -845,12 +845,26 @@ export class CarModel {
   private lit = false;
   private stopping = false;
 
+  /** The painted atlas, and the racing number on it. */
+  private readonly paint: THREE.CanvasTexture;
+  private number: number;
+
+  /** Paints another racing number on the car (the player's pick). */
+  setNumber(n: number): void {
+    if (n === this.number) return;
+    this.number = n;
+    this.paint.image = carTexture({ ...this.spec, number: n }, extentsOf(this.spec)).image;
+    this.paint.needsUpdate = true;
+  }
+
   constructor(spec: CarSpec) {
     this.spec = spec;
     const ext = extentsOf(spec);
     this.exhaust.set(-0.4, -0.31, ext.zMin - 0.1);
     // Matte paint: lit by sun and sky, no environment reflection, a faint broad sheen.
-    const mat = retroMaterial({ map: carTexture(spec, ext), texGain: 1, spec: 0.12, gloss: 24, mud: true });
+    this.number = spec.number;
+    this.paint = carTexture(spec, ext);
+    const mat = retroMaterial({ map: this.paint, texGain: 1, spec: 0.12, gloss: 24, mud: true });
     // Nearly opaque smoked glass: the crew are only a hint behind it.
     const glassMat = retroMaterial({ map: glassTexture(), texGain: 1, opacity: 0.9, reflect: 0.12, spec: 0.3, gloss: 70 });
 

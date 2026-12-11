@@ -41,7 +41,7 @@ export const BUGGY_LIVERIES: BuggyLivery[] = [
     id: 'lemon',
     number: 3,
     name: 'LEMON DROP',
-    blurb: 'chequered band down the sides and over the nose',
+    blurb: 'checkered band down the sides and over the nose',
     colors: { body: 0xf4c31a, accent: 0x2a2b30, stripe: 0xd93a22, wheel: 0x3a3c43, cage: 0x1c1d21, art: 'checker' },
   },
   {
@@ -55,7 +55,7 @@ export const BUGGY_LIVERIES: BuggyLivery[] = [
     id: 'grape',
     number: 66,
     name: 'NIGHT GRAPE',
-    blurb: 'matt purple · lime lightning bolt · lime wheels',
+    blurb: 'matte purple · lime lightning bolt · lime wheels',
     colors: { body: 0x5b3aa6, accent: 0x9fd83a, stripe: 0xf5f0ff, wheel: 0x9fd83a, cage: 0x1b1a22, art: 'bolt', finish: 'matt', plate: 0x9fd83a },
   },
   {

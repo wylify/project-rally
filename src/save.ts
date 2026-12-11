@@ -43,7 +43,7 @@ export async function exportSave(): Promise<string> {
       await navigator.share({ files: [file], title: 'Project Rally save' });
       return 'Save backed up';
     } catch (e) {
-      if ((e as DOMException).name === 'AbortError') return 'Backup cancelled';
+      if ((e as DOMException).name === 'AbortError') return 'Backup canceled';
       // fall through to a download
     }
   }

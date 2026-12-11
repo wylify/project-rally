@@ -104,12 +104,12 @@ const DESIGNS: CarSpec[] = [
   {
     id: 'kestrel',
     name: 'KESTREL GT4',
-    blurb: '90s turbo saloon · AWD',
+    blurb: '90s turbo sedan · AWD',
     number: 4,
     driver: 'K. AALTO',
     codriver: 'J. NIEMI',
     sponsor: 'NORDOL',
-    sponsor2: 'KORA TYRES',
+    sponsor2: 'KORA TIRES',
     colors: { body: 0x1d3f9e, second: 0xf2c21a, third: 0xf4f2ea, roof: 0x1d3f9e, wheel: 0xd9ac3c, flap: 0x1d3f9e },
     livery: 'swoosh',
     profile: [
@@ -211,7 +211,7 @@ const DESIGNS: CarSpec[] = [
     driver: 'C. MARIN',
     codriver: 'D. PONS',
     sponsor: 'SUNDA',
-    sponsor2: 'KORA TYRES',
+    sponsor2: 'KORA TIRES',
     colors: { body: 0xeef0ea, second: 0xe86a12, third: 0x161a20, roof: 0xeef0ea, wheel: 0xdadde0, flap: 0xe86a12 },
     livery: 'shards',
     profile: [
@@ -261,7 +261,7 @@ const DESIGNS: CarSpec[] = [
     driver: 'R. HOLM',
     codriver: 'B. LUND',
     sponsor: 'BRAMBLE',
-    sponsor2: 'KORA TYRES',
+    sponsor2: 'KORA TIRES',
     colors: { body: 0xf0ede2, second: 0x1d3c8c, third: 0xc8242a, roof: 0xf0ede2, wheel: 0xd9d9d6, flap: 0xc8242a },
     livery: 'twinStripe',
     profile: [
@@ -354,7 +354,7 @@ const DESIGNS: CarSpec[] = [
   {
     id: 'arden',
     name: 'ARDEN TC',
-    blurb: 'late-90s homologation saloon · AWD',
+    blurb: 'late-90s homologation sedan · AWD',
     number: 9,
     driver: 'E. MORVAN',
     codriver: 'T. GALE',

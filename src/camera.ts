@@ -17,7 +17,7 @@ export const CAM_LABEL: Record<CamMode, string> = {
   far: 'FAR',
   chase: 'CHASE',
   close: 'CLOSE',
-  bonnet: 'BONNET',
+  bonnet: 'HOOD',
 };
 
 interface ChaseRig {
