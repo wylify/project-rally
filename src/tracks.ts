@@ -10,6 +10,7 @@
 // each stage's corners, grip and hills.
 
 import { BIOMES, ORIGINAL, newerBiome } from './biomes';
+import { familySpec } from './districts';
 import { buildSpec, decodeBuild } from './builder';
 import type { Biome, Season } from './biomes';
 import type { RoadKind } from './features';
@@ -243,7 +244,7 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
   // Now and then a coast road leaves the sea and climbs all the way to a
   // summit, or comes down from one to the shore.
   const climbRoll = mulberry32(seed ^ 0x61c88647);
-  if (coast && !beach && climbRoll() < 0.18) {
+  if (coast && !beach && !b.family && climbRoll() < 0.18) {
     spec.coast = { ...coast, cliffs: 0.12, until: 0.15 + climbRoll() * 0.1 };
     spec.elevation = 1.15 + climbRoll() * 0.2;
     const down = climbRoll() < 0.5;
@@ -256,6 +257,15 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
   }
   // A loop that brings the road back over itself on a bridge.
   if (!spec.coast?.until && spec.length > 2700 && mulberry32(seed ^ 0x3c6ef372)() < 0.25) spec.crossings = 1;
+  // Era-2 landscapes: a pace shape, its length, and their own season odds.
+  if (b.family) {
+    const f = familySpec(seed, b, force.season);
+    spec.pace = f.pace;
+    spec.length = f.length;
+    if (f.season) spec.season = f.season;
+    // A harbour: quays and low ground at the water, no cliffs.
+    if (spec.coast) spec.coast = { ...spec.coast, cliffs: Math.min(spec.coast.cliffs, 0.08) };
+  }
   return spec;
 }
 

@@ -12,7 +12,7 @@
 //
 // Rendering lives in endlessMesh.ts; this file is pure data and physics.
 
-import { BIOMES, ERA } from './biomes';
+import { BIOMES, ERA, eastAsian } from './biomes';
 import type { Biome, Surface } from './biomes';
 import { applySeason, nativeSeason } from './seasons';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
@@ -21,7 +21,9 @@ import { CloudTrack, cloudDensity, cloudSurface, looseOver } from './cloud';
 import type { CloudLayer } from './cloud';
 import { CREEK_CLEAR, FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { HillGround, TunnelHill } from './features';
-import type { Ford, Landmark, Span, Switchbacks } from './features';
+import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features';
+import { ENDLESS_BLOCK, endlessFullness } from './districts';
+import type { Fullness } from './districts';
 import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
 import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, type RoadFeature } from './relief';
 import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm } from './levels';
@@ -280,6 +282,20 @@ export class EndlessTrack implements Track {
   /** Pools of mud (mud.ts), placed with each piece. */
   readonly mud = new MudField();
   tunnels: Span[] = [];
+  /** Halls, torii rows and rock sheds over the road (era 2; none yet). */
+  spans: CoveredSpan[] = [];
+  private fullBlocks = new Map<string, Fullness | null>();
+  /** How full the road is around sample i (era-2 landscapes; districts.ts).
+   *  One pace shape per block of ENDLESS_BLOCK m, from the seed and the block
+   *  alone, so it streams. Only for set pieces: never call it while laying road. */
+  fullnessAt(i: number): Fullness | null {
+    const b = this.biomeAt(i);
+    if (!b.family) return null;
+    const k = Math.floor(i / ENDLESS_BLOCK);
+    const key = `${k}:${b.id}`;
+    if (!this.fullBlocks.has(key)) this.fullBlocks.set(key, endlessFullness(b, this.cfg.seed, k));
+    return this.fullBlocks.get(key)!;
+  }
   /** The hill over each tunnel. */
   protected hills: TunnelHill[] = [];
   /** Road samples with a rock arch over them. */
@@ -2632,7 +2648,7 @@ export class EndlessTrack implements Track {
         k++;
       }
     }
-    if (bm.houseStyle === 'asian') {
+    if (eastAsian(bm)) {
       // A pagoda on a rise, a walled temple, or a little market by the road.
       const kind: Landmark['kind'] | null = roll < 0.13 ? 'pagoda' : roll < 0.2 ? 'temple' : roll < 0.3 ? 'market' : null;
       if (!kind) return;

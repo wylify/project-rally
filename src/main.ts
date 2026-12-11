@@ -17,6 +17,9 @@ import { afterPaint, isBusy, whileBusy } from './busy';
 import { buildSky, buildStageScene, TerrainStream } from './stageMesh';
 import { BIOME_MIN_SECTORS, EndlessTrack, biomeCanChange, biomeEvery } from './endless';
 import { Highland } from './highland';
+import { Industry } from './industry';
+import { Nippon } from './nippon';
+import type { SetPieces } from './setpieces';
 import type { EndlessConfig } from './endless';
 import { EndlessView } from './endlessMesh';
 import { RetroPipeline, cloudSeaMaterial, retroUniforms } from './retro';
@@ -161,6 +164,8 @@ const spray = new Dust(0xe2f0f4);
 /** Gulls, sheep and the helicopter of the loaded world. */
 let life: Life | null = null;
 let highland: Highland | null = null;
+/** Era-2 set pieces (industry.ts, nippon.ts) of the road being driven. */
+let setPieces: SetPieces[] = [];
 let wasRoofed = false;
 const precip = new Precip();
 const debris = new Debris();
@@ -479,6 +484,11 @@ function unloadWorld(): void {
   life = null;
   highland?.dispose();
   highland = null;
+  for (const s of setPieces) {
+    scene.remove(s.root);
+    s.dispose();
+  }
+  setPieces = [];
   if (stageGroup) {
     scene.remove(stageGroup);
     disposeGroup(stageGroup);
@@ -672,6 +682,7 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
     highland = new Highland(st, b, spec.seed);
     scene.add(highland.root);
   }
+  addSetPieces(st, b, spec.seed, false);
   sky = buildSky(b);
   scene.add(sky);
   applyLook(b);
@@ -684,6 +695,14 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   $('stageName').innerHTML = `${round}${spec.name.toUpperCase()} · ${((st.finishIndex - st.startIndex) / 1000).toFixed(2)} KM<br><span class="cond">${SEASON_LABEL[spec.season]} · ${cond.label} · ${cond.grip} · ${TIRE_SPECS[tire].name} TIRES</span>`;
   setProgressMarks(st.checkpoints.map((c) => (c - st.startIndex) / (st.finishIndex - st.startIndex)));
   warmShaders(renderer, scene, chase.camera, [carMesh.root, ghostMesh.root, flames.root]);
+}
+
+/** The era-2 set pieces a road needs: of its own family, or of every family
+ *  when the run may pass into one (`changing`). */
+function addSetPieces(road: ConstructorParameters<typeof Industry>[0], b: Biome, seed: number, changing: boolean): void {
+  if (b.family === 'industrial' || changing) setPieces.push(new Industry(road, b, seed));
+  if (b.family === 'japan' || changing) setPieces.push(new Nippon(road, b, seed));
+  for (const s of setPieces) scene.add(s.root);
 }
 
 function setProgressMarks(fracs: number[]): void {
@@ -749,6 +768,7 @@ function loadEndless(src: EndlessConfig | TrailSpec): void {
     highland = new Highland(track, b, cfg.seed % 100003);
     scene.add(highland.root);
   }
+  if (!spec) addSetPieces(track, b, cfg.seed % 100003, !!cfg.biomeKm && (cfg.era ?? 0) >= 2);
   sky = buildSky(b);
   scene.add(sky);
   precipKind = undefined;
@@ -3835,6 +3855,7 @@ function frame(now: number): void {
       if (life) life.update(dt, progress, renderP, chase.camera.position);
       // Fallen rocks the car runs into take a little of its speed.
       if (highland) car.v.multiplyScalar(Math.pow(0.95, highland.update(dt, progress, renderP, car.v, chase.camera.position)));
+      for (const s of setPieces) s.update(dt, progress, chase.camera.position);
       // Windmill sails.
       endless?.view.animate(dt);
       if (endless?.trail) (endless.view as TrailView).smoke.update(chase.camera.position, dt);
@@ -4164,7 +4185,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { car, input, mudFx, tireMarks, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(i + 4); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
+(window as unknown as { game: unknown }).game = { car, input, mudFx, tireMarks, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(i + 4); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, get setPieces() { return setPieces; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

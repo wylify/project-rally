@@ -12,6 +12,7 @@ export const SEASON_TEMP: Record<Season, number> = { spring: -4, summer: 4, autu
 
 /** The season the biome data describes. */
 export function nativeSeason(b: Biome): Season {
+  if (b.blossom) return 'spring';
   return b.groundKind === 'snow' ? 'winter' : 'summer';
 }
 
@@ -127,7 +128,23 @@ export function applySeason(b: Biome, s: Season): Biome {
       break;
     }
   }
+  if (b.family) family(o, b, s);
   return o;
+}
+
+/** Era-2 landscapes: blossom in spring, red maples in autumn, and their own
+ *  road names kept (the plain season code above only knows 'tarmac'). */
+function family(o: Biome, b: Biome, s: Season): void {
+  if (s === 'spring' && b.roadKind === 'tarmac') o.road = grip(b.road, 0.95);
+  if (b.blossom && s === 'spring') {
+    o.leafColor = b.blossom.color;
+    o.leafColor2 = b.blossom.color2;
+    o.leaves = 0.35; // petals on the road
+  }
+  if (b.blossom && s === 'autumn') {
+    o.leafColor = 0xc8321e;
+    o.leafColor2 = 0xa82418;
+  }
 }
 
 function alpine(o: Biome, s: Season): Biome {

@@ -12,12 +12,15 @@ import { River } from './river';
 import { cloudDensity, cloudSurface, layerOver, looseOver } from './cloud';
 import type { CloudLayer } from './cloud';
 import type { Follow } from './river';
-import type { Barrier, Biome, Season, Surface } from './biomes';
+import type { Barrier, Biome, PaceShape, Season, Surface } from './biomes';
+import { eastAsian } from './biomes';
 import { END_CLEAR, Massif, SHELF_STEP, STAGE_SWELL, Shelf, leanAcross, shelfBlend, shelfDrop, shelfShare, shelfTilt, TUNNEL_EVEN, evenStretch, evenTunnel, boxBlur, capGrade, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, swellAt, type RoadFeature } from './relief';
 import { Coast, SEA_LEVEL, SHORE_KEEP } from './coast';
 import type { CoastSpec } from './coast';
 import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, deckSurface, roadSurface } from './features';
-import type { Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
+import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
+import { stageFullness } from './districts';
+import type { Fullness } from './districts';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
@@ -103,6 +106,8 @@ export interface TrackSpec {
   ski?: number;
   /** A summit at the finish: a cross, a chapel and a radio mast. */
   summit?: boolean;
+  /** Era-2 landscapes: how full the stage is along its length (districts.ts). */
+  pace?: PaceShape;
   /** Loops that bring the road back over itself on a bridge (0 or 1). */
   crossings?: number;
   /** Twistiness, elevation and hairpin width: builds a rated road (levels.ts).
@@ -485,6 +490,10 @@ export interface Track {
   cloudAt?(i: number): CloudLayer | null;
   /** Stretches of road [from, to) left loose by a landslide (highland.ts). */
   loose?: [number, number][];
+  /** Era-2 landscapes: how full the road is along it (districts.ts). */
+  fullness?: Fullness | null;
+  /** Covered spans over the road besides tunnels: halls, torii rows, rock sheds. */
+  spans?: CoveredSpan[];
   /** Pools of mud (mud.ts). */
   readonly mud?: MudField;
   /** Height of the body the next queries are for (NaN: the top surface).
@@ -651,6 +660,10 @@ export class Stage implements Track {
   lighthouse: { x: number; z: number } | null = null;
   fords: Ford[] = [];
   tunnels: Span[] = [];
+  /** Halls, torii rows and rock sheds over the road (era 2; none yet). */
+  spans: CoveredSpan[] = [];
+  /** How full the stage is along its length (era-2 landscapes only). */
+  fullness: Fullness | null = null;
   /** Road samples with a rock arch over them. */
   arches: number[] = [];
   switchbacks: Switchbacks | null = null;
@@ -701,6 +714,7 @@ export class Stage implements Track {
 
     this.layRatedRoad(levels);
     this.finishIndex = this.runOutAt + 50;
+    this.fullness = stageFullness(b, spec.seed, spec.pace, this.startIndex, this.finishIndex);
     this.fitRelief(levels);
     const span = this.finishIndex - this.startIndex;
     this.checkpoints = [0.25, 0.5, 0.75].map((f) => Math.round(this.startIndex + span * f));
@@ -1909,7 +1923,7 @@ export class Stage implements Track {
 
     // Something to aim at: at the end of the longest straights, a landmark
     // stands right where the road points, beyond the corner it turns away in.
-    const aimKind: Landmark['kind'] | null = this.biome.houseStyle === 'asian' ? 'pagoda' : id === 'farmland' || id === 'lakes' || id === 'beach' ? 'windmill' : id === 'desert' ? null : 'ruin';
+    const aimKind: Landmark['kind'] | null = eastAsian(this.biome) ? 'pagoda' : id === 'farmland' || id === 'lakes' || id === 'beach' ? 'windmill' : id === 'desert' ? null : 'ruin';
     if (aimKind) {
       let made = 0;
       for (const st of this.longStraights(170)) {
@@ -1963,7 +1977,7 @@ export class Stage implements Track {
         for (let a = 0; a < 6.28; a += 0.4) this.addObstacle({ x: p.x + Math.cos(a) * 9, z: p.z + Math.sin(a) * 9, r: 1.2, kind: 'house', scale: 1 });
       }
     }
-    if (this.biome.houseStyle === 'asian') {
+    if (eastAsian(this.biome)) {
       // Pagodas stand up on the rises; a walled temple sits on flatter ground.
       const solid = (m: Landmark) => {
         this.clearAround(m.x, m.z, landmarkClear(m));
@@ -3496,7 +3510,7 @@ export class Stage implements Track {
   private buildTown(rng: () => number): void {
     const [a, b] = this.town!;
     const mid = (a + b) >> 1;
-    const asian = this.biome.houseStyle === 'asian';
+    const asian = eastAsian(this.biome);
     // An East Asian village street holds a market: stalls along both sides
     // with the houses set back behind them, lanterns strung across.
     const m0 = asian ? Math.max(a + 12, mid - 45) : 0;
@@ -3528,7 +3542,7 @@ export class Stage implements Track {
               const pts: { x: number; z: number }[] = [];
               for (let k = Math.round(i); k <= Math.round(i + w); k += 2) pts.push(this.sideOf(k, side, fo));
               const style = this.biome.houseStyle;
-              this.addRail({ kind: style === 'stone' || style === 'med' || style === 'tuscan' || style === 'asian' ? 'wall' : 'fence', pts }, 0.6);
+              this.addRail({ kind: style === 'stone' || style === 'med' || style === 'tuscan' || style === 'asian' || style === 'japan' ? 'wall' : 'fence', pts }, 0.6);
             }
           }
           i += (kind === 'church' ? (temple ? bw : 14) : w) + 2 + rng() * 6;
@@ -3647,7 +3661,7 @@ export class Stage implements Track {
     const n = Math.max(1, Math.ceil(long / short));
     // The circles keep placement around the building as it was; the car hits the real walls.
     // A temple hall stands on a platform with steps out the front.
-    const temple = bd.kind === 'church' && this.biome.houseStyle === 'asian';
+    const temple = bd.kind === 'church' && eastAsian(this.biome);
     const box = bd.kind === 'silo' ? undefined : { cx: bd.x, cz: bd.z, ux: Math.cos(bd.rot), uz: -Math.sin(bd.rot), hw: bd.w / 2 + (temple ? 1 : 0), hd: bd.d / 2 + (temple ? 2.4 : 0) };
     for (let k = 0; k < n; k++) {
       const t = n === 1 ? 0 : (k / (n - 1) - 0.5) * (long - short);

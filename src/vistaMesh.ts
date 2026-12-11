@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { pagoda } from './asianMesh';
 import { SURF, surfaceAtlas } from './atlas';
 import type { Biome } from './biomes';
+import { eastAsian } from './biomes';
 import { Drape, onGround } from './ground';
 import type { DV, HeightSource } from './ground';
 import { mulberry32 } from './noise';
@@ -127,7 +128,7 @@ function hilltopTown(gb: GB, win: GB, b: Biome, t: Hilltop): void {
   add({ kind: 'church', x: t.x, z: t.z, rot: rot0, w: 10, d: 18, h: 9, seed: Math.floor(rng() * 1e6) });
   const cx = t.x + Math.cos(rot0) * 8;
   const cz = t.z - Math.sin(rot0) * 8;
-  if (b.houseStyle === 'asian') {
+  if (eastAsian(b)) {
     // A pagoda over the temple roofs instead of a bell tower.
     gb.at(cx, y, cz, rot0);
     win.at(cx, y, cz, rot0);

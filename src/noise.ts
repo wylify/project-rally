@@ -11,6 +11,16 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
+/**
+ * A random stream of its own for one feature of a road: `salt` names the
+ * feature (a fixed constant, never changed once shipped). New features draw
+ * from a stream like this instead of an existing generator, so adding them
+ * never shifts the numbers an older road is built from.
+ */
+export function stream(seed: number, salt: number): () => number {
+  return mulberry32(Math.imul((seed ^ salt) >>> 0, 0x9e3779b1) ^ salt);
+}
+
 function hash2(x: number, y: number, seed: number): number {
   let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(seed, 2246822519);
   h = Math.imul(h ^ (h >>> 13), 1274126177);

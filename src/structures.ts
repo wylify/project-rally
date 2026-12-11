@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import type { Biome, HouseStyle } from './biomes';
+import { eastAsian } from './biomes';
 import { bridgeHeight, bridgePoint } from './stage';
 import type { Bridge, Building, Puddle, Rail, Stage } from './stage';
 import { mulberry32 } from './noise';
@@ -269,6 +270,9 @@ const PALETTES: Record<HouseStyle, Palette> = {
   stone: { walls: [0x8a8680, 0x7a7670, 0x9a948a], roof: 0x3e4248, trim: 0xe8e4dc, wood: 0x4a3a2a, pitch: 0.75, over: 0.25, barn: 0x7a7670, fence: 0x5a4a3a, stone: 0x86827a, wallSurf: SURF.STONE, roofSurf: SURF.SLATE },
   tuscan: { walls: [0xd8a868, 0xe0c08a, 0xc8865a, 0xe2d2b2], roof: 0xb05a32, trim: 0xe8dcc4, wood: 0x6a4a30, pitch: 0.3, over: 0.35, barn: 0xc89868, fence: 0x8a7a5a, stone: 0xb8a888, wallSurf: SURF.PLASTER, roofSurf: SURF.TILES, shutter: 0x4a6a4a },
   asian: { walls: [0xece6d8, 0xe2dccc, 0xd8ccb4, 0x8a3a2a], roof: 0x4a5056, trim: 0x5a2e22, wood: 0x7a2a20, pitch: 0.5, over: 0.7, barn: 0x7a5a3e, fence: 0x6a4a30, stone: 0x8a8a82, wallSurf: SURF.PLASTER, roofSurf: SURF.TILES },
+  // Era 2: red-brick terraces and sheds (industry), and Japanese town houses.
+  brick: { walls: [0x8a4232, 0x7a3a2c, 0x9a5a44, 0x8a8478], roof: 0x3e4044, trim: 0xd8d2c4, wood: 0x4a3e34, pitch: 0.55, over: 0.2, barn: 0x6a6a6e, fence: 0x5a5c60, stone: 0x7a7670, wallSurf: SURF.BRICK, roofSurf: SURF.SLATE },
+  japan: { walls: [0xeee8dc, 0xe4dccc, 0xc8b89a, 0x6a4a34], roof: 0x3e444c, trim: 0x4a3226, wood: 0x6a4a34, pitch: 0.45, over: 0.6, barn: 0x6a5a48, fence: 0x5a4a3a, stone: 0x8a8a84, wallSurf: SURF.PLASTER, roofSurf: SURF.TILES },
   tropic: { walls: [0x8a6a48, 0x6a8a7a, 0xc8b088, 0x9a5a3a], roof: 0x8a4e32, trim: 0xe8e2d4, wood: 0x5a3e28, pitch: 0.45, over: 0.8, barn: 0x7a5a3a, fence: 0x6a4a30, stone: 0x8a8070, wallSurf: SURF.BOARDS, roofSurf: SURF.METAL, shutter: 0x3a6a5a },
 };
 
@@ -358,7 +362,7 @@ export function addBuilding(gb: GB, win: GB, bd: Building, b: Biome, y: number, 
     for (const sx of [-1, 1]) gb.box(sx * (w / 2 - 0.12), hh / 2 - 0.2, d / 2 + 0.09, 0.09, hh + 0.4, 0.09, IRON);
   };
   if (bd.kind === 'stall') return stall(gb, w, d, bd.seed, night, winter);
-  if (b.houseStyle === 'asian') {
+  if (eastAsian(b)) {
     if (bd.kind === 'house') return asianHouse(gb, win, w, d, h, bd.seed, b, night);
     if (bd.kind === 'church') return templeHall(gb, win, w, d, h, b, night);
   }

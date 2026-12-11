@@ -1,0 +1,212 @@
+// How full a road is along its length, in the era-2 landscapes (industry,
+// Japan): a pace shape for the stage, a density curve from open nature (0)
+// to a packed core (1), and the themed districts that stand on its peaks.
+// See docs/new-biomes-plan.md §1A.
+//
+// Pure data. Every roll here comes from its own stream (noise.ts `stream`),
+// and nothing here runs for a landscape without a `family`, so no older road
+// changes. WP0 only computes it; the road planner, the fabric of plots and the
+// set pieces read it from WP0b on.
+
+import type { Biome, DistrictKind, PaceShape, Season } from './biomes';
+import { clamp, fbm, smoothstep, stream } from './noise';
+
+// Salts of the streams below. Never change them once shipped.
+const PACE_SALT = 0x2b7e1516;
+const CURVE_SALT = 0x28aed2a6;
+const DISTRICT_SALT = 0x3c4fcf09;
+const SEASON_SALT = 0x5a827999;
+const ENDLESS_SALT = 0x6ed9eba1;
+
+/** Density at or above this is a district's own ground; below it the fringe. */
+export const CORE = 0.65;
+
+/** A district: a themed stretch of road [from, to) (samples). */
+export interface District {
+  kind: DistrictKind;
+  from: number;
+  to: number;
+}
+
+export interface Fullness {
+  shape: PaceShape;
+  /** First sample the curve covers. */
+  from: number;
+  /** Density 0..1 at each sample from `from` on. */
+  density: Float32Array;
+  districts: District[];
+}
+
+/** Density at sample i (0 outside the curve). */
+export function densityAt(f: Fullness | null | undefined, i: number): number {
+  if (!f) return 0;
+  const k = Math.round(i) - f.from;
+  return k >= 0 && k < f.density.length ? f.density[k] : 0;
+}
+
+/** The district sample i is in, if any. */
+export function districtAt(f: Fullness | null | undefined, i: number): District | null {
+  if (!f) return null;
+  for (const d of f.districts) if (i >= d.from && i < d.to) return d;
+  return null;
+}
+
+function weighted<K extends string>(rng: () => number, w: Partial<Record<K, number>>, not?: K): K | null {
+  const keys = (Object.keys(w) as K[]).filter((k) => (w[k] ?? 0) > 0 && k !== not);
+  const total = keys.reduce((a, k) => a + (w[k] ?? 0), 0);
+  if (!keys.length) return null;
+  let x = rng() * total;
+  for (const k of keys) if ((x -= w[k] ?? 0) <= 0) return k;
+  return keys[keys.length - 1];
+}
+
+// ------------------------------------------------------------------ seeded stages
+
+/** The pace shape a seed gives a stage in this landscape. */
+export function rollPace(seed: number, b: Biome): PaceShape {
+  return weighted(stream(seed, PACE_SALT), b.pace ?? { pearls: 1 }) ?? 'pearls';
+}
+
+/** Driven length (m) of a seeded stage of this shape. */
+const LENGTH: Record<PaceShape, [number, number]> = {
+  compact: [2000, 3000],
+  core: [3000, 4000],
+  pearls: [3400, 4400],
+  crescendo: [3000, 4200],
+  outskirts: [3600, 4600],
+};
+
+/** What an era-2 landscape adds to a seeded stage: its pace shape, the length
+ *  that comes with it, and a season (blossom lands: spring twice as likely). */
+export function familySpec(seed: number, b: Biome, forceSeason?: Season): { pace: PaceShape; length: number; season?: Season } {
+  const pace = rollPace(seed, b);
+  const r = stream(seed, PACE_SALT ^ 0x1f);
+  const [lo, hi] = LENGTH[pace];
+  const out: { pace: PaceShape; length: number; season?: Season } = { pace, length: Math.round(lo + r() * (hi - lo)) };
+  if (!forceSeason && b.blossom) {
+    const x = stream(seed, SEASON_SALT)() * 5;
+    out.season = x < 2 ? 'spring' : x < 3 ? 'summer' : x < 4 ? 'autumn' : 'winter';
+  }
+  return out;
+}
+
+/** A soft plateau: 1 over [a, b], easing to 0 over `edge` samples outside it. */
+function plateau(x: number, a: number, b: number, edge: number): number {
+  return smoothstep(a - edge, a, x) * (1 - smoothstep(b, b + edge, x));
+}
+
+/** The density curve over [from, to) for a pace shape. */
+function curve(shape: PaceShape, seed: number, from: number, to: number): Float32Array {
+  const n = Math.max(1, to - from);
+  const r = stream(seed, CURVE_SALT);
+  const out = new Float32Array(n);
+  const bumps: { a: number; b: number; edge: number; h: number }[] = [];
+  let base = 0.05;
+  let ramp: [number, number] | null = null;
+  switch (shape) {
+    case 'compact': {
+      base = 0.78;
+      // A breather or two where it thins to the fringe.
+      const dips = 1 + Math.floor(r() * 2);
+      for (let k = 0; k < dips; k++) {
+        const c = (0.25 + 0.5 * r()) * n;
+        const w = 80 + r() * 120;
+        bumps.push({ a: c - w / 2, b: c + w / 2, edge: 60, h: -(0.3 + r() * 0.15) });
+      }
+      break;
+    }
+    case 'core': {
+      const w = (0.4 + r() * 0.2) * n;
+      const c = (0.42 + r() * 0.16) * n;
+      bumps.push({ a: c - w / 2, b: c + w / 2, edge: 260 + r() * 140, h: 0.95 });
+      break;
+    }
+    case 'pearls': {
+      const k = 3 + Math.floor(r() * 2);
+      for (let j = 0; j < k; j++) {
+        const c = ((j + 0.5 + (r() - 0.5) * 0.5) / k) * n;
+        const w = 220 + r() * 360;
+        bumps.push({ a: c - w / 2, b: c + w / 2, edge: 120 + r() * 80, h: 0.85 + r() * 0.15 });
+      }
+      break;
+    }
+    case 'crescendo':
+      ramp = [(0.15 + r() * 0.15) * n, (0.72 + r() * 0.12) * n];
+      break;
+    case 'outskirts': {
+      base = 0.22;
+      for (let j = 0; j < 2; j++) {
+        const c = (0.2 + j * 0.45 + r() * 0.2) * n;
+        const w = 180 + r() * 170;
+        bumps.push({ a: c - w / 2, b: c + w / 2, edge: 100, h: 0.75 });
+      }
+      break;
+    }
+  }
+  const nseed = Math.floor(r() * 1e6);
+  for (let i = 0; i < n; i++) {
+    let d = base;
+    if (ramp) d = 0.05 + 0.95 * smoothstep(ramp[0], ramp[1], i);
+    for (const p of bumps) d += p.h * plateau(i, p.a, p.b, p.edge);
+    // A little life in it, so no two stages of a shape match.
+    d += fbm(i / 140, 0.5, nseed, 2) * 0.08;
+    out[i] = clamp(d, 0, 1);
+  }
+  return out;
+}
+
+/** The districts on the peaks of a curve: one per run over CORE, long runs split. */
+function districts(b: Biome, seed: number, from: number, density: Float32Array): District[] {
+  const w = b.districts;
+  if (!w) return [];
+  const r = stream(seed, DISTRICT_SALT);
+  const out: District[] = [];
+  let last: DistrictKind | undefined;
+  let i = 0;
+  while (i < density.length) {
+    if (density[i] < CORE) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < density.length && density[j] >= CORE) j++;
+    if (j - i >= 60) {
+      // A run over ~1.2 km holds two or three districts.
+      const parts = Math.max(1, Math.min(3, Math.round((j - i) / 700)));
+      for (let k = 0; k < parts; k++) {
+        const kind = weighted(r, w, last);
+        if (!kind) break;
+        last = kind;
+        out.push({ kind, from: from + i + Math.round(((j - i) * k) / parts), to: from + i + Math.round(((j - i) * (k + 1)) / parts) });
+      }
+    }
+    i = j;
+  }
+  return out;
+}
+
+/** The fullness of a seeded or fixed stage over its driven part [from, to). */
+export function stageFullness(b: Biome, seed: number, shape: PaceShape | undefined, from: number, to: number): Fullness | null {
+  if (!b.family) return null;
+  const s = shape ?? rollPace(seed, b);
+  const density = curve(s, seed, from, to);
+  return { shape: s, from, density, districts: districts(b, seed, from, density) };
+}
+
+// ------------------------------------------------------------------ endless roads
+
+/** Endless roads: one pace shape per block of this many metres. */
+export const ENDLESS_BLOCK = 4000;
+
+/** The fullness of block k of an endless road (samples [k*BLOCK, (k+1)*BLOCK)).
+ *  A pure function of the seed and the block, so it streams. Shapes that run
+ *  full at their ends are kept out, so blocks meet in the fringe. */
+export function endlessFullness(b: Biome, seed: number, k: number): Fullness | null {
+  if (!b.family) return null;
+  const bs = (seed ^ Math.imul(k + 1, 0x01000193)) >>> 0;
+  const { compact: _c, crescendo: _cr, ...open } = b.pace ?? {};
+  const shape = weighted(stream(bs, ENDLESS_SALT), open) ?? 'pearls';
+  const from = k * ENDLESS_BLOCK;
+  const density = curve(shape, bs, from, from + ENDLESS_BLOCK);
+  return { shape, from, density, districts: districts(b, bs, from, density) };
+}

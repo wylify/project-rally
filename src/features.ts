@@ -3,7 +3,7 @@
 // featureMesh.ts and landmarkMesh.ts draw them.
 
 import { BIOMES } from './biomes';
-import type { Biome, Surface } from './biomes';
+import type { Biome, SpanKind, Surface } from './biomes';
 import { clamp, fbm, lerp, mulberry32, smoothstep } from './noise';
 
 /** Surfaces a road can change to along the way. */
@@ -481,6 +481,14 @@ export function creekBanks(f: Ford, rng: () => number, put: (x: number, z: numbe
 export interface Span {
   a: number;
   b: number;
+}
+
+/** A covered span over the road that is not a tunnel through a hill: a
+ *  factory hall, a row of torii, a rock shed open to the valley (era 2). */
+export interface CoveredSpan extends Span {
+  kind: SpanKind;
+  /** Side the open face looks out to (rock sheds), +1 right / -1 left. */
+  side?: 1 | -1;
 }
 
 /** Tunnel walls stand this far outside the road's edge. */

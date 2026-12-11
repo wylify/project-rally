@@ -8,7 +8,18 @@
 import { mulberry32 } from './noise';
 
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
-export type HouseStyle = 'nordic' | 'chalet' | 'adobe' | 'farm' | 'med' | 'stone' | 'tuscan' | 'tropic' | 'asian';
+export type HouseStyle = 'nordic' | 'chalet' | 'adobe' | 'farm' | 'med' | 'stone' | 'tuscan' | 'tropic' | 'asian' | 'brick' | 'japan';
+/** Landscape families that share one set-piece module (era 2 on). */
+export type Family = 'industrial' | 'japan';
+/** How the fullness of a stage is laid out along it (districts.ts). */
+export type PaceShape = 'compact' | 'core' | 'pearls' | 'crescendo' | 'outskirts';
+/** Themed parts of a full landscape (districts.ts). */
+export type DistrictKind =
+  | 'steelworks' | 'railyard' | 'warehouses' | 'tankfarm' | 'scrapyard' | 'gasstation' | 'estate'
+  | 'quay' | 'containers' | 'fishmarket' | 'drydock'
+  | 'cedar' | 'avenue' | 'terraces' | 'machi' | 'shrine' | 'lake' | 'passtop' | 'onsen' | 'castle';
+/** Kinds of covered span over the road besides tunnels (built from WP1 on). */
+export type SpanKind = 'hall' | 'torii' | 'shed';
 export type Barrier = 'none' | 'fence' | 'wall' | 'armco' | 'mixed';
 
 import type { MudLand } from './mud';
@@ -135,6 +146,25 @@ export interface Biome {
   highRock?: number;
   /** Pools of mud on and beside its roads (mud.ts); unset: none. */
   mud?: MudLand;
+  // ---- full landscapes (era 2 on; docs/new-biomes-plan.md). All unset on older ones.
+  /** The family whose set pieces dress it (industry.ts, nippon.ts). */
+  family?: Family;
+  /** Weights of the pace shapes a seeded stage may take (districts.ts). */
+  pace?: Partial<Record<PaceShape, number>>;
+  /** Weights of the districts its full parts are made of. */
+  districts?: Partial<Record<DistrictKind, number>>;
+  /** Covered spans per km of full road, by kind. */
+  spans?: Partial<Record<SpanKind, number>>;
+  /** Share of square corners and hairpins in full parts that open into a drift pad. */
+  pads?: number;
+  /** Rail crossings per km of full road. */
+  rails?: number;
+  /** Towns: length range (m) of a dense street, and rows of plots at the core. */
+  city?: { length: [number, number]; rows: number };
+  /** A sight that stands on the horizon all stage long. */
+  vista?: 'fuji' | 'industry';
+  /** Blossom trees: in spring their leaves are this colour, and petals fall. */
+  blossom?: { color: number; color2: number };
   // ---- set by seasons.ts
   season?: Season;
   /** Leaves / dust / mud on the road (0..1), from the season. */
@@ -1111,7 +1141,292 @@ export const BIOMES: Biome[] = [
     shelf: 0.5,
     neighbours: ['cloudforest', 'skyridge', 'asia'],
   },
+  // ---- era 2: full landscapes, packed with buildings joined to each other
+  // (docs/new-biomes-plan.md). Industry first, then Japan in blossom.
+  {
+    id: 'ironworks',
+    name: 'Rust Yards',
+    seed: 4747,
+    era: 2,
+    family: 'industrial',
+    mud: { amount: 1.2, color: 0x4a4038, depth: 0.16, dark: 0.82 },
+    road: { name: 'cracked tarmac', grip: 0.96, rolling: 0.014, slipPeak: 0.15, falloff: 0.79, bumpiness: 0.014 },
+    verge: { name: 'cinders', grip: 0.6, rolling: 0.06, slipPeak: 0.19, falloff: 0.8, bumpiness: 0.05 },
+    // Hazy, smoky, the sun a pale disc.
+    skyTop: 0x5a7494,
+    skyHorizon: 0xc8c4b8,
+    fog: 0xaeaaa0,
+    fogNear: 30,
+    fogFar: 1100,
+    sun: 0xffe8cc,
+    ambient: 0x6a7080,
+    roadColor: 0x56565a,
+    roadColor2: 0x46464a,
+    groundColor: 0x6a6a4a,
+    groundColor2: 0x5a5840,
+    rockColor: 0x6a6460,
+    treeColor: 0x4a6232,
+    treeColor2: 0x3a522a,
+    trunkColor: 0x6a6258,
+    treeDensity: 0.6,
+    hilliness: 22,
+    treeShape: 'round',
+    snowCaps: false,
+    groundColor3: 0x7e7652,
+    groundAmb: 0x5a5448,
+    sunDir: [0.38, 0.6, -0.45],
+    cloudiness: 0.6,
+    cloudColor: 0xdcdad4,
+    groundKind: 'grass',
+    roadKind: 'tarmac',
+    grassColor: 0x7a8048,
+    flowers: true,
+    flowerColors: [0xc040a0, 0xf2e8d0, 0xf2c21a],
+    // Birch saplings and buddleia pushing through the concrete.
+    species: { birch: 0.5, shrub: 0.3, leafy: 0.2 },
+    forest: 0.3,
+    grass: 0.9,
+    mountains: 160,
+    mesas: false,
+    snowLine: Infinity,
+    water: { color: 0x3a4440, ice: false, level: 0.05 },
+    baseTemp: 12,
+    climate: { cloudy: 1.4, fog: 1.3, precip: 1.2 },
+    leafColor: 0x5a7a34,
+    leafColor2: 0x4a662c,
+    birchLeaf: 0x8aa040,
+    houseStyle: 'brick',
+    barrier: 'mixed',
+    fieldColor: 0x7a8a44,
+    fieldColor2: 0x6a6a3a,
+    farms: 0.05,
+    hilltop: 0,
+    hills: { min: 0.1, span: 0.5, ultraMax: 1 },
+    mixed: 0.45,
+    pace: { compact: 1.2, core: 1, pearls: 1, crescendo: 0.8, outskirts: 0.6 },
+    districts: { steelworks: 1.2, railyard: 1, warehouses: 1.2, tankfarm: 0.6, scrapyard: 0.6, gasstation: 0.5, estate: 0.8 },
+    spans: { hall: 0.8 },
+    pads: 0.35,
+    rails: 0.6,
+    city: { length: [300, 700], rows: 3 },
+    vista: 'industry',
+    neighbours: ['farmland', 'moor'],
+  },
+  {
+    id: 'docks',
+    name: 'Docklands',
+    seed: 5858,
+    era: 2,
+    family: 'industrial',
+    mud: { amount: 0.8, color: 0x4a4438, depth: 0.14, dark: 0.84 },
+    road: { name: 'concrete', grip: 0.98, rolling: 0.012, slipPeak: 0.14, falloff: 0.78, bumpiness: 0.01 },
+    verge: { name: 'rough ground', grip: 0.62, rolling: 0.06, slipPeak: 0.19, falloff: 0.8, bumpiness: 0.05 },
+    skyTop: 0x3a6aa8,
+    skyHorizon: 0xd0d8dc,
+    fog: 0xbcc6cc,
+    fogNear: 40,
+    fogFar: 1300,
+    sun: 0xfff0dc,
+    ambient: 0x6a7c94,
+    roadColor: 0x86847e,
+    roadColor2: 0x74726c,
+    groundColor: 0x6e7050,
+    groundColor2: 0x5e6046,
+    rockColor: 0x7a7670,
+    treeColor: 0x4a6232,
+    treeColor2: 0x3a522a,
+    trunkColor: 0x6a6258,
+    treeDensity: 0.35,
+    hilliness: 10,
+    treeShape: 'round',
+    snowCaps: false,
+    groundColor3: 0x8a8660,
+    groundAmb: 0x5e5a50,
+    sunDir: [-0.42, 0.62, 0.42],
+    cloudiness: 0.5,
+    cloudColor: 0xeceae4,
+    groundKind: 'grass',
+    roadKind: 'tarmac',
+    grassColor: 0x80884e,
+    flowers: false,
+    species: { shrub: 0.5, birch: 0.3, leafy: 0.2 },
+    forest: 0.12,
+    grass: 0.7,
+    mountains: 120,
+    mesas: false,
+    snowLine: Infinity,
+    water: { color: 0x2a4a54, ice: false, level: 0.08 },
+    baseTemp: 13,
+    climate: { cloudy: 1.3, fog: 1.5, precip: 1.2 },
+    leafColor: 0x5a7a34,
+    leafColor2: 0x4a662c,
+    birchLeaf: 0x8aa040,
+    houseStyle: 'brick',
+    barrier: 'mixed',
+    fieldColor: 0x7a8a44,
+    fieldColor2: 0x6a6a3a,
+    shore: { cliffs: 0 },
+    sandColor: 0x8a8070,
+    farms: 0.02,
+    hilltop: 0,
+    hills: { min: 0, span: 0.35, ultraMax: 0.6 },
+    mixed: 0.35,
+    pace: { compact: 1, core: 1.2, pearls: 1, crescendo: 1, outskirts: 0.4 },
+    districts: { quay: 1.4, containers: 1.4, fishmarket: 0.7, drydock: 0.6, warehouses: 1, gasstation: 0.4, railyard: 0.5 },
+    spans: { hall: 0.5 },
+    pads: 0.4,
+    rails: 0.4,
+    city: { length: [300, 700], rows: 3 },
+    vista: 'industry',
+    // On the sea: like the other shore lands, its runs stay by the water.
+  },
+  {
+    id: 'touge',
+    name: 'Sakura Pass',
+    seed: 6969,
+    era: 2,
+    family: 'japan',
+    mud: { amount: 0.6, color: 0x5a4632, depth: 0.14, dark: 0.86 },
+    road: { name: 'tarmac', grip: 1.03, rolling: 0.012, slipPeak: 0.14, falloff: 0.78, bumpiness: 0.008 },
+    verge: { name: 'concrete gutter', grip: 0.62, rolling: 0.05, slipPeak: 0.18, falloff: 0.8, bumpiness: 0.07 },
+    skyTop: 0x3a74c0,
+    skyHorizon: 0xdee4ea,
+    fog: 0xc8d0d8,
+    fogNear: 50,
+    fogFar: 1700,
+    sun: 0xfff2e4,
+    ambient: 0x6a80a4,
+    roadColor: 0x505056,
+    roadColor2: 0x424248,
+    groundColor: 0x46783a,
+    groundColor2: 0x386630,
+    rockColor: 0x7a7a74,
+    treeColor: 0x2a5230,
+    treeColor2: 0x204626,
+    trunkColor: 0x4a3a30,
+    treeDensity: 1.4,
+    hilliness: 58,
+    treeShape: 'round',
+    snowCaps: true,
+    groundColor3: 0x5e8a40,
+    groundAmb: 0x4a5a44,
+    sunDir: [0.4, 0.62, -0.42],
+    cloudiness: 0.35,
+    cloudColor: 0xf6f4f2,
+    groundKind: 'grass',
+    roadKind: 'tarmac',
+    grassColor: 0x5a8e3a,
+    flowers: true,
+    flowerColors: [0xf4c0d0, 0xf8f4f0, 0xe8d040],
+    species: { pine: 0.35, leafy: 0.45, bamboo: 0.1, shrub: 0.1 },
+    forest: 0.85,
+    grass: 1.1,
+    mountains: 480,
+    mesas: false,
+    snowLine: Infinity,
+    water: { color: 0x2e5a62, ice: false, level: 0.08 },
+    baseTemp: 15,
+    climate: { fog: 1.2, precip: 1.1 },
+    leafColor: 0x3e7a30,
+    leafColor2: 0x2e6226,
+    birchLeaf: 0x6a9a3a,
+    houseStyle: 'japan',
+    barrier: 'armco',
+    fieldColor: 0x8ac83a,
+    fieldColor2: 0x6aaa2e,
+    farms: 0.15,
+    hilltop: 0.2,
+    hills: { min: 0.7, span: 0.7, ultraMax: 1.6 },
+    climbs: 2,
+    mixed: 0.08,
+    shelf: 0.5,
+    pace: { compact: 0.6, core: 0.8, pearls: 1.2, crescendo: 1, outskirts: 1.2 },
+    districts: { cedar: 1.2, avenue: 1, passtop: 1.4, onsen: 0.7, shrine: 0.8, machi: 0.6, lake: 0.5 },
+    spans: { torii: 0.3, shed: 0.6 },
+    pads: 0,
+    rails: 0.1,
+    city: { length: [300, 500], rows: 2 },
+    vista: 'fuji',
+    blossom: { color: 0xf4b8cc, color2: 0xe89ab4 },
+    neighbours: ['sakura', 'asia', 'alpine'],
+  },
+  {
+    id: 'sakura',
+    name: 'Sakura Valley',
+    seed: 7171,
+    era: 2,
+    family: 'japan',
+    mud: { amount: 2, color: 0x5e4a34, depth: 0.2, dark: 0.84 },
+    road: { name: 'gravel', grip: 0.8, rolling: 0.02, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.024 },
+    verge: { name: 'grass', grip: 0.6, rolling: 0.065, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
+    skyTop: 0x4a7cc0,
+    skyHorizon: 0xe0e4e6,
+    fog: 0xccd4d4,
+    fogNear: 40,
+    fogFar: 1500,
+    sun: 0xfff2e2,
+    ambient: 0x6a82a0,
+    roadColor: 0xa88e6e,
+    roadColor2: 0x8a7256,
+    groundColor: 0x4e8a34,
+    groundColor2: 0x3e7a2c,
+    rockColor: 0x86867e,
+    treeColor: 0x2e5e30,
+    treeColor2: 0x224e26,
+    trunkColor: 0x4a3a30,
+    treeDensity: 1.1,
+    hilliness: 34,
+    treeShape: 'round',
+    snowCaps: true,
+    groundColor3: 0x6aa23a,
+    groundAmb: 0x4a5e3e,
+    sunDir: [-0.38, 0.64, 0.44],
+    cloudiness: 0.4,
+    cloudColor: 0xf6f4f2,
+    groundKind: 'grass',
+    roadKind: 'gravel',
+    grassColor: 0x62a03a,
+    flowers: true,
+    flowerColors: [0xf4c0d0, 0xf8f4f0, 0xe8d040, 0x8a6ad0],
+    species: { leafy: 0.55, pine: 0.2, bamboo: 0.15, shrub: 0.1 },
+    forest: 0.6,
+    grass: 1.2,
+    mountains: 420,
+    mesas: false,
+    snowLine: Infinity,
+    water: { color: 0x3a6a6a, ice: false, level: 0.14 },
+    baseTemp: 16,
+    climate: { fog: 1.3, precip: 1.2 },
+    leafColor: 0x3e8a2c,
+    leafColor2: 0x2e7024,
+    birchLeaf: 0x6aa83a,
+    houseStyle: 'japan',
+    barrier: 'mixed',
+    // Rice paddies and tea.
+    fieldColor: 0x8ac83a,
+    fieldColor2: 0x6aaa2e,
+    farms: 0.5,
+    hilltop: 0.45,
+    hills: { min: 0.25, span: 0.7, ultraMax: 1.3 },
+    mixed: 0.3,
+    pace: { compact: 0.7, core: 1.2, pearls: 1.2, crescendo: 1, outskirts: 0.8 },
+    districts: { machi: 1.4, avenue: 1.2, terraces: 1.2, shrine: 1, lake: 0.8, castle: 0.6, onsen: 0.5, cedar: 0.6 },
+    spans: { torii: 0.5 },
+    pads: 0,
+    rails: 0.5,
+    city: { length: [400, 800], rows: 3 },
+    vista: 'fuji',
+    blossom: { color: 0xf6c4d4, color2: 0xeaa2bc },
+    neighbours: ['touge', 'asia', 'farmland'],
+  },
 ];
+
+// ------------------------------------------------------------------ helpers
+
+/** East Asian buildings: temples, pagodas, markets and their kind of house. */
+export function eastAsian(b: { houseStyle: HouseStyle }): boolean {
+  return b.houseStyle === 'asian' || b.houseStyle === 'japan';
+}
 
 // ------------------------------------------------------------------ eras
 
