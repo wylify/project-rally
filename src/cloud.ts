@@ -86,7 +86,7 @@ export function cloudDensity(l: CloudLayer, y: number): number {
 
 /** The road surface in the cloud: damp, as wet as the cloud is thick. Names keep their last word (tires.ts). */
 export function cloudSurface(s: Surface, dense: number): Surface {
-  if (dense < 0.3 || s.name.startsWith('damp') || s.name.startsWith('wet') || s.name === 'puddle') return s;
+  if (dense < 0.3 || s.name.startsWith('damp') || s.name.startsWith('wet') || s.name === 'puddle' || s.name === 'mud pool') return s;
   return { ...s, name: `damp ${s.name}`, grip: s.grip * (1 - 0.1 * dense) };
 }
 

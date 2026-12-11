@@ -850,7 +850,7 @@ export class CarModel {
     const ext = extentsOf(spec);
     this.exhaust.set(-0.4, -0.31, ext.zMin - 0.1);
     // Matte paint: lit by sun and sky, no environment reflection, a faint broad sheen.
-    const mat = retroMaterial({ map: carTexture(spec, ext), texGain: 1, spec: 0.12, gloss: 24 });
+    const mat = retroMaterial({ map: carTexture(spec, ext), texGain: 1, spec: 0.12, gloss: 24, mud: true });
     // Nearly opaque smoked glass: the crew are only a hint behind it.
     const glassMat = retroMaterial({ map: glassTexture(), texGain: 1, opacity: 0.9, reflect: 0.12, spec: 0.3, gloss: 70 });
 
@@ -956,7 +956,7 @@ export class CarModel {
     // Wheels: one geometry, turned round for the right-hand side.
     const left = wheelGeometry(spec, low);
     const right = left.clone().rotateY(Math.PI);
-    const wheelMat = retroMaterial({ spec: 0.14, gloss: 30 });
+    const wheelMat = retroMaterial({ spec: 0.14, gloss: 30, mud: true });
     for (let i = 0; i < 4; i++) {
       const g = new THREE.Group();
       g.add(new THREE.Mesh(i % 2 ? right : left, wheelMat));

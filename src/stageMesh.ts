@@ -27,6 +27,7 @@ import { addLandmarks } from './landmarkMesh';
 import { addDecor } from './asianMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footing, paletteFor } from './structures';
 import { surfaceAtlas } from './atlas';
+import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
 import { buildJungleKit, jungleAsCards, type JungleKit } from './jungleTree';
 
 const CHUNK = 96; // cells per terrain chunk side (a multiple of BLOCK): big, as each chunk is a draw call
@@ -1692,6 +1693,11 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       const hex = frozen ? 0xa8bccc : new THREE.Color(b.roadColor2).multiplyScalar(0.55).getHex();
       for (const p of stage.puddles) addPuddle(pg, p, hex);
       root.add(new THREE.Mesh(pg.geometry(['color']), onGround(retroMaterial({ water: true, gloss: frozen ? 0.05 : 0.35 }), 3)));
+    }
+    // Mud in the dips (mud.ts): one mesh for the stage.
+    if (stage.mud.count) {
+      const geo = mudGeometry(stage, stage.mud.patches, (p) => (p.on ? b.roadColor : b.groundColor));
+      if (geo) root.add(mudMesh(geo, mudMaterial()));
     }
     // Round bales on the fields (some wrapped in plastic).
     const rb = stage.props.filter((p) => p.kind === 'roundBale');

@@ -29,7 +29,12 @@ function print(t: TrailTrack): string {
   const feats = t.features.flatMap((f) => [['whoops', 'kicker', 'bigJump', 'washboard', 'rocks', 'drop', 'neck'].indexOf(f.kind), f.from, f.to, f.size]);
   const gates = t.gates.flatMap((g) => [g.index, g.half, g.warn ? 1 : 0]);
   const probe = every(n, 37, (i) => t.heightAt(t.xs[i] + 6, t.zs[i] - 6));
-  return [n, hash(t.xs), hash(t.zs), hash(t.ys.slice(0, n)), hash(every(n, 7, (i) => t.halfAt(i))), hash(every(n, 7, (i) => t.clarityAt(i))), hash(feats), hash(gates), hash(probe)].join(' ');
+  // (Mud: its own stream, so the columns before it stay as they were. It is
+  // placed with each 250 m piece as the car nears it; the streamed build stops
+  // short of the last ones.)
+  const placed = t.mud.patches.filter((p) => p.owner < Math.floor((n - 1000) / 250));
+  const mud = placed.flatMap((p) => [p.x, p.z, p.ax, p.az, p.depth]);
+  return [n, hash(t.xs), hash(t.zs), hash(t.ys.slice(0, n)), hash(every(n, 7, (i) => t.halfAt(i))), hash(every(n, 7, (i) => t.clarityAt(i))), hash(feats), hash(gates), hash(probe), `mud${placed.length}:${hash(mud)}`].join(' ');
 }
 
 function oneGo(spec: TrailSpec): TrailTrack {

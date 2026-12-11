@@ -13,6 +13,7 @@ import { clamp, lerp, smoothstep } from './noise';
 import { tireSurface } from './tires';
 import { ROAD_LIFT } from './ground';
 import { wadeDrag } from './features';
+import { MUD_SINK, mudDrag } from './mud';
 import type { TireId } from './tires';
 
 export interface DriveInput {
@@ -72,6 +73,7 @@ export const defaultParams = {
   landingSpeed: 5, // m/s: landing on the bump stops faster than this counts as a knock (damage)
   landingSoak: 0, // m/s of such a landing the suspension soaks up: the knock counts as that much slower
   // Trail tuning knobs (T panel); neutral here, so rally is untouched.
+  mudDrag: 1, // how much deep mud holds the car back (bigger, higher wheels: less)
   driveGrip: 1, // multiplier on the grip for drive and braking (along the tyre)
   sideGrip: 1, // multiplier on the cornering grip (across the tyre)
   airNose: 0, // rad/s² the nose drifts up (+) or down (-) by itself while airborne
@@ -120,6 +122,8 @@ export interface WheelState {
   onRoad: boolean;
   /** Depth of water the tyre stands in (fords). */
   depth: number;
+  /** Depth of mud the tyre stands in (mud.ts). */
+  mud: number;
   contactPoint: THREE.Vector3;
   wheelPos: THREE.Vector3; // world centre of the wheel (visual)
   /** Wheels with weight (params.wheelMass): the wheel's travel (as compression)
@@ -370,6 +374,7 @@ export class Vehicle {
       surface: null,
       onRoad: true,
       depth: 0,
+      mud: 0,
       contactPoint: new THREE.Vector3(),
       wheelPos: new THREE.Vector3(),
       hub: 0.1,
@@ -584,13 +589,16 @@ export class Vehicle {
       wh.onRoad = surf.onRoad;
       // On the road the tyre rolls on its surface, laid a little above the ground.
       wh.depth = Math.max(0, (surf.depth ?? 0) - (surf.onRoad ? ROAD_LIFT : 0));
+      wh.mud = surf.mud ?? 0;
+      // (The tyre sinks into the soft stuff.)
+      const sinkIn = wh.mud > 0 ? wh.mud * MUD_SINK + (surf.onRoad ? ROAD_LIFT * Math.min(1, wh.mud / 0.05) : 0) : 0;
       let t = rayLen;
       let onRock = 0;
       for (let it = 0; it < 4; it++) {
         const px = mountW.x + down.x * t;
         const pz = mountW.z + down.z * t;
         // The road is drawn a little above the ground it is laid on: roll on what is drawn.
-        let gh = stage.physicsHeightAt(px, pz, surf.surface.bumpiness) + (surf.onRoad ? ROAD_LIFT : 0);
+        let gh = stage.physicsHeightAt(px, pz, surf.surface.bumpiness) + (surf.onRoad ? ROAD_LIFT : 0) - sinkIn;
         // Up a rock: the wheel rides on it (the line its rim rolls along).
         if (climbing) {
           const rk = this.rockUnderWheel(px, pz, hx, hz, P.wheelRadius);
@@ -720,6 +728,15 @@ export class Vehicle {
       if (wh.depth > 0) {
         const sp = Math.hypot(vc.x, vc.z);
         if (sp > 0.3) this.addForceAt(tmp.w.set(-vc.x / sp, 0, -vc.z / sp).multiplyScalar(wadeDrag(wh.depth, sp) * (m / 4)), wh.contactPoint);
+      }
+      // Mud: thicker than water, sucking at the tyre. (Held at the hub, so it
+      // slows the car rather than pitching it onto its nose.)
+      if (wh.mud > 0 && wh.contact) {
+        const sp = Math.hypot(vc.x, vc.z);
+        if (sp > 0.05) {
+          const drag = Math.min(mudDrag(wh.mud, sp) * P.mudDrag * (m / 4), (sp * m) / 4 / dt);
+          this.addForceAt(tmp.w.set(-vc.x / sp, 0, -vc.z / sp).multiplyScalar(drag), tmp.h.copy(wh.contactPoint).addScaledVector(this.up, P.wheelRadius));
+        }
       }
       // Up a rock: its face holds the wheel back (and its far side lets it
       // roll down, less), and every bit the rim is lifted at speed costs speed.

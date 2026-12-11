@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { EndlessView } from '../endlessMesh';
 import type { Pal } from '../endlessMesh';
+import type { MudPatch } from '../mud';
 import { strip } from '../ground';
 import type { DV, Drape } from '../ground';
 import { retroUniforms } from '../retro';
@@ -403,6 +404,12 @@ export class TrailView extends EndlessView {
   }
 
   /** Open ground: no ribbon and no verge strip, the land shows through. */
+  /** A pool on the line lies on the trail's earth only where the trail shows. */
+  protected override mudUnder(m: MudPatch, p: Pal): number {
+    const i = this.tt.nearestIndex(m.x, m.z);
+    return (m.on && i >= 0 && this.tt.clarityAt(i) >= NO_ROAD ? p.road : p.ca).getHex();
+  }
+
   protected override drawRoadAt(i: number): boolean {
     return this.tt.clarityAt(i) >= NO_ROAD || this.causewayAt(i) > 0.5;
   }

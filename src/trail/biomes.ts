@@ -44,6 +44,8 @@ export const TRAIL_BIOMES: TrailBiome[] = [
     relief: { climb: 100, grade: 0.27 },
     jumps: { whoops: 0.6, kickers: 2.5, bigJumps: 0.9, washboard: 1.4, rocks: 0.5, drops: 0.4 },
     smoke: [0xf2e23a, 0x8a3ae8, 0xff8a1a],
+    // Peat bogs in the hollows.
+    mud: { amount: 4.5, color: 0x2a221a, depth: 0.28 },
   },
   {
     id: 'alpine',
@@ -56,6 +58,8 @@ export const TRAIL_BIOMES: TrailBiome[] = [
     relief: { climb: 135, grade: 0.3 },
     jumps: { whoops: 0.4, kickers: 2, bigJumps: 0.9, washboard: 0.6, rocks: 1.4, drops: 0.8 },
     smoke: [0x3ae86a, 0xe83a9a, 0xff8a1a],
+    // A little meltwater mud, in the hollows only.
+    mud: { amount: 1.6, color: 0x463e34, depth: 0.2 },
   },
   {
     id: 'jungle',
@@ -68,6 +72,8 @@ export const TRAIL_BIOMES: TrailBiome[] = [
     relief: { climb: 105, grade: 0.28 },
     jumps: { whoops: 0.6, kickers: 3, bigJumps: 0.9, washboard: 0.3, rocks: 0.4, drops: 0.4 },
     smoke: [0xf2f2f2, 0xe8d23a, 0xff8a1a],
+    // The muddiest: red-brown pools on and off the line.
+    mud: { amount: 7, color: 0x5a3422, depth: 0.32 },
   },
 ];
 

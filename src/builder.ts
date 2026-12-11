@@ -148,7 +148,7 @@ export const PARAMS: Param[] = [
     show: (s) => (s.jumps ? String(s.jumps) : 'NONE'),
   },
   {
-    code: 'P', label: 'PUDDLES', group: 'ALONG THE ROAD', hint: 'standing water (only when the ground is wet)',
+    code: 'P', label: 'PUDDLES', group: 'ALONG THE ROAD', hint: 'mud pools, and standing water when the ground is wet',
     options: [{ v: 0, label: 'NONE' }, { v: 1, label: 'SOME' }, { v: 2, label: 'LOTS' }],
     apply: (s, v) => (s.puddles = [0, 0.5, 1][v]),
     show: (s) => ['NONE', 'SOME', 'LOTS'][levelOf(s.puddles, [0.05, 0.75])],

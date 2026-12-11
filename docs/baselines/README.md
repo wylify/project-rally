@@ -27,3 +27,11 @@ get flung by their springs after rolling onto their side (`scripts/rally-roll-be
 the rail-landing rows move by a few km/h, and the landing sweep now ends on the side/roof 15 of 42 times instead
 of 1: the rail knocks the car fully onto its side and the old springs used to throw it back upright (the same
 bug). Tyre bench, era check and the 120-seed fingerprint are unchanged.
+
+**Mud pools (docs/mud-handover.md; the user approved rally stages changing):** none of the four rally baselines
+changed. Mud is placed with its own random numbers after everything else and moves no road, scenery or note, so
+the 120-seed fingerprint is identical; the pool surface is named `mud pool` (not `mud`, which an autumn/spring
+verge already uses), so tyre advice and the tyre bench are identical; era check and crash bench are unchanged.
+Times and ghosts on stages with mud are still slower than before, since the pools slow the car.
+`trail-fingerprint-wip.txt` was re-recorded with one new column (`mudN:hash`, the pools each trail gets); every
+older column is unchanged and the streamed and one-go builds still match on every trail.

@@ -11,6 +11,8 @@ export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 export type HouseStyle = 'nordic' | 'chalet' | 'adobe' | 'farm' | 'med' | 'stone' | 'tuscan' | 'tropic' | 'asian';
 export type Barrier = 'none' | 'fence' | 'wall' | 'armco' | 'mixed';
 
+import type { MudLand } from './mud';
+
 export interface Surface {
   name: string;
   grip: number; // peak friction coefficient
@@ -131,6 +133,8 @@ export interface Biome {
   shelf?: number;
   /** How far steep ground high up turns to pale grey-beige rock (0..1; unset: fully). */
   highRock?: number;
+  /** Pools of mud on and beside its roads (mud.ts); unset: none. */
+  mud?: MudLand;
   // ---- set by seasons.ts
   season?: Season;
   /** Leaves / dust / mud on the road (0..1), from the season. */
@@ -155,6 +159,7 @@ export const BIOMES: Biome[] = [
     id: 'forest',
     name: 'Forest Gravel',
     seed: 1337,
+    mud: { amount: 2.5, color: 0x3e3124, depth: 0.22 },
     road: { name: 'gravel', grip: 0.82, rolling: 0.018, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.025 },
     verge: { name: 'grass', grip: 0.62, rolling: 0.06, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
     skyTop: 0x3c72b8,
@@ -209,6 +214,7 @@ export const BIOMES: Biome[] = [
     id: 'alpine',
     name: 'Alpine Snow',
     seed: 4242,
+    mud: { amount: 1, color: 0x463e34, depth: 0.16 },
     road: { name: 'packed snow', grip: 0.55, rolling: 0.02, slipPeak: 0.2, falloff: 0.88, bumpiness: 0.02 },
     verge: { name: 'deep snow', grip: 0.4, rolling: 0.11, slipPeak: 0.24, falloff: 0.82, bumpiness: 0.05 },
     skyTop: 0x4c78b0,
@@ -325,6 +331,7 @@ export const BIOMES: Biome[] = [
     id: 'farmland',
     name: 'Farmland Lanes',
     seed: 2718,
+    mud: { amount: 3, color: 0x4a3a28, depth: 0.24 },
     road: { name: 'gravel', grip: 0.84, rolling: 0.018, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.022 },
     verge: { name: 'grass', grip: 0.64, rolling: 0.06, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.05 },
     skyTop: 0x4a7cc4,
@@ -379,6 +386,7 @@ export const BIOMES: Biome[] = [
     id: 'coast',
     name: 'Coastal Tarmac',
     seed: 6060,
+    mud: { amount: 0.7, color: 0x4a4032, depth: 0.16 },
     road: { name: 'tarmac', grip: 1.04, rolling: 0.012, slipPeak: 0.14, falloff: 0.78, bumpiness: 0.008 },
     verge: { name: 'dry scrub', grip: 0.6, rolling: 0.07, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.05 },
     skyTop: 0x2c6ec8,
@@ -439,6 +447,7 @@ export const BIOMES: Biome[] = [
     id: 'moor',
     name: 'Highland Moor',
     seed: 8128,
+    mud: { amount: 3, color: 0x2c241c, depth: 0.26 },
     road: { name: 'gravel', grip: 0.8, rolling: 0.02, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.03 },
     verge: { name: 'peat', grip: 0.55, rolling: 0.08, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
     skyTop: 0x4c6c9c,
@@ -499,6 +508,7 @@ export const BIOMES: Biome[] = [
     id: 'lakes',
     name: 'Lakeland Jumps',
     seed: 1919,
+    mud: { amount: 2.5, color: 0x3a3226, depth: 0.22 },
     road: { name: 'gravel', grip: 0.86, rolling: 0.017, slipPeak: 0.18, falloff: 0.85, bumpiness: 0.02 },
     verge: { name: 'grass', grip: 0.62, rolling: 0.06, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
     skyTop: 0x3a74c0,
@@ -614,6 +624,7 @@ export const BIOMES: Biome[] = [
     id: 'tuscany',
     name: 'Tuscan Hills',
     seed: 5150,
+    mud: { amount: 1, color: 0x6a4c30, depth: 0.16 },
     road: { name: 'white gravel', grip: 0.83, rolling: 0.018, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.022 },
     verge: { name: 'dry grass', grip: 0.6, rolling: 0.06, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.05 },
     skyTop: 0x3a78c8,
@@ -672,6 +683,7 @@ export const BIOMES: Biome[] = [
     id: 'jungle',
     name: 'Rainforest Mud',
     seed: 6464,
+    mud: { amount: 4, color: 0x5a3422, depth: 0.28 },
     road: { name: 'red mud', grip: 0.74, rolling: 0.024, slipPeak: 0.19, falloff: 0.85, bumpiness: 0.03 },
     verge: { name: 'undergrowth', grip: 0.55, rolling: 0.09, slipPeak: 0.22, falloff: 0.8, bumpiness: 0.07 },
     skyTop: 0x3a6aa0,
@@ -729,6 +741,7 @@ export const BIOMES: Biome[] = [
     id: 'karst',
     name: 'Karst Towers',
     seed: 7373,
+    mud: { amount: 1.5, color: 0x4a3c2c, depth: 0.2 },
     road: { name: 'gravel', grip: 0.82, rolling: 0.019, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.024 },
     verge: { name: 'grass', grip: 0.6, rolling: 0.065, slipPeak: 0.2, falloff: 0.78, bumpiness: 0.06 },
     skyTop: 0x5a86b8,
@@ -846,6 +859,7 @@ export const BIOMES: Biome[] = [
     id: 'asia',
     name: 'Bamboo Hills',
     seed: 9292,
+    mud: { amount: 2.5, color: 0x4c3626, depth: 0.22 },
     road: { name: 'clay gravel', grip: 0.8, rolling: 0.02, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.026 },
     verge: { name: 'wet grass', grip: 0.58, rolling: 0.07, slipPeak: 0.21, falloff: 0.79, bumpiness: 0.06 },
     skyTop: 0x4a7cb4,
@@ -908,6 +922,7 @@ export const BIOMES: Biome[] = [
     name: 'Cloud Forest',
     seed: 1717,
     era: 1,
+    mud: { amount: 3.5, color: 0x4a3424, depth: 0.26 },
     road: { name: 'wet clay', grip: 0.76, rolling: 0.023, slipPeak: 0.19, falloff: 0.85, bumpiness: 0.026 },
     verge: { name: 'moss', grip: 0.52, rolling: 0.09, slipPeak: 0.22, falloff: 0.8, bumpiness: 0.06 },
     skyTop: 0x3a72b8,
@@ -971,6 +986,7 @@ export const BIOMES: Biome[] = [
     name: 'Sky Ridges',
     seed: 2929,
     era: 1,
+    mud: { amount: 0.6, color: 0x40382e, depth: 0.16 },
     road: { name: 'gravel', grip: 0.8, rolling: 0.02, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.028 },
     verge: { name: 'scree', grip: 0.56, rolling: 0.08, slipPeak: 0.21, falloff: 0.8, bumpiness: 0.07 },
     // Thin air: a deep blue overhead.
@@ -1036,6 +1052,7 @@ export const BIOMES: Biome[] = [
     name: 'Cloud Line',
     seed: 3838,
     era: 1,
+    mud: { amount: 2.5, color: 0x3e3226, depth: 0.22 },
     road: { name: 'gravel', grip: 0.79, rolling: 0.021, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.026 },
     verge: { name: 'wet grass', grip: 0.55, rolling: 0.075, slipPeak: 0.21, falloff: 0.79, bumpiness: 0.06 },
     skyTop: 0x2a62b4,

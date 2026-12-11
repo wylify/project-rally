@@ -7,10 +7,11 @@ import { crashSamples, glassSamples } from './crash';
 import { noiseBuffer, noiseHit, noiseLoop } from './noiseBank';
 import type { NoiseLoop } from './noiseBank';
 
-export type Ground = 'tarmac' | 'gravel' | 'sand' | 'soft' | 'snow' | 'ice' | 'water';
+export type Ground = 'tarmac' | 'gravel' | 'sand' | 'soft' | 'snow' | 'ice' | 'water' | 'mud';
 
 export function groundOf(surface: string): Ground {
   if (surface === 'puddle') return 'water';
+  if (surface === 'mud pool') return 'mud';
   if (/tarmac|concrete/.test(surface)) return 'tarmac';
   if (surface.includes('ice')) return 'ice';
   if (surface.includes('snow')) return 'snow';
@@ -41,7 +42,11 @@ export class WorldSound {
   private wind: NoiseLoop;
   private rain: NoiseLoop;
   private scrape: NoiseLoop;
+  /** Mud churning round the tyres: a low, thick, wobbling suck. */
+  private churn: NoiseLoop;
   private inWater = false;
+  private inMud = false;
+  private churnPhase = 0;
 
   constructor(
     private ctx: BaseAudioContext,
@@ -60,6 +65,7 @@ export class WorldSound {
     this.wind = loop(this.soft, 'lowpass', 400, 0.4);
     this.rain = loop(this.soft, 'highpass', 1800, 0.4);
     this.scrape = loop(noiseBuffer(ctx, 'white', 3), 'bandpass', 900, 1.2);
+    this.churn = loop(this.deep, 'bandpass', 260, 2.2);
   }
 
   update(f: WorldFrame): void {
@@ -72,6 +78,7 @@ export class WorldSound {
     const snow = share('snow');
     const ice = share('ice');
     const water = share('water');
+    const mud = share('mud');
     const touching = f.ground.length / 4;
     const sp = Math.min(1, f.speed / 38);
     const roll = sp * touching;
@@ -81,7 +88,7 @@ export class WorldSound {
 
     // Only loudness and brightness follow the speed: playing noise faster
     // makes it sound like a fast loop.
-    this.body.set(roll * (gravel * 0.19 + soft * 0.2 + sand * 0.16 + snow * 0.11 + tarmac * 0.1 + ice * 0.05), 110 + sp * 170);
+    this.body.set(roll * (gravel * 0.19 + soft * 0.2 + sand * 0.16 + snow * 0.11 + tarmac * 0.1 + ice * 0.05 + mud * 0.22), 110 + sp * 170 - mud * 40);
     this.texture.set(
       roll * (gravel * 0.13 + sand * 0.05 + soft * 0.04 + snow * 0.06 + tarmac * 0.025 + water * 0.2 + f.wet * 0.03),
       gravel * (1300 + sp * 1600) + (sand + soft) * 900 + snow * 700 + (tarmac + ice) * 800 + water * 3500,
@@ -96,6 +103,13 @@ export class WorldSound {
 
     if (water > 0 && !this.inWater && f.speed > 6) this.splash(Math.min(1, f.speed / 25));
     this.inWater = water > 0;
+    // Mud: a wet slap going in, then the churn, swelling and sucking as the
+    // tread turns (and more as the wheels spin).
+    if (mud > 0 && !this.inMud && f.speed > 3) this.squelch(Math.min(1, f.speed / 22));
+    this.inMud = mud > 0;
+    this.churnPhase += Math.min(0.1, 0.016) * (3 + sp * 9);
+    const wob = 0.65 + 0.35 * Math.sin(this.churnPhase) * Math.sin(this.churnPhase * 0.37 + 1.3);
+    this.churn.set(mud * touching * (0.05 + Math.min(1, f.speed / 12) * 0.16 + f.slide * 0.12) * wob, 200 + sp * 160 + f.slide * 120);
   }
 
   private hit(buffer: AudioBuffer, type: BiquadFilterType, hz: number, q: number, gain: number, decay: number, delay = 0, attack = 0.004): void {
@@ -104,6 +118,12 @@ export class WorldSound {
 
   splash(strength: number): void {
     this.hit(this.soft, 'lowpass', 2200, 0.5, 0.45 * strength, 0.5, 0, 0.03);
+  }
+
+  /** Into mud: the splash, lower and thicker, with a heavy slap under it. */
+  squelch(strength: number): void {
+    this.hit(this.soft, 'lowpass', 700, 0.9, 0.42 * strength, 0.45, 0, 0.02);
+    this.hit(this.deep, 'lowpass', 240, 1.2, 0.6 * strength, 0.22, 0.02, 0.008);
   }
 
   /** Suspension taking a landing: a dull, short thud. */
@@ -138,6 +158,6 @@ export class WorldSound {
   }
 
   silence(): void {
-    for (const l of [this.body, this.texture, this.slide, this.squeal, this.wind, this.rain, this.scrape]) l.set(0);
+    for (const l of [this.body, this.texture, this.slide, this.squeal, this.wind, this.rain, this.scrape, this.churn]) l.set(0);
   }
 }

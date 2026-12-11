@@ -130,6 +130,9 @@ const vertex = /* glsl */ `
     attribute vec2 aGrime;
     varying vec2 vGrime;
   #endif
+  #ifdef MUD
+    varying vec3 vMudAt;
+  #endif
   #ifdef CARDS
     // Per tree: its picture's rectangle in the shared card texture, and its
     // width, height and how much it sways.
@@ -146,6 +149,9 @@ const vertex = /* glsl */ `
     #endif
     #ifdef GRIME
       vGrime = aGrime;
+    #endif
+    #ifdef MUD
+      vMudAt = position;
     #endif
     vec4 local = vec4(position, 1.0);
     #ifdef CARDS
@@ -262,11 +268,17 @@ const fragment = /* glsl */ `
     uniform sampler2D uGrime;
     varying vec2 vGrime;
   #endif
+  #ifdef MUD
+    uniform float uMud;
+    uniform vec4 uMudY; // the plane under the car: its up and height
+    uniform vec3 uMudCol;
+    varying vec3 vMudAt;
+  #endif
   varying vec3 vColor;
   varying vec3 vNormal;
   varying vec3 vWorld;
   varying vec3 vUvw;
-  #if defined(ROAD_EDGE) || defined(TERRAIN)
+  #if defined(ROAD_EDGE) || defined(TERRAIN) || defined(MUD)
     float rhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float rnoise(vec2 p) {
       vec2 i = floor(p), f = fract(p);
@@ -323,6 +335,16 @@ const fragment = /* glsl */ `
       // Dirt over the paint (its own atlas); scuffs in the vertex colour stay.
       vec4 grime = texture2D(uGrime, vGrime);
       base = mix(base, vColor * grime.rgb, grime.a);
+    #endif
+    #ifdef MUD
+      // Mud thrown up from the wheels: up the sides from the bottom, the
+      // higher the more there is, in blotches fixed to the body.
+      if (uMud > 0.002) {
+        float blot = rnoise(vMudAt.xz * 7.0 + vMudAt.y * 4.0) * 0.6 + rnoise(vMudAt.zy * 19.0 + 3.1) * 0.4;
+        float reach = 0.22 + 0.9 * uMud;
+        float k = (1.0 - smoothstep(reach * 0.3, reach, dot(vWorld, uMudY.xyz) - uMudY.w + (blot - 0.5) * 0.45)) * smoothstep(0.0, 0.3, uMud);
+        base = mix(base, uMudCol * (0.7 + 0.45 * blot), k * 0.92);
+      }
     #endif
     #ifdef ROAD_EDGE
       // Loose, shadowed stones along the broken edge.
@@ -505,7 +527,17 @@ export interface RetroOptions {
   /** Dirt laid over the colour (the trail bug): geometry carries `aGrime`, the
    *  texture's alpha is how much dirt. */
   grime?: THREE.Texture;
+  /** Mud thrown up over it (the player's car): `mudUniforms`. */
+  mud?: boolean;
 }
+
+/** How muddy the player's car is (shared by its materials): 0..1, the height
+ *  of the ground under it, and the colour of the mud. */
+export const mudUniforms = {
+  uMud: { value: 0 },
+  uMudY: { value: new THREE.Vector4(0, 1, 0, -1e4) },
+  uMudCol: { value: new THREE.Color(0x4a3a2a) },
+};
 
 export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   const defines: Record<string, string> = {};
@@ -524,6 +556,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.roadEdge) defines.ROAD_EDGE = '';
   if (opts.cards) defines.CARDS = '';
   if (opts.grime) defines.GRIME = '';
+  if (opts.mud) defines.MUD = '';
   if (opts.atlas) {
     defines.ATLAS = '';
     defines.ATLAS_N = ATLAS_CELLS.toFixed(1);
@@ -549,6 +582,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
       uLift: { value: opts.lift ?? 0 },
       uWind: { value: opts.wind ?? 0 },
       ...(opts.grime ? { uGrime: { value: opts.grime } } : {}),
+      ...(opts.mud ? mudUniforms : {}),
     },
     defines,
     vertexShader: retroCommon + vertex,
