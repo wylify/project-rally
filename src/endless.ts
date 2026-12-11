@@ -82,7 +82,7 @@ const LOOKBACK = 2000;
 /** Mountains rise beyond this distance from the guide line the road follows. */
 export const CORRIDOR = 700;
 
-export type Species = 'pine' | 'leafy' | 'birch' | 'cactus' | 'shrub' | 'palm' | 'cypress' | 'jungle' | 'bamboo';
+export type Species = 'pine' | 'leafy' | 'birch' | 'cactus' | 'shrub' | 'palm' | 'cypress' | 'jungle' | 'bamboo' | 'sakura' | 'sugi';
 
 export interface EObstacle extends Obstacle {
   owner: number;

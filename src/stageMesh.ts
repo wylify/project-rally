@@ -29,6 +29,7 @@ import { addLandmarks } from './landmarkMesh';
 import { addDecor } from './asianMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footing, paletteFor } from './structures';
 import { surfaceAtlas } from './atlas';
+import { mapleCards, sakuraCards, sugiCards } from './nipponTrees';
 import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
 import { buildJungleKit, footMatrices, jungleAsCards, type JungleKit } from './jungleTree';
 
@@ -317,7 +318,7 @@ export function placeMerged(geo: THREE.BufferGeometry, xs: { x: number; y: numbe
   return mergeGeometries(parts);
 }
 
-export type Species = 'pine' | 'leafy' | 'birch' | 'cactus' | 'shrub' | 'palm' | 'cypress' | 'jungle' | 'bamboo';
+export type Species = 'pine' | 'leafy' | 'birch' | 'cactus' | 'shrub' | 'palm' | 'cypress' | 'jungle' | 'bamboo' | 'sakura' | 'sugi';
 
 /** A tree drawn from the shared card texture: which card, and how it sways. */
 export interface CardInst extends Inst {
@@ -424,7 +425,7 @@ function jungleFeet(root: THREE.Object3D, kit: JungleKit, list: Inst[], cell: nu
 }
 
 /** Sway of each kind of tree in the wind. */
-export const TREE_WIND: Record<Species, number> = { pine: 0.35, leafy: 0.35, birch: 0.35, cactus: 0, shrub: 0.35, palm: 0.55, cypress: 0.35, jungle: 0.35, bamboo: 0.6 };
+export const TREE_WIND: Record<Species, number> = { pine: 0.35, leafy: 0.35, birch: 0.35, cactus: 0, shrub: 0.35, palm: 0.55, cypress: 0.35, jungle: 0.35, bamboo: 0.6, sakura: 0.3, sugi: 0.25 };
 
 /** Bamboo stays green through the year. */
 export const BAMBOO = [0x6aa83a, 0x4a8a2a];
@@ -439,10 +440,12 @@ export const TREE_DIM: Record<Species, [number, number]> = {
   cypress: [2.4, 11.5],
   jungle: [13, 19],
   bamboo: [7.5, 13],
+  sakura: [9.6, 8.6],
+  sugi: [3.6, 17],
 };
 
 /** Kinds of tree in the order their cards are packed. */
-const CARD_ORDER: Species[] = ['pine', 'leafy', 'birch', 'cactus', 'palm', 'cypress', 'jungle', 'bamboo', 'shrub'];
+const CARD_ORDER: Species[] = ['pine', 'leafy', 'birch', 'cactus', 'palm', 'cypress', 'jungle', 'bamboo', 'shrub', 'sakura', 'sugi'];
 
 /** The card pictures (variants) of one kind of tree, coloured for the biome. */
 export function treeCardTextures(b: Biome, sp: Species): THREE.Texture[] {
@@ -451,7 +454,9 @@ export function treeCardTextures(b: Biome, sp: Species): THREE.Texture[] {
       T.pineCard(b.seed + 1, b.treeColor, b.treeColor2, b.trunkColor, b.snowCaps),
       T.pineCard(b.seed + 2, b.treeColor2, b.treeColor, b.trunkColor, b.snowCaps),
     ],
-    leafy: () => T.broadleafCards(b, false),
+    leafy: () => (b.family === 'japan' ? mapleCards(b) : T.broadleafCards(b, false)),
+    sakura: () => sakuraCards(b),
+    sugi: () => sugiCards(b),
     birch: () => T.broadleafCards(b, true),
     cactus: () => [T.cactusCard(b.seed + 6)],
     palm: () => [T.palmCard(b.seed + 10, b.treeColor, b.trunkColor), T.palmCard(b.seed + 11, b.treeColor2, b.trunkColor)],

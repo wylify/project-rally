@@ -70,7 +70,7 @@ export interface Biome {
   grassColor: number;
   flowers: boolean;
   /** Mix of roadside species (weights). */
-  species: { pine?: number; leafy?: number; birch?: number; cactus?: number; shrub?: number; palm?: number; cypress?: number; jungle?: number; bamboo?: number };
+  species: { pine?: number; leafy?: number; birch?: number; cactus?: number; shrub?: number; palm?: number; cypress?: number; jungle?: number; bamboo?: number; sakura?: number; sugi?: number };
   /** Background forest density (0..1) and patchiness. */
   forest: number;
   grass: number; // tuft density multiplier
@@ -1318,7 +1318,7 @@ export const BIOMES: Biome[] = [
     grassColor: 0x5a8e3a,
     flowers: true,
     flowerColors: [0xf4c0d0, 0xf8f4f0, 0xe8d040],
-    species: { pine: 0.35, leafy: 0.45, bamboo: 0.1, shrub: 0.1 },
+    species: { sugi: 0.32, leafy: 0.28, sakura: 0.18, bamboo: 0.1, shrub: 0.12 },
     forest: 0.85,
     grass: 1.1,
     mountains: 480,
@@ -1388,7 +1388,7 @@ export const BIOMES: Biome[] = [
     grassColor: 0x62a03a,
     flowers: true,
     flowerColors: [0xf4c0d0, 0xf8f4f0, 0xe8d040, 0x8a6ad0],
-    species: { leafy: 0.55, pine: 0.2, bamboo: 0.15, shrub: 0.1 },
+    species: { leafy: 0.34, sakura: 0.24, sugi: 0.2, bamboo: 0.12, shrub: 0.1 },
     forest: 0.6,
     grass: 1.2,
     mountains: 420,
