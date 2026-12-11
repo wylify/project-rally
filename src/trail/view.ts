@@ -53,6 +53,10 @@ const OPEN_GAPS = 0.72;
 /** Over open ground, the share of the main line's tracks left bare (round 4:
  *  it reads as the way most cars went, in longer runs). */
 const MAIN_GAPS = 0.36;
+/** The share of another way's tracks left bare (ways.ts): fewer cars went there. */
+const WAY_GAPS = 0.48;
+/** How worn another way's ground is against the main line's. */
+const WAY_WORN = 0.72;
 /** Clarity over which no earlier cars' tracks are drawn (a clear road has its
  *  own ruts); they fade in below it, full by TRACKS_FULL. */
 const TRACKS_BELOW = 0.92;
@@ -462,6 +466,23 @@ export class TrailView extends EndlessView {
         r[1] = Math.max(r[1], worn.dirt * w);
       }
     }
+    // The other ways' ground, worn as the line's is, a little less (ways.ts).
+    if (worn && i >= 0 && tr.ways.length) {
+      for (const way of tr.waysAt(i)) {
+        if (i < way.from || i > way.to) continue;
+        const k = i - way.from;
+        const ww = way.weight[k];
+        if (ww <= 0) continue;
+        const across = (x - tr.xs[i]) * -tr.dzs[i] + (z - tr.zs[i]) * tr.dxs[i];
+        const off = Math.abs(across - way.off[k]);
+        if (off > WORN_OUT) continue;
+        const patchy = 0.65 + 0.35 * smoothstep(-0.35, 0.35, fbm(x / 9, z / 9, tr.spec.seed + 59, 2));
+        const w = Math.min(1, WAY_WORN * ww * smoothstep(WORN_OUT, WORN_IN, off) * patchy * (1 + 0.6 * smoothstep(0.97, 0.82, ny)));
+        if (worn.color === 'dark') out.multiplyScalar(1 - worn.amount * w);
+        else out.lerp(this.wornCol.setHex(worn.color), worn.amount * w);
+        r[1] = Math.max(r[1], worn.dirt * w);
+      }
+    }
     return r;
   }
 
@@ -657,6 +678,41 @@ export class TrailView extends EndlessView {
         } else if (run.length) yield* flush(i);
       }
       yield* flush(pc.b);
+    }
+    // The other ways (ways.ts): each its own pair of tracks where it leaves
+    // the line and another sparser one beside it, less used than the main line's.
+    for (const w of tr.ways) {
+      if (w.to < pc.a || w.from > pc.b) continue;
+      for (let set = 0; set < 2; set++) {
+        const pts: { x: number; z: number; i: number; w: number }[] = [];
+        const shift = set ? 1.1 : -0.3;
+        for (let i = Math.max(pc.a, w.from); i <= Math.min(pc.b, w.to); i += 2) {
+          const k = i - w.from;
+          if (w.weight[k] < 0.3) {
+            if (pts.length) break;
+            continue;
+          }
+          const o = w.off[k] + shift * w.weight[k];
+          pts.push({ x: tr.xs[i] - tr.dzs[i] * o, z: tr.zs[i] + tr.dxs[i] * o, i, w: w.weight[k] });
+        }
+        for (let a = 0; a < pts.length - 2; a += TRACK_CHUNK) {
+          const b = Math.min(pts.length - 1, a + TRACK_CHUNK);
+          const g = tyreTrackGeometry(pts.slice(a, b + 1), tr, {
+            seed: seed + 503 + set * 101 + w.from,
+            gaps: set ? WAY_GAPS + 0.2 : WAY_GAPS,
+            patch: set ? 8 : 11,
+            ruts: RUTS[tr.trailBiome.id] ?? 0.4,
+            strength: set ? 0.5 : 0.75,
+            s0: pts[a].i,
+            s1: pts[b].i,
+            // (A piece's edge is no end: the next piece carries it on.)
+            fadeStart: a === 0 && pts[0].i > pc.a + 1 ? 6 : 0,
+            fadeEnd: b === pts.length - 1 && pts[b].i < pc.b - 2 ? 6 : 0,
+          });
+          if (g) parts.push(g);
+          yield;
+        }
+      }
     }
     if (!parts.length) return;
     const merged = parts.length > 1 ? mergeGeometries(parts)! : parts[0];

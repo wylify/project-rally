@@ -22,8 +22,11 @@ const RINGS = [0.5, 0.8, 1.0, 1.14];
 /** Coverage at each ring (1 in the middle). */
 const COVER = [1, 0.92, 0.55, 0];
 const SEGS = 18;
-/** Wet mud is darker than the same earth dry. */
+/** Wet mud is darker than the same earth dry: at most this bright over the
+ *  ground, unless its landscape says otherwise (MudLand.dark). */
 const WET = 0.86;
+/** How much of the mud's colour shift over the ground's is kept (the rest an even darkening). */
+const SHIFT = 0.7;
 /** Ground may bend this far under a triangle before it is cut up. */
 const BEND = 0.02;
 
@@ -55,9 +58,15 @@ export function mudGeometry(src: HeightSource, patches: readonly MudPatch[], und
     // than its colour says would otherwise turn the mud purple.)
     t[1] = Math.min(t[1], t[0]);
     t[2] = Math.min(t[2], t[1]);
+    // (And not too far from an even darkening: over bright green grass the
+    // shift alone would turn a brown mud orange.)
+    const even = (t[0] + t[1] + t[2]) / 3;
+    for (let c = 0; c < 3; c++) t[c] = even + (t[c] - even) * SHIFT;
     const lum = 0.3 * under.r + 0.59 * under.g + 0.11 * under.b;
     const got = 0.3 * under.r * t[0] + 0.59 * under.g * t[1] + 0.11 * under.b * t[2];
-    const k = Math.min(WET, (WET * lum) / Math.max(1e-4, got));
+    // (Never brighter than `dark` of the ground; a mud darker than that keeps
+    // its own colour, not darkened again.)
+    const k = Math.min(1, ((p.dark ?? WET) * lum) / Math.max(1e-4, got));
     t[0] *= k;
     t[1] *= k;
     t[2] *= k;

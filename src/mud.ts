@@ -24,6 +24,10 @@ export interface MudLand {
   color: number;
   /** Depth of the deepest pools when soaked (m; dry ones are shallower). */
   depth: number;
+  /** How dark the mud reads against the ground it lies on, at most (its
+   *  brightness over the ground's; default 0.86): nearer 1 on dry, pale
+   *  ground, lower where the mud is rich and wet (jungle, peat). */
+  dark?: number;
 }
 
 /** One pool of mud: an ellipse `ax` long (half, along `rot`) and `az` wide
@@ -41,6 +45,8 @@ export interface MudPatch {
   /** 0..1: phase of its wobbly edge. */
   seed: number;
   color: number;
+  /** As MudLand.dark (absent: the default). */
+  dark?: number;
   /** How much it lies on the road (1) or off it (0), for the drawing. */
   on: number;
   /** Who placed it (a streamed piece's index, or -1). */
@@ -378,6 +384,7 @@ export function placeMud(road: MudRoad, plan: MudPlan, rng: () => number, field:
       depth,
       seed: rs[4],
       color: land.color,
+      dark: land.dark,
       on: kind === 'verge' || kind === 'open' ? 0 : Math.abs(off) < hw ? 1 : 0,
       owner: plan.owner ?? -1,
     };

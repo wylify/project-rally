@@ -47,6 +47,8 @@ import { STYLE_LOOK, styledBiome, trailStyleOf } from './style';
 import type { StyleLook } from './style';
 import { builtBiome, builtJumps, builtLook, gateFloorScale, gateMaxScale, sectionStyle } from './build';
 import { TRAIL_SEED_SALT } from './types';
+import { CUT_GRADE, CUT_MIN, CUT_RAMP, ROUGH_BUMPS, ROUGH_GRIP, ROUGH_ROLL, STONY_HALF, STONY_ROLL, stonyAt, ROUGH_BUMP, SMOOTH_KEEP, WAY_AFTER, WAY_BEFORE, WAY_HALF, WAY_MAX, WAY_MIN, WAY_ODDS, WAY_OUT, WAY_RAMP, WAY_TILT, reliefFit, wayBlend, wayEnvelope, wayWeight } from './ways';
+import type { Way, WayKind } from './ways';
 import type { Gate, JumpMix, TrailBiome, TrailFeature, TrailFeatureKind, TrailKind, TrailSample, TrailSpec, TrailStyle } from './types';
 
 /** How a trail run is set up beyond its spec. */
@@ -302,6 +304,27 @@ function bankTo(D: number, out: number, d: number, free: number, rate = BANK): n
   return Math.sign(D) * v;
 }
 
+const NO_WAYS: readonly Way[] = [];
+/** A way round (a bypass, an easier way, a detour) is at least this much
+ *  longer than the line (m): it is the smooth one, never the shorter too. */
+const ROUND_LONGER = 2;
+/** Most a detour's stretch of line turns either way from its middle (radians). */
+const DETOUR_BEND = 0.6;
+/** Shortest stretch a detour spans (m): room to swing out and back gently. */
+const DETOUR_MIN = 180;
+/** Squares of ground the ways are filed under, by position (m). */
+const WAY_CELL = 100;
+/** The steepest a profile (1 m samples) climbs or falls over `over` samples. */
+function pitch(ys: ArrayLike<number>, over: number): number {
+  let m = 0;
+  for (let k = 0; k + over < ys.length; k += 5) m = Math.max(m, Math.abs(ys[k + over] - ys[k]) / over);
+  return m;
+}
+
+function gridKey(x: number, z: number): number {
+  return (Math.floor(x / WAY_CELL) + 32768) * 65536 + (Math.floor(z / WAY_CELL) + 32768);
+}
+
 export class TrailTrack extends EndlessTrack {
   /** Whoops, jumps, drops, washboard, rocks and necks, in order along the route. */
   readonly features: TrailFeature[] = [];
@@ -319,6 +342,8 @@ export class TrailTrack extends EndlessTrack {
   private clars: number[] = [];
   /** Trail grip by the road/verge pair it is made from, then kind x clarity step. */
   private surfs = new WeakMap<object, Surface[]>();
+  /** Rough going (ways.ts) over each surface. */
+  private roughs = new WeakMap<Surface, Surface[]>();
 
   constructor(spec: TrailSpec, o: TrailRunOptions) {
     super(trailConfig(spec, o));
@@ -456,6 +481,13 @@ export class TrailTrack extends EndlessTrack {
    *  Beside the corridor, and beside the roads, the ground meets the land by
    *  a bank no steeper than BANK: never a wall. */
   protected override groundNear(h: number, raw: number, d: number, nn: number, x: number, z: number): number {
+    const g = this.groundMain(h, raw, d, nn, x, z);
+    if (nn < START) return g;
+    return this.wayGround(g, raw, nn, x, z);
+  }
+
+  /** The trail's own ground beside it (groundNear, before any other way). */
+  private groundMain(h: number, raw: number, d: number, nn: number, x: number, z: number): number {
     if (nn < START) return h;
     const n = this.final;
     const ex = x - this.xs[nn];
@@ -722,8 +754,22 @@ export class TrailTrack extends EndlessTrack {
       if (s.dist > this.halfAt(i) + DRIVEN) return s;
       s = { ...s, onRoad: true };
     }
-    const kind = on ? this.kindAt(i) : 'open';
-    const c = on ? Math.round(this.clarityAt(i) * 8) : 0;
+    let kind = on ? this.kindAt(i) : 'open';
+    let c = on ? Math.round(this.clarityAt(i) * 8) : 0;
+    // Another way (ways.ts): a graded way is firmer than the open ground
+    // about it; a cut, and the stony line beside a detour, are rough going.
+    let rough = 0;
+    if (this.ways.length) {
+      const o = (x - this.xs[i]) * -this.dzs[i] + (z - this.zs[i]) * this.dxs[i];
+      for (const w of this.waysAt(i)) {
+        if (i < w.from || i > w.to) continue;
+        const k = i - w.from;
+        const onWay = !on && w.weight[k] > 0.5 && Math.abs(o - w.off[k]) < WAY_HALF + 0.5;
+        if (onWay && w.rough) rough = 1;
+        else if (onWay) c = 3;
+        else if (stonyAt(w, i) > 0.5 && Math.abs(o - this.lineAt(i)) < STONY_HALF) rough = 2;
+      }
+    }
     const both = this.surfacesAt(i); // cached: the same object for the same blend
     let list = this.surfs.get(both);
     if (!list) this.surfs.set(both, (list = []));
@@ -734,6 +780,11 @@ export class TrailTrack extends EndlessTrack {
       // enough to drive hard, looser than the road.
       const ground = mix(both.verge, both.road, 0.55);
       surf = list[key] = kind === 'wash' ? mix(both.verge, both.road, 0.35) : mix(ground, both.road, c / 8);
+    }
+    if (rough) {
+      let r = this.roughs.get(surf);
+      if (!r) this.roughs.set(surf, (r = [1, 2].map((q) => ({ ...surf!, grip: surf!.grip * ROUGH_GRIP, rolling: surf!.rolling + (q === 2 ? STONY_ROLL : ROUGH_ROLL), bumpiness: surf!.bumpiness + ROUGH_BUMPS }))));
+      surf = r[rough - 1];
     }
     return { ...s, surface: surf };
   }
@@ -778,6 +829,17 @@ export class TrailTrack extends EndlessTrack {
     let h = super.physicsHeightAt(x, z, bumpiness);
     const i = this.nearestIndex(x, z);
     if (i < 0) return h;
+    // A rough way's bumps, or the stony line beside a detour (ways.ts):
+    // stones and ruts the wheels feel.
+    for (const w of this.waysAt(i)) {
+      if (i < w.from || i > w.to || !(w.rough || w.mainRough)) continue;
+      const k = i - w.from;
+      const s = (x - this.xs[i]) * this.dzs[i] - (z - this.zs[i]) * this.dxs[i];
+      let lane: number;
+      if (w.rough) lane = w.weight[k] * (1 - smoothstep(WAY_HALF, WAY_HALF + 2, Math.abs(s + w.off[k])));
+      else lane = stonyAt(w, i) * (1 - smoothstep(STONY_HALF, STONY_HALF + 2, Math.abs(s + this.lineAt(i))));
+      if (lane > 0) h += ROUGH_BUMP * lane * smoothstep(0.1, 0.7, valueNoise(x * 0.45, z * 0.45, this.base.seed + 313));
+    }
     // (A feature is listed under every stretch it reaches.)
     const near = this.bySlot.get(Math.floor(i / SLOT));
     if (!near) return h;
@@ -791,7 +853,10 @@ export class TrailTrack extends EndlessTrack {
       } else if (f.kind === 'rocks') {
         const env = smoothstep(f.from - 2, f.from + 6, i) * (1 - smoothstep(f.to - 6, f.to + 2, i));
         const n = valueNoise(x * 0.85, z * 0.85, this.base.seed + 211);
-        h += f.size * smoothstep(0.15, 0.75, n) * env;
+        // (Over the corridor and a little past it: a way round them misses them.)
+        const c = this.corr[i] ?? CORRIDOR;
+        const across = 1 - smoothstep(c + 2, c + 7, this.distanceToRoad(x, z));
+        h += f.size * smoothstep(0.15, 0.75, n) * env * across;
       }
     }
     return h;
@@ -889,7 +954,8 @@ export class TrailTrack extends EndlessTrack {
     super.placePiece(p);
     const piece = this.pieces[p];
     if (!piece) return;
-    const out = piece.obstacles.filter((o) => (o.kind === 'tree' || o.kind === 'rock') && !o.soft && this.inGateMouth(o.x, o.z));
+    // (Nor on another way's lane, but for the low rocks a rough way has.)
+    const out = piece.obstacles.filter((o) => (o.kind === 'tree' || o.kind === 'rock') && !o.soft && (this.inGateMouth(o.x, o.z) || (!o.climb && this.nearWay(o.x, o.z, o.r + 0.8))));
     if (!out.length) return;
     this.removeObstacles(out);
     piece.obstacles = piece.obstacles.filter((o) => !out.includes(o));
@@ -900,7 +966,7 @@ export class TrailTrack extends EndlessTrack {
     const was = t.populated;
     super.populateTile(t, quality);
     if (was || !t.trees.length || !this.gates.length) return;
-    const out = t.trees.filter((o) => this.inGateMouth(o.x, o.z));
+    const out = t.trees.filter((o) => this.inGateMouth(o.x, o.z) || (this.ways.length > 0 && this.nearWay(o.x, o.z, o.r + 1)));
     if (!out.length) return;
     this.removeObstacles(out);
     t.trees = t.trees.filter((o) => !out.includes(o));
@@ -1094,6 +1160,7 @@ export class TrailTrack extends EndlessTrack {
       // The finish is near enough to be the last mark.
       if (end - from <= gmax) {
         this.gatesDone = true;
+        this.waysTo = Infinity;
         if (end < this.xs.length) this.reachWay(this.gates.length ? this.gates[this.gates.length - 1].index : START, end);
         break;
       }
@@ -1128,6 +1195,9 @@ export class TrailTrack extends EndlessTrack {
       if (best < 0) best = Math.round((lo + hi) / 2);
       const [fx, fz] = this.gateFace(best, last ? last.index : START);
       this.addGate({ index: best, half: this.gateHalf(best), warn: false, fx, fz });
+      // Another way to it from the last gate, where the land offers one (ways.ts).
+      if (last) this.decideWay(last.index, best);
+      this.waysTo = best + WAY_AFTER - 5;
       this.gateFrom = best;
     }
   }
@@ -1332,6 +1402,434 @@ export class TrailTrack extends EndlessTrack {
     return this.gates.filter((g) => g.index >= a && g.index < b);
   }
 
+  // ---------------------------------------------------------------- other ways (ways.ts)
+
+  /** Other ways between route gates (ways.ts), in order along the trail. */
+  readonly ways: Way[] = [];
+  /** Ways by the 100-sample stretches they span, and by 100 m squares of ground. */
+  private wayCells = new Map<number, Way[]>();
+  private wayGrid = new Map<number, Way[]>();
+  /** Ways are decided over the samples before this one (a new one starts past the last route gate). */
+  private waysTo = START + 140;
+  /** Why spans between gates got no way (for scripts/trail-ways.ts). */
+  readonly wayMisses: Record<string, number> = {};
+  private miss(why: string): null {
+    this.wayMisses[why] = (this.wayMisses[why] ?? 0) + 1;
+    return null;
+  }
+
+  /** Ways spanning the 100-sample stretch of sample i (test from..to yourself). */
+  waysAt(i: number): readonly Way[] {
+    return this.wayCells.get(Math.floor(i / 100)) ?? NO_WAYS;
+  }
+
+  /** The way whose lane (and `margin` m more) covers sample i at `off` m
+   *  across the trail (along (-dz, dx), as lineAt), if any. */
+  wayAt(i: number, off: number, margin = 0): Way | null {
+    for (const w of this.waysAt(i)) {
+      if (i < w.from || i > w.to) continue;
+      const k = i - w.from;
+      if (w.weight[k] > 0.5 && Math.abs(off - w.off[k]) < WAY_HALF + margin) return w;
+    }
+    return null;
+  }
+
+  /** Within `margin` m of some way's lane (by position alone: no stamps needed). */
+  nearWay(x: number, z: number, margin: number): boolean {
+    const list = this.wayGrid.get(gridKey(x, z));
+    if (!list) return false;
+    const r = WAY_HALF + margin;
+    for (const w of list) {
+      const [x0, z0, x1, z1] = w.box;
+      if (x < x0 - r || x > x1 + r || z < z0 - r || z > z1 + r) continue;
+      for (let k = 0; k < w.x.length; k += 2) {
+        if (w.weight[k] < 0.5) continue;
+        const dx = w.x[k] - x;
+        const dz = w.z[k] - z;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Samples are carved only once the ways over them are decided: a way
+   *  shapes the ground (wayGround), which a tile reads as it is built. */
+  protected override get carvable(): number {
+    return Math.min(super.carvable, this.waysTo);
+  }
+
+  /** The ground with any way's lane laid over it: flat across but for its
+   *  lean, keeping as much of the land's small relief as the way does, and
+   *  meeting the trail's ground by a bank no steeper than BANK. */
+  private wayGround(g: number, raw: number, nn: number, x: number, z: number): number {
+    const ws = this.wayCells.get(Math.floor(nn / 100));
+    if (!ws) return g;
+    let out = g;
+    for (const w of ws) {
+      if (nn < w.from || nn > w.to) continue;
+      const k = nn - w.from;
+      const wt = w.weight[k];
+      if (wt <= 0) continue;
+      // (Across from the way's middle, toward the ground's +s (dz, -dx).)
+      const q = (x - this.xs[nn]) * this.dzs[nn] - (z - this.zs[nn]) * this.dxs[nn] + w.off[k];
+      const dq = Math.abs(q);
+      if (dq > 36) continue;
+      const lane = w.y[k] + w.lean[k] * q + w.keep[k] * (raw - w.under[k] - w.landLean[k] * q);
+      out = lerp(out, lane + bankTo(out - lane, dq - WAY_HALF, 0, 1e9), wt);
+    }
+    return out;
+  }
+
+  /** Where the racing line runs at sample i. */
+  private linePoint(i: number): [number, number] {
+    const o = this.lineAt(i);
+    return [this.xs[i] - this.dzs[i] * o, this.zs[i] + this.dxs[i] * o];
+  }
+
+  /** Another way from route gate g0 to route gate g1, where the land offers
+   *  one (ways.ts): across a bend (a cut: shorter, rough), round rocks,
+   *  whoops or washboard on the line (a bypass: longer, smooth), round a
+   *  steep pitch of it (an easier way), or else a smooth detour beside a
+   *  stony stretch of the line (straight but rough). None near a gate, the
+   *  gantries, a lake or another leg of the trail. */
+  private decideWay(g0: number, g1: number): void {
+    const rng = mulberry32((Math.imul(this.base.seed | 0, 0x2f6b) ^ Math.imul(g0, 40503) ^ Math.imul(g1, 9973)) >>> 0);
+    const roll = rng();
+    const sideRoll = rng();
+    const peakRoll = rng();
+    const a = g0 + WAY_AFTER;
+    const b = g1 - WAY_BEFORE;
+    if (b - a < WAY_MIN) return void this.miss('gates near');
+    if (roll > WAY_ODDS[this.styleAt((a + b) >> 1)]) return void this.miss('odds');
+    if (this.nearGantry(a, b) || this.gatesIn(g0 + 1, g1).length) return void this.miss('gantry or gate');
+    const settled = Math.min(this.keep.length, this.apart.length, this.landUnder.length) - 1;
+    if (b > settled) return void this.miss('unsettled');
+
+    // Round something on the line: the longer way, smooth.
+    const f = this.features.find((f) => (f.kind === 'rocks' || f.kind === 'whoops' || f.kind === 'washboard') && f.from > a + 30 && f.to < b - 30);
+    if (f) {
+      const mid = (f.from + f.to) / 2;
+      const half = clamp((f.to - f.from) / 2 + 65, WAY_MIN / 2, WAY_MAX / 2);
+      const from = Math.round(clamp(mid - half, a, b - WAY_MIN));
+      const to = Math.round(clamp(mid + half, from + WAY_MIN, b));
+      const w = this.roundWay(from, to, 12 + peakRoll * 4, sideRoll, 'bypass');
+      if (w) return void this.addWay(w);
+    }
+
+    // Across a bend: the window over [a, b] a cut saves most on.
+    let best: [number, number, number] | null = null;
+    for (let from = a; from <= b - WAY_MIN; from += 15)
+      for (let to = Math.min(b, from + WAY_MAX); to >= from + WAY_MIN; to -= 25) {
+        if (!this.endsClear(from, to)) continue;
+        const saves = this.cutSaving(from, to);
+        if (saves >= CUT_MIN && (!best || saves > best[2])) best = [from, to, saves];
+      }
+    if (best) {
+      const w = this.buildWay('cut', best[0], best[1], this.chordShape(best[0], best[1]));
+      if (w && w.len < w.mainLen - CUT_MIN * 0.7) return void this.addWay(w);
+      if (w) this.miss('cut no shorter');
+    }
+
+    // Round a steep pitch: the steepest 10 m of [a, b], if a way beside it is gentler.
+    let steep = 0;
+    let at = -1;
+    for (let i = a; i + 10 <= b; i += 5) {
+      const g = Math.abs(this.ys[i + 10] - this.ys[i]) / 10;
+      if (g > steep) [steep, at] = [g, i];
+    }
+    if (steep >= 0.17) {
+      const from = Math.round(clamp(at - WAY_MIN / 2 - 20, a, b - WAY_MIN));
+      const to = Math.round(clamp(from + WAY_MIN + 60, from + WAY_MIN, b));
+      const w = this.roundWay(from, to, 18 + peakRoll * 6, sideRoll, 'easy');
+      if (w && pitch(w.y, 10) < steep - 0.06) return void this.addWay(w);
+    }
+
+    // Else, on a stretch of the line without much bend: it crosses stony
+    // ground, and a smooth way swings round beside it.
+    let len = Math.min(b - a, WAY_MAX - 60);
+    const starts: number[] = [];
+    // (Where the line runs fairly straight: a gentle swing out and back
+    // costs little speed there, and round a bend it takes the outside.)
+    for (; !starts.length && len >= DETOUR_MIN; len -= 30)
+      for (let from = a; from <= b - len; from += 10) if (this.endsClear(from, from + len) && this.straight(from, from + len, from + (len >> 1), DETOUR_BEND)) starts.push(from);
+    len += 30;
+    if (!starts.length) return void this.miss('feature at end');
+    const from = starts[Math.floor(peakRoll * starts.length)];
+    const w = this.roundWay(from, from + len, 10 + sideRoll * 4, peakRoll, 'detour');
+    if (w) this.addWay(w);
+    else this.miss('no room');
+  }
+
+  /** A way over [from, to] leaves and joins the line clear of anything that
+   *  shapes its heights: a jump, a drop or whoops there would be in its lane too. */
+  private endsClear(from: number, to: number): boolean {
+    for (let k = this.features.length - 1; k >= 0; k--) {
+      const f = this.features[k];
+      if (f.to < from - 400) break;
+      if (f.kind === 'rocks' || f.kind === 'washboard' || f.kind === 'neck') continue;
+      if ((f.from < from + 25 && f.to > from - 25) || (f.from < to + 25 && f.to > to - 25)) return false;
+    }
+    return true;
+  }
+
+  /** How much shorter a cut over [from, to] is than the racing line (m), by
+   *  its shape alone. */
+  private cutSaving(from: number, to: number): number {
+    const shape = this.chordShape(from, to);
+    const n = to - from + 1;
+    const ramp = Math.min(0.4, CUT_RAMP / n);
+    let len = 0;
+    let main = 0;
+    let px = 0, pz = 0, qx = 0, qz = 0;
+    const swing = boxBlur(boxBlur(Array.from({ length: n }, (_, k) => shape(from + k)), 10), 10);
+    for (let k = 0; k < n; k += 3) {
+      const i = from + k;
+      const line = this.lineAt(i);
+      const o = line + wayEnvelope(k / (n - 1), ramp) * swing[k];
+      const x = this.xs[i] - this.dzs[i] * o;
+      const z = this.zs[i] + this.dxs[i] * o;
+      const [lx, lz] = this.linePoint(i);
+      if (k) {
+        len += Math.hypot(x - px, z - pz);
+        main += Math.hypot(lx - qx, lz - qz);
+      }
+      [px, pz, qx, qz] = [x, z, lx, lz];
+    }
+    return main - len;
+  }
+
+  /** A cut's swing off the racing line at sample i: toward the straight line
+   *  from its start to its end, at most WAY_OUT. */
+  private chordShape(from: number, to: number): (i: number) => number {
+    const [ax, az] = this.linePoint(from);
+    const [bx, bz] = this.linePoint(to);
+    const L = Math.hypot(bx - ax, bz - az) || 1;
+    const ux = (bx - ax) / L;
+    const uz = (bz - az) / L;
+    return (i) => {
+      const [px, pz] = this.linePoint(i);
+      const t = clamp((px - ax) * ux + (pz - az) * uz, 0, L);
+      const cx = ax + ux * t - px;
+      const cz = az + uz * t - pz;
+      // (Inside a tight bend, no nearer its middle than 60% of the way: the
+      // way's own points keep apart, and nearest their own samples.)
+      let turn = this.heads[Math.min(i + 6, this.heads.length - 1)] - this.heads[Math.max(i - 6, 0)];
+      turn = Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) / 12;
+      const room = turn > 1e-4 ? 0.4 / turn : Infinity;
+      const lim = Math.min(WAY_OUT, Math.max(0, room - Math.abs(this.lineAt(i))));
+      return clamp(cx * -this.dzs[i] + cz * this.dxs[i], -lim, lim);
+    };
+  }
+
+  /** A way swung `peak` m off the line over [from, to], round the outside of
+   *  any bend (never shorter than the line: it is the smooth one), else on
+   *  the side whose land is gentler (the roll decides between two alike). */
+  private roundWay(from: number, to: number, peak: number, roll: number, kind: WayKind): Way | null {
+    let ways: Way[] = [];
+    // (Nearer the line where farther out will not do.)
+    for (const p of [peak, Math.max(10, peak * 0.7)]) {
+      ways = [-1, 1].map((side) => this.buildWay(kind, from, to, () => side * p)).filter((w): w is Way => !!w && w.len >= w.mainLen + ROUND_LONGER);
+      if (ways.length) break;
+    }
+    if (ways.length < 2) return ways[0] ?? null;
+    // (Round the outside of a bend: a wider, faster sweep than the line's.)
+    if (Math.abs(ways[0].len - ways[1].len) > 3) return ways[0].len > ways[1].len ? ways[0] : ways[1];
+    const [s0, s1] = ways.map((w) => pitch(w.under, 10));
+    if (Math.abs(s0 - s1) < 0.03) return ways[roll < 0.5 ? 0 : 1];
+    return s0 < s1 ? ways[0] : ways[1];
+  }
+
+  /** A way over [from, to] swinging `shape(i)` m off the racing line, with
+   *  its lane's heights: null where it would leave the ground a trail shapes,
+   *  run into another leg of the trail or down to a lake. */
+  private buildWay(kind: WayKind, from: number, to: number, shape: (i: number) => number): Way | null {
+    const n = to - from + 1;
+    const rough = kind === 'cut';
+    if (!this.endsClear(from, to)) return this.miss('feature at end');
+    const off = new Float32Array(n);
+    const x = new Float32Array(n);
+    const z = new Float32Array(n);
+    const raw: number[] = [];
+    const water = this.waterLevel;
+    const floor = water === null ? -Infinity : water + CAUSEWAY;
+    const ramp = Math.min(0.42, (rough ? CUT_RAMP : WAY_RAMP) / n);
+    let mainLen = 0;
+    // (Its swing evened out, so it reads and drives as one sweep, no kinks.)
+    const swing = boxBlur(boxBlur(Array.from({ length: n }, (_, k) => shape(from + k)), 10), 10);
+    for (let k = 0; k < n; k++) {
+      const i = from + k;
+      const line = this.lineAt(i);
+      const o = line + wayEnvelope(k / (n - 1), ramp) * swing[k];
+      off[k] = o;
+      x[k] = this.xs[i] - this.dzs[i] * o;
+      z[k] = this.zs[i] + this.dxs[i] * o;
+      const h = this.land(x[k], z[k]);
+      if (water !== null && h < water + 4) return this.miss('lake');
+      raw.push(Math.max(floor, h));
+      if (k) {
+        const [px, pz] = this.linePoint(i - 1);
+        const [qx, qz] = this.linePoint(i);
+        mainLen += Math.hypot(qx - px, qz - pz);
+      }
+      const out = Math.abs(o - line);
+      if (out < 1) continue;
+      if ((this.apart[i] ?? 0) < 2 * (Math.abs(o) + WAY_HALF) + 20) return this.miss('other leg');
+      if (this.kindAt(i) === 'wash' && this.openShare(i) < 0.5) return this.miss('wash');
+      // (Its points must lie nearest their own samples: no sharp bend inside it.)
+      if (k % 6 === 0) {
+        let bj = i;
+        let bd = Infinity;
+        for (let j = Math.max(0, i - 50); j <= Math.min(this.xs.length - 1, i + 50); j++) {
+          const d = (this.xs[j] - x[k]) ** 2 + (this.zs[j] - z[k]) ** 2;
+          if (d < bd) [bd, bj] = [d, j];
+        }
+        if (Math.abs(bj - i) > 3) return this.miss('tight bend');
+      }
+    }
+    const step: number[] = [];
+    let len = 0;
+    for (let k = 0; k < n - 1; k++) {
+      const s = Math.hypot(x[k + 1] - x[k], z[k + 1] - z[k]);
+      step.push(s);
+      len += s;
+    }
+    step.push(step[n - 2] ?? 1);
+    // (Nor so far inside a bend that its points bunch up.)
+    for (let k = 0; k < n; k += 4) if (step[k] < 0.55) return this.miss('tight bend');
+    const r = rough ? 4 : 10;
+    const under = boxBlur(boxBlur(raw, r), r);
+    // The land's lean across (toward the ground's +s, (dz, -dx)), and the lane's.
+    const e = 4;
+    const leanRaw: number[] = [];
+    for (let k = 0; k < n; k++) {
+      const i = from + k;
+      const dz = this.dzs[i];
+      const dx = this.dxs[i];
+      leanRaw.push((this.land(x[k] + dz * e, z[k] - dx * e) - this.land(x[k] - dz * e, z[k] + dx * e)) / (2 * e));
+    }
+    const landLean = boxBlur(leanRaw, 6);
+    const lean = landLean.map((v) => clamp(v, -WAY_TILT, WAY_TILT));
+    // Its heights: the land under it, joined at its ends to the trail's own
+    // lane, held to the way's grade (or the trail's, where the trail is
+    // steeper as the way leaves it). Where it runs with the line (blend 0)
+    // its lane is the trail's lane itself, carried out to its middle.
+    const target: number[] = [];
+    const blend: number[] = [];
+    const plane: number[] = [];
+    for (let k = 0; k < n; k++) {
+      const i = from + k;
+      const s = -off[k];
+      plane.push(this.ys[i] + ((this.leanT[i] ?? 0) - (this.keep[i] ?? 1) * (this.leanL[i] ?? 0)) * s);
+      const u = wayBlend(off[k] - this.lineAt(i));
+      blend.push(u);
+      target.push(lerp(plane[k], under[k], u));
+      // (Where it leaves the trail's lane the two must lie close: on a steep
+      // hillside the trail's lane, carried out, would stand far off the land.)
+      if (u > 0 && u < 1 && Math.abs(plane[k] + (this.keep[i] ?? 1) * (raw[k] - this.landUnder[i]) - raw[k]) > 3.5) return this.miss('side hill');
+    }
+    const free = boxBlur(limitGradeEach(target, step.map((s) => s * CUT_GRADE)), 2);
+    // (Pinned to the trail's lane wherever it runs with it, and within a
+    // grade just under the trail's limit of the nearest such spot either way.)
+    const lo = new Array<number>(n).fill(-Infinity);
+    const hi = new Array<number>(n).fill(Infinity);
+    const cone = ALONG_MAX - 0.02;
+    for (const dir of [1, -1]) {
+      let pin = -1;
+      let dist = 0;
+      for (let k = dir > 0 ? 0 : n - 1; k >= 0 && k < n; k += dir) {
+        if (blend[k] <= 0) [pin, dist] = [k, 0];
+        else if (pin >= 0) dist += step[dir > 0 ? k - 1 : k];
+        if (pin < 0) continue;
+        lo[k] = Math.max(lo[k], plane[pin] - cone * dist);
+        hi[k] = Math.min(hi[k], plane[pin] + cone * dist);
+      }
+    }
+    // (Where the trail climbs at its limit, a shorter way would climb steeper.)
+    for (let k = 0; k < n; k++) if (lo[k] > hi[k] + 0.05) return this.miss('too steep');
+    const y = Float32Array.from(free, (v, k) => (lo[k] > hi[k] ? (lo[k] + hi[k]) / 2 : clamp(v, lo[k], hi[k])));
+    // How much small relief the lane keeps: all of it on a cut, where it
+    // stays within the trail's limits (as relaxAt), a little on a graded way.
+    const relax: number[] = [];
+    for (let k = 0; k < n; k++) {
+      const j = Math.min(k + 4, n - 1);
+      if (j === k) {
+        relax.push(relax[k - 1] ?? 1);
+        continue;
+      }
+      const at = (p: number, q: number): [number, number] => {
+        const i = from + p;
+        const px = x[p] + this.dzs[i] * q;
+        const pz = z[p] - this.dxs[i] * q;
+        return [y[p] + lean[p] * q, this.land(px, pz) - under[p] - landLean[p] * q];
+      };
+      let d = 0;
+      for (let p = k; p < j; p++) d += step[p];
+      let m = 1;
+      let prev: [number, number] | null = null;
+      for (const q of [-WAY_HALF, 0, WAY_HALF]) {
+        const p0 = at(k, q);
+        const p1 = at(j, q);
+        m = Math.min(m, reliefFit((p1[0] - p0[0]) / d, (p1[1] - p0[1]) / d, ALONG_MAX - 0.06));
+        if (prev) m = Math.min(m, reliefFit((p0[0] - prev[0]) / WAY_HALF, (p0[1] - prev[1]) / WAY_HALF, ACROSS_MAX - 0.06));
+        prev = p0;
+      }
+      relax.push(m);
+    }
+    const low = relax.map((_, k) => {
+      let m = 1;
+      for (let q = Math.max(0, k - 8); q <= Math.min(n - 1, k + 8); q++) m = Math.min(m, relax[q]);
+      return m;
+    });
+    const keepEven = boxBlur(low, 6);
+    const keep = new Float32Array(n);
+    const weight = new Float32Array(n);
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    const lane = new Float32Array(n);
+    for (let k = 0; k < n; k++) {
+      const i = from + k;
+      const u = blend[k];
+      keep[k] = lerp(this.keep[i] ?? 1, Math.min(rough ? 1 : SMOOTH_KEEP, keepEven[k]), u);
+      under[k] = lerp(this.landUnder[i], under[k], u);
+      lane[k] = lerp(this.leanT[i] ?? 0, lean[k], u);
+      landLean[k] = lerp(this.leanL[i] ?? 0, landLean[k], u);
+      weight[k] = wayWeight(off[k] - this.lineAt(i), this.openShare(i));
+      x0 = Math.min(x0, x[k]);
+      z0 = Math.min(z0, z[k]);
+      x1 = Math.max(x1, x[k]);
+      z1 = Math.max(z1, z[k]);
+    }
+    return {
+      kind, from, to, off, x, z, y,
+      under: Float32Array.from(under),
+      lean: lane,
+      landLean: Float32Array.from(landLean),
+      keep, weight, rough, mainRough: kind === 'detour' || kind === 'bypass', len, mainLen,
+      box: [x0, z0, x1, z1],
+    };
+  }
+
+  private addWay(w: Way): void {
+    this.ways.push(w);
+    for (let c = Math.floor(w.from / 100); c <= Math.floor(w.to / 100); c++) {
+      let l = this.wayCells.get(c);
+      if (!l) this.wayCells.set(c, (l = []));
+      l.push(w);
+    }
+    const [x0, z0, x1, z1] = w.box;
+    const R = WAY_HALF + 4;
+    for (let gx = Math.floor((x0 - R) / WAY_CELL); gx <= Math.floor((x1 + R) / WAY_CELL); gx++)
+      for (let gz = Math.floor((z0 - R) / WAY_CELL); gz <= Math.floor((z1 + R) / WAY_CELL); gz++) {
+        const key = gridKey(gx * WAY_CELL + 1, gz * WAY_CELL + 1);
+        let l = this.wayGrid.get(key);
+        if (!l) this.wayGrid.set(key, (l = []));
+        l.push(w);
+      }
+    // The forest may have grown here already: fell what stands on the way.
+    const mx = (x0 + x1) / 2;
+    const mz = (z0 + z1) / 2;
+    this.fell(mx, mz, Math.hypot(x1 - x0, z1 - z0) / 2 + 10, (o) => this.nearWay(o.x, o.z, o.r + 1));
+  }
+
   // ---------------------------------------------------------------- scenery
 
   protected override treeClear(x: number, z: number, d: number): boolean {
@@ -1453,10 +1951,22 @@ export class TrailTrack extends EndlessTrack {
       const ax = this.xs[g0] + (this.xs[g1] - this.xs[g0]) * ((m - g0) / (g1 - g0));
       const az = this.zs[g0] + (this.zs[g1] - this.zs[g0]) * ((m - g0) / (g1 - g0));
       const chord = (ax - this.xs[m]) * -this.dzs[m] + (az - this.zs[m]) * this.dxs[m];
-      const R = 3.5 + sizeRoll * 3.5;
+      let R = 3.5 + sizeRoll * 3.5;
       let off: number;
       if (Math.abs(chord) > 2 * R + 14) off = chord / 2;
       else off = (sideRoll < 0.5 ? -1 : 1) * (clear(m) + 2 + R);
+      // Where another way passes (ways.ts), the island stands between it and
+      // the line: the one splits from the other round it.
+      const way = this.waysAt(m).find((w) => m > w.from + 20 && m < w.to - 20);
+      if (way) {
+        const wo = way.off[m - way.from];
+        const inner = clear(m) + 1.5;
+        const room = Math.abs(wo) - WAY_HALF - 1.5 - inner;
+        if (room >= 6) {
+          R = Math.min(R, room / 2);
+          off = Math.sign(wo) * (inner + room / 2);
+        }
+      }
       if (inMouth(m, off, R)) continue;
       const kind = kindRoll < 0.45 ? 'rock' : kindRoll < 0.75 && (this.base.treeDensity ?? 0) > 0.05 && id !== 'desert' ? 'trees' : bushes > 0 ? 'bushes' : 'rock';
       const n = kind === 'bushes' ? 7 + Math.floor(sizeRoll * 6) : 3 + Math.floor(sizeRoll * 3);
@@ -1474,6 +1984,23 @@ export class TrailTrack extends EndlessTrack {
         if (!this.freeSpot(x, z, kind === 'rock' ? 1.2 : 0.8)) continue;
         if (kind === 'rock') add({ x, z, r, kind: 'rock', scale, leg: 0 });
         else add({ x, z, r, kind: 'tree', scale: kind === 'trees' ? scale : scale * 0.9, sp: kind === 'trees' ? this.pickSpecies(rng()) : 'shrub', bright, leg: 0 });
+      }
+    }
+
+    // Low rocks strewn along a rough way, or over the stony line beside a
+    // detour (ways.ts): climbed over, slowly.
+    const rough = new Set<Way>();
+    for (let c = Math.floor(piece.a / 100); c <= Math.floor(piece.b / 100); c++) for (const w of this.wayCells.get(c) ?? NO_WAYS) if (w.rough || w.mainRough) rough.add(w);
+    for (const w of rough) {
+      const h = mulberry32((Math.imul(this.base.seed | 0, 337) ^ Math.imul(w.from, 2711)) >>> 0);
+      for (let i = w.from + 10; i < w.to - 10; i += 8 + Math.floor(h() * 12)) {
+        const across = (h() * 2 - 1) * ((w.rough ? WAY_HALF : STONY_HALF) - 0.6);
+        const scale = 0.28 + h() * 0.18;
+        const odds = h();
+        if (i < piece.a || i >= piece.b || odds > 0.4 || (w.rough ? w.weight[i - w.from] : stonyAt(w, i)) < 0.9) continue;
+        const { x, z } = at(i, (w.rough ? w.off[i - w.from] : this.lineAt(i)) + across);
+        if (!this.freeSpot(x, z, 1.2)) continue;
+        add({ x, z, r: 1.1 * scale, kind: 'rock', scale, leg: 0 });
       }
     }
   }
