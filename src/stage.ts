@@ -19,7 +19,9 @@ import { Coast, SEA_LEVEL, SHORE_KEEP } from './coast';
 import type { CoastSpec } from './coast';
 import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, deckSurface, roadSurface } from './features';
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
-import { stageFullness } from './districts';
+import { densityAt, denseHook, stageFullness } from './districts';
+import { FabricIndex, layFabric } from './fabric';
+import type { Fabric } from './fabric';
 import type { Fullness } from './districts';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
@@ -712,9 +714,11 @@ export class Stage implements Track {
     this.townSurf = b.roadKind === 'snow' ? b.road : { ...TOWN_SURFACE, grip: TOWN_SURFACE.grip * ((b.wet ?? 0) > 0.5 ? 0.8 : 1) };
     this.apronSurf = b.roadKind === 'snow' ? b.road : roadSurface('gravel', b);
 
+    // Era-2 lands: how full the road is, planned on the driven length the
+    // road planner aims for (it starts 80 m in).
+    this.fullness = stageFullness(b, spec.seed, spec.pace, 80, 80 + spec.length);
     this.layRatedRoad(levels);
     this.finishIndex = this.runOutAt + 50;
-    this.fullness = stageFullness(b, spec.seed, spec.pace, this.startIndex, this.finishIndex);
     this.fitRelief(levels);
     const span = this.finishIndex - this.startIndex;
     this.checkpoints = [0.25, 0.5, 0.75].map((f) => Math.round(this.startIndex + span * f));
@@ -729,6 +733,7 @@ export class Stage implements Track {
     this.callNarrows();
     if (spec.climb) this.ramp = this.climbRamp();
     this.computeRoadHeights();
+    if (this.fullness) this.easeDense(this.fullness);
     this.pickFords();
     this.evenTunnels();
     this.ys = capGrade(this.ys, levels.hills, gradeEase(this.biome.roadKind));
@@ -743,6 +748,9 @@ export class Stage implements Track {
     this.buildHeightfield();
     this.computeWater();
     this.layCloud();
+    // Era-2 lands: plots, side streets, poles and connectors where the land is
+    // built up, laid before anything else claims the ground beside the road.
+    if (this.fullness) this.layFabric();
     const rng = mulberry32(spec.seed * 31 + 11);
     if (this.town) this.buildTown(rng);
     if (spec.farms > 0) this.placeFarms(rng);
@@ -820,9 +828,28 @@ export class Stage implements Track {
     return false;
   }
 
+  /** Era 2: the road through a built-up part runs flatter, so its plots can
+   *  sit level beside it (industry more so than Japan's hillside towns). */
+  private easeDense(f: Fullness): void {
+    const smooth = boxBlur(this.ys, 45);
+    const most = this.biome.family === 'industrial' ? 0.8 : 0.45;
+    for (let i = 0; i < this.ys.length; i++) this.ys[i] = lerp(this.ys[i], smooth[i], most * smoothstep(0.4, 0.9, densityAt(f, i)));
+  }
+
+  /** Era 2: what stands beside the road where the land is built up (fabric.ts). */
+  fabric: Fabric | null = null;
+  readonly fabricIndex = new FabricIndex();
+
+  private layFabric(): void {
+    const full = this.fullness;
+    this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, { blocked: (x, z) => this.blockedByStructure(x, z) });
+    this.fabricIndex.add(this.fabric);
+  }
+
   /** Kept free of trees: in or near a field or the village. The margin is
    *  ragged so the woods don't stop along a straight line. */
   private cleared(x: number, z: number, townMargin: number): boolean {
+    if (this.fabric && this.fabricIndex.covers(x, z, 3 + ragAt(this.biome.seed, x, z) * 6)) return true;
     if (!this.town && !this.fields.length) return false;
     const rag = ragAt(this.biome.seed, x, z);
     return !!this.fieldAt(x, z, rag * 16) || this.inTown(x, z, townMargin + rag * 22 - 6);
@@ -852,6 +879,8 @@ export class Stage implements Track {
 
   /** Inside the village, or within `margin` m of its road. */
   inTown(x: number, z: number, margin = 30): boolean {
+    // Era 2: the plots and side streets count as town, with a little room around them.
+    if (this.fabric && this.fabricIndex.covers(x, z, Math.min(margin, 20) * 0.25)) return true;
     if (!this.town) return false;
     const i = this.nearestIndex(x, z);
     return i >= this.town[0] - 15 && i <= this.town[1] + 15 && this.distanceToRoad(x, z) < margin;
@@ -1072,7 +1101,8 @@ export class Stage implements Track {
     const hi = Math.round(target + 50 - 140);
     const villageAt = spec.town >= 0 && hi - lo > 300 ? Math.round(lo + (hi - lo - 260) * spec.town) : -1;
     this.plannedTown = villageAt >= 0 ? [villageAt, villageAt + 260] : null;
-    const planner = new RoadPlanner(layout, { twist: spec.twist, elevation: spec.elevation, village: this.plannedTown, length: target, start: 80, levels: this.levels });
+    const full = this.fullness;
+    const planner = new RoadPlanner(layout, { twist: spec.twist, elevation: spec.elevation, village: this.plannedTown, length: target, start: 80, levels: this.levels, ...(full ? { dense: denseHook(() => full) } : {}) });
     // Rated roads may run closer beside themselves: the legs of a tight hairpin
     // stay near for longer than the sweeping roads of before ever did.
     const beside = spacing.beside;
@@ -3677,7 +3707,8 @@ export class Stage implements Track {
     const lo = this.startIndex + 90;
     for (let i = lo; i < this.finishIndex - 60; i += 70 + Math.floor(rng() * 90)) {
       if (rng() > s.farms) continue;
-      if (this.inTownIdx(i) || this.curvature(i, 20) > 0.02) continue;
+      // (Era 2: farms only out in the open, where no plots are laid.)
+      if (this.inTownIdx(i) || this.curvature(i, 20) > 0.02 || (this.fullness && densityAt(this.fullness, i) >= 0.18)) continue;
       if (this.bridges.some((br) => Math.abs(br.i - i) < 70)) continue;
       const side = rng() < 0.5 ? -1 : 1;
       const hl = 30 + rng() * 40;

@@ -66,7 +66,9 @@ export interface Piece {
   moment?: MomentKind;
 }
 
-export type SectionKind = 'fast' | 'flowing' | 'technical' | 'mixed' | 'village' | 'calm';
+/** `yard` and `machi` only come from a `dense` hook (era-2 landscapes):
+ *  the road through an industrial district, and through a dense town. */
+export type SectionKind = 'fast' | 'flowing' | 'technical' | 'mixed' | 'village' | 'calm' | 'yard' | 'machi';
 
 /**
  * Signature moments: the bits of a stage players remember.
@@ -100,6 +102,9 @@ export interface PlanOptions {
   start?: number;
   /** Twistiness, elevation and hairpin width the road is built to. */
   levels: Levels;
+  /** Era-2 landscapes: the section a full part of the road must be (from its
+   *  district), or null to pick as usual. Unset: never asked. */
+  dense?: (pos: number) => SectionKind | null;
 }
 
 type Weights = Partial<Record<Grade, number>>;
@@ -120,6 +125,11 @@ const STYLES: Record<SectionKind, SectionStyle> = {
   technical: { grades: { 6: 0.4, 5: 1, 4: 2, 3: 3, 2: 3, 1: 2, sq: 0.6, hp: 0.8 }, straight: 22, long: 0.02, groups: { single: 4, sbend: 2, into: 2.2, esses: 0.6, chicane: 1.3 } },
   mixed: { grades: { 6: 1.6, 5: 1.8, 4: 2, 3: 2, 2: 1.4, 1: 0.7, sq: 0.35, hp: 0.3 }, straight: 55, long: 0.11, groups: { single: 5, sbend: 1.6, into: 1.6, esses: 1, chicane: 0.6 } },
   village: { grades: { sq: 4, 3: 1, 2: 1, 4: 0.5, 5: 0.4 }, straight: 55, long: 0, groups: { single: 1 } },
+  // Through an industrial district: square turns between buildings, the odd
+  // hairpin round a shed, short straights, a chicane through a gate.
+  yard: { grades: { sq: 3.5, hp: 0.6, 2: 1.2, 3: 1, 4: 0.6, 5: 0.3 }, straight: 45, long: 0.04, groups: { single: 3, chicane: 1.2, into: 1.2, sbend: 0.6 } },
+  // Through a dense town: junctions at right angles, gentle bends between.
+  machi: { grades: { sq: 3, 3: 1.2, 2: 1, 4: 0.8, 5: 0.6 }, straight: 60, long: 0.02, groups: { single: 3, sbend: 0.8, into: 0.8 } },
   // A breather: open, easy road between the hard parts.
   calm: { grades: { 6: 4, 5: 3, 4: 1.2, 3: 0.3 }, straight: 75, long: 0.22, groups: { single: 5, esses: 1.2, sbend: 1 } },
 };
@@ -157,6 +167,7 @@ export class RoadPlanner {
   private twist: number;
   private elevation: number;
   private village: [number, number] | null;
+  private dense?: (pos: number) => SectionKind | null;
   /** The seed's own taste: how much it likes each group and section. */
   private taste: Record<Group | SectionKind, number>;
   /** How irregular the corners of this road are (0.04 .. 0.16). */
@@ -184,8 +195,9 @@ export class RoadPlanner {
     this.twist = clamp(this.level.twist, 0, 1);
     this.elevation = opts.elevation;
     this.village = opts.village ?? null;
+    this.dense = opts.dense;
     const like = () => 0.35 + t() * 1.6;
-    this.taste = { single: 1, sbend: like(), chicane: like(), into: like(), esses: like(), fast: like(), flowing: like(), technical: like(), mixed: like(), village: 1, calm: 1 };
+    this.taste = { single: 1, sbend: like(), chicane: like(), into: like(), esses: like(), fast: like(), flowing: like(), technical: like(), mixed: like(), village: 1, calm: 1, yard: 1, machi: 1 };
     this.wobble = 0.04 + t() * 0.12;
     this.finite = opts.length ?? Infinity;
     this.start = opts.start ?? 0;
@@ -261,6 +273,9 @@ export class RoadPlanner {
   sectionAt(pos: number): SectionKind {
     const v = this.village;
     if (v && pos >= v[0] - 70 && pos <= v[1]) return 'village';
+    // A district decides the road through it (and draws no number doing so).
+    const d = this.dense?.(pos);
+    if (d) return d;
     let last = this.sections[this.sections.length - 1];
     while (!last || last.to <= pos) {
       const from = last ? last.to : 0;
@@ -283,7 +298,7 @@ export class RoadPlanner {
     const e = Math.min(1.6, this.elevation);
     // Not scripted: the arc only leans on the odds.
     const I = clamp(intensity + (this.secRng() - 0.5) * 0.3, 0, 1);
-    const w: Record<Exclude<SectionKind, 'village'>, number> = {
+    const w: Record<Exclude<SectionKind, 'village' | 'yard' | 'machi'>, number> = {
       fast: (Math.pow(1 - t, 1.5) * 2 + 0.12) * this.taste.fast * lerp(0.7, 1.2, I),
       flowing: (1 - Math.abs(t - 0.45) + 0.25) * this.taste.flowing * lerp(1.2, 0.7, I),
       technical: (Math.pow(t, 1.3) * 2 + e * 0.35 + 0.08) * this.taste.technical * lerp(0.35, 1.8, I),
@@ -292,7 +307,7 @@ export class RoadPlanner {
     };
     for (const k of ['fast', 'flowing', 'technical', 'mixed'] as const) w[k] *= this.level.sections[k];
     // The same feel twice running is allowed, but less likely.
-    if (prev && prev !== 'village') w[prev] *= 0.35;
+    if (prev && prev !== 'village' && prev !== 'yard' && prev !== 'machi') w[prev] *= 0.35;
     return pickWeighted(this.secRng, w);
   }
 
@@ -322,7 +337,8 @@ export class RoadPlanner {
       this.moments.push({ at, kind: this.pickMoment(), tries: 0 });
     }
     const m = this.moments[0];
-    if (m && pos >= m.at && kind !== 'village' && kind !== 'calm' && !beforeVillage && !opts.simple) {
+    // (Not in a district: its own moments come with WP1 / WP2.)
+    if (m && pos >= m.at && kind !== 'village' && kind !== 'yard' && kind !== 'machi' && kind !== 'calm' && !beforeVillage && !opts.simple) {
       // By the sea the road follows the shore: only moments that keep to it.
       if (opts.maxAngle !== undefined && m.kind !== 'rollercoaster' && m.kind !== 'flatSweeper') m.kind = this.momRng() < 0.5 ? 'rollercoaster' : 'flatSweeper';
       // Tried a few times where the road has room; given up if it never does.
@@ -340,17 +356,19 @@ export class RoadPlanner {
     else if (beforeVillage) straight = Math.max(0, v![0] - 45 - pos - rng() * 20);
     else {
       const t = this.twist;
-      const longP = opts.noLong ? 0 : style.long * lerp(1.6, 0.4, t) * this.level.long * clamp(this.pace ** 2.5, 0.15, 3.5);
+      // Between a district's buildings the road stays short, whatever the level asks.
+      const own = kind === 'yard' || kind === 'machi';
+      const longP = opts.noLong || own ? 0 : style.long * lerp(1.6, 0.4, t) * this.level.long * clamp(this.pace ** 2.5, 0.15, 3.5);
       if (rng() < longP) straight = Math.min(560, (180 + rng() * lerp(450, 200, t)) * clamp(this.pace, 0.5, 1.3));
       else {
         // Most are short, now and then one runs on: a long-tailed draw.
         // A road turning more than its level asks for gets longer straights, and the reverse.
-        let level = this.level.straight * clamp(this.pace ** 2, 0.3, 3);
+        let level = own ? clamp(this.pace ** 2, 0.6, 1.4) : this.level.straight * clamp(this.pace ** 2, 0.3, 3);
         // Along a shore, or boxed in, a rated road can't ask for longer straights: they would never fit.
         if (opts.noLong) level = Math.min(1, level);
         if (opts.simple) level = Math.min(0.4, level);
         const m = style.straight * lerp(1.35, 0.7, t) * level;
-        straight = Math.min(260, m * (-Math.log(1 - rng() * 0.985) / Math.LN2));
+        straight = Math.min(own ? 110 : 260, m * (-Math.log(1 - rng() * 0.985) / Math.LN2));
         if (rng() < 0.12) straight = rng() * 6; // corner straight after corner
       }
     }
@@ -363,8 +381,9 @@ export class RoadPlanner {
       this.corner(curv, corners, g, dir, opts.maxAngle, true);
       return { curv, corners, events };
     }
-    // Through a village the road jogs one way then back (never doubling back on itself).
-    if (kind === 'village') {
+    // Through a village the road jogs one way then back (never doubling back
+    // on itself); through a district's blocks the same, a staircase of turns.
+    if (kind === 'village' || kind === 'yard' || kind === 'machi') {
       if (this.villageDir) dir = -this.villageDir as 1 | -1;
       this.villageDir = dir;
     }
@@ -518,11 +537,13 @@ export class RoadPlanner {
     if (kind === 'village') return base;
     const t = this.twist;
     const out: Weights = {};
+    // A district's road keeps its own turns (its buildings make them), whatever the stage's twist.
+    const own = kind === 'yard' || kind === 'machi';
     for (const g of ORDER) {
       const w = base[g] ?? 0;
       // Slow corners (tight grades) gain with twist, fast ones lose.
       const slow = g === 'sq' || g === 'hp' ? 1 : (6 - (g as number)) / 5;
-      out[g] = w * lerp(1.8, 0.4, t * (1 - slow) + (1 - t) * slow) * (g === 'hp' ? 0.4 + Math.min(1.4, this.elevation) * 0.7 : 1);
+      out[g] = own ? w : w * lerp(1.8, 0.4, t * (1 - slow) + (1 - t) * slow) * (g === 'hp' ? 0.4 + Math.min(1.4, this.elevation) * 0.7 : 1);
     }
     const l = this.level;
     // Hairpins split by width, and acute turns beside the squares.

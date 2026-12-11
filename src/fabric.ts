@@ -1,0 +1,482 @@
+// The fabric of a full landscape (era 2): plots laid out from the road where
+// the density curve (districts.ts) says the land is built up. Rows of plots
+// face the road, deeper rows stand behind them in the cores, side streets run
+// on straight at the square turns, poles carry wires and lamps along the
+// road, and connectors join plots to each other (pipes, gantries, walkways,
+// wires, arcades, steps). Every plot stands on a level pad; where the land
+// falls away under it, `drop` is the height of its retaining wall.
+//
+// Pure data, in world space; the set-piece modules decide what stands on a
+// plot and draw it (WP3a, WP3, WP4). See docs/new-biomes-plan.md §1A.
+//
+// Deterministic: one stream per call (from the seed and the first sample),
+// nothing read from any other generator, and nothing done for a landscape
+// without a `family`.
+
+import type { Biome, DistrictKind, Family } from './biomes';
+import { CORE } from './districts';
+import type { Fullness } from './districts';
+import { densityAt, districtAt } from './districts';
+import { clamp, lerp, smoothstep, stream } from './noise';
+
+const FABRIC_SALT = 0x0b1a5e77;
+
+/** What a plot is used for. */
+export type PlotKind = 'building' | 'compound' | 'yard' | 'parking' | 'garden' | 'field' | 'empty';
+
+export interface Plot {
+  id: number;
+  /** Road sample it faces, and which side of the road (+1 right, -1 left). */
+  i: number;
+  side: 1 | -1;
+  /** 0: the front row on the road; 1, 2: rows behind. */
+  row: number;
+  x: number;
+  z: number;
+  /** Yaw of its front (local +z), which faces the road (as `Building.rot`). */
+  rot: number;
+  /** Frontage along the road (local x) and depth back from it (local z). */
+  w: number;
+  d: number;
+  kind: PlotKind;
+  storeys: number;
+  /** Height of its level pad. */
+  y: number;
+  /** Pad height above the lowest ground under it: a retaining wall or plinth when over ~1.5 m. */
+  drop: number;
+  district: DistrictKind | null;
+  density: number;
+  seed: number;
+}
+
+/** A side street running on straight from a square turn, closed off at its end. */
+export interface Street {
+  i: number;
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  half: number;
+  /** Height of the road where it leaves it. */
+  y: number;
+}
+
+/** A pole beside the road: wires (Japan) or a lamp (industry). */
+export interface Pole {
+  i: number;
+  side: 1 | -1;
+  x: number;
+  z: number;
+  y: number;
+}
+
+export type LinkKind = 'pipe' | 'conveyor' | 'walkway' | 'gantry' | 'wires' | 'arcade' | 'overpass' | 'steps';
+
+/** One end of a connector: a plot or a pole, and the point it is fixed at. */
+export interface End {
+  plot?: number;
+  pole?: number;
+  x: number;
+  z: number;
+  y: number;
+}
+
+export interface Link {
+  kind: LinkKind;
+  a: End;
+  b: End;
+  /** It passes over the road: its underside stays at least this high. */
+  over?: number;
+}
+
+/** A spot for small things beside the road: parked cars, bins, vending machines, signs. */
+export interface Slot {
+  x: number;
+  z: number;
+  rot: number;
+  kind: 'car' | 'small';
+  plot: number;
+}
+
+export interface Fabric {
+  plots: Plot[];
+  streets: Street[];
+  poles: Pole[];
+  links: Link[];
+  slots: Slot[];
+}
+
+/** What fabric needs of a road (Stage and EndlessTrack both have it). */
+export interface FabricRoad {
+  xs: ArrayLike<number>;
+  zs: ArrayLike<number>;
+  ys: ArrayLike<number>;
+  dxs: ArrayLike<number>;
+  dzs: ArrayLike<number>;
+  halfAt(i: number): number;
+  heightAt(x: number, z: number): number;
+  distanceToRoad(x: number, z: number): number;
+  waterLevel: number | null;
+}
+
+// ------------------------------------------------------------------ styles
+
+interface Style {
+  /** Frontage, depth, setback from the road's edge, gap to the next plot (m). */
+  front: [number, number];
+  depth: [number, number];
+  setback: [number, number];
+  gap: [number, number];
+  storeys: [number, number];
+  kinds: Partial<Record<PlotKind, number>>;
+}
+
+const BASE: Record<Family, Style> = {
+  industrial: { front: [18, 36], depth: [16, 30], setback: [3, 7], gap: [3, 10], storeys: [1, 3], kinds: { building: 5, compound: 1.5, yard: 1.2, parking: 0.6, empty: 1 } },
+  japan: { front: [8, 15], depth: [9, 15], setback: [1.2, 3], gap: [0.8, 3], storeys: [1, 3], kinds: { building: 7, garden: 1, parking: 0.5, empty: 0.4 } },
+};
+
+/** District tweaks to the family's style. */
+const DISTRICT: Partial<Record<DistrictKind, Partial<Style>>> = {
+  steelworks: { front: [32, 64], depth: [24, 44], storeys: [2, 5], kinds: { building: 5, compound: 1, yard: 1, empty: 0.8 } },
+  warehouses: { front: [36, 70], depth: [22, 34], storeys: [2, 3] },
+  scrapyard: { kinds: { yard: 4, compound: 1.5, building: 1, empty: 1 } },
+  containers: { front: [26, 48], kinds: { yard: 5, building: 1 } },
+  quay: { kinds: { yard: 3, building: 2, compound: 1 } },
+  railyard: { setback: [6, 12], kinds: { yard: 3, building: 1.5, empty: 1.5 } },
+  gasstation: { kinds: { parking: 2.5, building: 3, compound: 1 } },
+  estate: { front: [7, 11], depth: [10, 14], setback: [2, 4], gap: [0, 1.5], storeys: [2, 2], kinds: { building: 8, garden: 1 } },
+  machi: { front: [7, 13], depth: [10, 16], setback: [0.8, 2], gap: [0.3, 1.5], storeys: [2, 4], kinds: { building: 9, parking: 0.6, empty: 0.3 } },
+  terraces: { front: [10, 18], kinds: { field: 5, building: 1.5, garden: 1 } },
+  avenue: { setback: [4, 9], kinds: { garden: 3, building: 2, empty: 1 } },
+  shrine: { front: [14, 28], depth: [16, 26], kinds: { compound: 3, garden: 2, building: 1 } },
+  castle: { front: [9, 14], storeys: [2, 3] },
+  onsen: { front: [10, 18], depth: [12, 18], storeys: [2, 3] },
+};
+
+function styleFor(f: Family, d: DistrictKind | null): Style {
+  return { ...BASE[f], ...(d ? DISTRICT[d] : {}) };
+}
+
+function pick<K extends string>(r: () => number, w: Partial<Record<K, number>>): K {
+  const keys = Object.keys(w) as K[];
+  const total = keys.reduce((a, k) => a + (w[k] ?? 0), 0);
+  let x = r() * total;
+  for (const k of keys) if ((x -= w[k] ?? 0) <= 0) return k;
+  return keys[keys.length - 1];
+}
+
+const range = (r: () => number, [a, b]: [number, number]) => a + r() * (b - a);
+
+// ------------------------------------------------------------------ geometry
+
+/** Local (lx, lz) of a footprint into the world (as asian.ts toWorld). */
+function toWorld(x: number, z: number, rot: number, lx: number, lz: number): { x: number; z: number } {
+  const c = Math.cos(rot);
+  const s = Math.sin(rot);
+  return { x: x + lx * c + lz * s, z: z - lx * s + lz * c };
+}
+
+interface Box {
+  x: number;
+  z: number;
+  rot: number;
+  hw: number;
+  hd: number;
+}
+
+/** Do two rotated rectangles overlap (separating axes)? */
+function overlap(a: Box, b: Box, pad: number): boolean {
+  const axes = [a.rot, b.rot];
+  for (const r of axes) {
+    for (const [ux, uz] of [
+      [Math.cos(r), -Math.sin(r)],
+      [Math.sin(r), Math.cos(r)],
+    ]) {
+      const ext = (q: Box) => {
+        const c = Math.cos(q.rot);
+        const s = Math.sin(q.rot);
+        // The box's half axes in the world, projected on (ux, uz).
+        return Math.abs((c * ux - s * uz) * q.hw) + Math.abs((s * ux + c * uz) * q.hd);
+      };
+      const dist = Math.abs((b.x - a.x) * ux + (b.z - a.z) * uz);
+      if (dist > ext(a) + ext(b) + pad) return false;
+    }
+  }
+  return true;
+}
+
+/** A coarse grid of boxes, to test new ones against and to look plots up by place. */
+class Grid {
+  private cells = new Map<number, number[]>();
+  boxes: Box[] = [];
+  private key(cx: number, cz: number) {
+    return (cx + 32768) * 65536 + (cz + 32768);
+  }
+  private span(b: Box, pad: number, f: (k: number) => void) {
+    const r = Math.hypot(b.hw, b.hd) + pad;
+    for (let cx = Math.floor((b.x - r) / 24); cx <= Math.floor((b.x + r) / 24); cx++)
+      for (let cz = Math.floor((b.z - r) / 24); cz <= Math.floor((b.z + r) / 24); cz++) f(this.key(cx, cz));
+  }
+  add(b: Box): number {
+    const id = this.boxes.push(b) - 1;
+    this.span(b, 0, (k) => {
+      const c = this.cells.get(k);
+      if (c) c.push(id);
+      else this.cells.set(k, [id]);
+    });
+    return id;
+  }
+  hits(b: Box, pad: number): boolean {
+    let hit = false;
+    this.span(b, pad, (k) => {
+      if (hit) return;
+      for (const id of this.cells.get(k) ?? []) if (overlap(this.boxes[id], b, pad)) return void (hit = true);
+    });
+    return hit;
+  }
+  /** Ids of boxes whose cell holds (x, z). */
+  near(x: number, z: number): number[] {
+    return this.cells.get(this.key(Math.floor(x / 24), Math.floor(z / 24))) ?? [];
+  }
+}
+
+// ------------------------------------------------------------------ laying it out
+
+export interface FabricOptions {
+  /** Ground that must stay clear (tunnels, fords, bridges, landmarks...). */
+  blocked?: (x: number, z: number) => boolean;
+  /** Plots already laid nearby (the stretch before, on an endless road). */
+  prior?: Plot[];
+  /** First plot id (so ids stay unique along an endless road). */
+  firstId?: number;
+}
+
+/** The fabric along road samples [from, to). */
+export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullness | null, from: number, to: number, seed: number, o: FabricOptions = {}): Fabric {
+  const out: Fabric = { plots: [], streets: [], poles: [], links: [], slots: [] };
+  const fam = b.family;
+  if (!fam) return out;
+  const r = stream((seed ^ Math.imul(from + 1, 0x27d4eb2d)) >>> 0, FABRIC_SALT);
+  const n = road.xs.length;
+  from = clamp(from, 30, n - 1);
+  to = clamp(to, from, n - 30);
+  const dens = (i: number) => densityAt(at(i), i);
+  const grid = new Grid();
+  for (const p of o.prior ?? []) {
+    grid.add({ x: p.x, z: p.z, rot: p.rot, hw: p.w / 2, hd: p.d / 2 });
+  }
+  let id = o.firstId ?? 0;
+  const head = (i: number) => Math.atan2(road.dxs[i], road.dzs[i]);
+  const sideAt = (i: number, side: number, off: number) => ({ x: road.xs[i] - road.dzs[i] * side * off, z: road.zs[i] + road.dxs[i] * side * off });
+  const wet = (x: number, z: number) => road.waterLevel !== null && road.heightAt(x, z) < road.waterLevel + 0.6;
+
+  // ---- side streets at the square turns in the cores
+  for (let i = from + 20; i < to - 20; i++) {
+    if (dens(i) < CORE) continue;
+    let turn = head(i + 12) - head(i - 12);
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    if (Math.abs(turn) < 1.2) continue;
+    // On straight from the incoming road, on the outside of the turn.
+    const len = 50 + r() * 50;
+    const h = head(i - 16);
+    const dx = Math.sin(h);
+    const dz = Math.cos(h);
+    const x0 = road.xs[i] + dx * 6;
+    const z0 = road.zs[i] + dz * 6;
+    let ok = len;
+    for (let s = 10; s <= len; s += 5) {
+      const x = x0 + dx * s;
+      const z = z0 + dz * s;
+      if (road.distanceToRoad(x, z) < road.halfAt(i) + 4 || wet(x, z) || o.blocked?.(x, z)) {
+        ok = s - 5;
+        break;
+      }
+    }
+    if (ok >= 25) {
+      const st: Street = { i, x0, z0, x1: x0 + dx * ok, z1: z0 + dz * ok, half: 3.4, y: road.ys[i] };
+      out.streets.push(st);
+      grid.add({ x: (st.x0 + st.x1) / 2, z: (st.z0 + st.z1) / 2, rot: h, hw: st.half + 1, hd: ok / 2 + 2 });
+    }
+    i += 40;
+  }
+
+  // ---- plots, side by side
+  for (const side of [1, -1] as const) {
+    let i = from + Math.floor(r() * 8);
+    while (i < to) {
+      const d = dens(i);
+      // Open nature: nothing; the fringe: now and then.
+      if (d < 0.18 || r() > smoothstep(0.15, 0.62, d)) {
+        i += 8 + Math.floor(r() * 10);
+        continue;
+      }
+      const dist = districtAt(at(i), i)?.kind ?? null;
+      const st = styleFor(fam, d >= CORE ? dist : null);
+      const w = range(r, st.front) * lerp(0.8, 1, d);
+      const ci = Math.round(i + w / 2);
+      if (ci >= to) break;
+      const rows = d >= 0.85 ? (b.city?.rows ?? 2) : d >= 0.6 ? Math.min(2, b.city?.rows ?? 2) : 1;
+      // Its front faces back across to the road.
+      const rot = head(ci) + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+      let off = road.halfAt(ci) + range(r, st.setback) * lerp(1.4, 1, d);
+      for (let row = 0; row < rows; row++) {
+        const dep = range(r, st.depth) * (row ? 0.85 : 1);
+        const c = sideAt(ci, side, off + dep / 2);
+        const box: Box = { x: c.x, z: c.z, rot, hw: w / 2, hd: dep / 2 };
+        // Clear of every part of the road, water, set pieces and other plots.
+        let fits = !grid.hits(box, 1.2);
+        let gmin = Infinity;
+        let gmax = -Infinity;
+        // A grid over the footprint, no more than 6 m apart, so a wide plot on
+        // the inside of a bend can't reach the road between its points.
+        const nx = Math.ceil(w / 6);
+        const nz = Math.ceil(dep / 6);
+        for (let a = 0; fits && a <= nx; a++)
+          for (let e = 0; e <= nz; e++) {
+            const p = toWorld(c.x, c.z, rot, (a / nx - 0.5) * w, (e / nz - 0.5) * dep);
+            if (road.distanceToRoad(p.x, p.z) < road.halfAt(ci) + 1.2 || wet(p.x, p.z) || o.blocked?.(p.x, p.z)) {
+              fits = false;
+              break;
+            }
+            const g = road.heightAt(p.x, p.z);
+            gmin = Math.min(gmin, g);
+            gmax = Math.max(gmax, g);
+          }
+        if (!fits) break;
+        // Too steep for a pad: the slope stays open land (and so does the row behind).
+        if (gmax - gmin > 7) break;
+        // The pad: level at the highest ground under it, in half metres;
+        // the front row no lower than just under the road it faces.
+        let y = gmax;
+        if (row === 0) y = Math.max(y, road.ys[ci] - 0.4);
+        y = Math.ceil(y * 2) / 2;
+        const kind = pick(r, d >= CORE ? st.kinds : { building: 3, garden: 2, empty: 2, parking: fam === 'industrial' ? 1 : 0.3, field: fam === 'japan' ? 1.5 : 0 });
+        const storeys = kind === 'building' || kind === 'compound' ? Math.round(lerp(st.storeys[0], st.storeys[1], Math.pow(r(), 1.3) * d)) : 0;
+        const p: Plot = { id: id++, i: ci, side, row, x: c.x, z: c.z, rot, w, d: dep, kind, storeys: Math.max(storeys, kind === 'building' ? 1 : 0), y, drop: y - gmin, district: dist, density: d, seed: Math.floor(r() * 1e9) };
+        out.plots.push(p);
+        grid.add(box);
+        // An alley or yard between the rows.
+        off += dep + 3 + r() * 5;
+      }
+      i = Math.round(i + w + range(r, st.gap) * lerp(2.5, 1, d));
+    }
+  }
+
+  // ---- poles along the road: wires (Japan, both towns and fields), lamps (industry, built-up parts)
+  const every = fam === 'japan' ? 30 : 36;
+  const poleSide: 1 | -1 = r() < 0.5 ? 1 : -1;
+  for (let i = from + Math.floor(r() * every); i < to; i += every) {
+    const d = dens(i);
+    if (d < (fam === 'japan' ? 0.25 : 0.45)) continue;
+    // Japanese wires change side now and then.
+    const side: 1 | -1 = fam === 'japan' && r() < 0.15 ? (-poleSide as 1 | -1) : poleSide;
+    const p = sideAt(i, side, road.halfAt(i) + 0.9);
+    if (wet(p.x, p.z) || o.blocked?.(p.x, p.z) || road.distanceToRoad(p.x, p.z) < road.halfAt(i) + 0.6) continue;
+    const box: Box = { x: p.x, z: p.z, rot: 0, hw: 0.3, hd: 0.3 };
+    if (grid.hits(box, 0.2)) continue;
+    out.poles.push({ i, side, x: p.x, z: p.z, y: road.heightAt(p.x, p.z) });
+  }
+
+  // ---- connectors
+  const plots = out.plots;
+  const built = (p: Plot) => p.kind === 'building' || p.kind === 'compound';
+  const end = (p: Plot, toward: Plot | Pole, up: number): End => {
+    // On the plot's face toward the other end, `up` m over its pad.
+    const dx = toward.x - p.x;
+    const dz = toward.z - p.z;
+    const l = Math.hypot(dx, dz) || 1;
+    const reach = Math.min(p.w, p.d) * 0.45;
+    return { plot: p.id, x: p.x + (dx / l) * reach, z: p.z + (dz / l) * reach, y: p.y + up };
+  };
+  const front = plots.filter((p) => p.row === 0).sort((a, c) => a.side - c.side || a.i - c.i);
+  for (let k = 1; k < front.length; k++) {
+    const a = front[k - 1];
+    const c = front[k];
+    if (a.side !== c.side || !built(a) || !built(c) || c.i - a.i > (a.w + c.w) / 2 + 22) continue;
+    const dd = (a.density + c.density) / 2;
+    if (fam === 'industrial' && r() < 0.55 * dd) {
+      const kind: LinkKind = a.storeys >= 2 && c.storeys >= 2 && r() < 0.35 ? 'walkway' : a.district === 'steelworks' && r() < 0.5 ? 'conveyor' : 'pipe';
+      const up = kind === 'pipe' ? 3 + r() * 3 : 3.2 * Math.min(a.storeys, c.storeys) - 1;
+      out.links.push({ kind, a: end(a, c, up), b: end(c, a, up) });
+    }
+  }
+  // Across the road: plots facing each other.
+  for (const a of front) {
+    if (a.side !== 1 || !built(a) || a.storeys < 2) continue;
+    const c = front.find((q) => q.side === -1 && Math.abs(q.i - a.i) < 12 && built(q) && q.storeys >= 2);
+    if (!c) continue;
+    const dd = (a.density + c.density) / 2;
+    const roadY = Math.max(road.ys[a.i], road.ys[c.i]);
+    let kind: LinkKind | null = null;
+    if (fam === 'industrial' && r() < 0.35 * dd) kind = r() < 0.5 ? 'gantry' : a.district === 'steelworks' ? 'conveyor' : 'pipe';
+    if (fam === 'japan' && r() < 0.3 * dd) kind = a.district === 'machi' && r() < 0.4 ? 'arcade' : 'overpass';
+    if (!kind) continue;
+    const over = roadY + (kind === 'arcade' ? 4.8 : 5.6);
+    const up = Math.max(over - Math.min(a.y, c.y) + 0.2, 3);
+    out.links.push({ kind, a: end(a, c, up), b: end(c, a, up), over });
+  }
+  // Front row to the row behind: steps between their levels, pipes in industry.
+  for (const p of plots) {
+    if (p.row === 0) continue;
+    const q = plots.find((x) => x.row === p.row - 1 && x.side === p.side && x.i === p.i);
+    if (!q) continue;
+    if (Math.abs(p.y - q.y) > 1.5) out.links.push({ kind: 'steps', a: end(q, p, 0), b: end(p, q, 0) });
+    else if (fam === 'industrial' && built(p) && built(q) && r() < 0.3) out.links.push({ kind: 'pipe', a: end(q, p, 4), b: end(p, q, 4) });
+  }
+  // Wires from each pole to the next, and from the poles to the houses beside them (Japan).
+  if (fam === 'japan') {
+    for (let k = 1; k < out.poles.length; k++) {
+      const a = out.poles[k - 1];
+      const c = out.poles[k];
+      if (c.i - a.i > every * 1.6) continue;
+      const pa: End = { pole: k - 1, x: a.x, z: a.z, y: a.y + 7.5 };
+      const pc: End = { pole: k, x: c.x, z: c.z, y: c.y + 7.5 };
+      const crosses = a.side !== c.side;
+      out.links.push({ kind: 'wires', a: pa, b: pc, ...(crosses ? { over: Math.max(road.ys[a.i], road.ys[c.i]) + 5.5 } : {}) });
+    }
+    out.poles.forEach((pole, k) => {
+      for (const p of front) if (p.side === pole.side && built(p) && Math.abs(p.i - pole.i) < 16) out.links.push({ kind: 'wires', a: { pole: k, x: pole.x, z: pole.z, y: pole.y + 6.8 }, b: end(p, pole, 3 * p.storeys - 0.5) });
+    });
+  }
+
+  // ---- infill: spots along the front of the plots
+  for (const p of front) {
+    const set = road.distanceToRoad(p.x, p.z) - p.d / 2 - road.halfAt(p.i);
+    if (set < 1.6) continue;
+    for (let s = -p.w / 2 + 3; s < p.w / 2 - 2; s += 5 + r() * 7) {
+      if (r() > 0.55) continue;
+      const q = toWorld(p.x, p.z, p.rot, s, p.d / 2 + set * 0.55);
+      out.slots.push({ x: q.x, z: q.z, rot: p.rot + (r() < 0.5 ? 0 : Math.PI / 2), kind: set > 3.5 && p.kind !== 'garden' && r() < 0.5 ? 'car' : 'small', plot: p.id });
+    }
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ looking things up
+
+/** A fabric with a grid to find plots by place. */
+export class FabricIndex {
+  private grid = new Grid();
+  readonly plots: Plot[] = [];
+  readonly streets: Street[] = [];
+
+  add(f: Fabric): void {
+    for (const p of f.plots) {
+      this.plots.push(p);
+      this.grid.add({ x: p.x, z: p.z, rot: p.rot, hw: p.w / 2, hd: p.d / 2 });
+    }
+    for (const s of f.streets) {
+      this.streets.push(s);
+      const h = Math.atan2(s.x1 - s.x0, s.z1 - s.z0);
+      this.grid.add({ x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2, rot: h, hw: s.half, hd: Math.hypot(s.x1 - s.x0, s.z1 - s.z0) / 2 });
+    }
+  }
+
+  /** On a plot or a side street, or within `margin` m of one. */
+  covers(x: number, z: number, margin = 0): boolean {
+    if (!this.plots.length && !this.streets.length) return false;
+    const pt: Box = { x, z, rot: 0, hw: 0, hd: 0 };
+    return this.grid.hits(pt, margin);
+  }
+}

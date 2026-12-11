@@ -9,6 +9,7 @@
 // set pieces read it from WP0b on.
 
 import type { Biome, DistrictKind, PaceShape, Season } from './biomes';
+import type { SectionKind } from './roadgen';
 import { clamp, fbm, smoothstep, stream } from './noise';
 
 // Salts of the streams below. Never change them once shipped.
@@ -58,6 +59,25 @@ function weighted<K extends string>(rng: () => number, w: Partial<Record<K, numb
   let x = rng() * total;
   for (const k of keys) if ((x -= w[k] ?? 0) <= 0) return k;
   return keys[keys.length - 1];
+}
+
+/** The kind of road through each district (roadgen.ts sections). */
+const ROAD: Record<DistrictKind, SectionKind> = {
+  steelworks: 'yard', warehouses: 'yard', scrapyard: 'yard', gasstation: 'yard', containers: 'yard', drydock: 'yard', fishmarket: 'yard',
+  railyard: 'fast', quay: 'fast',
+  tankfarm: 'flowing', avenue: 'flowing', lake: 'flowing', terraces: 'flowing',
+  estate: 'machi', machi: 'machi', onsen: 'machi', castle: 'machi', shrine: 'machi',
+  passtop: 'technical', cedar: 'technical',
+};
+
+/** The road planner's `dense` hook for a fullness: the section the district
+ *  at a sample asks for, or null outside the districts. `at` finds the
+ *  fullness around a sample (a stage has one; an endless road one per block). */
+export function denseHook(at: (pos: number) => Fullness | null): (pos: number) => SectionKind | null {
+  return (pos) => {
+    const d = districtAt(at(pos), pos);
+    return d ? ROAD[d.kind] : null;
+  };
 }
 
 // ------------------------------------------------------------------ seeded stages

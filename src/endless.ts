@@ -22,7 +22,9 @@ import type { CloudLayer } from './cloud';
 import { CREEK_CLEAR, FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { HillGround, TunnelHill } from './features';
 import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features';
-import { ENDLESS_BLOCK, endlessFullness } from './districts';
+import { ENDLESS_BLOCK, denseHook, endlessFullness } from './districts';
+import { FabricIndex, layFabric } from './fabric';
+import type { Fabric, Plot } from './fabric';
 import type { Fullness } from './districts';
 import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
 import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, type RoadFeature } from './relief';
@@ -40,6 +42,9 @@ import { easeFromStart, easeToGantry, forestEdgeAt, roadHalfAt, scatterRoadside 
 import type { Obstacle, PaceNote, Prop, Rail, SurfaceSample, Track } from './stage';
 import { TIMES, applyConditions, conditionsFor, randomWeather } from './weather';
 import type { Conditions, TimeOfDay, Weather } from './weather';
+
+/** Length of road (m) the fabric of an endless road is laid in. */
+const FABRIC_STRETCH = 250;
 
 export const CELL = 2.5;
 export const TILE = 64; // cells per tile side
@@ -285,9 +290,36 @@ export class EndlessTrack implements Track {
   /** Halls, torii rows and rock sheds over the road (era 2; none yet). */
   spans: CoveredSpan[] = [];
   private fullBlocks = new Map<string, Fullness | null>();
+  /** Era 2: plots, streets, poles and links beside the road (fabric.ts), one
+   *  stretch of FABRIC_STRETCH m at a time, laid once the ground under it is final. */
+  private fabricOn = false;
+  private fabricK = 0;
+  private fabricPrev: Plot[] = [];
+  readonly fabrics = new Map<number, Fabric>();
+  readonly fabricIndex = new FabricIndex();
+
+  /** Has the fabric of stretch k been laid (or will none ever be)? */
+  fabricReady(k: number): boolean {
+    return !this.fabricOn || this.fabricK > k;
+  }
+
+  private layFabricStretch(k: number): void {
+    const a = k * FABRIC_STRETCH;
+    const e = Math.min(a + FABRIC_STRETCH, this.final);
+    const b = this.biomeAt((a + e) >> 1);
+    if (!b.family) {
+      this.fabricPrev = [];
+      return;
+    }
+    const f = layFabric(this, b, (i) => this.fullnessAt(i), a, e, this.cfg.seed, { blocked: (x, z) => this.clearSpot(x, z, false), prior: this.fabricPrev, firstId: this.fabricIndex.plots.length });
+    this.fabrics.set(k, f);
+    this.fabricIndex.add(f);
+    this.fabricPrev = f.plots;
+  }
+
   /** How full the road is around sample i (era-2 landscapes; districts.ts).
-   *  One pace shape per block of ENDLESS_BLOCK m, from the seed and the block
-   *  alone, so it streams. Only for set pieces: never call it while laying road. */
+   *  One pace shape per block of ENDLESS_BLOCK m, from the seed, the block and
+   *  the landscape there (legs depend on distance alone), so it streams. */
   fullnessAt(i: number): Fullness | null {
     const b = this.biomeAt(i);
     if (!b.family) return null;
@@ -400,6 +432,10 @@ export class EndlessTrack implements Track {
     this.legRng = mulberry32(cfg.seed ^ 0x1b873593);
     this.rng = mulberry32(cfg.seed);
     const plan: PlanOptions = { twist: TWIST_LEVELS[levels.twist].twist, elevation: HILL_LEVELS[levels.hills].elevation, levels };
+    // Era-2 runs: districts decide the road through them. Older runs (and
+    // trails, which pass no era) never ask, so their roads stay as they were.
+    if ((cfg.era ?? 0) >= 2 && (this.base.family || every > 0)) plan.dense = denseHook((pos) => this.fullnessAt(pos));
+    this.fabricOn = !!plan.dense;
     this.planner = new RoadPlanner(cfg.seed, cfg.plan ? { ...plan, ...cfg.plan } : plan);
     this.condRng = mulberry32(cfg.seed ^ 0x5bd1e995);
     // Switchbacks: on steep, twisty runs.
@@ -1859,8 +1895,10 @@ export class EndlessTrack implements Track {
     return false;
   }
 
-  /** Ground kept clear of growth: tunnel cuttings, streams and landmarks. */
-  clearSpot(x: number, z: number): boolean {
+  /** Ground kept clear of growth: tunnel cuttings, streams and landmarks
+   *  (and era 2: plots and side streets, unless `fabric` is false). */
+  clearSpot(x: number, z: number, fabric = true): boolean {
+    if (fabric && this.fabricOn && this.fabricIndex.covers(x, z, 3)) return true;
     if (this.nearTunnel(x, z) || (this.fords.length > 0 && this.inFord(x, z))) return true;
     if ((this.pads.length && padWeight(this.pads, this.base.seed, x, z) > 0) || (this.junctions.length && onJunctionOf(this.junctions, x, z, 2.5))) return true;
     if (this.skiRuns.length && this.pisteDist(x, z) < 34) {
@@ -2905,10 +2943,20 @@ export class EndlessTrack implements Track {
         this.stamped = to;
         continue;
       }
+      const lastPiece = genEnd && this.stamped >= this.final - 1;
+      // Era 2: the fabric of a stretch once the ground under it is final.
+      if (this.fabricOn) {
+        const fa = this.fabricK * FABRIC_STRETCH;
+        if (fa < this.final - 2 && (fa + FABRIC_STRETCH + 150 <= this.stamped || lastPiece)) {
+          this.layFabricStretch(this.fabricK++);
+          continue;
+        }
+      }
       const p = this.pieces.length;
       const pa = p * PIECE;
-      const lastPiece = genEnd && this.stamped >= this.final - 1;
-      if (pa < this.final - 2 && pa < progress + ahead && ((p + 1) * PIECE + 200 <= this.stamped || lastPiece)) {
+      // (Scenery waits for the fabric beside it, so nothing grows on a plot.)
+      const fabricReady = !this.fabricOn || this.fabricK * FABRIC_STRETCH >= Math.min((p + 1) * PIECE + 100, this.final - 2);
+      if (fabricReady && pa < this.final - 2 && pa < progress + ahead && ((p + 1) * PIECE + 200 <= this.stamped || lastPiece)) {
         this.placePiece(p);
         continue;
       }

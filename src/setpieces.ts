@@ -18,6 +18,7 @@ import type { Biome, Family } from './biomes';
 import type { District, Fullness } from './districts';
 import { densityAt, districtAt } from './districts';
 import type { CoveredSpan } from './features';
+import type { Fabric } from './fabric';
 import { clamp, stream } from './noise';
 import type { Track } from './stage';
 
@@ -30,13 +31,22 @@ export type SetRoad = Track & {
   /** Endless: the fullness around a sample, built block by block. */
   fullnessAt?(i: number): Fullness | null;
   spans?: CoveredSpan[];
+  /** Stage: the whole stage's fabric (fabric.ts). */
+  fabric?: Fabric | null;
+  /** Endless: the fabric of each stretch of STRETCH m, by stretch number. */
+  fabrics?: Map<number, Fabric>;
+  /** Endless: has the fabric of stretch k been laid (or will none ever be)? */
+  fabricReady?(k: number): boolean;
 };
+
+const EMPTY: Fabric = { plots: [], streets: [], poles: [], links: [], slots: [] };
 
 const DEBUG = typeof location !== 'undefined' && new URLSearchParams(location.search).get('debug') === 'districts';
 const DEBUG_POST = new THREE.BoxGeometry(0.4, 1, 0.4);
 const DEBUG_MAT = new THREE.MeshBasicMaterial();
 
-/** Length of road (m) each stretch covers. */
+/** Length of road (m) each stretch covers. Endless roads lay their fabric in
+ *  stretches of the same length and numbering (FABRIC_STRETCH in endless.ts). */
 export const STRETCH = 250;
 
 /** One built stretch of a module. */
@@ -52,6 +62,9 @@ export interface StretchCtx {
   /** Landscape at the stretch's middle. */
   biome: Biome;
   rng: () => number;
+  /** The plots facing samples [a, e), the streets, poles, slots and links
+   *  belonging to them (each thing is in exactly one stretch). */
+  fabric: Fabric;
 }
 
 export abstract class SetPieces<S extends Built = Built> {
@@ -129,8 +142,9 @@ export abstract class SetPieces<S extends Built = Built> {
       }
     for (let k = mid - 1; k <= mid + 5; k++) {
       if (k < 0 || this.stretches.has(k)) continue;
-      // Endless roads: wait until the road through it is laid.
+      // Endless roads: wait until the road through it is laid, and its fabric.
       if ((k + 1) * STRETCH + 120 > this.road.length && this.road.length < this.road.finishIndex) continue;
+      if (this.road.fabricReady && !this.road.fabricReady(k)) continue;
       const s = this.make(k);
       this.stretches.set(k, s);
       if (s) this.root.add(s.group);
@@ -144,11 +158,32 @@ export abstract class SetPieces<S extends Built = Built> {
     if (e - a < 40) return null;
     const biome = this.biomeAt((a + e) >> 1);
     if (biome.family !== this.family) return null;
-    const s = this.build({ k, a, e, biome, rng: stream((this.seed * 2654435761) ^ (k * 40503 + 17), this.salt) });
+    const fabric = this.fabricOf(k, a, e);
+    const s = this.build({ k, a, e, biome, rng: stream((this.seed * 2654435761) ^ (k * 40503 + 17), this.salt), fabric });
     if (!DEBUG) return s;
     const out = s ?? ({ group: new THREE.Group() } as S);
     out.group.add(this.debugPosts(a, e));
+    out.group.add(debugFabric(fabric));
     return out;
+  }
+
+  /** The fabric of stretch k: by its own number on an endless road, cut out
+   *  of the stage's by the sample each thing faces. */
+  private fabricOf(k: number, a: number, e: number): Fabric {
+    const r = this.road;
+    if (r.fabrics) return r.fabrics.get(k) ?? EMPTY;
+    const f = r.fabric;
+    if (!f) return EMPTY;
+    // Stage stretches are clipped to its ends: the first and last take what lies beyond.
+    const lo = k === Math.floor(Math.max(0, r.startIndex - 60) / STRETCH) ? -Infinity : a;
+    const hi = (k + 1) * STRETCH >= r.finishIndex + 60 ? Infinity : e;
+    const inside = (i: number) => i >= lo && i < hi;
+    const plots = f.plots.filter((p) => inside(p.i));
+    const ids = new Set(plots.map((p) => p.id));
+    const poles = f.poles.filter((p) => inside(p.i));
+    const poleIds = new Set(poles.map((p) => f.poles.indexOf(p)));
+    const mine = (end: { plot?: number; pole?: number }) => (end.plot !== undefined ? ids.has(end.plot) : end.pole !== undefined && poleIds.has(end.pole));
+    return { plots, streets: f.streets.filter((st) => inside(st.i)), poles, links: f.links.filter((l) => mine(l.a)), slots: f.slots.filter((sl) => ids.has(sl.plot)) };
   }
 
   /** ?debug=districts: a post every 25 m by the road, green in open nature,
@@ -193,6 +228,55 @@ export abstract class SetPieces<S extends Built = Built> {
     for (const s of this.stretches.values()) if (s) this.drop(s);
     this.stretches.clear();
   }
+}
+
+const PLOT_COLOR: Record<string, number> = { building: 0x8a9ab0, compound: 0x9a70b0, yard: 0xc0a070, parking: 0x505058, garden: 0x50a050, field: 0xb0c050, empty: 0x806040 };
+const LINK_COLOR: Record<string, number> = { pipe: 0xe0a020, conveyor: 0xe06020, walkway: 0x40c0e0, gantry: 0xff3030, wires: 0x202020, arcade: 0xe040a0, overpass: 0x30e080, steps: 0xffffff };
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+
+/** ?debug=districts: the fabric as boxes: plots (coloured by kind, as tall as
+ *  their storeys) on dark plinths down to the lowest ground under them, side
+ *  streets, poles, and links as lines. */
+function debugFabric(f: Fabric): THREE.Object3D {
+  const g = new THREE.Group();
+  const boxes: { x: number; z: number; y0: number; y1: number; rot: number; w: number; d: number; c: number }[] = [];
+  for (const p of f.plots) {
+    if (p.drop > 0.3) boxes.push({ x: p.x, z: p.z, y0: p.y - p.drop, y1: p.y, rot: p.rot, w: p.w, d: p.d, c: 0x303030 });
+    const h = p.storeys ? p.storeys * 3.2 : 0.25;
+    boxes.push({ x: p.x, z: p.z, y0: p.y, y1: p.y + h, rot: p.rot, w: p.w * 0.92, d: p.d * 0.92, c: PLOT_COLOR[p.kind] });
+  }
+  for (const s of f.streets) {
+    const len = Math.hypot(s.x1 - s.x0, s.z1 - s.z0);
+    boxes.push({ x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2, y0: s.y - 0.1, y1: s.y + 0.1, rot: Math.atan2(s.x1 - s.x0, s.z1 - s.z0), w: s.half * 2, d: len, c: 0x404040 });
+  }
+  for (const p of f.poles) boxes.push({ x: p.x, z: p.z, y0: p.y, y1: p.y + 8, rot: 0, w: 0.25, d: 0.25, c: 0x6a5030 });
+  const mesh = new THREE.InstancedMesh(UNIT_BOX, DEBUG_MAT, Math.max(1, boxes.length));
+  mesh.userData.shared = true;
+  mesh.count = boxes.length;
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const c = new THREE.Color();
+  boxes.forEach((b, n) => {
+    m.compose(new THREE.Vector3(b.x, b.y0, b.z), q.setFromAxisAngle(up, b.rot), new THREE.Vector3(b.w, Math.max(0.05, b.y1 - b.y0), b.d));
+    mesh.setMatrixAt(n, m);
+    mesh.setColorAt(n, c.set(b.c));
+  });
+  g.add(mesh);
+  if (f.links.length) {
+    const pos: number[] = [];
+    const col: number[] = [];
+    for (const l of f.links) {
+      pos.push(l.a.x, l.a.y, l.a.z, l.b.x, l.b.y, l.b.z);
+      c.set(LINK_COLOR[l.kind]);
+      col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true })));
+  }
+  return g;
 }
 
 /** Does a road (or a run that may pass into other lands) touch this family? */

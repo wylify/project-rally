@@ -7,7 +7,7 @@ import { specFromSeed, withLevels, biomeById } from '../src/tracks.ts';
 import { applySeason } from '../src/seasons.ts';
 import { EndlessTrack } from '../src/endless.ts';
 import { BIOMES, ERA, newerBiome } from '../src/biomes.ts';
-import { CORE } from '../src/districts.ts';
+import { CORE, districtAt } from '../src/districts.ts';
 
 const n = Number(Deno.args[0] ?? 6);
 const era2 = BIOMES.filter((b) => b.era === 2);
@@ -31,6 +31,32 @@ for (const b of era2) {
       console.log(
         `${spec.id.padEnd(12)} ${spec.season.padEnd(6)} ${f.shape.padEnd(9)} ${km} km  mean ${(full / f.density.length).toFixed(2)}  core ${((core / f.density.length) * 100).toFixed(0).padStart(3)}%  ${f.districts.map((d) => `${d.kind}:${d.to - d.from}`).join(' ')}`,
       );
+      // Square turns and hairpins per km, in the districts and outside them.
+      const tight = (inside: boolean) => {
+        let n = 0;
+        let m = 0;
+        for (const nt of st.notes) if (!nt.kind && (inside === !!districtAt(f, nt.index)) && (nt.shape === 'square' || nt.shape === 'hairpin' || nt.shape === 'acute')) n++;
+        for (let i = st.startIndex; i < st.finishIndex; i++) if (inside === !!districtAt(f, i)) m++;
+        return m > 200 ? ((n / m) * 1000).toFixed(1) : '-';
+      };
+      const fab = st.fabric!;
+      const links: Record<string, number> = {};
+      for (const l of fab.links) links[l.kind] = (links[l.kind] ?? 0) + 1;
+      const rows = [0, 1, 2].map((r) => fab.plots.filter((p) => p.row === r).length).join('/');
+      const walls = fab.plots.filter((p) => p.drop > 1.5).length;
+      console.log(`             tight/km in districts ${tight(true)} elsewhere ${tight(false)} · plots ${fab.plots.length} (rows ${rows}, walls ${walls}) streets ${fab.streets.length} poles ${fab.poles.length} slots ${fab.slots.length} links ${JSON.stringify(links)}`);
+      // Nothing of the fabric may lie on the road.
+      for (const p of fab.plots)
+        for (let a = -0.5; a <= 0.5; a += 0.05)
+          for (let e = -0.5; e <= 0.5; e += 0.1) {
+            const c = Math.cos(p.rot);
+            const sn = Math.sin(p.rot);
+            const x = p.x + a * p.w * c + e * p.d * sn;
+            const z = p.z - a * p.w * sn + e * p.d * c;
+            if (st.distanceToRoad(x, z) < st.halfAt(st.nearestIndex(x, z))) throw new Error(`plot ${p.id} (${p.kind}, ${p.w.toFixed(0)}x${p.d.toFixed(0)} m) reaches onto the road`);
+          }
+      const onPlot = st.obstacles.filter((o) => (o.kind === 'tree' || o.kind === 'rock') && st.fabricIndex.covers(o.x, o.z));
+      if (onPlot.length) throw new Error(`${onPlot.length} trees or rocks on plots`);
     } catch (e) {
       fails++;
       console.log(`seed ${seed}: FAILED`, e);
@@ -47,6 +73,8 @@ for (const b of era2) {
       if (f && shapes[shapes.length - 1] !== `${f.from}:${f.shape}`) shapes.push(`${f.from}:${f.shape}`);
     }
     console.log(`endless 10 km: ${(t.length / 1000).toFixed(1)} km, lands ${[...seen].join(' > ')}, blocks ${shapes.join(' ')}`);
+    const ep = t.fabricIndex.plots;
+    console.log(`               fabric: ${t.fabrics.size} stretches, ${ep.length} plots, ${[...t.fabrics.values()].reduce((a, f) => a + f.links.length, 0)} links`);
   } catch (e) {
     fails++;
     console.log('endless: FAILED', e);
