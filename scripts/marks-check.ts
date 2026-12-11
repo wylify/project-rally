@@ -123,23 +123,25 @@ for (let i = 0; i < p.count; i++) {
   hi = Math.max(hi, d);
 }
 check('tracks: every vertex sits just above the ground', lo > 0.04 && hi < 0.05, `${lo.toFixed(3)}..${hi.toFixed(3)} m`);
-const dark = geo.getAttribute('aDark');
+// Strength along the print is `aTrack`'s third value (0 where it fades out).
+const dark = geo.getAttribute('aTrack');
 let faded = 0;
-for (let i = 0; i < dark.count; i++) if (dark.getX(i) === 0) faded++;
-check('tracks: soft edges', faded > dark.count * 0.3 && faded < dark.count);
+// Soft edges: the shader fades each print out towards |across| = 1.
+for (let i = 0; i < dark.count; i++) if (Math.abs(dark.getX(i)) > 0.99) faded++;
+check('tracks: soft edges', faded > dark.count * 0.3 && faded < dark.count, `${((faded / dark.count) * 100).toFixed(0)}% edge vertices`);
 // A flat, straight 4 km: how much of it has faded out, and where the wheels run.
 const long = tyreTrackGeometry([{ x: 0, z: 0 }, { x: 0, z: 4000 }], () => 0, { seed: 5, fadeStart: 0, fadeEnd: 0 })!;
 const lp = long.getAttribute('position');
-const ld = long.getAttribute('aDark');
+const ld = long.getAttribute('aTrack');
 const seen = new Set<number>();
 let widest = 0;
 for (let i = 0; i < lp.count; i++) {
-  if (ld.getX(i) > 0.2) seen.add(Math.round(lp.getZ(i) / 2) * 2 + (lp.getX(i) < 0 ? 0.5 : 0));
-  widest = Math.max(widest, Math.abs(Math.abs(lp.getX(i)) - 0.9));
+  if (ld.getZ(i) > 0.2) seen.add(Math.round(lp.getZ(i) / 2) * 2 + (lp.getX(i) < 0 ? 0.5 : 0));
+  if (Math.abs(ld.getX(i)) < 0.5) widest = Math.max(widest, Math.abs(Math.abs(lp.getX(i)) - 0.9));
 }
 const gone = 1 - seen.size / 4000;
 check('tracks: gaps are a minority', gone > 0.05 && gone < 0.3, `${(gone * 100).toFixed(0)}% faded`);
-check('tracks: wheels stay 1.8 m apart, wandering a little', widest < 0.6, `up to ${widest.toFixed(2)} m off, edges included`);
+check('tracks: wheels stay 1.8 m apart, wandering a little', widest < 0.6, `up to ${widest.toFixed(2)} m off at the print's middle`);
 const length = line.reduce((s, q, i) => (i ? s + Math.hypot(q.x - line[i - 1].x, q.z - line[i - 1].z) : 0), 0);
 check('tracks: one geometry, cheap', true, `${(idx.count / 3 / length * 100).toFixed(0)} tris per 100 m of pair`);
 // Two pieces of one bending track meet at the same vertices.

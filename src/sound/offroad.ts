@@ -207,7 +207,9 @@ export class OffroadEvents {
 
       // How much the speed varies (roughness), and how often it turns round.
       const k = ease(step, 0.25);
-      const felt = w.contact ? Math.max(-4, Math.min(4, rate)) : 0;
+      // Count the frame a wheel leaves the ground too: over washboard the
+      // wheels hop, and that drop is the other half of each ripple.
+      const felt = w.contact || before > 0 ? Math.max(-4, Math.min(4, rate)) : 0;
       this.mean[i] += (felt - this.mean[i]) * k;
       this.square[i] += (felt * felt - this.square[i]) * k;
       const dir = felt > 0.12 ? 1 : felt < -0.12 ? -1 : 0;
@@ -222,7 +224,7 @@ export class OffroadEvents {
       rough += rms;
       // Washboard: turning round many times a second, by small amounts.
       // (Whoops and rocks move far, but turn round only a few times a second.)
-      buzz += clamp01((this.reversals[i] - 9) / 8) * clamp01((rms - 0.15) / 0.6);
+      buzz += clamp01((this.reversals[i] - 14) / 10) * clamp01((rms - 0.15) / 0.6);
 
       if (rate <= 0) continue;
       // A landing drowns the thumps, but reaching the stops is still heard.
