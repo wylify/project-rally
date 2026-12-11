@@ -53,6 +53,11 @@ const ROOF_RAMP = 30;
 
 // Camera mount relative to the centre of mass (car local: +x left, +z forward).
 const BONNET_EYE = new THREE.Vector3(0, 0.64, 1.2);
+/** Nearest thing drawn (m). The bonnet eye sits so close over the car that
+ *  the chase views' distance would slice the scoop or a popped bonnet open on
+ *  a wide lens. */
+const NEAR = 0.3;
+const BONNET_NEAR = 0.12;
 
 /** Who the camera is set up for: a rally car, or the taller trail buggy
  *  (a little higher and further back, and a bonnet eye that clears the spare). */
@@ -113,7 +118,7 @@ export class ChaseCamera {
   horizonLevel = 0.15;
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.3, 1200);
+    this.camera = new THREE.PerspectiveCamera(62, aspect, NEAR, 1200);
   }
 
   cycle(): CamMode {
@@ -352,8 +357,10 @@ export class ChaseCamera {
     }
 
     const fov = this.fov(car, cam.aspect);
-    if (Math.abs(cam.fov - fov) > 0.05) {
+    const near = this.inside ? BONNET_NEAR : NEAR;
+    if (Math.abs(cam.fov - fov) > 0.05 || cam.near !== near) {
       cam.fov = fov;
+      cam.near = near;
       cam.updateProjectionMatrix();
     }
   }

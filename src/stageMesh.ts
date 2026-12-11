@@ -28,7 +28,7 @@ import { addDecor } from './asianMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footing, paletteFor } from './structures';
 import { surfaceAtlas } from './atlas';
 import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
-import { buildJungleKit, jungleAsCards, type JungleKit } from './jungleTree';
+import { buildJungleKit, footMatrices, jungleAsCards, type JungleKit } from './jungleTree';
 
 const CHUNK = 96; // cells per terrain chunk side (a multiple of BLOCK): big, as each chunk is a draw call
 const CELL = 2.5;
@@ -381,7 +381,7 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
 }
 
 /** Jungle giants are real meshes: three shape variants, trunk and crown drawn instanced per cell. */
-export function instancedJungle(root: THREE.Object3D, kit: JungleKit, list: Inst[], cell: number): void {
+export function instancedJungle(root: THREE.Object3D, kit: JungleKit, list: Inst[], cell: number, ground: (x: number, z: number) => number): void {
   for (let v = 0; v < kit.trunks.length; v++) {
     const part = list.filter((_, i) => i % kit.trunks.length === v);
     if (!part.length) continue;
@@ -389,6 +389,35 @@ export function instancedJungle(root: THREE.Object3D, kit: JungleKit, list: Inst
     instanced(root, kit.crowns[v], kit.crownMat, part, cell);
     const lia = kit.lianas[v];
     if (lia) instanced(root, lia, kit.lianaMat, part, cell);
+  }
+  jungleFeet(root, kit, list, cell, ground);
+}
+
+/** The buttresses and roots under those trees, laid on the ground: one draw per cell. */
+function jungleFeet(root: THREE.Object3D, kit: JungleKit, list: Inst[], cell: number, ground: (x: number, z: number) => number): void {
+  const cells = new Map<number, { m: THREE.Matrix4[]; bright: number[] }>();
+  const tree = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const s = new THREE.Vector3();
+  const p = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  list.forEach((it, i) => {
+    const k = (Math.floor(it.x / cell) + 500) * 1000 + Math.floor(it.z / cell) + 500;
+    let g = cells.get(k);
+    if (!g) cells.set(k, (g = { m: [], bright: [] }));
+    tree.compose(p.set(it.x, it.y, it.z), q.setFromAxisAngle(up, it.rot), s.set(it.s, it.s * (it.sy ?? 1), it.s));
+    footMatrices(kit.footings[i % kit.footings.length], tree, ground, g.m);
+    while (g.bright.length < g.m.length) g.bright.push(it.bright ?? 1);
+  });
+  const c = new THREE.Color();
+  for (const g of cells.values()) {
+    const mesh = new THREE.InstancedMesh(kit.foot, kit.trunkMat, g.m.length);
+    g.m.forEach((m, i) => {
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, c.setScalar(g.bright[i]));
+    });
+    mesh.computeBoundingSphere();
+    root.add(mesh);
   }
 }
 
@@ -1450,7 +1479,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     }
     // Big cells: a tree is a handful of triangles, a draw call is what costs.
     instancedCards(root, cardMat, all, TREE_CELL);
-    if (giants.length) instancedJungle(root, buildJungleKit(b), giants, TREE_CELL);
+    if (giants.length) instancedJungle(root, buildJungleKit(b), giants, TREE_CELL, (x, z) => stage.heightAt(x, z));
   }
 
   // ---------------------------------------------------------------- grass & flowers

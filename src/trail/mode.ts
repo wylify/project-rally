@@ -167,7 +167,7 @@ const OFF_SCAN = 600;
  *  trail may still be judged at when off the trail (TrailRun.follow). */
 const FOLLOW_BACK = 60;
 /** Room beyond the trail's edge either side still counted as through the
- *  finish (m): its gantry's posts stand out there. */
+ *  finish (m), outside its smoke sticks. */
 const FINISH_REACH = 6;
 
 /** Metres past a gate (along the trail) from which it counts as missed:

@@ -3,10 +3,11 @@
 // smoke columns animate, and that tyre tracks lie on the ground facing up.
 //   deno run -A --unstable-sloppy-imports scripts/marks-check.ts
 import * as THREE from 'three';
+import { RALLY_GEOMETRY } from '../src/vehicle.ts';
 import { knock } from '../src/knock.ts';
 import { TRAIL_BIOMES } from '../src/trail/biomes.ts';
 import { buildBrokenBushes, buildCairns, buildFlags, buildGateSticks, marksShared } from '../src/trail/marks.ts';
-import { SMOKE_ANIMATED, SmokeField } from '../src/trail/smoke.ts';
+import { SMOKE_ANIMATED, SMOKE_FADE, SmokeField } from '../src/trail/smoke.ts';
 import { tyreTrackGeometry } from '../src/trail/tyreTracks.ts';
 import type { Gate } from '../src/trail/types.ts';
 import type { Vehicle } from '../src/vehicle.ts';
@@ -54,6 +55,9 @@ const car = {
   q: new THREE.Quaternion(),
   up: new THREE.Vector3(0, 1, 0),
   params: { mass: 1500 },
+  geometry: RALLY_GEOMETRY,
+  forward: new THREE.Vector3(0, 0, 1),
+  right: new THREE.Vector3(-1, 0, 0),
   impact: 0,
   hits: [],
 } as unknown as Vehicle;
@@ -63,7 +67,11 @@ smoke.update(cam, 1 / 60);
 const matrix = new THREE.Matrix4();
 mesh.getMatrixAt(1, matrix);
 check('knock: the car knocks a stick over', car.impact > 0);
-check('knock: its smoke goes out', matrix.elements[0] === 0);
+const aGone = mesh.geometry.getAttribute('aGone');
+check('knock: its smoke is cut off but hangs on', matrix.elements[0] === 1 && aGone.getX(1) > 0 && aGone.getX(0) === 0);
+for (let k = 0; k < Math.ceil(SMOKE_FADE * 60) + 1; k++) smoke.update(cam, 1 / 60);
+mesh.getMatrixAt(1, matrix);
+check('knock: then it is gone', matrix.elements[0] === 0);
 const loose = owner.children.find((c) => c.type === 'Group')?.children[0] as THREE.Mesh | undefined;
 const col = loose?.geometry.getAttribute('color');
 const want = new THREE.Color(hit.color);
@@ -74,7 +82,7 @@ check('knock: loose geometry is listed as shared', !!loose && marksShared().incl
 knock.reset();
 smoke.update(cam, 1 / 60);
 mesh.getMatrixAt(1, matrix);
-check('knock: a restart stands it up again, smoke too', matrix.elements[0] === 1);
+check('knock: a restart stands it up again, smoke too', matrix.elements[0] === 1 && aGone.getX(1) === 0);
 mesh.dispose();
 smoke.update(cam, 1 / 60);
 check('smoke: a disposed mesh leaves the field', smoke.animated.length === 0);

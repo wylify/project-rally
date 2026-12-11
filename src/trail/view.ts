@@ -31,7 +31,7 @@ import type { CardInst, Inst } from '../stageMesh';
 import { fbm, lerp, mulberry32, smoothstep, valueNoise } from '../noise';
 import { knock } from '../knock';
 import { gateFacing } from './gates';
-import { buildBrokenBushes, buildCairns, buildFlags, buildGateSticks, marksShared } from './marks';
+import { buildBrokenBushes, buildCairns, buildFinishSticks, buildFlags, buildGateSticks, marksShared } from './marks';
 import { rubble } from './rubble';
 import { cacti } from './cactus';
 import { SmokeField } from './smoke';
@@ -144,6 +144,11 @@ export class TrailView extends EndlessView {
 
   /** No rally marker poles: cairns, tracks and smoke sticks mark a trail. */
   protected override get markerPoles(): boolean {
+    return false;
+  }
+
+  /** No finish gantry: the finish is a chequered smoke gate (dressPiece). */
+  protected override get finishGantry(): boolean {
     return false;
   }
 
@@ -527,6 +532,12 @@ export class TrailView extends EndlessView {
       const sticks = buildGateSticks(group, gates, tr, ground, tr.trailBiome.smoke);
       this.smoke.build(group, sticks);
       // (Coloured loose-stick geometries are made on first use.)
+      for (const m of marksShared()) this.kit.shared.add(m);
+    }
+    // The finish: its own chequered smoke gate.
+    const fin = tr.finishIndex;
+    if (fin >= pc.a && fin < pc.b && fin < tr.final) {
+      this.smoke.build(group, buildFinishSticks(group, fin, Math.max(4, tr.halfAt(fin) + 2), tr, ground));
       for (const m of marksShared()) this.kit.shared.add(m);
     }
     yield;
