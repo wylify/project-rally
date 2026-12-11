@@ -274,7 +274,7 @@ class Kit {
     let k = this.jungleKits.get(bm.id);
     if (!k) {
       k = buildJungleKit(bm);
-      for (const g of [...k.trunks, ...k.crowns, ...k.lianas, k.trunkMat, k.crownMat, k.lianaMat, k.crownMat.uniforms.uMap.value, k.trunkMat.uniforms.uMap.value, k.lianaMat.uniforms.uMap.value]) if (g) this.shared.add(g);
+      for (const g of [...k.trunks, ...k.crowns, ...k.lianas, k.foot, k.trunkMat, k.crownMat, k.lianaMat, k.crownMat.uniforms.uMap.value, k.trunkMat.uniforms.uMap.value, k.lianaMat.uniforms.uMap.value]) if (g) this.shared.add(g);
       this.jungleKits.set(bm.id, k);
     }
     return k;
@@ -802,7 +802,7 @@ export class EndlessView {
       const all: CardInst[] = [];
       for (const [sp, list] of by) {
         if (sp === 'jungle' && !jungleAsCards()) {
-          instancedJungle(group, this.kit.jungle(bm), list, 1e6);
+          instancedJungle(group, this.kit.jungle(bm), list, 1e6, (x, z) => this.track.heightAt(x, z));
           continue;
         }
         const rects = set.rects.get(sp) ?? set.rects.get('pine')!;
@@ -1121,7 +1121,7 @@ export class EndlessView {
     };
     gantry(tr.startIndex, 0x2a7a3a, 'START');
     if (this.sectorGantries) for (const m of tr.boundariesIn(pc.a, pc.b)) gantry(m, 0x2a4a9a, `SECTOR ${tr.sectorOf(m) + 1}`);
-    if (Number.isFinite(tr.finishIndex)) gantry(tr.finishIndex, 0xb02a2a, 'FINISH');
+    if (this.finishGantry && Number.isFinite(tr.finishIndex)) gantry(tr.finishIndex, 0xb02a2a, 'FINISH');
     yield* this.dressPiece(pc, group);
   }
 
@@ -1178,6 +1178,11 @@ export class EndlessView {
 
   /** Whether the road has its red and white marker poles every 16 m. */
   protected get markerPoles(): boolean {
+    return true;
+  }
+
+  /** Whether the finish has its gantry. */
+  protected get finishGantry(): boolean {
     return true;
   }
 

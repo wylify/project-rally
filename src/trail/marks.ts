@@ -61,6 +61,8 @@ interface Kit {
   mat: THREE.ShaderMaterial;
   cloth: THREE.ShaderMaterial;
   stick: THREE.BufferGeometry;
+  /** The finish's sticks: chequered boards on both faces. */
+  finishStick: THREE.BufferGeometry;
   /** Coloured copies of the stick, for knocked-over ones (a loose mesh has no instance colour). */
   loose: Map<number, THREE.BufferGeometry>;
   cairn: THREE.BufferGeometry;
@@ -76,6 +78,7 @@ function marksKit(): Kit {
     mat: retroMaterial({ spec: 0.15, gloss: 20 }),
     cloth: retroMaterial({ side: THREE.DoubleSide }),
     stick: stickGeometry(),
+    finishStick: finishStickGeometry(),
     loose: new Map(),
     cairn: cairnGeometry(),
     flag: flagGeometry(),
@@ -87,7 +90,7 @@ function marksKit(): Kit {
  *  disposes its groups (EndlessView.disposeObj) must skip these. */
 export function marksShared(): (THREE.BufferGeometry | THREE.Material)[] {
   const k = marksKit();
-  return [k.mat, k.cloth, k.stick, k.cairn, k.flag, k.bush, ...k.loose.values()];
+  return [k.mat, k.cloth, k.stick, k.finishStick, k.cairn, k.flag, k.bush, ...k.loose.values()];
 }
 
 /** All of `list` in one InstancedMesh under `owner` (stageMesh's `instanced`
@@ -120,15 +123,33 @@ function oneMesh(owner: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Ma
  *  canisters. */
 function stickGeometry(): THREE.BufferGeometry {
   const board = (color: number, z: number, turn: number) => colorGeo(new THREE.PlaneGeometry(0.9, 0.56).rotateY(turn).translate(0, 0.66, z), color);
-  return mergeGeometries([
-    board(0xffffff, -0.062, Math.PI),
-    board(0x26231f, -0.05, 0),
+  return mergeGeometries([board(0xffffff, -0.062, Math.PI), board(0x26231f, -0.05, 0), ...postAndCanister()])!;
+}
+
+/** As stickGeometry, with a bigger chequered flag board facing both ways. */
+function finishStickGeometry(): THREE.BufferGeometry {
+  const COLS = 4;
+  const ROWS = 3;
+  const SQ = 0.26;
+  const parts: THREE.BufferGeometry[] = [];
+  for (const [z, turn] of [[-0.062, Math.PI], [-0.05, 0]])
+    for (let c = 0; c < COLS; c++)
+      for (let r = 0; r < ROWS; r++) {
+        const x = (c - (COLS - 1) / 2) * SQ;
+        const y = 0.66 + (r - (ROWS - 1) / 2) * SQ;
+        parts.push(colorGeo(new THREE.PlaneGeometry(SQ, SQ).rotateY(turn).translate(x, y, z), (c + r) % 2 ? 0xf4f4f0 : 0x121214));
+      }
+  return mergeGeometries([...parts, ...postAndCanister()])!;
+}
+
+function postAndCanister(): THREE.BufferGeometry[] {
+  return [
     colorGeo(new THREE.BoxGeometry(0.09, 1.3, 0.09).translate(0, 0.65, 0), 0x6a5844),
     // A band under the canister shows the colour even after the smoke thins.
     colorGeo(new THREE.BoxGeometry(0.12, 0.16, 0.12).translate(0, 1.04, 0), 0xd8d8d8),
     colorGeo(new THREE.CylinderGeometry(0.12, 0.12, 0.28, 7).translate(0, 1.42, 0), 0xffffff),
     colorGeo(new THREE.CylinderGeometry(0.065, 0.09, 0.05, 7).translate(0, 1.585, 0), 0x303030),
-  ])!;
+  ];
 }
 
 /** The stick geometry with `color` baked into its vertices. */
@@ -151,9 +172,9 @@ function looseStick(color: number): THREE.BufferGeometry {
  * how that copy keeps its colour without a draw call per colour for the
  * standing ones.
  */
-function knockPart(im: THREE.InstancedMesh, index: number, color: number): Part {
+function knockPart(im: THREE.InstancedMesh, index: number, geometry: THREE.BufferGeometry): Part {
   const proxy = {
-    geometry: looseStick(color),
+    geometry,
     material: im.material,
     instanceMatrix: im.instanceMatrix,
     setMatrixAt: (i: number, m: THREE.Matrix4) => im.setMatrixAt(i, m),
@@ -186,11 +207,32 @@ export function buildGateSticks(owner: THREE.Object3D, gates: readonly Gate[], r
   const refs = oneMesh(owner, k.stick, k.mat, list);
   return list.map((it, i) => {
     const part = refs[i];
-    knock.add(owner, 'smokeStick', it, [knockPart(part.mesh as THREE.InstancedMesh, part.index, it.color)]);
+    knock.add(owner, 'smokeStick', it, [knockPart(part.mesh as THREE.InstancedMesh, part.index, looseStick(it.color))]);
     // (A route gate's smoke drifts on through it, away from the way in.)
     const [fx, fz] = gateFacing(road, it.gate);
     const on = it.gate.warn ? 0 : SMOKE_ON;
     return { x: it.x, y: it.y, z: it.z, color: it.color, side: it.side, gate: it.gate, part, leanX: fx * on, leanZ: fz * on };
+  });
+}
+
+/**
+ * The finish: a smoke gate of its own, chequered sticks and smoke, standing on
+ * sample `index` square to the trail, `half` out each side. Returns what
+ * smoke.ts takes. (Only the look: where the run ends is mode.ts's.)
+ */
+export function buildFinishSticks(owner: THREE.Object3D, index: number, half: number, road: RoadLine, ground: (x: number, z: number) => number) {
+  const [dx, dz] = gateFacing(road, { index, half, warn: false });
+  const list: Inst[] = [-1, 1].map((k) => {
+    const x = road.xs[index] - dz * k * half;
+    const z = road.zs[index] + dx * k * half;
+    return { x, z, y: ground(x, z), rot: Math.atan2(dx, dz), s: 1.15 };
+  });
+  const k = marksKit();
+  const refs = oneMesh(owner, k.finishStick, k.mat, list);
+  return list.map((it, i) => {
+    const part = knockPart(refs[i].mesh as THREE.InstancedMesh, refs[i].index, k.finishStick);
+    knock.add(owner, 'smokeStick', it, [part]);
+    return { x: it.x, y: it.y, z: it.z, color: 0xffffff, checker: true, part: refs[i], leanX: dx * SMOKE_ON, leanZ: dz * SMOKE_ON };
   });
 }
 

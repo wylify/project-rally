@@ -435,7 +435,7 @@ function* buildScene(spec: SceneSpec, quality: number, dress?: SceneDresser): Ge
     if (giants.length) {
       const kit = buildJungleKit(b);
       owned.push(kit.crownMat.uniforms.uMap.value as THREE.Texture, kit.trunkMat.uniforms.uMap.value as THREE.Texture, kit.lianaMat.uniforms.uMap.value as THREE.Texture);
-      instancedJungle(root, kit, giants, 500);
+      instancedJungle(root, kit, giants, 500, (x, z) => land.height(x, z));
     }
     if (all.length) {
       const mat = retroMaterial({ map: atlas.tex, cards: true, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1 });

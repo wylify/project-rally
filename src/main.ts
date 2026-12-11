@@ -3747,7 +3747,10 @@ function frame(now: number): void {
       chase.orbitIn.x = input.orbit.x;
       chase.orbitIn.y = input.orbit.y;
       chase.lookSpeed = settings.padLookSpeed;
-      chase.update(dt, car, stage, rough * 10, { p: renderP, q: renderQ });
+      // (The bonnet eye rides on the body as drawn: the buggy's lifts and tips
+      // off the physics pose over bumps, and would come up through the camera.)
+      const eyeOn = chase.inside ? { p: carMesh.body.position, q: carMesh.body.quaternion } : { p: renderP, q: renderQ };
+      chase.update(dt, car, stage, rough * 10, eyeOn);
       // Console only: a fixed camera to look at the scenery (game.view = [x, y, z, tx, ty, tz]).
       if (debugView) {
         chase.camera.position.set(debugView[0], debugView[1], debugView[2]);

@@ -17,6 +17,8 @@ import { SMOKE_BASE } from './marks';
 export const SMOKE_ANIMATED = 6;
 /** Height of a column (m). */
 export const SMOKE_HEIGHT = 11;
+/** How long the smoke in the air hangs on once its stick is knocked down (s). */
+export const SMOKE_FADE = 3.2;
 
 /** Rows of quads up a column, for the bend. */
 const ROWS = 6;
@@ -32,7 +34,10 @@ export interface SmokeColumnAt {
   y: number;
   z: number;
   color: number;
-  /** The stick under it: the column goes out while the stick is knocked over. */
+  /** Chequered black and white smoke (the finish), instead of `color`. */
+  checker?: boolean;
+  /** The stick under it: knocked over, it stops smoking, and the smoke already
+   *  up drifts off and fades. */
   part?: Part;
   /** Its own lean on the ground (m at the top, per LEAN), besides the wind:
    *  a gate's smoke drifts on through it, away from the way in. */
@@ -76,6 +81,10 @@ const vertex = /* glsl */ `
   attribute float aClock;
   attribute float aSeed;
   attribute vec2 aLean;
+  attribute float aGone;
+  varying float vGone;
+  attribute float aChecker;
+  varying float vChecker;
   varying vec2 vUv;
   varying float vSeed;
   varying float vClock;
@@ -84,19 +93,23 @@ const vertex = /* glsl */ `
   void main() {
     float h = position.y;
     vec3 base = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-    // 0 while the stick is down.
+    // 0 once the stick's smoke has all gone.
     float on = length(instanceMatrix[0].xyz);
     vec2 to = cameraPosition.xz - base.xz;
     float flat2 = max(length(to), 0.001);
     vec2 right = vec2(to.y, -to.x) / flat2;
     // Far off, a column is drawn fatter so it still reads as the route sign.
     float far = 1.0 + 0.9 * smoothstep(60.0, 220.0, flat2);
-    float w = mix(${W0.toFixed(2)}, ${W1.toFixed(2)}, pow(h, 0.7)) * far * on;
+    // Cut off from its stick, the smoke spreads as it goes.
+    float w = mix(${W0.toFixed(2)}, ${W1.toFixed(2)}, pow(h, 0.7)) * far * on * (1.0 + aGone * 0.3);
     float wob = (sin(aClock * 1.3 + aSeed * 40.0 - h * 5.0) * 0.45 + sin(aClock * 2.2 + aSeed * 17.0 - h * 11.0) * 0.2) * h;
     vec2 drift = (uSmokeWind + aLean) * ${LEAN.toFixed(2)} * pow(h, 1.6);
     vec3 world = base;
     world.y += ${SMOKE_BASE.toFixed(2)} + h * ${SMOKE_HEIGHT.toFixed(2)} * on;
-    world.xz += (drift + right * (position.x * w + wob)) * on;
+    world.xz += (drift + uSmokeWind * aGone * 1.4 + right * (position.x * w + wob)) * on;
+    world.y += aGone * 0.5 * on;
+    vGone = aGone;
+    vChecker = aChecker;
     vUv = vec2(position.x * 0.5 + 0.5, h);
     vSeed = aSeed;
     vClock = aClock;
@@ -111,6 +124,8 @@ const fragment = /* glsl */ `
   uniform vec3 uAmbient;
   uniform float uFogShare;
   varying vec2 vUv;
+  varying float vGone;
+  varying float vChecker;
   varying float vSeed;
   varying float vClock;
   varying vec3 vColor;
@@ -127,6 +142,13 @@ const fragment = /* glsl */ `
     float rise = smoothstep(0.0, 0.025, h) * (1.0 - smoothstep(0.55, 1.0, h + (0.5 - a.a) * 0.3));
     float dist = length(vWorld - cameraPosition);
     float alpha = side * rise * mix(0.55, 1.0, body) * mix(1.0, 0.7, h);
+    // No new smoke from a downed stick: the empty air climbs up the column,
+    // raggedly, while what is left thins out.
+    if (vGone > 0.0) {
+      float front = vGone / ${SMOKE_FADE.toFixed(2)} * 0.7;
+      alpha *= smoothstep(front - 0.18, front + 0.08, h + (b.a - 0.5) * 0.12);
+      alpha *= 1.0 - smoothstep(0.25, 1.0, vGone / ${SMOKE_FADE.toFixed(2)});
+    }
     // Thin out when the camera is about to pass through it.
     alpha *= smoothstep(1.0, 5.0, dist);
     if (alpha < 0.02) discard;
@@ -134,8 +156,11 @@ const fragment = /* glsl */ `
     // Lit by the day, with a floor so the colour still reads at night.
     vec3 light = clamp(uAmbient + uSunColor * 0.65, vec3(0.45), vec3(1.15));
     float shade = 0.72 + 0.5 * (a.r * 0.6 + b.r * 0.4) - 0.1 * x * sign(uSunDir.x);
-    vec3 c = vColor * shade * light;
-    c = mix(c, vec3(0.92) * light, 0.16 * h);
+    vec3 tone = vColor;
+    // The finish: rising black and white squares, two across.
+    if (vChecker > 0.5) tone *= mod(floor(h * 9.0 - vClock * 1.2) + step(0.0, x), 2.0) < 0.5 ? 0.07 : 1.0;
+    vec3 c = tone * shade * light;
+    c = mix(c, vec3(0.92) * light, (vChecker > 0.5 ? 0.04 : 0.16) * h);
 
     // The retro haze, held back a little (it is a signal), but complete before
     // the far clip like everything else.
@@ -158,6 +183,7 @@ interface Column {
   z: number;
   part?: Part;
   clock: THREE.InstancedBufferAttribute;
+  gone: THREE.InstancedBufferAttribute;
   out: boolean;
 }
 
@@ -208,6 +234,11 @@ export class SmokeField {
     const geo = this.quad.clone();
     const clock = new THREE.InstancedBufferAttribute(new Float32Array(at.length), 1);
     clock.setUsage(THREE.DynamicDrawUsage);
+    const gone = new THREE.InstancedBufferAttribute(new Float32Array(at.length), 1);
+    gone.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aGone', gone);
+    const checker = new Float32Array(at.length);
+    geo.setAttribute('aChecker', new THREE.InstancedBufferAttribute(checker, 1));
     const seed = new Float32Array(at.length);
     const lean = new Float32Array(at.length * 2);
     geo.setAttribute('aClock', clock);
@@ -221,6 +252,7 @@ export class SmokeField {
       // A different still frame for each.
       const r = (this.count++ * 0.618034) % 1;
       seed[i] = r;
+      checker[i] = s.checker ? 1 : 0;
       lean[i * 2] = s.leanX ?? 0;
       lean[i * 2 + 1] = s.leanZ ?? 0;
       clock.setX(i, r * 20);
@@ -228,11 +260,11 @@ export class SmokeField {
       mesh.setColorAt(i, c.set(s.color));
       box.expandByPoint(new THREE.Vector3(s.x, s.y, s.z));
       box.expandByPoint(new THREE.Vector3(s.x, s.y + SMOKE_BASE + SMOKE_HEIGHT, s.z));
-      return { mesh, index: i, x: s.x, y: s.y, z: s.z, part: s.part, clock, out: false };
+      return { mesh, index: i, x: s.x, y: s.y, z: s.z, part: s.part, clock, gone, out: false };
     });
     // The shader widens and leans them past their instance points.
     mesh.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-    mesh.boundingSphere.radius += W1 * 2 + LEAN * 1.5;
+    mesh.boundingSphere.radius += W1 * 2 + LEAN * 1.5 + SMOKE_FADE * 2;
     this.columns.set(mesh, list);
     mesh.addEventListener('dispose', () => {
       this.columns.delete(mesh);
@@ -244,7 +276,7 @@ export class SmokeField {
 
   /**
    * Once a frame: advances the clocks of the SMOKE_ANIMATED columns nearest the
-   * camera, and puts out those whose stick is knocked over (back on a restart).
+   * camera, and fades out those whose stick is knocked over (back on a restart).
    */
   update(camera: { x: number; y: number; z: number }, dt: number): void {
     const near = this.near;
@@ -252,7 +284,7 @@ export class SmokeField {
     near.length = 0;
     for (const list of this.columns.values())
       for (const col of list) {
-        if (col.part) this.follow(col);
+        if (col.part) this.follow(col, dt);
         if (col.out) continue;
         const q = (col.x - camera.x) ** 2 + (col.z - camera.z) ** 2;
         if (near.length === SMOKE_ANIMATED && q >= d[SMOKE_ANIMATED - 1]) continue;
@@ -277,14 +309,34 @@ export class SmokeField {
     return this.near;
   }
 
-  /** knock.ts hides a standing stick with a zero matrix: its smoke goes with it. */
-  private follow(col: Column): void {
+  /** knock.ts hides a standing stick with a zero matrix: its smoke is cut off
+   *  and fades over SMOKE_FADE, then the column is not drawn. */
+  private follow(col: Column, dt: number): void {
     const part = col.part!;
     const out = (part.mesh as THREE.InstancedMesh).instanceMatrix.array[part.index * 16 + 5] === 0;
-    if (out === col.out) return;
-    col.out = out;
+    const i = col.index;
+    let gone = col.gone.getX(i);
+    if (out) {
+      if (gone >= SMOKE_FADE) return void (col.out = true);
+      // (Never 0 while down, so the shader knows.)
+      gone = Math.min(SMOKE_FADE, gone + Math.max(dt, 1e-4));
+      col.clock.setX(i, col.clock.getX(i) + dt);
+      col.clock.needsUpdate = true;
+      col.gone.setX(i, gone);
+      col.gone.needsUpdate = true;
+      col.out = true;
+      if (gone >= SMOKE_FADE) this.place(col, false);
+    } else if (col.out) {
+      col.out = false;
+      col.gone.setX(i, 0);
+      col.gone.needsUpdate = true;
+      this.place(col, true);
+    }
+  }
+
+  private place(col: Column, on: boolean): void {
     const m = new THREE.Matrix4();
-    if (out) m.makeScale(0, 0, 0).setPosition(col.x, col.y, col.z);
+    if (!on) m.makeScale(0, 0, 0).setPosition(col.x, col.y, col.z);
     else m.makeTranslation(col.x, col.y, col.z);
     col.mesh.setMatrixAt(col.index, m);
     col.mesh.instanceMatrix.needsUpdate = true;
