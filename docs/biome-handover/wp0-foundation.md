@@ -29,7 +29,11 @@ farmland. `docks` has none: shore lands never change (see `neighboursOf`), so it
 ## Checks (all run on this branch)
 
 - `deno run -A npm:typescript/tsc --noEmit -p .`: clean
-- `scripts/fingerprint.ts 120` with the endless rows on the old modulus (`BIOMES[k % 16]`): identical to `docs/baselines/fingerprint-120.txt`
+- `scripts/fingerprint.ts 120` with the endless rows on the old modulus (`BIOMES[k % 16]`): every row whose id
+  is in the baseline is identical (212). The other 10 are random builds: `randomBuild` picks the landscape from
+  `PARAMS` B's options, which now has 20 entries, so the script feeds them different builds. Rebuilt with the B
+  options cut to the first 16, all 42 random-build rows match the baseline. To re-record the baseline for era 2,
+  run the script as is once this merges.
 - `scripts/trail-fingerprint.ts`, `crash-bench`: identical
 - `tire-bench`: the driving table is identical; the recommendation tally loops over every landscape, so the new
   ones add rows and counts. Limited to the original 16 (`BIOMES.slice(0, 16)`) it is byte-identical. Re-record
