@@ -513,8 +513,7 @@ Where so, the note wins.
 - **A real phone.**
 - **Freeze the 6 stages: DONE (0.27.0).** `docs/baselines/trail-fingerprint.txt` is the frozen baseline; trail
   records moved to `trail:best2:` and the old ones are cleared on start.
-- **Release:** version 0.27.0; README "Trail mode" section is written (add the builder, colours and resets once
-  merged); What's New draft below.
+- **Release: DONE.** Version 0.27.0, What's New entry in `src/version.ts`, README "Trail mode" section updated.
 - **Merge to `main` and push** (the user's call).
 
 **What's New draft** (for `CHANGELOG` in `src/version.ts` at release; update once the open sessions land):

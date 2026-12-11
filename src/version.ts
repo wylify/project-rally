@@ -15,6 +15,21 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.27.0',
+    date: '2026-12-11',
+    title: 'Trail mode',
+    notes: [
+      'A second game: switch the main menu from RALLY to TRAIL for off-road racing in a Baja Bug across desert, moorland, alpine meadows and jungle.',
+      'No road to follow: find your own line across open ground through every smoke gate, in order. An arrow points to the next one, and some gates have two ways to reach them.',
+      'Six trail stages built for speed, terrain or a mix, each with a stage screen before the start, plus a Trail Builder for seeded, shared, saved and endless trails with your own conditions and options.',
+      'Pick the bug\'s colors and racing number, knock over cacti, push through bushes, climb rocks and land big jumps. Press T during a trail run to tune the bug.',
+      'Mud pools in rally and trail slow you down in muddy landscapes, more so in the rain.',
+      'Rally: jump and landing sounds, ruts on loose roads, bushes you can push through and cacti that fall over, racing numbers, a tidier car picker, and a car that no longer gets flung after rolling onto its side.',
+      'Rally: the gearbox no longer hunts between gears on slow climbs, and the hood camera no longer clips into the car.',
+      'The game now uses US English.',
+    ],
+  },
+  {
     version: '0.26.3',
     date: '2026-12-09',
     title: 'Better jungle trees',
