@@ -7,7 +7,9 @@ import { specFromSeed, withLevels, biomeById } from '../src/tracks.ts';
 import { applySeason } from '../src/seasons.ts';
 import { EndlessTrack } from '../src/endless.ts';
 import { BIOMES, ERA, newerBiome } from '../src/biomes.ts';
+import type { Obstacle } from '../src/stage.ts';
 import { CORE, districtAt } from '../src/districts.ts';
+import { crossedByRoad, layoutPlot, toWorld } from '../src/townKit.ts';
 
 const n = Number(Deno.args[0] ?? 6);
 const era2 = BIOMES.filter((b) => b.era === 2);
@@ -57,6 +59,18 @@ for (const b of era2) {
           }
       const onPlot = st.obstacles.filter((o) => (o.kind === 'tree' || o.kind === 'rock') && st.fabricIndex.covers(o.x, o.z));
       if (onPlot.length) throw new Error(`${onPlot.length} trees or rocks on plots`);
+      // The town kit (WP3a): every building of a front or second row is solid.
+      const tmp: Obstacle[] = [];
+      let solid = 0;
+      for (const p of fab.plots) {
+        if (p.row > 1) continue;
+        for (const bp of layoutPlot(p, st.biome.family!).buildings) {
+          const c = toWorld(p.x, p.z, p.rot, bp.lx, bp.lz);
+          if (!st.obstaclesNear(c.x, c.z, tmp).some((o) => o.box && Math.hypot(o.box.cx - c.x, o.box.cz - c.z) < 0.01)) throw new Error(`plot ${p.id}: a building has no collider`);
+          solid++;
+        }
+      }
+      console.log(`             town kit: ${solid} solid buildings`);
     } catch (e) {
       fails++;
       console.log(`seed ${seed}: FAILED`, e);
@@ -74,6 +88,8 @@ for (const b of era2) {
     }
     console.log(`endless 10 km: ${(t.length / 1000).toFixed(1)} km, lands ${[...seen].join(' > ')}, blocks ${shapes.join(' ')}`);
     const ep = t.fabricIndex.plots;
+    const crossed = ep.filter((p) => crossedByRoad(p, t)).length;
+    console.log(`               plots the finished road crosses: ${crossed}`);
     console.log(`               fabric: ${t.fabrics.size} stretches, ${ep.length} plots, ${[...t.fabrics.values()].reduce((a, f) => a + f.links.length, 0)} links`);
   } catch (e) {
     fails++;

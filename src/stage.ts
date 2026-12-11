@@ -21,6 +21,7 @@ import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAUL
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { densityAt, denseHook, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
+import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
 import type { Fullness } from './districts';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
@@ -844,6 +845,8 @@ export class Stage implements Track {
     const full = this.fullness;
     this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, { blocked: (x, z) => this.blockedByStructure(x, z) });
     this.fabricIndex.add(this.fabric);
+    // What the car can hit of it (townKit.ts draws the same layouts).
+    if (this.biome.family) for (const c of kitColliders(this.fabric, this.biome.family, this)) this.addObstacle(c.o);
   }
 
   /** Kept free of trees: in or near a field or the village. The margin is
