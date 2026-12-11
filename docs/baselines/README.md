@@ -35,3 +35,8 @@ verge already uses), so tyre advice and the tyre bench are identical; era check 
 Times and ghosts on stages with mud are still slower than before, since the pools slow the car.
 `trail-fingerprint-wip.txt` was re-recorded with one new column (`mudN:hash`, the pools each trail gets); every
 older column is unchanged and the streamed and one-go builds still match on every trail.
+
+**Trail side ways and mud colours (docs/trail-handover/wp7-paths7-handover.md):** rally era check, tyre bench,
+crash bench and the 120-seed fingerprint are identical; only the colour of rally mud changed.
+`trail-fingerprint-wip.txt` was re-recorded: the ground of trails with side ways changed. Streamed and one-go
+builds still match on every trail.
