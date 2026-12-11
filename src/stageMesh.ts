@@ -7,7 +7,9 @@ import { addVistas } from './vistaMesh';
 import { addEnds } from './endsMesh';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, ROCKINESS, Stage } from './stage';
+import { ROAD_HALF, ROCKINESS, SHRUB_SOFT, Stage } from './stage';
+import { cacti } from './trail/cactus';
+import { LOOSE_BRAKE, addWearRuts, wearRutMaterial } from './wearRuts';
 import type { Bridge, Obstacle, Prop } from './stage';
 import type { River } from './river';
 import { knock } from './knock';
@@ -593,6 +595,9 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     if (o.kind !== 'tree') continue;
     const h = ((o.x * 13.1 + o.z * 7.7) % 1 + 1) % 1;
     const sp = (o.sp as Species | undefined) ?? (b.species.palm && sandAt(o.x, o.z) > 0.4 ? 'palm' : pick(h));
+    // What is drawn is what the car meets: bushes give way, cacti fall over.
+    if (sp === 'shrub') o.soft = SHRUB_SOFT;
+    else if (sp === 'cactus') o.knock = true;
     trees.push({ x: o.x, z: o.z, y: stage.heightAt(o.x, o.z) - 0.15, rot: h * 6.28, s: o.scale, sp, bright: 0.85 + h * 0.3 });
   }
   /** Inside a tunnel cutting, a stream or a landmark: nothing grows here. */
@@ -609,10 +614,10 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     }
     return stage.landmarks.some((m) => (x - m.x) ** 2 + (z - m.z) ** 2 < landmarkClear(m) ** 2);
   };
-  // Everything with a trunk scattered below gets a collider too (bushes stay soft).
+  // Everything scattered below gets a collider too (bushes soft, cacti knocked over).
   const solids: Obstacle[] = [];
   const solid = (x: number, z: number, s: number, sp: Species) => {
-    if (sp !== 'shrub') solids.push({ x, z, r: 0.35 * s, kind: 'tree', scale: s });
+    solids.push({ x, z, r: 0.35 * s, kind: 'tree', scale: s, sp, ...(sp === 'shrub' ? { soft: SHRUB_SOFT } : sp === 'cactus' ? { knock: true } : {}) });
   };
   // Background forest: dense patches with clearings.
   const W = (stage.nx - 1) * CELL;
@@ -1260,7 +1265,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         if ((c === 2 || c === 4) && !town && !bridge) tmp.multiplyScalar(kind === 'tarmac' ? 1 : rut);
         // Brake streaks in the wheel tracks before slow corners, and the line worn through them.
         if (!town && !bridge && stage.brake) {
-          if (c === 2 || c === 4) tmp.multiplyScalar(1 - 0.32 * stage.brake[i]);
+          if (c === 2 || c === 4) tmp.multiplyScalar(1 - ((kind ?? b.roadKind) === 'tarmac' ? 0.32 : LOOSE_BRAKE) * stage.brake[i]);
           const cut = stage.cut[i];
           const loose = (kind ?? b.roadKind) !== 'tarmac';
           if (cut !== 0 && loose) {
@@ -1392,6 +1397,15 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     }
   }
 
+  // ---------------------------------------------------------------- brake ruts
+  {
+    const loose = (i: number) => (stage.roadKindAt(i) ?? b.roadKind) !== 'tarmac';
+    addWearRuts(root, stage, 0, stage.length - 1, (i) => {
+      if (!loose(i) || stage.tunnelIdx(i) || (stage.town && i >= stage.town[0] && i <= stage.town[1]) || stage.bridges.some((br) => Math.abs(br.i - i) <= br.half + 1)) return null;
+      return { brake: stage.brake[i], cut: stage.cut[i], hw: stage.hw[i] };
+    }, wearRutMaterial(b.roadKind === 'snow'), b.seed);
+  }
+
   // ---------------------------------------------------------------- trees & bushes
   {
     // Every kind of tree, and the undergrowth, from one shared texture: one
@@ -1449,7 +1463,10 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       for (const it of list) all.push({ ...it, card: atlas.rects[bushCard], w: 2.4, h: 1.6, wind: 0.6 });
     }
     // Big cells: a tree is a handful of triangles, a draw call is what costs.
-    instancedCards(root, cardMat, all, TREE_CELL);
+    const cards = instancedCards(root, cardMat, all, TREE_CELL);
+    // (`trees` carry their species; the undergrowth added since does not.)
+    cacti.attach(root, (x, z) => stage.heightAt(x, z));
+    cacti.register(root, all, cards, (owner, at, parts) => knock.add(owner, 'cactus', at, parts));
     if (giants.length) instancedJungle(root, buildJungleKit(b), giants, TREE_CELL);
   }
 

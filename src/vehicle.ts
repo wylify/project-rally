@@ -1148,6 +1148,7 @@ export class Vehicle {
 
   private collideObstacles(stage: Stage, dt: number): void {
     const list = stage.obstaclesNear(this.p.x, this.p.z, tmp.obs);
+    stage.bushesNear?.(this.p.x, this.p.z, list);
     let inBrush: Obstacle | null = null;
     if (!list.length) {
       this.brushed = null;
@@ -1300,7 +1301,7 @@ export class Vehicle {
   }
 
   /** Size (scale) of the bush the car is pushing through, 0 when in none.
-   *  Read by the off-road sound. Always 0 on rally stages (no soft obstacles). */
+   *  Read by the off-road sound. */
   inBush = 0;
   /** The bush the car is pushing through (one knock per bush). */
   private brushed: Obstacle | null = null;

@@ -27,6 +27,8 @@ import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
 import type { MudPatch } from './mud';
 import type { Prop, Stage } from './stage';
 import { knock } from './knock';
+import { cacti } from './trail/cactus';
+import { LOOSE_BRAKE, addWearRuts, wearRutMaterial } from './wearRuts';
 import { fleet, surfGeometry, surfMaterial } from './coastMesh';
 import { ROAD_HALF, farLandFor } from './stage';
 import { buildJungleKit, jungleAsCards, type JungleKit } from './jungleTree';
@@ -392,6 +394,9 @@ export class EndlessView {
   /** Surf and boats, in stretches of coast `SHORE_M` long. */
   protected shores = new Map<number, THREE.Group>();
   protected surfMat = surfMaterial(0.72);
+  /** Brake ruts on loose road (wearRuts.ts); the trail draws tracks of its own. */
+  protected rallyWear = true;
+  private rutMat: THREE.ShaderMaterial | null = null;
   /** The pools of mud of every piece (mudMesh.ts). */
   protected mudMat = mudMaterial();
   protected firstPiece = 0;
@@ -423,6 +428,7 @@ export class EndlessView {
     if (track.base.groundKind === 'snow') this.sand.lerp(new THREE.Color(0xdee4ec), 0.6);
     this.wetSand.copy(this.sand).multiplyScalar(0.7);
     this.setReach(reach);
+    cacti.attach(this.root, (x, z) => track.heightAt(x, z));
     // Textures of the next biomes now, not in a hitch mid-run.
     if (track.switching) for (let n = 1; n <= 2; n++) this.prewarm(n);
     if (track.waterLevel !== null && this.kit.waterMat && track.base.water) {
@@ -814,8 +820,26 @@ export class EndlessView {
   }
 
   /** Tree cards were drawn under `group`: instance i of a mesh draws
-   *  `all[mesh.userData.cards[i]]`. Nothing to do here (trail cacti fall over). */
-  protected treesDrawn(_group: THREE.Object3D, _all: CardInst[], _meshes: THREE.InstancedMesh[]): void {}
+   *  `all[mesh.userData.cards[i]]`. Cacti fall over when hit (trail/cactus.ts). */
+  protected treesDrawn(group: THREE.Object3D, all: CardInst[], meshes: THREE.InstancedMesh[]): void {
+    cacti.register(group, all, meshes, (owner, at, parts) => knock.add(owner, 'cactus', at, parts));
+  }
+
+  /** Ruts and scuffs over the brake streaks and worn line of a loose road. */
+  private addRuts(group: THREE.Object3D, from: number, to: number): void {
+    if (!this.rallyWear) return;
+    const tr = this.track;
+    const wear = { brake: 0, cut: 0, hw: 0 };
+    this.rutMat ??= wearRutMaterial(tr.base.roadKind === 'snow');
+    this.kit.shared.add(this.rutMat);
+    const road = { xs: tr.xs, zs: tr.zs, dxs: tr.dxs, dzs: tr.dzs, heightAt: (x: number, z: number) => tr.heightAt(x, z), normalAt: (x: number, z: number, out: { x: number; y: number; z: number }) => tr.normalAt(x, z, out) };
+    addWearRuts(group, road, from, to, (i) => {
+      if (tr.biomeAt(i).roadKind === 'tarmac' || tr.tunnelIdx(i) || !this.drawRoadAt(i)) return null;
+      tr.wearAt(i, wear);
+      wear.hw = tr.halfAt(i);
+      return wear;
+    }, this.rutMat, tr.base.seed);
+  }
 
   // ---------------------------------------------------------------- road pieces
   /** Builds a road piece into `group` in steps (yields between them), so the
@@ -868,7 +892,7 @@ export class EndlessView {
           if (!e && (c === 1 || c === C - 2)) tmp.lerp(p.edge, 0.22);
           if (c === 2 || c === 4) tmp.multiplyScalar(rut);
           // Brake streaks before slow corners and the line worn through them.
-          if (c === 2 || c === 4) tmp.multiplyScalar(1 - 0.32 * wear.brake);
+          if (c === 2 || c === 4) tmp.multiplyScalar(1 - (this.rallyWear && p.biome.roadKind !== 'tarmac' ? LOOSE_BRAKE : 0.32) * wear.brake);
           if (wear.cut !== 0 && p.biome.roadKind !== 'tarmac') {
             if (c === (wear.cut > 0 ? 1 : 5) || c === (wear.cut > 0 ? 2 : 4)) tmp.multiplyScalar(1 - 0.18 * Math.abs(wear.cut));
             if (c === (wear.cut > 0 ? 5 : 1)) tmp.lerp(p.road2, 0.35 * Math.abs(wear.cut)).multiplyScalar(1 + 0.12 * Math.abs(wear.cut));
@@ -897,6 +921,8 @@ export class EndlessView {
         ] as const)
           if (d.attr[0].length) group.add(new THREE.Mesh(d.geometry(['color', 'uv']), kit.roadMat(midPal.sheen, tr.biomeAt(at).roadKind)));
     }
+    yield;
+    this.addRuts(group, pc.a, pc.b);
     yield;
 
     // ---- verge
@@ -1566,6 +1592,8 @@ export class EndlessView {
       this.water.removeFromParent();
     }
     this.surfMat.dispose();
+    this.rutMat?.dispose();
+    cacti.detach();
     this.kit.dispose();
   }
 

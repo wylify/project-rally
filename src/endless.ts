@@ -22,7 +22,7 @@ import type { CloudLayer } from './cloud';
 import { CREEK_CLEAR, FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { HillGround, TunnelHill } from './features';
 import type { Ford, Landmark, Span, Switchbacks } from './features';
-import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen } from './stage';
+import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
 import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, type RoadFeature } from './relief';
 import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm } from './levels';
 import type { HairpinStyle, Level, Levels } from './levels';
@@ -183,7 +183,7 @@ export class Tile {
   reachMax = -1;
   populated = false;
   trees: EObstacle[] = [];
-  scrub: { x: number; z: number; s: number; r: number; leg: number }[] = [];
+  scrub: { x: number; z: number; s: number; r: number; leg: number; bush?: Obstacle }[] = [];
 
   constructor(key: number, ti: number, tj: number, land: (x: number, z: number) => number) {
     this.key = key;
@@ -348,6 +348,10 @@ export class EndlessTrack implements Track {
   readonly tiles = new Map<number, Tile>();
   protected lastTile: Tile | null = null;
   protected obsGrid = new Map<number, EObstacle[]>();
+  /** The scattered scrub the car pushes through (bushesNear). */
+  private bushGrid = new Map<number, Obstacle[]>();
+  /** Rally only: the trail's scrub is just drawn. */
+  protected softScrub = true;
   protected conds: Conditions[] = [];
   protected dressed: Biome[] = [];
   protected condRng: () => number;
@@ -2205,6 +2209,9 @@ export class EndlessTrack implements Track {
 
   // ---------------------------------------------------------------- obstacles
   addObstacle(o: EObstacle): void {
+    // Bushes are pushed through, cacti are knocked over (knock.ts).
+    if (o.kind === 'tree' && o.sp === 'shrub') o.soft = SHRUB_SOFT;
+    if (o.kind === 'tree' && o.sp === 'cactus') o.knock = true;
     const k = obsKey(Math.floor(o.x / 10), Math.floor(o.z / 10));
     let l = this.obsGrid.get(k);
     if (!l) this.obsGrid.set(k, (l = []));
@@ -2234,6 +2241,16 @@ export class EndlessTrack implements Track {
         if (l) for (const o of l) out.push(o);
       }
     return out;
+  }
+
+  bushesNear(x: number, z: number, out: Obstacle[]): void {
+    const ci = Math.floor(x / 10);
+    const cj = Math.floor(z / 10);
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const l = this.bushGrid.get(obsKey(ci + i, cj + j));
+        if (l) for (const o of l) out.push(o);
+      }
   }
 
   /** All obstacles with x in [x0, x1] and z in [z0, z1]. */
@@ -2738,7 +2755,16 @@ export class EndlessTrack implements Track {
         const lb = this.legBiome(leg);
         if (!lb.species.shrub && !lb.species.cactus) continue;
         const sp = this.pickSpecies(r, lb);
-        if (sp === 'shrub') t.scrub.push({ x, z, s, r, leg });
+        if (sp === 'shrub') {
+          const bush: Obstacle | undefined = this.softScrub ? { x, z, r: 0.35 * s, kind: 'tree', scale: s, sp, soft: SHRUB_SOFT } : undefined;
+          if (bush) {
+            const k = obsKey(Math.floor(x / 10), Math.floor(z / 10));
+            let l = this.bushGrid.get(k);
+            if (!l) this.bushGrid.set(k, (l = []));
+            l.push(bush);
+          }
+          t.scrub.push({ x, z, s, r, leg, bush });
+        }
         else {
           // Cacti and the odd tree among the scrub: solid, like the forest.
           const o: EObstacle = { x, z, r: 0.35 * s, kind: 'tree', scale: s, sp, bright: 0.8 + r * 0.3, owner: -1 - t.key, leg };
@@ -2753,6 +2779,13 @@ export class EndlessTrack implements Track {
   unpopulateTile(t: Tile): void {
     if (!t.populated) return;
     this.removeObstacles(t.trees);
+    for (const { bush } of t.scrub) {
+      if (!bush) continue;
+      const k = obsKey(Math.floor(bush.x / 10), Math.floor(bush.z / 10));
+      const l = this.bushGrid.get(k)?.filter((o) => o !== bush);
+      if (l?.length) this.bushGrid.set(k, l);
+      else this.bushGrid.delete(k);
+    }
     t.trees = [];
     t.scrub = [];
     t.populated = false;
