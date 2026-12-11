@@ -6,7 +6,11 @@ import type { Stage } from './stage';
 const ROAD = { tarmac: '#c8ccd6', gravel: '#d9a860', sand: '#f2de9a', snow: '#ffffff', hardpack: '#d9a860' };
 const SEA = '#1f5f8a';
 
-export function drawPreview(canvas: HTMLCanvasElement, st: Stage): void {
+/** What the map needs of a stage, or of a whole trail built for it. */
+export type Mapped = Pick<Stage, 'arches' | 'biome' | 'coast' | 'finishIndex' | 'fords' | 'length' | 'startIndex' | 'tunnels' | 'xs' | 'ys' | 'zs'>
+  & Partial<Pick<Stage, 'paving' | 'roadKindAt' | 'town'>>;
+
+export function drawPreview(canvas: HTMLCanvasElement, st: Mapped): void {
   const w = canvas.clientWidth || 360;
   const h = canvas.clientHeight || 190;
   const dpr = Math.min(2, devicePixelRatio || 1);
@@ -77,9 +81,9 @@ export function drawPreview(canvas: HTMLCanvasElement, st: Stage): void {
   };
   line(a, b, 5, '#000');
   // Coloured by surface.
-  const marks = [a, ...st.paving.map((p) => p.from).filter((i) => i > a && i < b), b];
+  const marks = [a, ...(st.paving ?? []).map((p) => p.from).filter((i) => i > a && i < b), b];
   const own = st.biome.roadKind;
-  for (let k = 0; k < marks.length - 1; k++) line(marks[k], marks[k + 1], 2.6, ROAD[st.roadKindAt(marks[k]) ?? own]);
+  for (let k = 0; k < marks.length - 1; k++) line(marks[k], marks[k + 1], 2.6, ROAD[st.roadKindAt?.(marks[k]) ?? own]);
   for (const t of st.tunnels) line(t.a, t.b, 3.4, '#3a3a46');
   const dot = (i: number, r: number, colour: string) => {
     g.beginPath();

@@ -10,7 +10,7 @@
 //    the player may take any route between gates);
 //  - the HUD: gates passed out of the trail's total, what to do about a
 //    missed gate, and an
-//    arrow to the next gate (trail runs have no co-driver and no splits);
+//    arrow to the next gate (arrow.ts) (trail runs have no co-driver and no splits);
 //  - records, ghosts and saved trails, all under the `trail:` storage prefix;
 //  - share codes ("TRAIL-4101-DESERT-6"), which never parse as rally codes;
 //  - the trail menus (stages, builder, saved trails, results) and the menu
@@ -29,12 +29,14 @@ import { TRAIL_STAGES, trailEndlessSpec, trailSpecFromSeed, trailStyleName } fro
 import { TrailTrack } from './track';
 import { TrailView } from './view';
 import { TRAIL_STORE } from './types';
-import { pastGate, throughGate } from './gates';
+import { gateFacing, pastGate, throughGate } from './gates';
+import { GateArrow, arrowAim } from './arrow';
 import type { Gate, TrailBuild, TrailFeatureKind, TrailSpec, TrailStep, TrailStyle } from './types';
 import { TIMES, TIME_LABEL, WEATHERS, WEATHER_LABEL } from '../weather';
 import type { TimeOfDay, Weather } from '../weather';
-import { SEASONS, SEASON_LABEL } from '../seasons';
-import type { Season } from '../biomes';
+import { SEASONS, SEASON_LABEL, applySeason } from '../seasons';
+import { biomeById } from '../tracks';
+import type { Biome, Season } from '../biomes';
 import { SECTION_KMS, STEP_LABEL, buildText, parseOptsCode, sectionsText, trailOptsCode, withTrailBuild } from './build';
 import { STYLE_NAME, trailStyleOf } from './style';
 
@@ -466,23 +468,34 @@ export function trailGateList(spec: TrailSpec, budgetMs: number): number[] | nul
   return list;
 }
 
+const outlines = new Map<string, TrailTrack>();
+
+/** The whole trail, built a slice at a time, for the pre-stage screen's map
+ *  and gate count (never a forever run). Gives up once `alive` says the screen
+ *  has gone. Its gates are kept for the run's own total. */
+export function trailOutline(spec: TrailSpec, alive: () => boolean, done: (track: TrailTrack) => void): void {
+  const key = trailShareCode(spec);
+  const ready = outlines.get(key);
+  let t = ready;
+  const slice = () => {
+    if (!alive()) return;
+    if (!t) t = trailTrack(spec);
+    const deadline = performance.now() + 14;
+    while (!(t.complete && t.final >= t.length)) {
+      t.advance(t.length, 6000, deadline);
+      if (performance.now() > deadline) return void setTimeout(slice, 0);
+    }
+    gateLists.set(key, t.gates.map((g) => g.index));
+    if (outlines.size > 3) outlines.delete(outlines.keys().next().value!);
+    outlines.set(key, t);
+    done(t);
+  };
+  // After the screen has appeared.
+  setTimeout(slice, 30);
+}
+
 // ------------------------------------------------------------------ the HUD
-// The arrow takes the co-driver call's place (a trail has no co-driver): it
-// lives in the call's box, so it follows the CO-DRIVER CALLS size and
-// position settings and src/hudLayout.ts keeps it clear of the rest of the HUD.
 const HUD_STYLE = `
-.gate-arrow { --ns: 1; display: flex; align-items: center; gap: calc(10px * var(--ns)); font-size: calc(30px * var(--ns)); line-height: 1; pointer-events: none; }
-.gate-arrow svg { width: 1.9em; height: 1.9em; flex: none; overflow: visible; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.8)); }
-.gate-arrow path { fill: #ffb03a; stroke: #1b1206; stroke-width: 6; stroke-linejoin: round; }
-.gate-arrow.finish path { fill: #fff; }
-.gate-arrow.back path { fill: #ff5a3a; }
-.gate-arrow.back small { color: #ff8a6a; opacity: 1; }
-.gate-arrow.warn path { fill: #ff7a12; }
-.gate-arrow.warn small { color: #ff9a3a; opacity: 1; }
-.gate-arrow span { font-weight: 700; letter-spacing: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
-.gate-arrow small { display: block; font-size: 0.5em; opacity: 0.85; margin-bottom: 0.15em; }
-body.touch .gate-arrow { font-size: calc(26px * var(--ns)); }
-body.touch .gate-arrow svg { width: 2em; height: 2em; }
 #trailGates { font-size: 16px; margin-top: 4px; letter-spacing: 1px; text-shadow: 0 1px 2px #000; }
 #trailGates b { font-size: 1.15em; }
 /* Upright phones stack the stage name under the clock: the count goes beside the clock. */
@@ -494,14 +507,8 @@ body.touch .gate-arrow svg { width: 2em; height: 2em; }
 /** Gates passed under the clock, and the arrow to the next gate. */
 export class TrailHud {
   private gates: HTMLElement;
-  private arrow: HTMLElement;
-  private svg: SVGElement;
-  private what: HTMLElement;
-  private dist: HTMLElement;
+  private arrow: GateArrow;
   private shownGates = '';
-  private shownAngle = NaN;
-  private shownDist = '';
-  private shownWhat = '';
 
   constructor() {
     const style = document.createElement('style');
@@ -510,31 +517,17 @@ export class TrailHud {
     this.gates = document.createElement('div');
     this.gates.id = 'trailGates';
     document.getElementById('split')?.after(this.gates);
-    this.arrow = document.createElement('div');
-    this.arrow.id = 'gateArrow';
-    this.arrow.className = 'gate-arrow';
-    this.arrow.style.display = 'none';
-    // An arrowhead pointing up, turned toward the gate.
-    this.arrow.innerHTML = '<svg viewBox="-50 -50 100 100" aria-hidden="true"><path d="M0,-47 L40,38 L0,19 L-40,38 Z"/></svg><span><small>NEXT GATE</small><b></b></span>';
-    this.svg = this.arrow.querySelector('svg')!;
-    this.what = this.arrow.querySelector('small')!;
-    this.dist = this.arrow.querySelector('b')!;
-    document.getElementById('noteBox')?.appendChild(this.arrow);
+    this.arrow = new GateArrow();
   }
 
   show(on: boolean): void {
     this.gates.style.display = on ? '' : 'none';
-    if (!on) this.hideArrow();
+    this.arrow.show(on);
   }
 
-  /** Size, as the co-driver calls' TEXT SIZE (1: medium). */
-  setSize(ns: number): void {
-    this.arrow.style.setProperty('--ns', String(ns));
-  }
-
-  private hideArrow(): void {
-    if (this.shownAngle === this.shownAngle) this.arrow.style.display = 'none';
-    this.shownAngle = NaN;
+  /** The arrow's place, size and parts, from Settings → NAVIGATION. */
+  applyNav(): void {
+    this.arrow.apply();
   }
 
   /** `driving`: the countdown or the run (the arrow is hidden otherwise). */
@@ -545,46 +538,48 @@ export class TrailHud {
       this.shownGates = text;
       this.gates.innerHTML = text;
     }
-    // The arrow: always, toward the next gate (the finish after the last).
-    const at = driving ? gateTarget(run) : null;
-    if (!at) return this.hideArrow();
-    const dx = at.x - car.p.x;
-    const dz = at.z - car.p.z;
+    // The arrow: toward the next gate (the finish after the last).
+    if (!driving) return this.arrow.blank();
+    const to = arrowTarget(run, car.p.x, car.p.z, progress);
+    if (!to) return this.arrow.blank();
+    const dx = to.aim.x - car.p.x;
+    const dz = to.aim.z - car.p.z;
     // Car heading; (+x is the car's left when it heads +z).
     const fx = 2 * (car.q.x * car.q.z + car.q.w * car.q.y);
     const fz = 1 - 2 * (car.q.x * car.q.x + car.q.y * car.q.y);
-    let rel = Math.atan2(dx, dz) - Math.atan2(fx, fz);
-    rel = Math.atan2(Math.sin(rel), Math.cos(rel));
-    // Screen: clockwise is to the right, which is world -x of the heading.
-    const deg = Math.round((-rel * 180) / Math.PI / 3) * 3;
-    if (deg !== this.shownAngle) {
-      if (this.shownAngle !== this.shownAngle) this.arrow.style.display = '';
-      this.svg.style.transform = `rotate(${deg}deg)`;
-      this.shownAngle = deg;
-    }
-    const d = Math.hypot(dx, dz);
-    // 5 m steps close in, 10 m further out: fewer redraws, easier to read.
-    const m = d < 100 ? Math.round(d / 5) * 5 : Math.round(d / 10) * 10;
-    const label = `${m} M`;
-    if (label !== this.shownDist) {
-      this.shownDist = label;
-      this.dist.textContent = label;
-    }
+    const rel = Math.atan2(fx, fz) - Math.atan2(dx, dz);
     // Next gate, a missed one to go back for, or the finish.
     // (status: a gate missed, or the finish waiting on gates behind.)
     // An orange warning gate keeps its meaning: the hazard after it is named.
-    const g = at.finish ? null : run.nextGate();
+    const g = to.finish ? null : run.nextGate();
     const hazard = g?.warn ? hazardAfter(run.track, g) : '';
-    const back = !at.finish && !!run.status(progress, car.p.x, car.p.z);
-    const what = at.finish ? 'FINISH' : (back ? `GO BACK · GATE ${run.passed + 1}` : 'NEXT GATE') + (hazard ? ` · ${hazard}` : '');
-    if (what !== this.shownWhat) {
-      this.shownWhat = what;
-      this.arrow.classList.toggle('finish', at.finish);
-      this.arrow.classList.toggle('back', back);
-      this.arrow.classList.toggle('warn', !!hazard && !back);
-      this.what.textContent = what;
-    }
+    const back = !to.finish && !!run.status(progress, car.p.x, car.p.z);
+    const what = to.finish ? 'FINISH' : (back ? `GO BACK · GATE ${run.passed + 1}` : 'NEXT GATE') + (hazard ? ` · ${hazard}` : '');
+    const m = to.at ? Math.hypot(to.at.x - car.p.x, to.at.z - car.p.z) : null;
+    this.arrow.point(Math.atan2(Math.sin(rel), Math.cos(rel)), m, to.finish ? 'finish' : back ? 'back' : hazard ? 'warn' : 'next', what);
   }
+}
+
+/** What the arrow shows from (x, z): the spot to aim at and the gate (or
+ *  finish) the distance is to. Null when there is neither. */
+export function arrowTarget(run: TrailRun, x: number, z: number, progress: number): { aim: { x: number; z: number }; at: { x: number; z: number } | null; finish: boolean } | null {
+  const tr = run.track;
+  const g = run.nextGate();
+  const f = tr.finishIndex;
+  if (g) {
+    const [fx, fz] = gateFacing(tr, g);
+    const at = { x: tr.xs[g.index], z: tr.zs[g.index] };
+    return { aim: arrowAim(at.x, at.z, fx, fz, g.half, x, z), at, finish: false };
+  }
+  if (Number.isFinite(f) && f < tr.final) {
+    const [fx, fz] = gateFacing(tr, { index: f, half: 0, warn: false });
+    const at = { x: tr.xs[f], z: tr.zs[f] };
+    return { aim: arrowAim(at.x, at.z, fx, fz, tr.halfAt(f), x, z), at, finish: true };
+  }
+  // The next gate is not decided yet (the trail ahead still being built):
+  // on along the trail, never back to the one just passed.
+  const i = Math.min(tr.final - 1, progress + 80);
+  return i > progress ? { aim: { x: tr.xs[i], z: tr.zs[i] }, at: null, finish: false } : null;
 }
 
 // ------------------------------------------------------------------ the buggy
@@ -616,10 +611,10 @@ export function buggyLift(groundY: number): number {
 
 // ------------------------------------------------------------------ building a run
 /** (Conditions not chosen in the TRAIL BUILDER: the game's TIME OF DAY and WEATHER.) */
-export function trailTrack(spec: TrailSpec): TrailTrack {
+export function trailTrack(spec: TrailSpec, picked?: { time: TimeOfDay; weather: Weather }): TrailTrack {
   return new TrailTrack(spec, {
-    time: spec.build?.time ?? (settings.stageTime as TimeOfDay | 'random'),
-    weather: spec.build?.weather ?? (settings.stageWeather as Weather | 'random'),
+    time: spec.build?.time ?? picked?.time ?? (settings.stageTime as TimeOfDay | 'random'),
+    weather: spec.build?.weather ?? picked?.weather ?? (settings.stageWeather as Weather | 'random'),
     sectorKm: TRAIL_SECTOR_KM,
     changing: !!spec.build?.changing,
   });
@@ -652,6 +647,8 @@ export interface TrailMenuHost<Item> {
   copy(text: string): Promise<boolean>;
   confirm(key: string, question: string): boolean;
   fmt(t: number): string;
+  /** The rally's TIME OF DAY and WEATHER rows. */
+  conditionItems(reopen: (label: string) => void, group?: string): Item[];
   /** Stepper rows: an item with ◀ ▶. */
   stepper(label: string, value: string, step: (dir: -1 | 1) => void, action?: () => void, hint?: string, extra?: RowExtra): Item;
   /** A rally stage code typed into the trail builder: switch the game to
@@ -670,6 +667,20 @@ function trailSub(spec: TrailSpec, fmt: (t: number) => string): string {
   return `${trailBiomeById(spec.biome).name} · ${kmText(spec.lengthKm)} · ${trailStyleName(spec)}${rec}`;
 }
 
+/** The pre-stage page's heading line, the builder's choices, the best run and
+ *  the landscape as it is dressed for the trail's season. */
+export function trailPageInfo(spec: TrailSpec, fmt: (t: number) => string): { line: string; choices: string; best: string; base: Biome } {
+  const tb = trailBiomeById(spec.biome);
+  const best = loadTrailBest(spec);
+  return {
+    line: `${tb.name} · ${kmText(spec.lengthKm)} · ${trailStyleName(spec)}`,
+    // (The conditions among them are on the page's own conditions line.)
+    choices: buildText({ ...spec.build, time: undefined, weather: undefined, season: undefined }),
+    best: best ? (spec.lengthKm === 0 ? `best ${(best.time / 1000).toFixed(2)} km` : `best ${fmt(best.time)}`) : 'no record yet',
+    base: applySeason(biomeById(tb.base), spec.build?.season ?? tb.season),
+  };
+}
+
 export function trailMenuItems<Item>(h: TrailMenuHost<Item>): Item[] {
   const mine = loadSavedTrails().length;
   return [
@@ -681,6 +692,8 @@ export function trailMenuItems<Item>(h: TrailMenuHost<Item>): Item[] {
 
 export function openTrailStages<Item>(h: TrailMenuHost<Item>, sel: number | string = 0): void {
   const items = TRAIL_STAGES.map((s) => h.item(s.name.toUpperCase(), () => h.start(s, () => openTrailStages(h, s.name.toUpperCase())), trailSub(s, h.fmt)));
+  items.forEach((it) => ((it as RowExtra).group = 'STAGES'));
+  items.unshift(...h.conditionItems((label) => openTrailStages(h, label), 'CONDITIONS'));
   items.push(h.item('BACK', () => h.openMain('TRAIL STAGES')));
   h.openList('TRAIL STAGES', 'Drive the buggy through every smoke gate, in order, any way you like between them.', '', items, () => h.openMain('TRAIL STAGES'), sel);
 }

@@ -140,9 +140,16 @@ export interface Settings {
   trailOpts: string;
   /** The minimap on trail runs (off: the smoke gates and the HUD arrow guide). */
   trailMinimap: boolean;
+  /** The trail's navigation arrow: shown, where, how big, and the distance
+   *  under it (Settings → NAVIGATION). */
+  trailArrow: boolean;
+  trailArrowPos: TrailArrowPos;
+  trailArrowSize: number;
+  trailDistance: boolean;
 }
 
 export type NotePos = 'bottom-left' | 'bottom' | 'middle' | 'top-left';
+export type TrailArrowPos = 'top' | NotePos;
 
 export type MinimapPos = 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
 
@@ -216,6 +223,10 @@ const defaults: Settings = {
   trailEndlessKm: 10,
   trailOpts: '',
   trailMinimap: false,
+  trailArrow: true,
+  trailArrowPos: 'top',
+  trailArrowSize: 1,
+  trailDistance: true,
 };
 
 function load(): Settings {

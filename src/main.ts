@@ -54,7 +54,7 @@ import { bindingsFor, firstPad, padName } from './gamepad';
 import { bindingName } from './padArt';
 import { ControllerMenu } from './controllerMenu';
 import { capabilitiesHtml, detectCapabilities } from './capabilities';
-import { MinimapPos, NotePos, saveSettings, Settings, settings, TouchSteer } from './settings';
+import { MinimapPos, NotePos, type TrailArrowPos, saveSettings, Settings, settings, TouchSteer } from './settings';
 import { canInstall, install, isIOS, onInstallChange } from './install';
 import { canFullscreen, enterFullscreen, exitFullscreen, inFullscreen, installedApp, applyOrientation, onFullscreenChange, orientationHeld, shownFullscreen, viewSize } from './fullscreen';
 import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from './update';
@@ -699,7 +699,7 @@ function loadEndless(src: EndlessConfig | TrailSpec): void {
   const spec = 'id' in src ? src : null;
   useVehicle(!!spec);
   carMesh.root.visible = true;
-  const track = spec ? trail.trailTrack(spec) : new EndlessTrack(src as EndlessConfig);
+  const track = spec ? trail.trailTrack(spec, trailPicked) : new EndlessTrack(src as EndlessConfig);
   const view = spec ? trail.trailView(track as TrailTrack, GFX[settings.graphics].density, viewShare(track.base.fogFar)) : new EndlessView(track, GFX[settings.graphics].density, viewShare(track.base.fogFar));
   const cfg = track.cfg;
   endless = { track, view, cfg, trail: spec };
@@ -848,7 +848,6 @@ function startRun(): void {
   updateTunedBadge();
   if (trailRun && !trailHud) {
     trailHud = new trail.TrailHud();
-    trailHud.setSize(settings.noteSize);
   }
   trailHud?.show(!!trailRun);
   // (Behind the loading cover: most trails have their gate total by the start.)
@@ -1591,16 +1590,44 @@ function resetTimeItem(spec: TrackSpec, after: () => void): MenuItem {
   };
 }
 
+/** The screen before a stage starts, rally or trail: what it is like, its
+ *  map, and START. */
+function openStartPage(title: string, sub: string, body: string, start: { sub: string; action: () => void }, more: MenuItem[], back: () => void, sel: number | string = 0): void {
+  openList(title, sub, body + previewCanvas, [{ label: 'START', sub: start.sub, action: start.action }, ...more, { label: 'BACK', action: back }], back, sel);
+}
+
 /** One stage before starting it: what it is like, and its map. */
 function openStagePage(t: TrackSpec, sel: number | string = 0): void {
   const bst = loadBest(t.id);
   const back = () => openStageList(t.name.toUpperCase());
-  openList(t.name.toUpperCase(), `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : 'no record yet'}`, ratingSlot + previewCanvas, [
-    { label: 'START', sub: forecast(seasoned(t)), action: () => startStage(t, undefined, () => openStagePage(t)) },
-    resetTimeItem(t, () => openStagePage(t, 'RESET TIME')),
-    { label: 'BACK', action: back },
-  ], back, sel);
+  openStartPage(t.name.toUpperCase(), `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : 'no record yet'}`, ratingSlot,
+    { sub: forecast(seasoned(t)), action: () => startStage(t, undefined, () => openStagePage(t)) },
+    [resetTimeItem(t, () => openStagePage(t, 'RESET TIME'))], back, sel);
   showPreview(t);
+}
+
+/** The same screen before a trail. RANDOM conditions are rolled here, as the
+ *  rally rolls them at START, so the ones shown are the ones driven. */
+function openTrailPage(spec: TrailSpec, back: () => void): void {
+  champRun = null;
+  const info = trail.trailPageInfo(spec, fmt);
+  const rolled = pickConditions(info.base);
+  const c = conditionsFor(info.base, spec.build?.time ?? rolled.time, spec.build?.weather ?? rolled.weather);
+  const conditions = `${SEASON_LABEL[info.base.season!]} · ${c.label} · ${c.grip}${spec.build?.changing ? ' · THEN CHANGING' : ''}`;
+  const forever = spec.lengthKm === 0;
+  const body = `<p class="sub" id="trailPageGates">${forever ? 'SMOKE GATES ALL THE WAY' : 'COUNTING SMOKE GATES…'}</p><p class="sub">${conditions}</p>${info.choices ? `<p class="sub">${info.choices}</p>` : ''}<p class="sub">${info.best}</p>`;
+  openStartPage(spec.name.toUpperCase(), info.line, body,
+    { sub: `${c.label} · ${c.grip}`, action: () => startTrail(spec, back, { time: c.time, weather: c.weather }) },
+    [], back);
+  const canvas = $('listBody').querySelector<HTMLCanvasElement>('canvas.preview')!;
+  const box = canvas.parentElement!;
+  if (forever) return box.remove(); // no end, so no map and no count
+  box.classList.add('loading');
+  trail.trailOutline(spec, () => canvas.isConnected, (track) => {
+    box.classList.remove('loading');
+    $('trailPageGates').textContent = `${track.gates.length} SMOKE GATES`;
+    drawPreview(canvas, track);
+  });
 }
 
 // ------------------------------------------------------------------ stage builder
@@ -2496,7 +2523,7 @@ function applyMinimap(): void {
   c.style.setProperty('--mm-scale', String(settings.minimapSize));
   c.style.opacity = String(settings.minimapOpacity);
   c.dataset.pos = settings.minimapPos;
-  // Trail runs: hidden unless turned on (MINIMAP → IN TRAIL).
+  // Trail runs: hidden unless turned on (NAVIGATION → MINIMAP IN TRAIL).
   c.classList.toggle('hidden', !minimapShown());
   hudLayout.schedule();
 }
@@ -2525,8 +2552,6 @@ const notePosLabel = () => NOTE_POS.find(([v]) => v === settings.notePos)?.[1] ?
 function applyNoteStyle(): void {
   $('noteBox').dataset.pos = settings.notePos;
   $('note').style.setProperty('--ns', String(settings.noteSize));
-  // (Trail: the arrow to the next gate stands in the call's place, at its size.)
-  trailHud?.setSize(settings.noteSize);
   hudLayout.schedule();
 }
 applyNoteStyle();
@@ -2574,18 +2599,6 @@ function openMinimapSettings(back: () => void, sel: number | string = 0): void {
     applyMinimap();
   };
   const items: MenuItem[] = [];
-  // Trail only: rally players never see this row.
-  if (settings.menuMode === 'trail' || trailRun)
-    items.push({
-      label: 'IN TRAIL',
-      sub: settings.trailMinimap ? 'ON' : 'OFF · THE ARROW POINTS TO THE NEXT GATE',
-      action: () => {
-        settings.trailMinimap = !settings.trailMinimap;
-        saveSettings();
-        applyMinimap();
-        reopen('IN TRAIL')();
-      },
-    });
   items.push(
     {
       label: 'SIZE',
@@ -2622,6 +2635,37 @@ function openMinimapSettings(back: () => void, sel: number | string = 0): void {
   setMenu($('settingsList'), items, typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel);
 }
 
+const ARROW_POS: [TrailArrowPos, string][] = [['top', 'TOP'], ...NOTE_POS];
+const arrowPosLabel = () => ARROW_POS.find(([v]) => v === settings.trailArrowPos)?.[1] ?? 'TOP';
+const arrowSizeLabel = () => NOTE_SIZES.find(([v]) => v === settings.trailArrowSize)?.[1] ?? `${Math.round(settings.trailArrowSize * 100)}%`;
+
+/** Trail only: the arrow to the next gate, its distance and the minimap. */
+function openNavSettings(back: () => void, sel: number | string = 0): void {
+  const toSettings = () => openSettings(back, 'NAVIGATION');
+  menuBack = toSettings;
+  showOverlay('settings');
+  const row = (label: string, sub: string, change: () => void): MenuItem => ({
+    label,
+    sub,
+    action: () => {
+      change();
+      saveSettings();
+      trailHud?.applyNav();
+      applyMinimap();
+      openNavSettings(back, label);
+    },
+  });
+  const items: MenuItem[] = [
+    row('ARROW', settings.trailArrow ? 'ON' : 'OFF', () => (settings.trailArrow = !settings.trailArrow)),
+    row('ARROW POSITION', arrowPosLabel(), () => (settings.trailArrowPos = cycle(ARROW_POS.map(([v]) => v), settings.trailArrowPos))),
+    row('ARROW SIZE', arrowSizeLabel(), () => (settings.trailArrowSize = cycle(NOTE_SIZES.map(([v]) => v), settings.trailArrowSize))),
+    row('DISTANCE', settings.trailDistance ? 'ON' : 'OFF', () => (settings.trailDistance = !settings.trailDistance)),
+    row('MINIMAP IN TRAIL', settings.trailMinimap ? 'ON' : 'OFF', () => (settings.trailMinimap = !settings.trailMinimap)),
+    { label: 'BACK', action: toSettings },
+  ];
+  setMenu($('settingsList'), items, typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel);
+}
+
 function openSettings(back: () => void, sel: number | string = 0): void {
   menuBack = back;
   showOverlay('settings');
@@ -2635,6 +2679,14 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       sub: `${(settings.menuMode === 'trail' || trailRun) && !settings.trailMinimap ? 'OFF IN TRAIL · ' : ''}${sizeLabel()} · ${posLabel()} · ${Math.round(settings.minimapOpacity * 100)}%`,
       action: () => openMinimapSettings(back),
     },
+    // Trail only: rally players never see it.
+    ...(settings.menuMode === 'trail' || trailRun
+      ? [{
+          label: 'NAVIGATION',
+          sub: `${settings.trailArrow ? `ARROW ${arrowPosLabel()}` : 'ARROW OFF'} · ${settings.trailDistance ? 'DISTANCE' : 'NO DISTANCE'} · ${settings.trailMinimap ? 'MINIMAP' : 'NO MINIMAP'}`,
+          action: () => openNavSettings(back),
+        }]
+      : []),
     {
       label: 'CO-DRIVER CALLS',
       sub: `${noteSizeLabel()} · ${notePosLabel()}`,
@@ -3019,7 +3071,8 @@ const trailHost: trail.TrailMenuHost<MenuItem> = {
   stepper: (label, value, step, action, hint, extra) => ({ label, sub: value, step, action: action ?? (() => step(1)), hint, ...extra }),
   openList,
   openMain: (sel) => openMainMenu(sel ?? 0),
-  start: (spec, back) => startTrail(spec, back),
+  start: (spec, back) => openTrailPage(spec, back),
+  conditionItems,
   toast,
   askName,
   copy: copyText,
@@ -3034,9 +3087,14 @@ const trailHost: trail.TrailMenuHost<MenuItem> = {
   },
 };
 
+/** The conditions the trail's pre-stage screen showed, for the run (and its
+ *  retries). */
+let trailPicked: { time: TimeOfDay; weather: Weather } | undefined;
+
 /** A trail run: built behind the loading cover, then straight to the start. */
-function startTrail(spec: TrailSpec, back: () => void): void {
+function startTrail(spec: TrailSpec, back: () => void, picked?: { time: TimeOfDay; weather: Weather }): void {
   trailBack = back;
+  trailPicked = picked;
   askTilt(); // first, while still inside the tap (iOS requirement)
   void requestPersistence();
   whileBusy('BUILDING THE TRAIL…', () => {
