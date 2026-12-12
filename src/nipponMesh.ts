@@ -1003,7 +1003,10 @@ function stepsExtras(k: Kit, l: Link): void {
   const nz = dx / ln;
   gb.at(0, 0, 0, 0);
   for (const s of [-1, 1]) stoneLantern(gb, win, b.x + nx * s * 1.5, b.y, b.z + nz * s * 1.5, night, 0.9);
-  if (dy > 2) torii(gb, a.x - (dx / ln) * 1.2, a.y, a.z - (dz / ln) * 1.2, Math.atan2(dx, dz) + Math.PI, 3.4, 3.8);
+  // (Town-layout-2: only up to a shrine; the foot stands in the lane, never on a car park or in a house.)
+  const lower = l.a.y <= l.b.y ? l.a : l.b;
+  const foot = lower.plot !== undefined ? k.plots?.get(lower.plot) : undefined;
+  if (dy > 2 && foot?.district === 'shrine' && foot.kind !== 'parking') torii(gb, a.x + (dx / ln) * 0.6, a.y, a.z + (dz / ln) * 0.6, Math.atan2(dx, dz) + Math.PI, 3.4, 3.8);
 }
 
 export const NIPPON_HOOKS: Partial<TownHooks> = { building, prop, fence, pad, pole, link };

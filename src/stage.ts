@@ -1040,7 +1040,7 @@ export class Stage implements Track {
         for (const k of bigStop ? [-24, -16, -8, 0, 8, 16] : [-10, 0, 10]) {
           const i = clamp(mid + k, 0, n - 1);
           const p = sideOf(i, outside, this.hw[i] + 2.4);
-          if (!clearOf(p.x, p.z, ROAD_HALF + 1.8)) continue;
+          if (!clearOf(p.x, p.z, ROAD_HALF + 1.8) || this.streetMouthAt(p.x, p.z)) continue;
           const back = clamp(i - 28, 0, n - 1);
           this.props.push({ kind: 'chevron', ...p, rot: headingTo(p.x, p.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
         }
@@ -1050,7 +1050,7 @@ export class Stage implements Track {
         for (let k = -12; k <= 12; k += 2.4) {
           const i = clamp(Math.round(mid + k), 0, n - 1);
           const p = sideOf(i, outside, this.hw[i] + 1.5);
-          if (!clearOf(p.x, p.z, ROAD_HALF + 1.0)) continue;
+          if (!clearOf(p.x, p.z, ROAD_HALF + 1.0) || this.streetMouthAt(p.x, p.z)) continue;
           const rot = Math.atan2(this.dxs[i], this.dzs[i]);
           this.props.push({ kind: 'bale', ...p, rot, seed: i });
           this.addObstacle({ ...p, r: 0.6, kind: 'bale', scale: 1 });
@@ -1075,6 +1075,11 @@ export class Stage implements Track {
       }
     // Fans at the jumps.
     for (const j of this.jumpAt) this.crowd(j + 18, rng() < 0.5 ? 1 : -1, 16, rng, this.hw[j]);
+  }
+
+  /** Era 2 (town-layout-2): in the mouth of a side street, on a plot or a parking spot (no bales or boards there). */
+  private streetMouthAt(x: number, z: number): boolean {
+    return this.fabric !== null && (this.fabricIndex.townFront(x, z, 4.5, true) || this.fabricIndex.covers(x, z, 0.4));
   }
 
   private inTownIdx(i: number): boolean {
@@ -3991,7 +3996,7 @@ export class Stage implements Track {
     for (let i = Math.max(1, i0); i <= Math.min(this.length - 2, i1); i += step) {
       const p = this.sideOf(i, side, this.hw[i] + off);
       // Stop where another part of the road (or a building) is too close.
-      if (this.distanceToRoad(p.x, p.z) < this.hw[i] + off - 0.7 || this.blockedByStructure(p.x, p.z) || this.inTownIdx(i) || this.nearBridge(i, kind) || this.tunnelIdx(i, 6) || this.yardIdx(i, 4) || this.fords.some((f) => Math.abs(f.i - i) < 16)) {
+      if (this.distanceToRoad(p.x, p.z) < this.hw[i] + off - 0.7 || this.blockedByStructure(p.x, p.z) || this.inTownIdx(i) || this.nearBridge(i, kind) || this.tunnelIdx(i, 6) || this.yardIdx(i, 4) || this.fords.some((f) => Math.abs(f.i - i) < 16) || (this.fabric !== null && (this.fabricIndex.townFront(p.x, p.z, 3.5) || this.fabricIndex.covers(p.x, p.z, 0.4)))) {
         flush();
         continue;
       }

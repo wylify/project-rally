@@ -48,6 +48,77 @@ export interface Plot {
   district: DistrictKind | null;
   density: number;
   seed: number;
+  /** Town-layout-2: height of the pad's front over the street level in front of it
+   *  (`street`: the road for the front row, the ground for the rows behind). Over
+   *  PAD_STEP the plot gets steps (or a ramp) up from the street. */
+  face?: number;
+  street?: number;
+}
+
+/** A pad front higher than this over its street gets steps or a ramp up to it. */
+export const PAD_STEP = 0.45;
+/** How much higher than the street in front a pad may stand without one (m). */
+const PAD_LIFT = 1.2;
+/** How far the ground may rise above a pad inside it, before the plot is cut back (m). */
+const PAD_HILL = 1.4;
+
+interface PadFit {
+  y: number;
+  depth: number;
+  face: number;
+  street: number;
+}
+
+/**
+ * Town-layout-2 (playtest #5, #13): a pad fitted to the street, not to the
+ * highest ground under it. It stands at most PAD_LIFT over the street in front
+ * (a car park or yard all but level with it); where the land rises behind, the
+ * plot is cut into the hill and made shallower, so the ground behind never
+ * stands more than PAD_HILL over it. `lines` are the ground heights along lines
+ * across the plot, front line first, `n` samples each, the lines `dep/(lines-1)`
+ * apart. `roadY` is the road it faces (front row), else null.
+ */
+function fitPad(lines: { lo: number; hi: number; sum: number }[], n: number, dep: number, roadY: number | null, kind: PlotKind): PadFit | null {
+  const front = lines[0];
+  const gf = front.sum / n;
+  const street = roadY ?? gf;
+  const level = roadY === null ? gf : Math.max(gf, roadY - 0.4);
+  const lift = kind === 'parking' || kind === 'yard' ? 0.3 : PAD_LIFT;
+  let gmax = -Infinity;
+  for (const l of lines) gmax = Math.max(gmax, l.hi);
+  let y = Math.min(gmax, level + lift);
+  // Not buried at the high end of its front, nor below the road it faces.
+  y = Math.max(y, front.hi - 0.6);
+  if (roadY !== null) y = Math.max(y, roadY - 0.4);
+  y = Math.ceil(y * 2 - 0.4) / 2;
+  const sp = dep / Math.max(1, lines.length - 1);
+  // The depth that keeps the hill under y + PAD_HILL.
+  const depthAt = (y: number): number => {
+    for (let e = 1; e < lines.length; e++) {
+      const top = y + PAD_HILL;
+      if (lines[e].hi <= top) continue;
+      const a = lines[e - 1].hi;
+      const t = a >= top ? 0 : (top - a) / Math.max(1e-3, lines[e].hi - a);
+      return (e - 1 + t) * sp;
+    }
+    return dep;
+  };
+  const least = Math.min(dep, 7);
+  let depth = depthAt(y);
+  if (depth < least) {
+    // Too steep to cut back that far: raise the pad until a shallow plot fits.
+    const e = Math.min(lines.length - 1, Math.ceil(least / sp));
+    y = Math.max(y, Math.ceil((lines[e].hi - PAD_HILL) * 2) / 2);
+    // (A slope that would need a plinth: it stays open land.)
+    if (y - level > PAD_LIFT + 0.8) return null;
+    depth = Math.max(least, depthAt(y));
+  }
+  return { y, depth: Math.min(dep, depth), face: y - street, street };
+}
+
+/** The use of a new plot (one draw, as before town-layout-2). */
+function kindOfLot(r: () => number, fam: Family, kinds: Partial<Record<PlotKind, number>> | null): PlotKind {
+  return pick(r, kinds ?? { building: 3, garden: 2, empty: 2, parking: fam === 'industrial' ? 1 : 0.3, field: fam === 'japan' ? 1.5 : 0 });
 }
 
 /** A side street running on straight from a square turn, closed off at its end. */
@@ -239,6 +310,14 @@ class Grid {
     });
     return hit;
   }
+  /** Ids of boxes within `pad` of the box `b` (town-layout-2). */
+  ids(b: Box, pad: number): number[] {
+    const got = new Set<number>();
+    this.span(b, pad, (k) => {
+      for (const id of this.cells.get(k) ?? []) if (overlap(this.boxes[id], b, pad)) got.add(id);
+    });
+    return [...got];
+  }
   /** Ids of boxes whose cell holds (x, z). */
   near(x: number, z: number): number[] {
     return this.cells.get(this.key(Math.floor(x / 24), Math.floor(z / 24))) ?? [];
@@ -338,6 +417,9 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
         // the inside of a bend can't reach the road between its points.
         const nx = Math.ceil(w / 6);
         const nz = Math.ceil(dep / 6);
+        // (Town-layout-2: the ground along each line across the plot, front line first.)
+        const lines: { lo: number; hi: number; sum: number }[] = [];
+        for (let e = 0; e <= nz; e++) lines.push({ lo: Infinity, hi: -Infinity, sum: 0 });
         for (let a = 0; fits && a <= nx; a++)
           for (let e = 0; e <= nz; e++) {
             const p = toWorld(c.x, c.z, rot, (a / nx - 0.5) * w, (e / nz - 0.5) * dep);
@@ -350,20 +432,27 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
             const g = road.heightAt(p.x, p.z);
             gmin = Math.min(gmin, g);
             gmax = Math.max(gmax, g);
+            const ln = lines[nz - e];
+            ln.lo = Math.min(ln.lo, g);
+            ln.hi = Math.max(ln.hi, g);
+            ln.sum += g;
           }
         if (!fits) break;
         // Too steep for a pad: the slope stays open land (and so does the row behind).
         if (gmax - gmin > 7) break;
-        // The pad: level at the highest ground under it, in half metres;
-        // the front row no lower than just under the road it faces.
-        let y = gmax;
-        if (row === 0) y = Math.max(y, road.ys[ci] - 0.4);
-        y = Math.ceil(y * 2) / 2;
-        const kind = pick(r, d >= CORE ? st.kinds : { building: 3, garden: 2, empty: 2, parking: fam === 'industrial' ? 1 : 0.3, field: fam === 'japan' ? 1.5 : 0 });
+        const kind = kindOfLot(r, fam, d >= CORE ? st.kinds : null);
+        const fit = fitPad(lines, nx + 1, dep, row === 0 ? road.ys[ci] : null, kind);
         const storeys = kind === 'building' || kind === 'compound' ? Math.round(lerp(st.storeys[0], st.storeys[1], Math.pow(r(), 1.3) * d)) : 0;
-        const p: Plot = { id: id++, i: ci, side, row, x: c.x, z: c.z, rot, w, d: dep, kind, storeys: Math.max(storeys, kind === 'building' ? 1 : 0), y, drop: y - gmin, district: dist, density: d, seed: Math.floor(r() * 1e9) };
-        out.plots.push(p);
+        const seed = Math.floor(r() * 1e9);
+        // (Its land stays taken as before, cut back or not, so every later draw and plot stays where it was.)
         grid.add(box);
+        if (fit) {
+          // Cut back into a hill: the plot keeps its front and gets shallower.
+          const pd = Math.min(dep, fit.depth);
+          const pc = pd < dep - 0.01 ? sideAt(ci, side, off + pd / 2) : c;
+          const p: Plot = { id: id++, i: ci, side, row, x: pc.x, z: pc.z, rot, w, d: pd, kind, storeys: Math.max(storeys, kind === 'building' ? 1 : 0), y: fit.y, drop: fit.y - Math.min(gmin, fit.y), district: dist, density: d, seed, face: fit.face, street: fit.street };
+          out.plots.push(p);
+        }
         // An alley or yard between the rows.
         off += dep + 3 + r() * 5;
       }
@@ -439,7 +528,8 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
     if (p.row === 0) continue;
     const q = plots.find((x) => x.row === p.row - 1 && x.side === p.side && x.i === p.i);
     if (!q) continue;
-    if (Math.abs(p.y - q.y) > 1.5) out.links.push({ kind: 'steps', a: end(q, p, 0), b: end(p, q, 0) });
+    // (Town-layout-2: the flight runs in the lane between them, from the back edge of one to the front of the other.)
+    if (Math.abs(p.y - q.y) > 1.5) out.links.push({ kind: 'steps', a: { plot: q.id, ...toWorld(q.x, q.z, q.rot, 0, -q.d / 2), y: q.y }, b: { plot: p.id, ...toWorld(p.x, p.z, p.rot, 0, p.d / 2), y: p.y } });
     else if (fam === 'industrial' && built(p) && built(q) && r() < 0.3) out.links.push({ kind: 'pipe', a: end(q, p, 4), b: end(p, q, 4) });
   }
   // Wires from each pole to the next, and from the poles to the houses beside them (Japan).
@@ -482,16 +572,33 @@ export class FabricIndex {
   readonly plots: Plot[] = [];
   readonly streets: Street[] = [];
 
+  /** What each box of the grid is (town-layout-2). */
+  private owners: (Plot | Street)[] = [];
+
   add(f: Fabric): void {
     for (const p of f.plots) {
       this.plots.push(p);
-      this.grid.add({ x: p.x, z: p.z, rot: p.rot, hw: p.w / 2, hd: p.d / 2 });
+      this.owners[this.grid.add({ x: p.x, z: p.z, rot: p.rot, hw: p.w / 2, hd: p.d / 2 })] = p;
     }
     for (const s of f.streets) {
       this.streets.push(s);
       const h = Math.atan2(s.x1 - s.x0, s.z1 - s.z0);
-      this.grid.add({ x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2, rot: h, hw: s.half, hd: Math.hypot(s.x1 - s.x0, s.z1 - s.z0) / 2 });
+      this.owners[this.grid.add({ x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2, rot: h, hw: s.half, hd: Math.hypot(s.x1 - s.x0, s.z1 - s.z0) / 2 })] = s;
     }
+    // Town-layout-2: the spots where a car may be parked, so trees and the like keep off them.
+    for (const sl of f.slots) if (sl.kind === 'car') this.grid.add({ x: sl.x, z: sl.z, rot: 0, hw: 2.4, hd: 2.4 });
+  }
+
+  /** Town-layout-2: the mouth of a side street, or the front of a town plot (front row, in town,
+   *  not a field), within `margin` m: no guard rail runs across there. */
+  townFront(x: number, z: number, margin: number, streetsOnly = false): boolean {
+    if (!this.plots.length && !this.streets.length) return false;
+    for (const id of this.grid.ids({ x, z, rot: 0, hw: 0, hd: 0 }, margin)) {
+      const o = this.owners[id];
+      if (!o) continue;
+      if ('half' in o || (!streetsOnly && o.row === 0 && o.density >= 0.42 && o.kind !== 'field')) return true;
+    }
+    return false;
   }
 
   /** On a plot or a side street, or within `margin` m of one. */
