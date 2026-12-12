@@ -339,7 +339,7 @@ let unitCard: THREE.BufferGeometry | null = null;
  * Trees of every kind in one draw call per cell: each instance carries its
  * card's place in the shared texture, its size and its sway.
  */
-export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: CardInst[], cell: number): THREE.InstancedMesh[] {
+export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: CardInst[], cell: number, byRoad = true): THREE.InstancedMesh[] {
   unitCard ??= crossCard(1, 1, 3);
   const groups = new Map<number, number[]>();
   // Japan's sakura have a shape of their own (nipponTrees.ts), and the one
@@ -349,7 +349,7 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
   list.forEach((it, i) => {
     let k = (Math.floor(it.x / cell) + 500) * 1000 + Math.floor(it.z / cell) + 500;
     if (it.w === TREE_DIM.sakura[0] && it.h === TREE_DIM.sakura[1]) {
-      const { kind, yaw } = roadSide(it.x, it.y, it.z);
+      const { kind, yaw } = byRoad ? roadSide(it.x, it.y, it.z) : { kind: 'field' as const, yaw: null };
       kinds[i] = kind;
       if (yaw !== null) yaws[i] = yaw + (((it.rot * 7.13) % 1) - 0.5) * 0.45;
       // Coarser cells for these, so three shapes don't mean three times the draw calls.

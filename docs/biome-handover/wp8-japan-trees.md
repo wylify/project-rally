@@ -29,7 +29,7 @@ a car passes a tree long before its petals fall. The few in view were 12-19 cm, 
 - Shared files, small hunks:
   - `src/stageMesh.ts` `instancedCards`: picks the sakura shape and yaw (recognised by `TREE_DIM.sakura`);
     sakura are grouped in cells twice as wide. `buildStageScene` calls `setTreeRoad`.
-  - `src/endlessMesh.ts`, `src/menuScene.ts`: `setTreeRoad` calls.
+  - `src/endlessMesh.ts`: `setTreeRoad` call. `src/menuScene.ts`: asks `instancedCards` for no road.
   - `src/nippon.ts` (**japan-towns / japan-road also edit this file**): in `Scene.avenue` only, the canopy
     blobs over the road and the flat fallen-petal quads are gone. Their random draws are still taken, so
     nothing after them moves. Separate commit.

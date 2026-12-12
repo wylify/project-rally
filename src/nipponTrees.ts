@@ -388,14 +388,14 @@ export interface TreeRoad {
 
 let treeRoad: TreeRoad | null = null;
 
-/** The road now being dressed (null: none, a menu scene). */
+/** The road now being dressed. */
 export function setTreeRoad(road: TreeRoad | null): void {
   treeRoad = road;
 }
 
 /** How the road sees a sakura at (x, y, z): the shape to draw it with, and for
  *  one close enough to reach over (and not far above or below) the yaw that
- *  turns it that way. With no road (a menu scene), a field tree. */
+ *  turns it that way. With no road, a field tree. */
 export function roadSide(x: number, y: number, z: number): { kind: SakuraKind; yaw: number | null } {
   const r = treeRoad;
   const i = r ? r.nearestIndex(x, z) : -1;
