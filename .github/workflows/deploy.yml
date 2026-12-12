@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # The release comes from main, whatever triggered the run.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
@@ -45,7 +45,7 @@ jobs:
           deno run -A npm:typescript/tsc --noEmit -p .
           label="$(git log -1 --format='%h %cs')"
           RALLY_HTTP=1 RALLY_CHANNEL=dev RALLY_DEV_LABEL="$label" deno run -A npm:vite build --outDir "$GITHUB_WORKSPACE/dist/dev" --emptyOutDir
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
@@ -57,4 +57,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
