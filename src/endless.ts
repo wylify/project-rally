@@ -24,6 +24,7 @@ import type { HillGround, TunnelHill } from './features';
 import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features';
 import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
+import { CROWD_GROUND, crowdStand, evenGround, SIGN_GROUND, TAPE_GROUND } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
@@ -313,7 +314,7 @@ export class EndlessTrack implements Track {
       this.fabricPrev = [];
       return;
     }
-    const f = layFabric(this, b, (i) => this.fullnessAt(i), a, e, this.cfg.seed, { blocked: (x, z) => this.clearSpot(x, z, false) || this.yardBlocks(x, z), footbridges: this.yards.footbridges, prior: this.fabricPrev, firstId: this.fabricIndex.plots.length });
+    const f = layFabric(this, b, (i) => this.fullnessAt(i), a, e, this.cfg.seed, { blocked: (x, z) => this.clearSpot(x, z, false) || this.yardBlocks(x, z), footbridges: this.yards.footbridges, prior: this.fabricPrev, priorPole: this.fabrics.get(k - 1)?.poles.at(-1), open: e < this.final, firstId: this.fabricIndex.plots.length });
     this.fabrics.set(k, f);
     this.fabricIndex.add(f);
     this.fabricPrev = f.plots;
@@ -2521,13 +2522,21 @@ export class EndlessTrack implements Track {
     const clearOf = (x: number, z: number, min: number) => this.distanceToRoad(x, z) >= min;
     const crowd = (i: number, side: number, count: number) => {
       const span = 9 + count * 0.5;
-      const tapeOff = this.halfAt(i) + 5.5;
+      let tapeOff = this.halfAt(i) + 5.5;
+      // Era 2: only on ground people would stand on (roadside.ts).
+      const era2 = !!this.biomeAt(i).family;
+      if (era2) {
+        const stand = crowdStand(this, i, side, this.halfAt(i), span);
+        if (!stand) return;
+        side = stand.side;
+        tapeOff = this.halfAt(i) + stand.off;
+      }
       let prev: { x: number; z: number } | null = null;
       for (let k = -span; k <= span; k += 3) {
         const j = clamp(Math.round(i + k), 0, n - 1);
         const x = this.xs[j] - this.dzs[j] * side * tapeOff;
         const z = this.zs[j] + this.dxs[j] * side * tapeOff;
-        if (this.distanceToRoad(x, z) < tapeOff - 0.8 || this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z))) {
+        if (this.distanceToRoad(x, z) < tapeOff - 0.8 || this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z)) || (era2 && !evenGround(this, x, z, j, TAPE_GROUND))) {
           prev = null;
           continue;
         }
@@ -2543,6 +2552,7 @@ export class EndlessTrack implements Track {
         if (this.distanceToRoad(x, z) < tapeOff + 0.8) continue;
         if (this.waterLevel !== null && this.heightAt(x, z) < this.waterLevel + 0.3) continue;
         if (this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z))) continue;
+        if (era2 && !evenGround(this, x, z, j, CROWD_GROUND)) continue;
         const rot = Math.atan2(this.xs[j] - x, this.zs[j] - z) + (rng() - 0.5) * 0.8;
         piece.props.push({ kind: 'spectator', x, z, rot, seed: Math.floor(rng() * 1e6) });
         add({ x, z, r: 0.3, kind: 'person', scale: 1 });
@@ -2564,6 +2574,7 @@ export class EndlessTrack implements Track {
             const i = clamp(mid + k, 0, n - 1);
             const pt = sideOf(i, outside, this.halfAt(i) + 2.4);
             if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.8)) continue;
+            if (this.biomeAt(i).family && !evenGround(this, pt.x, pt.z, i, SIGN_GROUND)) continue;
             const back = clamp(i - 28, 0, n - 1);
             piece.props.push({ kind: 'chevron', ...pt, rot: headingTo(pt.x, pt.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
           }
@@ -2596,6 +2607,7 @@ export class EndlessTrack implements Track {
           for (const side of [-1, 1]) {
             const pt = sideOf(i, side, this.halfAt(i) + 3.2);
             if (!clearOf(pt.x, pt.z, this.halfAt(i) + 2.5)) continue;
+            if (this.biomeAt(i).family && !evenGround(this, pt.x, pt.z, i, SIGN_GROUND)) continue;
             piece.props.push({ kind: 'board', ...pt, rot: Math.atan2(this.xs[i] - pt.x, this.zs[i] - pt.z), seed: i });
           }
     }

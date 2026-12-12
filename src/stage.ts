@@ -21,6 +21,7 @@ import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAUL
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
+import { CROWD_GROUND, crowdStand, evenGround, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
 import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
@@ -1041,6 +1042,7 @@ export class Stage implements Track {
           const i = clamp(mid + k, 0, n - 1);
           const p = sideOf(i, outside, this.hw[i] + 2.4);
           if (!clearOf(p.x, p.z, ROAD_HALF + 1.8)) continue;
+          if (this.biome.family && !this.standsAt(p.x, p.z, i, SIGN_GROUND)) continue;
           const back = clamp(i - 28, 0, n - 1);
           this.props.push({ kind: 'chevron', ...p, rot: headingTo(p.x, p.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
         }
@@ -1071,6 +1073,7 @@ export class Stage implements Track {
       for (const side of [-1, 1]) {
         const p = sideOf(i, side, this.hw[i] + 3.2);
         if (!clearOf(p.x, p.z, ROAD_HALF + 2.5)) continue;
+        if (this.biome.family && !this.standsAt(p.x, p.z, i, SIGN_GROUND)) continue;
         this.props.push({ kind: 'board', ...p, rot: Math.atan2(this.xs[i] - p.x, this.zs[i] - p.z), seed: i });
       }
     // Fans at the jumps.
@@ -1092,13 +1095,21 @@ export class Stage implements Track {
   private crowd(i: number, side: number, count: number, rng: () => number, hw = ROAD_HALF): void {
     const n = this.length;
     const span = 9 + count * 0.5;
-    const tapeOff = hw + 5.5;
+    let tapeOff = hw + 5.5;
+    // Era 2: only on ground people would stand on (roadside.ts).
+    const era2 = !!this.biome.family;
+    if (era2) {
+      const stand = crowdStand(this, i, side, hw, span);
+      if (!stand) return;
+      side = stand.side;
+      tapeOff = hw + stand.off;
+    }
     let prev: { x: number; z: number } | null = null;
     for (let k = -span; k <= span; k += 3) {
       const j = clamp(Math.round(i + k), 0, n - 1);
       const x = this.xs[j] - this.dzs[j] * side * tapeOff;
       const z = this.zs[j] + this.dxs[j] * side * tapeOff;
-      if (this.distanceToRoad(x, z) < tapeOff - 0.8 || this.blockedByStructure(x, z)) {
+      if (this.distanceToRoad(x, z) < tapeOff - 0.8 || this.blockedByStructure(x, z) || (era2 && !this.standsAt(x, z, j, TAPE_GROUND))) {
         prev = null;
         continue;
       }
@@ -1114,11 +1125,18 @@ export class Stage implements Track {
       if (this.distanceToRoad(x, z) < tapeOff + 0.8) continue;
       if (this.waterLevel !== null && this.heightAt(x, z) < this.waterLevel + 0.3) continue;
       if (this.blockedByStructure(x, z)) continue;
+      if (era2 && !this.standsAt(x, z, j, CROWD_GROUND)) continue;
       // Face roughly toward the road.
       const rot = Math.atan2(this.xs[j] - x, this.zs[j] - z) + (rng() - 0.5) * 0.8;
       this.props.push({ kind: 'spectator', x, z, rot, seed: Math.floor(rng() * 1e6) });
       this.addObstacle({ x, z, r: 0.3, kind: 'person', scale: 1 });
     }
+  }
+
+  /** Fit ground by `rule`, seen from sample j and from whichever stretch of road is nearest. */
+  private standsAt(x: number, z: number, j: number, rule: GroundRule): boolean {
+    const near = this.nearestIndex(x, z);
+    return evenGround(this, x, z, j, rule) && (near < 0 || evenGround(this, x, z, near, rule));
   }
 
   /** A house, wall or ravine is here. */

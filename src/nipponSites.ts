@@ -209,16 +209,40 @@ export function scarecrow(gb: GB, x: number, y: number, z: number, rot: number, 
   for (const s of [-1, 1]) gb.box(s * 0.7, 1.1, 0, 0.16, 0.5, 0.05, 0x3a5a8a);
 }
 
-/** A convex corner mirror on a pole, its dish turned to face `rot` (the road). */
-export function cornerMirror(gb: GB, x: number, y: number, z: number, rot: number): void {
+const ORANGE = 0xe06a14;
+
+/** One round convex dish at height y, turned `turn` from the pole's facing: an orange rim and back, the glass bulging out. */
+function mirrorDish(gb: GB, y: number, turn: number, r: number): void {
+  const N = 14;
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  // A point of the dish: (u across, v up, w out of its face).
+  const at = (u: number, v: number, w: number): V3 => [u * c + w * s, y + v, -u * s + w * c];
+  const ring = (i: number, rr: number, w: number): V3 => at(Math.cos((i / N) * Math.PI * 2) * rr, Math.sin((i / N) * Math.PI * 2) * rr, w);
+  for (let i = 0; i < N; i++) {
+    const top = Math.sin(((i + 0.5) / N) * Math.PI * 2);
+    gb.surf = SURF.PLASTER;
+    // The back, then the hood round the glass.
+    gb.tri(at(0, 0, 0.04), ring(i + 1, r * 1.16, 0.08), ring(i, r * 1.16, 0.08), mul(ORANGE, 0.7));
+    gb.quad(ring(i, r * 1.16, 0.08), ring(i + 1, r * 1.16, 0.08), ring(i + 1, r * 0.98, 0.17), ring(i, r * 0.98, 0.17), ORANGE);
+    // The glass in two rings, so it reads as a dome: sky above, the dark road below.
+    const sky = top > -0.15;
+    gb.quad(ring(i, r * 0.98, 0.15), ring(i + 1, r * 0.98, 0.15), ring(i + 1, r * 0.55, 0.23), ring(i, r * 0.55, 0.23), sky ? 0x9fc0d8 : 0x55646a);
+    gb.tri(at(0, 0, 0.26), ring(i, r * 0.55, 0.23), ring(i + 1, r * 0.55, 0.23), sky ? 0xc6dcea : 0x74848a);
+  }
+  // The glint.
+  gb.quad(at(-r * 0.5, r * 0.2, 0.27), at(-r * 0.32, r * 0.08, 0.27), at(-r * 0.12, r * 0.42, 0.27), at(-r * 0.3, r * 0.52, 0.27), 0xffffff);
+}
+
+/** A corner mirror: a convex round dish on an orange pole, facing `rot`; `two` for a junction (one dish each way, as Japan has them). */
+export function cornerMirror(gb: GB, x: number, y: number, z: number, rot: number, two = false): void {
   gb.at(x, y, z, rot);
-  gb.surf = SURF.STEEL;
-  gb.cylinder(0, 0, 0.06, 0, 3.3, 0xc8c8c0, 0, 0, 6);
-  gb.box(0, 3.35, 0.05, 1.0, 1.0, 0.1, 0xe07a1a);
-  gb.surf = SURF.METAL;
-  // The mirror: a shallow dome, bright steel blue.
-  gb.cylinder(0, 0.1, 0.42, 2.93, 3.77, 0xa8c4d8, 0, 0xa8c4d8, 12);
-  gb.box(0, 3.35, 0.14, 0.08, 0.8, 0.04, 0xe8f2f8);
+  gb.surf = SURF.PLASTER;
+  gb.cylinder(0, 0, 0.065, -0.3, two ? 3.35 : 3.05, ORANGE, 0, 0, 8);
+  if (two) {
+    mirrorDish(gb, 3.3, 0.65, 0.42);
+    mirrorDish(gb, 2.45, -0.65, 0.42);
+  } else mirrorDish(gb, 3.05, 0, 0.5);
 }
 
 /** A chevron sign: black arrows on yellow, on two posts, turned to face `rot`. `left`: the arrow points left. */

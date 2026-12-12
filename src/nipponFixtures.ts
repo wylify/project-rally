@@ -1,7 +1,7 @@
 // The small things of a Japanese street and the props of the Japanese
 // plots (nipponLayout.ts JpProp): vending machines, potted plants, bicycles,
-// post boxes, A-boards, corner mirrors on orange poles, utility poles with
-// transformers, guard rails, paper-lantern strings, gas lamps, manholes, and
+// post boxes, A-boards,
+// guard rails, paper-lantern strings, gas lamps, manholes, and
 // the temple's great torii, walls, approach and censer; a farm's vegetable
 // rows, the onsen's steam field (yubatake), stone-lined water channels.
 // Drawn in the prop's frame (gb.at set by the caller: origin at the prop's
@@ -37,42 +37,6 @@ export function vendingMachine(k: Kit, x: number, z: number, hex: number): void 
   for (let i = 0; i < 3; i++) gb.box(x - 0.24 + i * 0.24, 0.82, z + 0.4, 0.18, 0.1, 0.04, pick(stream(Math.round(x * 100) + i, FIX_SALT), VEND));
   gb.surf = SURF.METAL;
   gb.box(x, 0.36, z + 0.4, 0.72, 0.16, 0.05, 0x30343a);
-}
-
-/** An orange-poled corner mirror (round), facing +z. */
-export function mirror(k: Kit): void {
-  const { gb } = k;
-  gb.surf = SURF.STEEL;
-  gb.cylinder(0, 0, 0.06, 0, 2.6, 0xe0701a, 0, 0, 6);
-  gb.surf = SURF.METAL;
-  gb.cylinder(0, 0.12, 0.38, 2.45, 2.47, 0xe0701a, 0, 0, 10);
-  // The dish: a disc facing the road, a dark rim.
-  gb.box(0, 2.85, 0.1, 0.84, 0.84, 0.06, 0xe0701a);
-  gb.box(0, 2.85, 0.15, 0.7, 0.7, 0.05, 0xb8d0e0);
-  gb.box(0.2, 3.0, 0.18, 0.18, 0.12, 0.02, 0xf4f8fc);
-}
-
-/** A concrete utility pole with crossarms, a transformer can and drop lines. */
-export function utilityPole(k: Kit, r: () => number, h: number): void {
-  const { gb } = k;
-  gb.surf = SURF.CONCRETE;
-  gb.cylinder(0, 0, 0.17, 0, h - 2.5, 0x9a988e, 0, 0, 8);
-  gb.cylinder(0, 0, 0.13, h - 2.5, h, 0x8e8c84, 0.12, 0x8e8c84, 8);
-  gb.surf = SURF.STEEL;
-  gb.box(0, h - 1.0, 0, 1.8, 0.1, 0.12, 0x5a5c58);
-  gb.box(0, h - 1.7, 0, 1.4, 0.1, 0.12, 0x5a5c58);
-  gb.surf = SURF.METAL;
-  const n = r() < 0.5 ? 1 : 2;
-  for (let i = 0; i < n; i++) gb.cylinder(0.4, (i - (n - 1) / 2) * 0.5, 0.25, h - 3.2, h - 2.2, 0x7a8086, 0.1, 0x7a8086, 8);
-  gb.surf = SURF.PLASTER;
-  gb.box(0.2, 3.0, 0.19, 0.4, 0.5, 0.04, pick(r, [0xe8c030, 0xe8e8e0, 0x2a6ac0]));
-  // Black-and-yellow guard sleeve at the foot.
-  gb.box(0, 1.0, 0, 0.38, 1.6, 0.38, 0xe8c020);
-  gb.surf = SURF.STEEL;
-  for (let y = 0.4; y < 1.8; y += 0.4) gb.box(0, y, 0, 0.39, 0.16, 0.39, 0x1e1e20);
-  // Drop lines toward the houses behind.
-  rope(gb, { x: 0, y: h - 1.0, z: 0 }, { x: 1.5, y: h - 3.2, z: -3.5 }, 0.2, 0.04, 0x1a1a1c, 4);
-  rope(gb, { x: 0, y: h - 1.7, z: 0 }, { x: -1.6, y: h - 3.4, z: -3.4 }, 0.2, 0.04, 0x1a1a1c, 4);
 }
 
 /** A bicycle, side on (along x). */
@@ -333,14 +297,8 @@ export function drawFixture(k: Kit, p: Plot, q: PropPart): boolean {
       gb.cylinder(0, 0, 0.5 * s, 1.6 * s, 1.76 * s, mul(stone, 1.05), 0.34 * s, mul(stone, 0.95), 6);
       return true;
     }
-    case 'mirror':
-      mirror(k);
-      return true;
     case 'chochin':
       chochin(k, q, r);
-      return true;
-    case 'upole':
-      utilityPole(k, r, q.h);
       return true;
     case 'rail':
       guardRail(k, q);

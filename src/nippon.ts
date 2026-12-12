@@ -31,6 +31,7 @@ import type { TownHooks } from './townKitMesh';
 import { Fuji, snowLineFor } from './nipponFuji';
 import { drawRoadFeatures } from './nipponRoad';
 import { inFootbridge } from './yards';
+import { evenGround, SIGN_GROUND, THING_GROUND, type GroundRule } from './roadside';
 import type { Crown, CrownSource } from './petals';
 import { NIPPON_HOOKS, jizo, redBridges, seasonOf, stoneLantern } from './nipponMesh';
 import { boathouse, busStop, castle, chevron, cornerMirror, hokora, moss, persimmon, picnic, scarecrow, shrineSteps, swanBoat } from './nipponSites';
@@ -38,6 +39,8 @@ import { boathouse, busStop, castle, chevron, cornerMirror, hokora, moss, persim
 /** Salt of this module's stretch seeds. Never change it once shipped. */
 const SALT = 0x5ab1c3d7;
 const FUJI_SALT = 0x3f7a1c95;
+/** No two corner mirrors closer than this along the road (m). */
+const MIRROR_GAP = 350;
 
 interface Steam {
   mesh: THREE.InstancedMesh;
@@ -69,6 +72,8 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
   private cardSet: { mat: THREE.Material; rects: Map<Species, [number, number, number, number][]> } | null = null;
   /** Stretches whose trees already stand in the road's collision grid. */
   private solidDone = new Set<number>();
+  /** The road samples of each stretch's corner mirrors, by stretch number. */
+  readonly mirrorsAt = new Map<number, number[]>();
 
   constructor(road: SetRoad, b: Biome, seed: number) {
     super(road, b, seed, 'japan', SALT);
@@ -278,6 +283,20 @@ class Scene {
     return true;
   }
 
+  /** Ground flat enough, and near enough the road's level, to stand something on (roadside.ts). */
+  private level(x: number, z: number, i: number, reach = 1, rule: GroundRule = THING_GROUND): boolean {
+    return evenGround(this.road, x, z, i, { ...rule, reach });
+  }
+
+  /** The first of these offsets beyond the road's edge where the spot is free and level, or null. */
+  private verge(i: number, side: number, offs: number[], margin: number, radius: number, reach: number): { x: number; z: number } | null {
+    for (const off of offs) {
+      const p = this.n.sideAt(i, side, this.half(i) + off);
+      if (this.free(p.x, p.z, i, margin, radius) && this.level(p.x, p.z, i, reach)) return p;
+    }
+    return null;
+  }
+
   private claim(x: number, z: number, r: number): void {
     this.spots.push({ x, z, r });
   }
@@ -384,6 +403,7 @@ class Scene {
     }
     this.pass();
     this.roadFeatures();
+    this.mirrors();
     this.fringe();
     this.fabricDressing();
     this.townLanes();
@@ -418,7 +438,7 @@ class Scene {
         // A stone lantern on the verge, a row of paper lanterns hung on every other pair.
         const q = row[0];
         const toward = this.n.sideAt(i, Math.sign((q.x - road.xs[i]) * -road.dzs[i] + (q.z - road.zs[i]) * road.dxs[i]) || 1, this.half(i) + 1.7);
-        if (this.free(toward.x, toward.z, i, 1.2, 0.5)) {
+        if (this.free(toward.x, toward.z, i, 1.2, 0.5) && this.level(toward.x, toward.z, i, 0.5)) {
           stoneLantern(gb, this.win, toward.x, road.heightAt(toward.x, toward.z), toward.z, this.night, 1);
           this.solid(toward.x, toward.z, 0.35, 1.8);
           this.claim(toward.x, toward.z, 0.6);
@@ -428,7 +448,7 @@ class Scene {
         // Hanami: a mat on the grass beyond the trees, people on it.
         const side = this.r() < 0.5 ? -1 : 1;
         const p = this.n.sideAt(i, side, this.half(i) + 9 + this.r() * 6);
-        if (this.free(p.x, p.z, i, 6, 2)) {
+        if (this.free(p.x, p.z, i, 6, 2) && this.level(p.x, p.z, i, 1.5, { slope: 0.22, below: 1.5, above: 2 })) {
           picnic(gb, p.x, road.heightAt(p.x, p.z) + 0.03, p.z, this.r() * 6.28, this.r);
           this.claim(p.x, p.z, 2);
         }
@@ -465,7 +485,7 @@ class Scene {
     if (!best) return;
     const p0 = this.n.sideAt(mid, best.side, this.half(mid) + 2.2);
     const p1 = this.n.sideAt(mid, best.side, this.half(mid) + 15);
-    if (!this.free(p0.x, p0.z, mid, 1.5) || !this.free(p1.x, p1.z, mid, 6, 3)) return;
+    if (!this.free(p0.x, p0.z, mid, 1.5) || !this.free(p1.x, p1.z, mid, 6, 3) || !this.level(p0.x, p0.z, mid)) return;
     const y0 = road.heightAt(p0.x, p0.z);
     const y1 = Math.max(y0 + 1.6, road.heightAt(p1.x, p1.z) + 0.2);
     shrineSteps(this.gb, this.win, p0.x, y0 + 0.02, p0.z, p1.x, y1, p1.z, this.night);
@@ -485,7 +505,7 @@ class Scene {
     if (this.r() < 0.5) {
       const side = this.r() < 0.5 ? -1 : 1;
       const p = this.n.sideAt(mid, side, this.half(mid) + 5.5);
-      if (this.free(p.x, p.z, mid, 3, 3)) {
+      if (this.free(p.x, p.z, mid, 3, 3) && this.level(p.x, p.z, mid, 2)) {
         hokora(this.gb, this.win, p.x, road.heightAt(p.x, p.z) + 0.05, p.z, Math.atan2(road.xs[mid] - p.x, road.zs[mid] - p.z), this.night, this.b.groundKind === 'snow');
         this.hokoraSolids(p.x, p.z, Math.atan2(road.xs[mid] - p.x, road.zs[mid] - p.z));
         this.claim(p.x, p.z, 4);
@@ -596,23 +616,88 @@ class Scene {
     }
   }
 
-  // ---------------------------------------------------------------- the pass: mirrors and chevrons at corners
+  // ---------------------------------------------------------------- corner mirrors
+
+  /** How far the road turns (radians, signed) over the 24 m about sample i. */
+  private turnAt(i: number): number {
+    const road = this.road;
+    const i0 = clamp(i - 12, 0, road.length - 1);
+    const i1 = clamp(i + 12, 0, road.length - 1);
+    const cross = road.dxs[i0] * road.dzs[i1] - road.dzs[i0] * road.dxs[i1];
+    const dot = road.dxs[i0] * road.dxs[i1] + road.dzs[i0] * road.dzs[i1];
+    return Math.atan2(cross, dot);
+  }
+
+  /** Where a mirror may stand: off the road, no side street's mouth, no plot, on level ground. */
+  private mirrorFits(x: number, z: number, i: number): boolean {
+    const road = this.road;
+    const near = road.nearestIndex(x, z);
+    if (road.distanceToRoad(x, z) < this.half(near < 0 ? i : near) + 1.2 || !this.level(x, z, i, 0.6)) return false;
+    if (road.waterLevel !== null && road.heightAt(x, z) < road.waterLevel + 0.5) return false;
+    for (const s of this.ctx.fabric.streets) {
+      const dx = s.x1 - s.x0;
+      const dz = s.z1 - s.z0;
+      const len = Math.hypot(dx, dz) || 1;
+      const along = ((x - s.x0) * dx + (z - s.z0) * dz) / len;
+      const off = Math.abs((x - s.x0) * dz - (z - s.z0) * dx) / len;
+      if (along > -4 && along < len && off < s.half + 0.4) return false;
+    }
+    for (const p of this.ctx.fabric.plots) {
+      const c = Math.cos(p.rot);
+      const s = Math.sin(p.rot);
+      const lx = (x - p.x) * c - (z - p.z) * s;
+      const lz = (x - p.x) * s + (z - p.z) * c;
+      if (Math.abs(lx) < p.w / 2 + 0.2 && Math.abs(lz) < p.d / 2) return false;
+    }
+    return true;
+  }
+
+  /** A convex mirror only where a driver really cannot see: one at a side street's
+   *  mouth, else on the inside of a tight corner; never two within MIRROR_GAP. */
+  private mirrors(): void {
+    const road = this.road;
+    const { a, e, k } = this.ctx;
+    const mine: number[] = [];
+    this.n.mirrorsAt.set(k, mine);
+    const crowded = (i: number) => [k - 2, k - 1, k, k + 1, k + 2].some((n) => this.n.mirrorsAt.get(n)?.some((j) => Math.abs(j - i) < MIRROR_GAP));
+    const put = (x: number, z: number, i: number, two: boolean) => {
+      // Turned to meet the driver coming up to it.
+      const seen = Math.max(0, i - 14);
+      cornerMirror(this.gb, x, road.heightAt(x, z), z, Math.atan2(road.xs[seen] - x, road.zs[seen] - z), two);
+      this.claim(x, z, 0.8);
+      this.solid(x, z, 0.2, 3.3);
+      this.n.markPlaced('mirror', x, z);
+      mine.push(i);
+    };
+    for (const s of this.ctx.fabric.streets) {
+      if (s.i < a || s.i >= e || crowded(s.i)) continue;
+      const len = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
+      const dx = (s.x1 - s.x0) / len;
+      const dz = (s.z1 - s.z0) / len;
+      // A corner of the mouth, clear of both roads.
+      const spot = [0, 1.5, 3, -1.5].flatMap((d) => [1, -1].map((n) => ({ x: s.x0 + dx * d - dz * n * (s.half + 0.9), z: s.z0 + dz * d + dx * n * (s.half + 0.9) }))).find((q) => this.mirrorFits(q.x, q.z, s.i));
+      if (spot) put(spot.x, spot.z, s.i, true);
+    }
+    for (let i = a + 6; i < e - 6; i += 6) {
+      const t = this.turnAt(i);
+      if (Math.abs(t) < 0.9 || Math.abs(t) < Math.abs(this.turnAt(i - 6)) || Math.abs(t) < Math.abs(this.turnAt(i + 6)) || crowded(i)) continue;
+      // The inside of the bend is the side it turns to.
+      const inside = t < 0 ? -1 : 1;
+      const p = this.n.sideAt(i, inside, this.half(i) + 1.8);
+      if (this.mirrorFits(p.x, p.z, i) && this.free(p.x, p.z, i, 1.2, 0.8)) put(p.x, p.z, i, false);
+    }
+  }
+
+  // ---------------------------------------------------------------- the pass: chevrons at corners
 
   private pass(): void {
     if (this.b.id !== 'touge' && !this.runs().some((r) => r.kind === 'passtop')) return;
     const road = this.road;
     const { a, e } = this.ctx;
-    const turnAt = (i: number): number => {
-      const i0 = clamp(i - 12, 0, road.length - 1);
-      const i1 = clamp(i + 12, 0, road.length - 1);
-      const cross = road.dxs[i0] * road.dzs[i1] - road.dzs[i0] * road.dxs[i1];
-      const dot = road.dxs[i0] * road.dxs[i1] + road.dzs[i0] * road.dzs[i1];
-      return Math.atan2(cross, dot);
-    };
     let placed = 0;
     for (let i = a + 6; i < e - 6 && placed < 5; i += 6) {
-      const t = turnAt(i);
-      if (Math.abs(t) < 0.55 || Math.abs(t) < Math.abs(turnAt(i - 6)) || Math.abs(t) < Math.abs(turnAt(i + 6))) continue;
+      const t = this.turnAt(i);
+      if (Math.abs(t) < 0.55 || Math.abs(t) < Math.abs(this.turnAt(i - 6)) || Math.abs(t) < Math.abs(this.turnAt(i + 6))) continue;
       // The outside of the corner is the side opposite its turn.
       const outside = t < 0 ? 1 : -1;
       const i0 = clamp(i - 12, 0, road.length - 1);
@@ -623,7 +708,7 @@ class Scene {
       for (const j of signs) {
         const k = clamp(i + j, 0, road.length - 1);
         const p = this.n.sideAt(k, outside, this.half(k) + 1.8);
-        if (!this.free(p.x, p.z, k, 1.4, 0.8)) continue;
+        if (!this.free(p.x, p.z, k, 1.4, 0.8) || !this.level(p.x, p.z, k, 0.8, SIGN_GROUND)) continue;
         const yaw = Math.atan2(road.xs[k] - p.x, road.zs[k] - p.z);
         const lx = Math.cos(yaw);
         const lz = -Math.sin(yaw);
@@ -631,15 +716,8 @@ class Scene {
         this.claim(p.x, p.z, 0.8);
         this.solid(p.x, p.z, 0.25, 1.4);
       }
-      if (Math.abs(t) > 0.9 || this.r() < 0.4) {
-        // The convex mirror on the inside of the bend, where the driver cannot see round it.
-        const m = this.n.sideAt(i, -outside, this.half(i) + 2.2);
-        if (this.free(m.x, m.z, i, 1.6, 0.8)) {
-          cornerMirror(this.gb, m.x, road.heightAt(m.x, m.z), m.z, Math.atan2(road.xs[i] - m.x, road.zs[i] - m.z));
-          this.claim(m.x, m.z, 0.8);
-          this.solid(m.x, m.z, 0.2, 3.3);
-        }
-      }
+      // (A mirror once stood here by chance: its draw is still taken. mirrors() places them now.)
+      if (!(Math.abs(t) > 0.9)) this.r();
       placed++;
     }
   }
@@ -678,22 +756,22 @@ class Scene {
       const mark = (kind: string, x: number, z: number) => this.n.markPlaced(kind, x, z);
       if (roll < 0.25) {
         // Three Jizō in a row by a bend of the road.
-        const p = this.n.sideAt(i, side, this.half(i) + 1.9);
-        if (!this.free(p.x, p.z, i, 1.4, 1.2)) continue;
+        const p = this.verge(i, side, [1.9, 1.5], 1.3, 1.2, 1);
+        if (!p) continue;
         for (let k = 0; k < 3; k++) jizo(this.gb, p.x + road.dxs[i] * (k - 1) * 0.7, road.heightAt(p.x, p.z), p.z + road.dzs[i] * (k - 1) * 0.7, 0.9);
         this.claim(p.x, p.z, 1.6);
         mark('jizo', p.x, p.z);
       } else if (roll < 0.4) {
-        const p = this.n.sideAt(i, side, this.half(i) + 4.5);
-        if (!this.free(p.x, p.z, i, 3, 3.5)) continue;
+        const p = this.verge(i, side, [4.5, 3.5, 6], 3, 3.5, 2);
+        if (!p) continue;
         hokora(this.gb, this.win, p.x, road.heightAt(p.x, p.z) + 0.04, p.z, Math.atan2(road.xs[i] - p.x, road.zs[i] - p.z), this.night, winter);
         this.hokoraSolids(p.x, p.z, Math.atan2(road.xs[i] - p.x, road.zs[i] - p.z));
         this.claim(p.x, p.z, 4);
         mark('hokora', p.x, p.z);
       } else if (roll < 0.62 && d > 0.15) {
         // A bus stop with a vending machine, facing the road.
-        const p = this.n.sideAt(i, side, this.half(i) + 2.6);
-        if (!this.free(p.x, p.z, i, 1.8, 3)) continue;
+        const p = this.verge(i, side, [2.6, 2.0, 4], 1.8, 3, 2.8);
+        if (!p) continue;
         busStop(this.gb, this.win, p.x, road.heightAt(p.x, p.z), p.z, Math.atan2(road.xs[i] - p.x, road.zs[i] - p.z) + Math.PI, [0xd83a30, 0x2a6ac0, 0x3aa05a][Math.floor(this.r() * 3)], this.night);
         this.claim(p.x, p.z, 3.2);
         this.solid(p.x, p.z, 1.2, 2.6);
@@ -701,7 +779,7 @@ class Scene {
       } else {
         // A persimmon tree by a farmhouse, off the verge.
         const p = this.n.sideAt(i, side, this.half(i) + 6 + this.r() * 10);
-        if (!this.free(p.x, p.z, i, 4, 2.4)) continue;
+        if (!this.free(p.x, p.z, i, 4, 2.4) || !this.level(p.x, p.z, i, 1, { slope: 0.5, below: 3, above: 3 })) continue;
         persimmon(this.gb, p.x, road.heightAt(p.x, p.z), p.z, this.season, this.r, this.bare);
         this.claim(p.x, p.z, 2.4);
         this.solid(p.x, p.z, 0.3, 3);
