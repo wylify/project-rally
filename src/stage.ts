@@ -154,6 +154,8 @@ export interface Obstacle {
    *  the barrier as one smooth face, not from post to post. */
   tx?: number;
   tz?: number;
+  /** Booms like a hollow drum when the car hits it (era-2 barrels): its loudness 0..1. */
+  boom?: number;
   /** Rectangular footprint (buildings). The car collides with this instead of
    *  the circle; every circle of one building shares the same box. */
   box?: ObstacleBox;

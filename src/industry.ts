@@ -11,6 +11,8 @@ import { knock } from './knock';
 import type { Biome } from './biomes';
 import { SetPieces } from './setpieces';
 import type { Built, SetRoad, StretchCtx } from './setpieces';
+import { surfaceAtlas } from './atlas';
+import { retroMaterial } from './retro';
 import { buildTown } from './townKitMesh';
 import type { Kit, TownHooks } from './townKitMesh';
 import { coneMesh, hall, padCones, platform, railCrossing } from './industryMesh';
@@ -25,8 +27,22 @@ import type { Smoke } from './industrySky';
 /** Salt of this module's stretch seeds. Never change it once shipped. */
 const SALT = 0x1d0f4e7a;
 
+interface Turning {
+  mesh: THREE.Mesh;
+  rot: number;
+  amp: number;
+  rate: number;
+  phase: number;
+  x: number;
+  z: number;
+}
+
+let swingMat: THREE.Material | null = null;
+
 interface IndustryBuilt extends Built {
   smoke?: Smoke;
+  /** Cranes' turning parts (WP5). */
+  turning?: Turning[];
   /** Sample range the stretch covers. */
   a: number;
   e: number;
@@ -82,11 +98,29 @@ export class Industry extends SetPieces<IndustryBuilt> {
     add(fx.shafts.geometry(), shaftMaterial());
     if (yards) coneMesh(g, padCones(yards.pads, ctx.a, ctx.e, (x, z) => road.heightAt(x, z)));
     s.smoke = smokeFor(g, fx.smoke, ctx.biome) ?? undefined;
+    if (fx.swing.length) {
+      swingMat ??= retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas() });
+      s.turning = [];
+      for (const w of fx.swing) {
+        const geo = w.gb.geometry();
+        if (!geo) continue;
+        const mesh = new THREE.Mesh(geo, swingMat);
+        mesh.position.set(w.x, w.y, w.z);
+        mesh.rotation.y = w.rot;
+        g.add(mesh);
+        s.turning.push({ mesh, rot: w.rot, amp: w.amp, rate: (Math.PI * 2) / w.period, phase: w.phase, x: w.x, z: w.z });
+      }
+    }
     return s;
   }
 
   protected tick(s: IndustryBuilt, dt: number, index: number, camera: THREE.Vector3): void {
     if (s.smoke && index >= s.a - 700 && index <= s.e + 700) tickSmoke(s.smoke, this.time, dt, camera);
+    if (s.turning)
+      for (const w of s.turning) {
+        // Cranes turn slowly on their masts, only while anyone could see them.
+        if ((w.x - camera.x) ** 2 + (w.z - camera.z) ** 2 < 420 * 420) w.mesh.rotation.y = w.rot + Math.sin(this.time * w.rate + w.phase) * w.amp;
+      }
   }
 
   update(dt: number, index: number, camera: THREE.Vector3): void {

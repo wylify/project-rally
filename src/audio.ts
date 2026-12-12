@@ -66,6 +66,9 @@ export class CarAudio {
   private effectsVolume!: GainNode;
   private slapSend!: GainNode;
   private longSend!: GainNode;
+  /** The hollow ring of halls and rock sheds; made the first time one is entered. */
+  private hollowSend: GainNode | null = null;
+  private limiterNode: DynamicsCompressorNode | null = null;
   private echoIn!: GainNode;
   private trackside: Trackside | null = null;
   /** Called when something bangs in the exhaust, with its strength. */
@@ -114,6 +117,7 @@ export class CarAudio {
     limiter.ratio.value = 6;
     limiter.attack.value = 0.004;
     limiter.release.value = 0.18;
+    this.limiterNode = limiter;
     this.volumeGain = ctx.createGain();
     this.volumeGain.gain.value = 0;
     limiter.connect(this.volumeGain).connect(ctx.destination);
@@ -207,6 +211,28 @@ export class CarAudio {
     };
     node.connect(this.engineIn);
     this.send = (m) => (m.type === 'state' ? dsp.setState(m.state) : dsp.event(m));
+  }
+
+  /** Inside a hall or a shed: close, dense and boomy, with a few quick returns off the walls and roof. */
+  private hollowImpulse(ctx: AudioContext): AudioBuffer {
+    const seconds = 1.25;
+    const len = Math.round(ctx.sampleRate * seconds);
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      let lp = 0;
+      for (let i = Math.round(ctx.sampleRate * 0.008); i < len; i++) {
+        const t = i / ctx.sampleRate;
+        // Dull (a one-pole low pass), fast to build and to fade: a big empty shell.
+        lp += ((Math.random() * 2 - 1) - lp) * 0.32;
+        d[i] = lp * Math.exp(-t * 4.6) * Math.min(1, t * 90) * 0.22;
+      }
+      for (const [sec, amp] of [[0.011, 0.6], [0.019, 0.5], [0.031, 0.42], [0.047, 0.34], [0.068, 0.26], [0.093, 0.2]]) {
+        const at = Math.round(sec * (ch ? 1.13 : 1) * ctx.sampleRate);
+        for (let i = 0; i < 70 && at + i < len; i++) d[at + i] += (Math.random() * 2 - 1) * amp * (1 - i / 70) * 0.5;
+      }
+    }
+    return buf;
   }
 
   /** An outdoor echo: a decaying wash with a few distinct returns. */
@@ -364,6 +390,15 @@ export class CarAudio {
     // The camera sets how much echo you hear; the place sets which kind.
     this.slapSend.gain.setTargetAtTime(echo * around.slap * 1.1, t, 0.5);
     this.longSend.gain.setTargetAtTime(echo * around.long * 1.4, t, 0.8);
+    if (around.hollow > 0.01 && !this.hollowSend) {
+      const send = ctx.createGain();
+      send.gain.value = 0;
+      const verb = ctx.createConvolver();
+      verb.buffer = this.hollowImpulse(ctx);
+      this.echoIn.connect(send).connect(verb).connect(this.limiterNode!);
+      this.hollowSend = send;
+    }
+    this.hollowSend?.gain.setTargetAtTime(around.hollow * (0.55 + echo * 1.6), t, 0.1);
 
     this.world.update({
       speed: car.speed,
@@ -401,6 +436,16 @@ export class CarAudio {
     this.duck.gain.cancelScheduledValues(t);
     this.duck.gain.setTargetAtTime(1 - Math.min(0.8, depth), t, 0.01);
     this.duck.gain.setTargetAtTime(1, t + hold, 0.15);
+  }
+
+  /** A wheel over a rail: `wheel` 0..3 picks the side it is heard on. */
+  clank(strength: number, wheel: number): void {
+    this.world?.clank(strength, wheel % 2 ? 0.3 : -0.3);
+  }
+
+  /** A barrel or a cone struck. */
+  boom(strength: number): void {
+    this.world?.boom(strength);
   }
 
   glass(): void {

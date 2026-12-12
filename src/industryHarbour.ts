@@ -7,6 +7,7 @@
 
 import { SURF } from './atlas';
 import { rope, beam } from './highlandMesh';
+import { GB } from './structures';
 import type { P3 } from './highlandMesh';
 import { stream } from './noise';
 import type { StretchCtx, SetRoad } from './setpieces';
@@ -126,7 +127,7 @@ function cellQuay(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, coast: CoastLi
   }
   // ---- a crane on the quay
   if (wide && r() < 0.8) gantry(k, r, zc + (r() - 0.5) * 30, yq, sd, edge, water, rot);
-  else if (r() < 0.45) jib(k, r, edge(zc + 20) - sd * 5, zc + 20, yq, rot);
+  else if (r() < 0.45) jib(k, fx, r, edge(zc + 20) - sd * 5, zc + 20, yq, rot);
   void fx;
   void win;
 }
@@ -276,8 +277,8 @@ function wp(e: number, yq: number, cz: number, rot: number, lx: number, ly: numb
 }
 
 /** A jib crane on a low portal: tower, a house, a raked jib with a hook. */
-function jib(k: Kit, r: () => number, x: number, z: number, yq: number, rot: number): void {
-  const { gb, win, night } = k;
+function jib(k: Kit, fx: Fx, r: () => number, x: number, z: number, yq: number, rot: number): void {
+  const { gb, night } = k;
   const col = [0xd0a020, 0x4a7a9a, 0xb03a2a][Math.floor(r() * 3)];
   gb.at(x, yq, z, rot);
   gb.surf = SURF.STEEL;
@@ -285,21 +286,21 @@ function jib(k: Kit, r: () => number, x: number, z: number, yq: number, rot: num
   gb.box(0, 5.4, 0, 7.4, 0.8, 7.4, 0x6a6e72);
   gb.surf = SURF.METAL;
   gb.box(0, 12, 0, 2.6, 14, 2.6, col);
-  gb.box(0, 20, 0, 4.2, 3.4, 4.8, col);
-  win.at(x, yq, z, rot);
-  win.surf = SURF.GLASS;
-  win.box(0, 20.4, -2.45, 2.4, 1.6, 0.05, night ? 0xffd27a : 0x28323e);
-  gb.at(0, 0, 0, 0);
-  const P = (lx: number, ly: number, lz: number): P3 => ({ x: x + lx * Math.cos(rot) + lz * Math.sin(rot), y: yq + ly, z: z - lx * Math.sin(rot) + lz * Math.cos(rot) });
-  gb.surf = SURF.STEEL;
-  beam(gb, P(0, 21, 0), P(0, 31, -22), 0.5, mul(col, 0.9));
-  beam(gb, P(0, 21, 0), P(0, 24, 7), 0.5, 0x4a4a4e);
-  gb.at(x, yq, z, rot);
-  gb.box(0, 22.5, 6.5, 3, 2.6, 3, 0x5a5a5e);
-  gb.cylinder(0, -21, 0.0, 14, 30, 0x2a2a2e, 0, 0, 3);
+  // The house, jib and hook turn on the tower (WP5: a `Swing`, drawn about the tower's axis).
+  const sw = new GB();
+  sw.at(0, 0, 0, 0);
+  sw.surf = SURF.METAL;
+  sw.box(0, 20, 0, 4.2, 3.4, 4.8, col);
+  sw.surf = SURF.GLASS;
+  sw.box(0, 20.4, -2.45, 2.4, 1.6, 0.05, night ? 0xffd27a : 0x28323e);
+  const P = (lx: number, ly: number, lz: number): P3 => ({ x: lx, y: ly, z: lz });
+  sw.surf = SURF.STEEL;
+  beam(sw, P(0, 21, 0), P(0, 31, -22), 0.5, mul(col, 0.9));
+  beam(sw, P(0, 21, 0), P(0, 24, 7), 0.5, 0x4a4a4e);
+  sw.box(0, 22.5, 6.5, 3, 2.6, 3, 0x5a5a5e);
   const hook = P(0, 31, -22);
-  beam(gb, hook, { x: hook.x, y: hook.y - 14, z: hook.z }, 0.05, 0x2a2a2e);
-  gb.at(0, 0, 0, 0);
-  gb.box(hook.x, hook.y - 14.4, hook.z, 0.5, 0.8, 0.5, 0x3a3a3e);
+  beam(sw, hook, { x: hook.x, y: hook.y - 14, z: hook.z }, 0.05, 0x2a2a2e);
+  sw.box(hook.x, hook.y - 14.4, hook.z, 0.5, 0.8, 0.5, 0x3a3a3e);
+  fx.swing.push({ x, y: yq, z, rot, amp: 0.45 + r() * 0.5, period: 55 + r() * 40, phase: r() * 6.28, gb: sw });
   void frustum;
 }

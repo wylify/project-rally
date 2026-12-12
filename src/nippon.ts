@@ -25,6 +25,7 @@ import { layoutPlot, toWorld } from './townKit';
 import { buildTown } from './townKitMesh';
 import type { TownHooks } from './townKitMesh';
 import { Fuji, snowLineFor } from './nipponFuji';
+import type { Crown, CrownSource } from './petals';
 import { NIPPON_HOOKS, blob, jizo, redBridges, seasonOf, stoneLantern } from './nipponMesh';
 import { boathouse, busStop, castle, chevron, cornerMirror, hokora, moss, persimmon, picnic, scarecrow, shrineSteps, swanBoat } from './nipponSites';
 
@@ -39,6 +40,8 @@ interface Steam {
 
 interface NBuilt extends Built {
   steam: Steam | null;
+  /** Sakura crowns the stretch plants (petals.ts falls from them), spring only. */
+  crowns: Crown[];
 }
 
 const PUFF = new THREE.IcosahedronGeometry(1, 0);
@@ -51,7 +54,7 @@ function material(key: string, make: () => THREE.Material): THREE.Material {
   return m;
 }
 
-export class Nippon extends SetPieces<NBuilt> {
+export class Nippon extends SetPieces<NBuilt> implements CrownSource {
   private fuji: Fuji;
   private bearing0: number;
   private headAcc = 0;
@@ -127,6 +130,13 @@ export class Nippon extends SetPieces<NBuilt> {
 
   protected release(_s: NBuilt): void {}
 
+  /** The sakura crowns of the built stretches within `r` m of (x, z). */
+  crownsNear(x: number, z: number, r: number, out: Crown[]): void {
+    this.forEachBuilt((s) => {
+      for (const c of s.crowns) if ((c.x - x) ** 2 + (c.z - z) ** 2 < r * r) out.push(c);
+    });
+  }
+
   // ------------------------------------------------------------------ one stretch
 
   protected build(ctx: StretchCtx): NBuilt | null {
@@ -142,9 +152,10 @@ export class Nippon extends SetPieces<NBuilt> {
     };
     const town = buildTown(ctx, this.road, hooks);
     const group = town?.group ?? new THREE.Group();
-    const steam = new Scene(this, ctx, group).run();
+    const scene = new Scene(this, ctx, group);
+    const steam = scene.run();
     if (!town && group.children.length === 0) return null;
-    return { group, steam };
+    return { group, steam, crowns: scene.crowns };
   }
 
   // ------------------------------------------------------------------ what scenery needs of the module
@@ -214,6 +225,7 @@ class Scene {
   private gb = new GB();
   private win = new GB();
   private cards: CardInst[] = [];
+  readonly crowns: Crown[] = [];
   private swans: { x: number; y: number; z: number; yaw: number }[] = [];
   private steamSrc: Steam['src'] = [];
   private road: FabricRoad & SetRoad;
@@ -275,6 +287,7 @@ class Scene {
     const rot = this.r() * 6.28;
     const n = this.cards.length;
     this.cards.push({ x, z, y: this.road.heightAt(x, z) - 0.15, rot, s, bright: bright * (0.85 + this.r() * 0.25), card: rects[n % rects.length], w, h, wind: TREE_WIND[sp] });
+    if (sp === 'sakura' && this.season === 'spring') this.crowns.push({ x, z, y: this.road.heightAt(x, z), s });
   }
 
   private runs(): Run[] {

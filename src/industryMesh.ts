@@ -384,7 +384,7 @@ export function platform(k: Kit, y: RaisedYard, lo: number, hi: number): void {
 
 // ------------------------------------------------------------------ drift pad cones
 
-registerKnockKind('cone', { r: 0.26, h: 0.72, mass: 3, fling: 1.25 });
+registerKnockKind('cone', { r: 0.26, h: 0.72, mass: 3, fling: 1.25, boom: 0.7 });
 
 let coneGeo: THREE.BufferGeometry | null = null;
 function coneGeometry(): THREE.BufferGeometry {

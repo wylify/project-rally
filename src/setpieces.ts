@@ -101,6 +101,11 @@ export abstract class SetPieces<S extends Built = Built> {
   /** Frees what a stretch made beyond its group's own geometry. */
   protected release(_s: S): void {}
 
+  /** Every stretch built now (what a module's other parts, petals or birds, look through). */
+  protected forEachBuilt(fn: (s: S) => void): void {
+    for (const s of this.stretches.values()) if (s) fn(s);
+  }
+
   protected mark(kind: string, x: number, z: number): void {
     if (this.placed.length < 4000) this.placed.push({ kind, x, z });
   }

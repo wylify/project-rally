@@ -41,6 +41,8 @@ export interface KindSpec {
   impact?: number;
   /** A restart: the kind clears what its `breaks` drew. */
   reset?: () => void;
+  /** Struck, it booms like a hollow drum (era-2 traffic cones): 0..1 loudness at full speed. */
+  boom?: number;
 }
 
 /** How far the car's roof stands above its centre (m). */
@@ -163,6 +165,8 @@ const box = new THREE.Box3();
 const pbox = new THREE.Box3();
 
 export class Knockables {
+  /** The loudest boom struck since the game last took it (main.ts plays it and clears it). */
+  boom = 0;
   private grid = new Map<number, Item[]>();
   private byOwner = new Map<THREE.Object3D, Item[]>();
   private moving: Item[] = [];
@@ -432,6 +436,7 @@ export class Knockables {
     const m = it.kind.mass;
     const M = car.params.mass;
     const share = it.kind.fling;
+    if (it.kind.boom) this.boom = Math.max(this.boom, it.kind.boom * Math.min(1, 0.3 + sp / 20));
     const b = this.makeBody(it);
     // Thrown ahead of the car (light things faster than it), a little up and
     // out to the side it was on.
