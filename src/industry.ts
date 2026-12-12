@@ -17,7 +17,7 @@ import { buildTown } from './townKitMesh';
 import type { Kit, TownHooks } from './townKitMesh';
 import { canyon, coneMesh, hall, padCones, platform, quay, railCrossing, spillMesh } from './industryMesh';
 import { flicker, glowMaterial, newFx, shaftMaterial } from './industryParts';
-import type { Fx } from './industryParts';
+import type { Fx, Solid } from './industryParts';
 import { drawInto, industryHooks } from './industryTown';
 import { districtLandmarks } from './industryDistricts';
 import type { CellOwners } from './industryHarbour';
@@ -52,6 +52,8 @@ export class Industry extends SetPieces<IndustryBuilt> {
   private time = 0;
   /** Which stretch dresses each 120 m cell of the quay. */
   private readonly cells: CellOwners = new Map();
+  /** Stretches whose landmark colliders are already laid (a rebuilt stretch must not add them twice). */
+  private readonly solidDone = new Set<number>();
 
   constructor(road: SetRoad, b: Biome, seed: number) {
     super(road, b, seed, 'industrial', SALT);
@@ -66,6 +68,13 @@ export class Industry extends SetPieces<IndustryBuilt> {
     const road = this.road;
     const yards = road.yards;
     let seed = 0;
+    const fresh = !this.solidDone.has(ctx.k);
+    this.solidDone.add(ctx.k);
+    const addObs = (road as unknown as { addObstacle?: (o: unknown) => void }).addObstacle;
+    const solid: Solid = (x, z, r, h) => {
+      if (!fresh || typeof addObs !== 'function') return;
+      addObs.call(road, { x, z, r, kind: 'wall', scale: 1, y1: road.heightAt(x, z) + h, owner: -1e9 });
+    };
     drawInto(fx);
     let built: Built | null;
     try {
@@ -78,7 +87,7 @@ export class Industry extends SetPieces<IndustryBuilt> {
           for (const c of yards.canyons) if (c.b >= ctx.a && c.a <= ctx.e) canyon(k, c, ctx.a, ctx.e, (x, z) => road.heightAt(x, z));
           for (const q of yards.quays) if (q.b >= ctx.a && q.a <= ctx.e) quay(k, q, ctx.a, ctx.e, (x, z) => road.heightAt(x, z));
         }
-        districtLandmarks(k, fx, ctx, road, (i) => this.district(i), (i) => this.density(i), this.cells);
+        districtLandmarks(k, fx, ctx, road, (i) => this.district(i), (i) => this.density(i), this.cells, solid);
         skyline(k, fx, ctx, road, (i) => this.density(i));
       });
     } finally {

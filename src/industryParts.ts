@@ -161,4 +161,7 @@ export function flicker(time: number): void {
 export { beam };
 
 /** Lower graphics settings draw less of the extras (machinery, skyline, cargo), as the kit drops its third row. */
+/** The car hits something round at (x, z): radius, height above the ground (WP7; added once per stretch). */
+export type Solid = (x: number, z: number, r: number, h: number) => void;
+
 export const lowGraphics = (): boolean => settings.graphics !== 'high';

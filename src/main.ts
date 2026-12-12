@@ -78,6 +78,7 @@ import { MenuBackdrop, PARK_Y } from './menuScene';
 import type { TireId } from './tires';
 import { RALLY_GEOMETRY } from './vehicle';
 import { MENU_SCENES } from './menuScene';
+import { rallySceneDresser } from './menuDress';
 import { makeBuggy, makeRallyCar } from './trail/vehicle';
 import { TrailTuning, TUNE_GROUPS, REAR_ENGINE_PRESET } from './trail/tuning';
 import type { TrailTrack } from './trail/track';
@@ -1351,7 +1352,7 @@ function switchMenuMode(mode: 'rally' | 'trail'): void {
 
 function applyBackdropScenes(): void {
   if (settings.menuMode === 'trail') backdrop.setScenes(trail.TRAIL_MENU_SCENES, trail.trailSceneDresser);
-  else backdrop.setScenes(MENU_SCENES);
+  else backdrop.setScenes(MENU_SCENES, rallySceneDresser);
 }
 
 /** TIME OF DAY and WEATHER rows for the single-stage screens. RANDOM rolls
