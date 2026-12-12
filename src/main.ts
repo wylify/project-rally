@@ -3451,7 +3451,7 @@ fE.add(P, 'finalDrive', 3, 6.5, 0.05);
 fE.add(P, 'drag', 0.1, 1, 0.01);
 fE.add(P, 'downforce', 0, 3, 0.05);
 fE.close();
-const retroCfg = { resolution: 320, vertexSnap: false, affineTextures: true, dither: true, colorDepth: 64, glow: 0.3, grade: 1, camera: 'chase' };
+const retroCfg = { resolution: 320, vertexSnap: false, affineTextures: false, dither: true, colorDepth: 64, glow: 0.3, grade: 1, camera: 'chase' };
 const fR = gui.addFolder('Retro look');
 fR.add(retroCfg, 'resolution', { '200p': 200, '240p (PS1)': 240, '320p': 320, '448p (PS2)': 448, native: 0 }).onChange((v: number) => {
   pipeline.verticalRes = v === 0 ? viewSize().h : v;

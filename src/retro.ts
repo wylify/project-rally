@@ -3,7 +3,9 @@
 // blended terrain textures and aerial-perspective haze. The frame is drawn to
 // a low-res target and upscaled with nearest filtering, a light ordered dither
 // and a soft glow, so it keeps the chunky pixels of the era.
-// PS1 tricks (vertex snapping, affine textures) remain as options.
+// PS1 tricks (vertex snapping, affine textures) remain as options, both off:
+// textures are mapped in true perspective, as affine mapping bends them on big
+// triangles seen close (walls, ground, tree cards at the sides of the screen).
 
 import * as THREE from 'three';
 import { ATLAS_CELLS, ATLAS_INSET, ATLAS_SPAN } from './atlas';
@@ -11,7 +13,7 @@ import { ATLAS_CELLS, ATLAS_INSET, ATLAS_SPAN } from './atlas';
 export const retroUniforms = {
   uSnapRes: { value: new THREE.Vector2(320, 240) },
   uSnap: { value: 0 },
-  uAffine: { value: 1 },
+  uAffine: { value: 0 },
   uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
   uSunColor: { value: new THREE.Color(1, 1, 1) },
   uAmbient: { value: new THREE.Color(0.4, 0.4, 0.45) }, // sky light

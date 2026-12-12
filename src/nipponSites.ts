@@ -6,10 +6,10 @@
 
 import * as THREE from 'three';
 import { SURF } from './atlas';
-import { beam } from './highlandMesh';
 import { lantern } from './asianMesh';
 import { GB } from './structures';
 import { blob, jizo, stoneLantern, torii, vending } from './nipponMesh';
+import { gardenTrees } from './nipponTrees';
 
 type V3 = [number, number, number];
 
@@ -284,18 +284,11 @@ export function picnic(gb: GB, x: number, y: number, z: number, rot: number, r: 
 }
 
 /** A persimmon tree: bare in winter, bright fruit hanging through autumn and after. */
-export function persimmon(gb: GB, x: number, y: number, z: number, season: string, r: () => number, bare: boolean): void {
+export function persimmon(gb: GB, x: number, y: number, z: number, season: string, r: () => number): void {
   gb.at(x, y, z, 0);
-  gb.surf = SURF.TIMBER;
-  gb.cylinder(0, 0, 0.22, 0, 2.6, 0x3a2c28, 0, 0, 6);
+  // The tree itself is drawn from the tree cards (nippon.ts); the fruit hangs in it.
+  gardenTrees.push({ x, y, z, h: 5.2, kind: 'maple' });
   const fruit = season === 'autumn' || season === 'winter';
-  if (!bare) {
-    const leaf = season === 'autumn' ? [0xd8801e, 0xa04a14] : [0x4a8a34, 0x2e6a26];
-    blob(gb, 0, 3.5, 0, 2.1, leaf[0], leaf[1], 0.75);
-    blob(gb, 1.3, 3.0, 0.5, 1.4, leaf[0], leaf[1], 0.75);
-  } else {
-    for (const [dx, dz] of [[-1, 0.2], [1.1, -0.3], [0.2, 1.0]]) beam(gb, { x: 0, y: 2.4, z: 0 }, { x: dx, y: 3.9, z: dz }, 0.12, 0x3a2c28);
-  }
   if (fruit) for (let i = 0; i < 9; i++) blob(gb, (r() - 0.5) * 3.2, 2.8 + r() * 1.5, (r() - 0.5) * 3.0, 0.22, 0xf08a1e, 0xd0600e, 1, 5);
 }
 

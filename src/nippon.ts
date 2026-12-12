@@ -23,7 +23,6 @@ import { GB } from './structures';
 import * as T from './textures';
 import { layoutPlot, toWorld } from './townKit';
 import { buildTown } from './townKitMesh';
-import { tessellateGroup } from './nipponTess';
 import { lanes, streetHouses } from './nipponLanes';
 import type { LaneHost } from './nipponLanes';
 import { paletteFor } from './structures';
@@ -33,6 +32,7 @@ import { drawRoadFeatures } from './nipponRoad';
 import { inFootbridge } from './yards';
 import { evenGround, SIGN_GROUND, THING_GROUND, type GroundRule } from './roadside';
 import type { Crown, CrownSource } from './petals';
+import { gardenTrees, matsuCard } from './nipponTrees';
 import { NIPPON_HOOKS, jizo, redBridges, seasonOf, stoneLantern } from './nipponMesh';
 import { boathouse, busStop, castle, chevron, cornerMirror, hokora, moss, persimmon, picnic, scarecrow, shrineSteps, swanBoat } from './nipponSites';
 
@@ -69,7 +69,7 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
   private headAcc = 0;
   private lastHead = NaN;
   private time = 0;
-  private cardSet: { mat: THREE.Material; rects: Map<Species, [number, number, number, number][]> } | null = null;
+  private cardSet: { mat: THREE.Material; rects: Map<Species, [number, number, number, number][]>; matsu: [number, number, number, number] } | null = null;
   /** Stretches whose trees already stand in the road's collision grid. */
   private solidDone = new Set<number>();
   /** The road samples of each stretch's corner mirrors, by stretch number. */
@@ -161,20 +161,19 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
         redBridges(false);
       },
     };
+    gardenTrees.length = 0;
     const town = buildTown(ctx, this.road, hooks);
     const group = town?.group ?? new THREE.Group();
     const scene = new Scene(this, ctx, group);
     const steam = scene.run();
     if (!town && group.children.length === 0) return null;
-    // No big triangles: the affine texture mapping bends them (nipponTess.ts).
-    tessellateGroup(group);
     return { group, steam, crowns: scene.crowns };
   }
 
   // ------------------------------------------------------------------ what scenery needs of the module
 
   /** The cards of the tree kinds this module plants, packed once. */
-  cards(): { mat: THREE.Material; rects: Map<Species, [number, number, number, number][]> } {
+  cards(): { mat: THREE.Material; rects: Map<Species, [number, number, number, number][]>; matsu: [number, number, number, number] } {
     if (this.cardSet) return this.cardSet;
     const b = this.b;
     const kinds: Species[] = ['sakura', 'sugi', 'leafy'];
@@ -185,12 +184,14 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
       at.set(sp, own.map((_, i) => texs.length + i));
       texs.push(...own);
     }
+    // (Last: the garden pine, which is no species of its own.)
+    texs.push(matsuCard(b.seed + 28, b.trunkColor, b.groundKind === 'snow'));
     const atlas = T.packCards(texs);
     for (const t of texs) t.dispose();
     const mat = retroMaterial({ map: atlas.tex, cards: true, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1 });
     const rects = new Map<Species, [number, number, number, number][]>();
     for (const [sp, idx] of at) rects.set(sp, idx.map((i) => atlas.rects[i]));
-    return (this.cardSet = { mat, rects });
+    return (this.cardSet = { mat, rects, matsu: atlas.rects[atlas.rects.length - 1] });
   }
 
   // Helpers the scene reads.
@@ -360,6 +361,21 @@ class Scene {
     const n = this.cards.length;
     this.cards.push({ x, z, y: this.road.heightAt(x, z) - 0.15, rot, s, bright: bright * (0.85 + this.r() * 0.25), card: rects[n % rects.length], w, h, wind: TREE_WIND[sp] });
     if (sp === 'sakura' && this.season === 'spring') this.crowns.push({ x, z, y: this.road.heightAt(x, z), s });
+  }
+
+  /** The small trees the town's gardens asked for (nipponTrees.ts), as cards. No draws of this.r(). */
+  private gardenCards(): CardInst[] {
+    if (!gardenTrees.length) return [];
+    const set = this.n.cards();
+    return gardenTrees.splice(0).map((t) => {
+      // A look of its own from where it stands.
+      const hash = Math.abs(Math.sin(t.x * 12.9898 + t.z * 78.233) * 43758.5453) % 1;
+      const rects = set.rects.get(t.kind === 'sakura' ? 'sakura' : 'leafy')!;
+      const card = t.kind === 'matsu' ? set.matsu : rects[Math.floor(hash * rects.length)];
+      const [w, h] = t.kind === 'sakura' ? TREE_DIM.sakura : t.kind === 'maple' ? TREE_DIM.leafy : [5, 5];
+      const s = t.h / (t.kind === 'sakura' ? 8.5 : t.kind === 'maple' ? 7.5 : 4.8);
+      return { x: t.x, y: t.y - 0.1, z: t.z, rot: hash * 6.28, s, bright: 0.9 + hash * 0.2, card, w, h, wind: t.kind === 'matsu' ? 0.12 : 0.25, free: true };
+    });
   }
 
   private runs(): Run[] {
@@ -780,7 +796,7 @@ class Scene {
         // A persimmon tree by a farmhouse, off the verge.
         const p = this.n.sideAt(i, side, this.half(i) + 6 + this.r() * 10);
         if (!this.free(p.x, p.z, i, 4, 2.4) || !this.level(p.x, p.z, i, 1, { slope: 0.5, below: 3, above: 3 })) continue;
-        persimmon(this.gb, p.x, road.heightAt(p.x, p.z), p.z, this.season, this.r, this.bare);
+        persimmon(this.gb, p.x, road.heightAt(p.x, p.z), p.z, this.season, this.r);
         this.claim(p.x, p.z, 2.4);
         this.solid(p.x, p.z, 0.3, 3);
         mark('persimmon', p.x, p.z);
@@ -813,9 +829,10 @@ class Scene {
     };
     add(this.gb, lit);
     add(this.win, win);
-    // Trees: one instanced draw for the stretch, however many kinds.
-    if (this.cards.length && settings.graphics !== 'low') instancedCards(group, this.n.cards().mat, this.cards, 1e6);
-    else if (this.cards.length) instancedCards(group, this.n.cards().mat, this.cards.filter((_, i) => i % 2 === 0), 1e6);
+    // Trees: one instanced draw for the stretch, however many kinds. LOW plants every other one, but all the garden's.
+    const trees = settings.graphics !== 'low' ? this.cards : this.cards.filter((_, i) => i % 2 === 0);
+    const all = trees.concat(this.gardenCards());
+    if (all.length) instancedCards(group, this.n.cards().mat, all, 1e6);
     if (this.swans.length) {
       const mesh = new THREE.InstancedMesh(swanGeo(), lit, this.swans.length);
       const m4 = new THREE.Matrix4();
