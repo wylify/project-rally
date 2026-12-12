@@ -131,11 +131,27 @@ function rockShed(d: RoadDraw, a: number, b: number, open: 1 | -1): void {
     gb.surf = SURF.CONCRETE;
     for (const [k, hk, bk] of [[i, hi, bi], [j, hj, bj]] as [number, number, V3][]) {
       if (k !== a && k !== b) continue;
-      gb.quadW(v(k, -open, hk, -0.4), v(k, -open, hk + hill, top), bk, [bk[0], r.ys[k] - 0.4, bk[2]], mul(concrete, 0.82));
+      // From the wall's face (no wedge left open beside it) over the slab's back and the fill.
+      const foot = r.ys[k] - 1.2;
+      gb.quadW(v(k, -open, hk, -1.2), v(k, -open, hk, top), v(k, -open, hk + hill, top), v(k, -open, hk + hill, -1.2), mul(concrete, 0.82));
+      gb.quadW(v(k, -open, hk + hill, -1.2), v(k, -open, hk + hill, top), bk, [bk[0], Math.min(foot, bk[1]), bk[2]], mul(concrete, 0.82));
+      // And the wall's own end, thick enough to read from the road.
+      const e = k === a ? 0.6 : -0.6;
+      const inner = (y: number): V3 => {
+        const p = P(d, k, -open, hk - 0.25, r.ys[k] + y);
+        return [p[0] + r.dxs[k] * e, p[1], p[2] + r.dzs[k] * e];
+      };
+      gb.quadW(v(k, -open, hk - 0.25, -0.6), v(k, -open, hk, -0.6), v(k, -open, hk, under), v(k, -open, hk - 0.25, under), mul(concrete, 0.82));
+      gb.quadW(v(k, -open, hk - 0.25, -0.6), inner(-0.6), inner(under), v(k, -open, hk - 0.25, under), mul(concrete, 0.9));
+      gb.quadW(inner(-0.6), v(k, -open, hk, -0.6), v(k, -open, hk, under), inner(under), mul(concrete, 0.82));
     }
-    // The hill wall: its face on the road, down into the verge.
-    const w = at(d, i, -open, hi);
-    const base = Math.min(0, r.heightAt(w.x, w.z) - r.ys[i]) - 0.4;
+    // The hill wall: its face on the road, down into the verge all along.
+    let base = 0;
+    for (const k of [i, j]) {
+      const w = at(d, k, -open, d.half(k) + SHED_WALL);
+      base = Math.min(base, r.heightAt(w.x, w.z) - r.ys[k]);
+    }
+    base -= 0.6;
     gb.quadW(v(i, -open, hi, base), v(j, -open, hj, base), v(j, -open, hj, under), v(i, -open, hi, under), mul(concrete, 0.94));
     // A stained foot where the rain splashes.
     gb.quadW(v(i, -open, hi - 0.02, 0), v(j, -open, hj - 0.02, 0), v(j, -open, hj - 0.02, 0.9), v(i, -open, hi - 0.02, 0.9), mul(concrete, 0.66));

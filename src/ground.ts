@@ -77,7 +77,8 @@ export class Drape {
 
   constructor(
     private src: HeightSource,
-    private lift: number,
+    /** Height over the ground (road markings raise it for a moment). */
+    public lift: number,
     /** Sizes of the attribute arrays packed into DV.a, in order. */
     private sizes: number[],
     /** Ground may bend this far from a flat triangle before it gets cut (keep below `lift`). */

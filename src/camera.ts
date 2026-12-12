@@ -4,6 +4,11 @@
 // cannot drag the camera down or away), rise when the ground would hide the
 // road ahead, pitch towards that road while keeping the car in the lower part
 // of the screen, and adjust the lens to the shape of the screen.
+//
+// Going up and down is on critically damped springs, so it starts and ends
+// without a jolt. Under gates, decks, tunnels and tree canopies the camera
+// starts down ahead of time, stays down a moment (so it doesn't bob between
+// close ones) and comes back up more gently than it went.
 
 import * as THREE from 'three';
 import type { Vehicle } from './vehicle';
@@ -12,6 +17,7 @@ import { clamp, lerp, smoothstep } from './noise';
 import { TUNNEL_VAULT } from './features';
 import type { Fabric, Link } from './fabric';
 import { FOOT_CLEAR, HALL_ROOF, SHED_ROOF, TORII_BEAM, type YardPlan } from './yards';
+import { canopyAt, hasCanopy } from './canopy';
 
 export type CamMode = 'far' | 'chase' | 'close' | 'bonnet';
 export const CAM_MODES: CamMode[] = ['chase', 'far', 'close', 'bonnet'];
@@ -51,9 +57,68 @@ const MAX_FOV = 88;
 const ROOF_GAP = 0.95;
 /** Clearance kept under a gate, a beam or a deck over the road (metres). */
 const BEAM_GAP = 0.35;
+/** Spring rates (1/s) of the camera's height: over a brow, up and down... */
+const LIFT_UP = 8;
+const LIFT_DOWN = 2.8;
+/** ...ducking under something and coming back up... */
+const DUCK_DOWN = 6;
+const DUCK_UP = 2.4;
+/** ...and into and out of the rules for tunnels and walled gates. */
+const WALL_RATE = 4;
+/** How long it stays down (or between walls) after the reason has gone (s). */
+const HOLD = 0.8;
+/** How far ahead it starts down: this many seconds of road, plus a bit (m). */
+const LEAD_TIME = 1.5;
+const LEAD_MIN = 16;
+/** Under a tree canopy: down by this much (m) and closer by this share. */
+const CANOPY_DROP = 1.0;
+const CANOPY_CLOSER = 0.14;
 /** Beyond a portal the roof limit rises this much per metre, for this far. */
 const ROOF_SLOPE = 0.45;
 const ROOF_RAMP = 30;
+
+/** A value on a critically damped spring: no jumps, no overshoot. */
+class Spring {
+  x = 0;
+  private v = 0;
+  snap(x: number): void {
+    this.x = x;
+    this.v = 0;
+  }
+  /** Towards `goal`, at `up` rising and `down` falling (1/s). */
+  to(goal: number, dt: number, up: number, down = up): number {
+    const w = goal > this.x ? up : down;
+    const y = this.x - goal;
+    const k = (this.v + w * y) * dt;
+    const e = Math.exp(-w * dt);
+    this.v = (this.v - w * k) * e;
+    this.x = goal + (y + k) * e;
+    return this.x;
+  }
+}
+
+/** A target that rises at once and falls only after HOLD seconds without it. */
+class Held {
+  x = 0;
+  private t = 0;
+  snap(x: number): void {
+    this.x = x;
+    this.t = HOLD;
+  }
+  to(v: number, dt: number): number {
+    if (v >= this.x - 0.05) {
+      this.x = v;
+      this.t = HOLD;
+    } else if ((this.t -= dt) <= 0) this.x = v;
+    return this.x;
+  }
+}
+
+/** The smaller of the two, rounded off where they cross. */
+function softMin(a: number, b: number, k = 0.3): number {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
 
 /** Something over the road the camera passes under: samples [a, b], its underside
  *  `h` over the road, and whether it has walls or posts beside the road. */
@@ -143,6 +208,12 @@ export class ChaseCamera {
   private height = 0; // followed car height
   private vy = 0; // smoothed climb rate, fed forward so climbs cause no lag
   private rise = 0; // camera height above `height`
+  private liftS = new Spring(); // the height over brows and banks
+  private duckS = new Spring(); // 0..1: kept under `roomS` (gates and roofs)
+  private duckH = new Held();
+  private roomS = new Spring(); // the most the camera may rise there
+  private canopyS = new Spring(); // 0..1: under a canopy (lower and closer)
+  private canopyH = new Held();
   private pitch = 0;
   private speedF = 0; // smoothed speed factor 0..1
   private ahead = new THREE.Vector3();
@@ -151,13 +222,13 @@ export class ChaseCamera {
   /** Which way along the road the camera faces (+1 / -1). */
   private roadDir = 1;
   /** 0..1: how much the tunnel rules apply (eased in and out at the portals). */
-  private tunnelK = 0;
+  private tunnelS = new Spring();
+  private tunnelH = new Held();
   /** Gates, roofs and footbridges near the camera this frame. */
   private over: Overhead[] = [];
-  /** 0..1: how much the camera keeps between posts and walls (eased like `tunnelK`). */
-  private gateK = 0;
-  /** How fast the camera comes down (eased, so switching is not a jolt). */
-  private downRate = 1.8;
+  /** 0..1: how much the camera keeps between posts and walls (eased like the tunnel rules). */
+  private gateS = new Spring();
+  private gateH = new Held();
   private look = new THREE.Vector3();
   private upS = new THREE.Vector3(0, 1, 0);
   private tmp = new THREE.Vector3();
@@ -311,27 +382,41 @@ export class ChaseCamera {
       const cy = Math.cos(this.yaw);
       const sCar = this.trackRoad(stage, cp, sy, cy);
       const dir = this.roadDir;
+      const snap = !this.initialised;
       // Tall screens: stand further back so the car does not fill the width.
       const narrow = 1 + 0.35 * clamp(1 - cam.aspect, 0, 0.6);
-      const dist = (rig.dist + 0.6 * sf) * narrow * this.preset.dist;
+      const far = (rig.dist + 0.6 * sf) * narrow * this.preset.dist;
+      const base = (rig.height + rig.heightFast * sf) * narrow * this.preset.height;
+
+      // A tree canopy from the camera to a little way ahead: lower and closer.
+      const lead = Math.max(car.speed * LEAD_TIME + 4, LEAD_MIN);
+      const canopy = this.canopyH;
+      const under = sCar >= 0 && hasCanopy(stage) ? this.canopyAhead(stage, sCar, far, lead) : 0;
+      if (snap) canopy.snap(under);
+      canopy.to(under, dt);
+      if (snap) this.canopyS.snap(canopy.x);
+      const leaves = this.canopyS.to(canopy.x, dt, DUCK_DOWN * 0.7, DUCK_UP * 0.7);
+      const dist = far * (1 - CANOPY_CLOSER * leaves);
       const x = cp.x - sy * dist;
       const z = cp.z - cy * dist;
-      const base = (rig.height + rig.heightFast * sf) * narrow * this.preset.height;
 
       // Tunnel near (from just behind the camera to a little ahead of the car):
       // ease the tunnel rules in, so nothing switches from one frame to the next.
-      const tunnelNear = sCar >= 0 && this.tunnelBetween(stage, sCar - dir * (dist + 6), sCar + dir * 30);
-      if (!this.initialised) this.tunnelK = tunnelNear ? 1 : 0;
-      this.tunnelK = lerp(this.tunnelK, tunnelNear ? 1 : 0, 1 - Math.exp(-dt * 2.5));
-      const k = this.tunnelK;
+      const tunnelNear = sCar >= 0 && this.tunnelBetween(stage, sCar - dir * (dist + 6), sCar + dir * 30) ? 1 : 0;
+      if (snap) this.tunnelH.snap(tunnelNear);
+      this.tunnelH.to(tunnelNear, dt);
+      if (snap) this.tunnelS.snap(this.tunnelH.x);
+      const k = clamp(this.tunnelS.to(this.tunnelH.x, dt, WALL_RATE), 0, 1);
 
       // Gates, sheds, halls and footbridges: what is over the road from a
       // little behind the camera to well ahead of the car.
-      if (sCar >= 0) overheadsNear(stage, Math.min(sCar - dir * (dist + 8), sCar + dir * 50), Math.max(sCar - dir * (dist + 8), sCar + dir * 50), this.over);
+      if (sCar >= 0) overheadsNear(stage, Math.min(sCar - dir * (dist + 8), sCar + dir * lead), Math.max(sCar - dir * (dist + 8), sCar + dir * lead), this.over);
       else this.over.length = 0;
-      const walledNear = this.over.some((o) => o.walled && this.between(o, sCar - dir * (dist + 4), sCar + dir * 12));
-      if (!this.initialised) this.gateK = walledNear ? 1 : 0;
-      this.gateK = lerp(this.gateK, walledNear ? 1 : 0, 1 - Math.exp(-dt * 2.5));
+      const walledNear = this.over.some((o) => o.walled && this.between(o, sCar - dir * (dist + 4), sCar + dir * 12)) ? 1 : 0;
+      if (snap) this.gateH.snap(walledNear);
+      this.gateH.to(walledNear, dt);
+      if (snap) this.gateS.snap(this.gateH.x);
+      const gateK = clamp(this.gateS.to(this.gateH.x, dt, WALL_RATE), 0, 1);
 
       // Rise if a brow, bank or the slope itself would hide the road ahead.
       // (Not in tunnels: the walls hide the road and the roof is the limit.)
@@ -346,28 +431,28 @@ export class ChaseCamera {
           }
         }
       }
-      let rise = base + Math.min(lift, MAX_LIFT) * (1 - k);
-      // Duck ahead of time for a tunnel roof the car is about to go under, so
-      // the camera settles under it gently instead of being pushed down by it.
-      let ducking = false;
-      if (sCar >= 0 && (stage.tunnels?.length || this.over.length)) {
-        const backNow = dist + 0.6 * Math.max(0, this.rise - base);
-        for (const ahead of [0, 0.35, 0.7, 1.1]) {
-          const sc = this.clampS(stage, sCar + dir * Math.max(car.speed, 6) * ahead);
-          const carY = this.roadPoint(stage, sc, this.hr).y + 0.6;
-          // A little under the limit, so the hard limit below rarely has to act.
-          // (Measured from the followed height, which the camera's rise is added to.)
-          const room = this.roofOver(stage, this.clampS(stage, sc - dir * backNow), sc, carY + 0.45) - carY - (this.height - cp.y) - 0.25;
-          if (room < rise) {
-            rise = Math.max(room, 0.5);
-            ducking = true;
-          }
-        }
+      const wantRise = base + Math.min(lift, MAX_LIFT) * (1 - k);
+      if (snap) this.liftS.snap(wantRise);
+      const lifted = this.liftS.to(wantRise, dt, LIFT_UP, LIFT_DOWN);
+
+      // Under a canopy it rides lower (and closer, above).
+      const open = lifted - CANOPY_DROP * this.preset.height * leaves;
+
+      // Come down ahead of time for whatever the car is about to go under, so
+      // the camera settles below it gently instead of being pushed down by it.
+      // It is kept under the structure's height (never taken further down).
+      const duck = sCar >= 0 ? this.duckFor(stage, sCar, dist + 0.6 * Math.max(0, this.rise - base), lead, open) : null;
+      if (snap) this.duckH.snap(duck?.w ?? 0);
+      this.duckH.to(duck?.w ?? 0, dt);
+      if (snap) {
+        this.duckS.snap(this.duckH.x);
+        this.roomS.snap(duck?.room ?? wantRise);
       }
-      // Up quickly (the view is about to be blocked), down gently.
-      if (!this.initialised) this.rise = rise;
-      this.downRate = lerp(this.downRate, ducking ? 3.5 : 1.8, 1 - Math.exp(-dt * 3));
-      this.rise = lerp(this.rise, rise, 1 - Math.exp(-dt * (rise > this.rise ? 5 : this.downRate)));
+      // (From nothing, the room starts where it is needed: it has no effect yet.)
+      if (duck && this.duckS.x < 0.02) this.roomS.snap(duck.room);
+      else if (duck) this.roomS.to(duck.room, dt, DUCK_DOWN);
+      const ducked = clamp(this.duckS.to(this.duckH.x, dt, DUCK_DOWN, DUCK_UP), 0, 1);
+      this.rise = Math.max(open - ducked * Math.max(0, open - this.roomS.x), 0.5);
 
       // A raised camera also backs off, so it never looks steeply down on the car.
       const back = dist + 0.6 * Math.max(0, this.rise - base);
@@ -381,24 +466,26 @@ export class ChaseCamera {
         // car's offset from the centre line), not a straight line that would
         // cut through the walls on a bend.
         sCam = this.clampS(stage, sCar - dir * back);
-        const w = Math.max(k, this.gateK);
-        if (w > 0) {
+        const w = Math.max(k, gateK);
+        if (w > 0.0005) {
           const r = this.roadPoint(stage, sCam, this.hr);
           const n0 = Math.floor(sCar);
           let off = (cp.x - stage.xs[n0]) * stage.dzs[n0] - (cp.z - stage.zs[n0]) * stage.dxs[n0];
           // Between posts and walls it stays over the road, even if the car is wide.
-          const lim = Math.max(0, stage.halfAt(Math.floor(sCam)) - 0.4);
-          off = lerp(off, clamp(off, -lim, lim), this.gateK);
-          px = lerp(px, r.x + stage.dzs[Math.floor(sCam)] * off, w);
-          pz = lerp(pz, r.z - stage.dxs[Math.floor(sCam)] * off, w);
+          const i = Math.floor(sCam);
+          const j = Math.min(i + 1, stage.xs.length - 1);
+          const f = sCam - i;
+          const lim = Math.max(0, lerp(stage.halfAt(i), stage.halfAt(j), f) - 0.4);
+          off = lerp(off, clamp(off, -lim, lim), gateK);
+          px = lerp(px, r.x + lerp(stage.dzs[i], stage.dzs[j], f) * off, w);
+          pz = lerp(pz, r.z - lerp(stage.dxs[i], stage.dxs[j], f) * off, w);
           floor = lerp(floor, r.y + 0.8, w);
         }
         roof = this.roofOver(stage, sCam, sCar, cp.y + 0.45);
       }
-      // The roof limit eases off as the camera leaves: never above it, and
-      // back up at the usual rate once out.
-      if (Number.isFinite(roof)) this.rise = Math.min(this.rise, Math.max(roof - this.height, 0.5));
-      cam.position.set(px, Math.min(Math.max(this.height + this.rise, floor), roof), pz);
+      // (The roof limit is the backstop: the camera is already down by now.)
+      const y = Math.max(this.height + this.rise, floor);
+      cam.position.set(px, Number.isFinite(roof) ? softMin(y, Math.max(roof, this.height + 0.5)) : y, pz);
 
       // Facing: along the chase direction, from wherever the camera stands.
       let lx = cp.x + sy * 6 - px;
@@ -496,6 +583,54 @@ export class ChaseCamera {
         for (const o of this.over) if (i >= o.a - 1 && i <= o.b + 1) top = Math.min(top, stage.ys[i] + o.h - BEAM_GAP);
     }
     cam.position.y = Math.min(Math.max(cam.position.y, floor), Math.max(top, floor));
+  }
+
+  /** What is over the road for a camera `back` m behind the car that would
+   *  rise `want`: how much it applies (w, 0..1: in full well before the car
+   *  gets there, until the camera is out from under it) and the most the camera
+   *  may rise under it. Null with nothing near that is lower than `want`. */
+  private duckFor(stage: Stage, sCar: number, back: number, lead: number, want: number): { w: number; room: number } | null {
+    const dir = this.roadDir;
+    const roadCar = this.roadPoint(stage, sCar, this.hr).y;
+    const above = this.height - roadCar; // followed height over the road under the car
+    let w = 0;
+    let low = Infinity;
+    let most = 0;
+    const under = (a: number, b: number, h: number) => {
+      const ahead = ((dir > 0 ? a : b) - sCar) * dir;
+      const past = (sCar - (dir > 0 ? b : a)) * dir - back; // the camera beyond it
+      if (ahead >= lead || past >= 4) return;
+      const at = this.clampS(stage, clamp(sCar - dir * back, a, b));
+      const yAt = this.roadPoint(stage, at, this.hr).y;
+      // The car stands this much higher when the camera is under it (a slope).
+      const climb = this.roadPoint(stage, this.clampS(stage, at + dir * back), this.hr).y - yAt;
+      const room = Math.max(h - BEAM_GAP - 0.2 - climb - above, 0.5);
+      const near = smoothstep(lead, lead * 0.35, ahead) * smoothstep(4, 0, past);
+      const need = (want - room) * near;
+      if (need <= most) return;
+      most = need;
+      w = near;
+      low = room;
+    };
+    for (const o of this.over) under(o.a, o.b, o.h);
+    for (const t of stage.tunnels ?? []) under(t.a - 2, t.b + 2, TUNNEL_VAULT - ROOF_GAP + BEAM_GAP);
+    return w > 0 ? { w, room: low } : null;
+  }
+
+  /** The canopy (0..1) over the stretch from the camera to `lead` m ahead. */
+  private canopyAhead(stage: Stage, sCar: number, back: number, lead: number): number {
+    const dir = this.roadDir;
+    let out = 0;
+    for (let d = -back - 2; d < lead; d += 2) {
+      const s = sCar + dir * d;
+      if (s < 0 || s > stage.xs.length - 1) continue;
+      const w = smoothstep(lead, lead * 0.4, d);
+      if (w <= out) continue;
+      const i = Math.floor(s);
+      const c = lerp(canopyAt(stage, i), canopyAt(stage, Math.min(i + 1, stage.xs.length - 1)), s - i);
+      out = Math.max(out, c * w);
+    }
+    return out;
   }
 
   /** Vertical FOV: wider with speed (it sells velocity), and on narrow screens. */

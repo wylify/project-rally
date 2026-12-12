@@ -14,6 +14,7 @@
 // builders and returns nothing; the data (layouts, colliders) stays in
 // townKit.ts so the car hits what is drawn.
 
+import { streetLines } from './roadLines';
 import * as THREE from 'three';
 import { SURF, surfaceAtlas } from './atlas';
 import type { Biome, Family } from './biomes';
@@ -812,6 +813,7 @@ function street(k: Kit, s: Street): void {
       gb.quadW([A[0], A[1] + h, A[2]], [B[0], B[1] + h, B[2]], B, A, mul(walk, 1.15), 0.9);
     }
   }
+  streetLines(gb, at, len, W, jp);
   // The end: a wall, a gate in a wall, or a barrier.
   const end = streetEnd(s);
   const e = at(1, 0);

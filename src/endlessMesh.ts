@@ -7,6 +7,7 @@
 // so streaming only creates vertex buffers (no shader compiles mid-run).
 // Work is done in small jobs within a per-frame time budget.
 
+import { hasLines, RoadLines, type LineRow } from './roadLines';
 import * as THREE from 'three';
 import { nextGeometryId, releaseSceneryAfterUpload } from './memory';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -911,13 +912,24 @@ export class EndlessView {
           verts.push({ x, z, a: [tmp.r, tmp.g, tmp.b, (cols[c] + half) / (2 * half), i / 18] });
         }
       }
+      // Painted lines (era-2 lands): into the ribbon's own meshes, on the paved parts.
+      const lines = new RoadLines(tr, () => tr.fabrics.values());
+      const lineRow = (r: number): LineRow => {
+        const i = rows[r];
+        const x = tr.xs[i];
+        const z = tr.zs[i];
+        return { i, x, z, sx: -tr.dzs[i], sz: tr.dxs[i], hw: tr.halfAt(i), rgb: verts[r * C + 3].a, shade: this.shadeAt(x, z, this.palAt(i)) * (tr.tunnelIdx(i) ? 0.45 : 1), reach: Infinity };
+      };
       // Draping is spread over several steps to keep frames even.
       const drape = new Drape(tr, 0.03, [3, 2], 0.018);
       const after = Number.isFinite(cut) ? new Drape(tr, 0.03, [3, 2], 0.018) : drape;
       for (let r = 0; r < rows.length - 1; r++) {
         if (r % 16 === 0) yield;
         if (!this.drawRoadAt(rows[r]) && !this.drawRoadAt(rows[r + 1])) continue;
-        this.stripAt(rows[r] < cut ? drape : after, verts.slice(r * C, (r + 1) * C), verts.slice((r + 1) * C, (r + 2) * C), rows[r], 'road');
+        const into = rows[r] < cut ? drape : after;
+        this.stripAt(into, verts.slice(r * C, (r + 1) * C), verts.slice((r + 1) * C, (r + 2) * C), rows[r], 'road');
+        const bm = tr.biomeAt(rows[r]);
+        if (hasLines(bm) && bm.roadKind === 'tarmac' && this.drawRoadAt(rows[r]) && this.drawRoadAt(rows[r + 1])) lines.paint(into, bm, lineRow(r), lineRow(r + 1));
       }
       if (after === drape) {
         if (drape.attr[0].length) group.add(new THREE.Mesh(drape.geometry(['color', 'uv']), kit.roadMat(midPal.sheen, mb.roadKind)));
