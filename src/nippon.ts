@@ -281,6 +281,16 @@ class Scene {
     add.call(this.road, { x, z, r, kind: 'wall', scale: 1, y1: this.road.heightAt(x, z) + h, owner: -1e9 });
   }
 
+  /** WP7: the car hits a wayside shrine, its two lanterns and its torii posts (hokora() in nipponSites.ts). */
+  private hokoraSolids(x: number, z: number, rot: number): void {
+    const at = (lx: number, lz: number, r: number, h: number) => this.solid(x + lx * Math.cos(rot) + lz * Math.sin(rot), z - lx * Math.sin(rot) + lz * Math.cos(rot), r, h);
+    at(0, 0, 1.0, 2);
+    for (const s of [-1, 1]) {
+      at(s * 1.3, 1.4, 0.4, 1.5);
+      at(s * 1.2, 3.2, 0.35, 3);
+    }
+  }
+
   private tree(sp: Species, x: number, z: number, s: number, bright = 1): void {
     const set = this.n.cards();
     const rects = set.rects.get(sp)!;
@@ -444,6 +454,7 @@ class Scene {
     const f = Math.atan2(p0.x - p1.x, p0.z - p1.z);
     const sp = this.n.sideAt(mid, best.side, this.half(mid) + 19);
     hokora(this.gb, this.win, sp.x, y1, sp.z, f, this.night, this.b.groundKind === 'snow');
+    this.hokoraSolids(sp.x, sp.z, f);
     this.claim(sp.x, sp.z, 5);
     this.claim(p1.x, p1.z, 5);
     this.n.markPlaced('steps', p1.x, p1.z);
@@ -458,6 +469,7 @@ class Scene {
       const p = this.n.sideAt(mid, side, this.half(mid) + 5.5);
       if (this.free(p.x, p.z, mid, 3, 3)) {
         hokora(this.gb, this.win, p.x, road.heightAt(p.x, p.z) + 0.05, p.z, Math.atan2(road.xs[mid] - p.x, road.zs[mid] - p.z), this.night, this.b.groundKind === 'snow');
+        this.hokoraSolids(p.x, p.z, Math.atan2(road.xs[mid] - p.x, road.zs[mid] - p.z));
         this.claim(p.x, p.z, 4);
       }
     }
@@ -482,6 +494,8 @@ class Scene {
             const gy = Math.max(road.heightAt(prev.x, prev.z), wl + 0.2);
             boathouse(this.gb, this.win, prev.x, gy, prev.z, yaw, wl, 9, this.night, this.b.groundKind === 'snow');
             this.claim(prev.x, prev.z, 8);
+            // The house is 7.2 by 5.2 in its own frame.
+            for (const lx of [-2.4, 0, 2.4]) this.solid(prev.x + lx * Math.cos(yaw), prev.z - lx * Math.sin(yaw), 2.7, 4);
             this.n.markPlaced('boathouse', prev.x, prev.z);
             // Boats moored alongside the pier, and a few drifting out.
             for (let k = 0; k < 4; k++) {
@@ -638,6 +652,7 @@ class Scene {
         const p = this.n.sideAt(i, side, this.half(i) + 4.5);
         if (!this.free(p.x, p.z, i, 3, 3.5)) continue;
         hokora(this.gb, this.win, p.x, road.heightAt(p.x, p.z) + 0.04, p.z, Math.atan2(road.xs[i] - p.x, road.zs[i] - p.z), this.night, winter);
+        this.hokoraSolids(p.x, p.z, Math.atan2(road.xs[i] - p.x, road.zs[i] - p.z));
         this.claim(p.x, p.z, 4);
         mark('hokora', p.x, p.z);
       } else if (roll < 0.62 && d > 0.15) {

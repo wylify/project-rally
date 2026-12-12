@@ -358,7 +358,7 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
   const out: KitCollider[] = [];
   const half = fabricHalf(f, road);
   for (const p of f.plots) {
-    if (p.row > 1) continue;
+    // WP7: every row, the back rows of a three-row core stand within reach too.
     const lay = layoutPlot(p, fam);
     // The pad itself: a retaining wall or plinth the car runs into from the road side.
     if (p.drop > 0.5) addBox(out, p.id, p.x, p.z, p.rot, p.w / 2, p.d / 2, p.y + 0.15, 'wall');

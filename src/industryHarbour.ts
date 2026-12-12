@@ -12,7 +12,7 @@ import type { P3 } from './highlandMesh';
 import { stream } from './noise';
 import type { StretchCtx, SetRoad } from './setpieces';
 import { mul, bar, frustum, lowGraphics } from './industryParts';
-import type { Fx } from './industryParts';
+import type { Fx, Solid } from './industryParts';
 import { hullShape } from './industryTown';
 import type { Kit } from './townKitMesh';
 
@@ -31,7 +31,7 @@ const BOX_COL = [0x8a3a2a, 0x2a5a8a, 0xc0a030, 0x3a6a4a, 0x7a7a7a, 0xa04a1a, 0xd
 /** Cell numbers claimed by a stretch, so a cell the road passes twice is dressed once. */
 export type CellOwners = Map<number, number>;
 
-export function harbour(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, owners: CellOwners, districtOf: (i: number) => string | null, density: (i: number) => number): void {
+export function harbour(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, owners: CellOwners, districtOf: (i: number) => string | null, density: (i: number) => number, solid?: Solid): void {
   const coast = road.coast as unknown as CoastLike | null | undefined;
   if (!coast) return;
   const water = road.waterLevel ?? 0;
@@ -46,11 +46,11 @@ export function harbour(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, owners: 
     if (owner !== undefined && owner !== ctx.k) continue;
     seen.add(cell);
     owners.set(cell, ctx.k);
-    cellQuay(k, fx, ctx, road, coast, water, cell, districtOf(i));
+    cellQuay(k, fx, ctx, road, coast, water, cell, districtOf(i), solid);
   }
 }
 
-function cellQuay(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, coast: CoastLike, water: number, cell: number, district: string | null): void {
+function cellQuay(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, coast: CoastLike, water: number, cell: number, district: string | null, solid?: Solid): void {
   const r = stream(cell * 7919 + 31, HARBOUR_SALT);
   const sd = coast.side;
   const z0 = cell * CELL;
@@ -126,8 +126,8 @@ function cellQuay(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, coast: CoastLi
     if (ok) ship(k, r, cx + sd * off, zc, L, B, water, sd, bol, yq, kind !== 'fishmarket' && r() < 0.8, rot);
   }
   // ---- a crane on the quay
-  if (wide && r() < 0.8) gantry(k, r, zc + (r() - 0.5) * 30, yq, sd, edge, water, rot);
-  else if (r() < 0.45) jib(k, fx, r, edge(zc + 20) - sd * 5, zc + 20, yq, rot);
+  if (wide && r() < 0.8) gantry(k, r, zc + (r() - 0.5) * 30, yq, sd, edge, water, rot, solid);
+  else if (r() < 0.45) jib(k, fx, r, edge(zc + 20) - sd * 5, zc + 20, yq, rot, solid);
   void fx;
   void win;
 }
@@ -218,7 +218,7 @@ function ship(k: Kit, r: () => number, cx: number, cz: number, L: number, B: num
 // ------------------------------------------------------------------ cranes
 
 /** A container gantry crane straddling the quay: portal legs on two rails, a long boom out over the water. */
-function gantry(k: Kit, r: () => number, cz: number, yq: number, sd: number, edge: (z: number) => number, water: number, rot: number): void {
+export function gantry(k: Kit, r: () => number, cz: number, yq: number, sd: number, edge: (z: number) => number, water: number, rot: number, solid?: Solid): void {
   const { gb, win, night } = k;
   const col = [0x2a6aa0, 0xd8d4c8, 0xd0702a, 0xb8a020][Math.floor(r() * 4)];
   const e = edge(cz);
@@ -231,6 +231,8 @@ function gantry(k: Kit, r: () => number, cz: number, yq: number, sd: number, edg
   for (const x of [-gx, gx]) for (const z of [z0, z1]) {
     gb.box(x, H / 2, z, 1.5, H, 1.5, col);
     gb.box(x, 0.4, z, 2.4, 0.8, 2.4, 0x3a3a3e);
+    const w = wp(e, yq, cz, rot, x, 0, z);
+    solid?.(w.x, w.z, 1.2, 34);
   }
   // Portal beams, boom and back-reach, sill beams.
   for (const z of [z0, z1]) gb.box(0, H, z, gx * 2 + 1.5, 2.2, 1.6, col);
@@ -277,7 +279,7 @@ function wp(e: number, yq: number, cz: number, rot: number, lx: number, ly: numb
 }
 
 /** A jib crane on a low portal: tower, a house, a raked jib with a hook. */
-function jib(k: Kit, fx: Fx, r: () => number, x: number, z: number, yq: number, rot: number): void {
+function jib(k: Kit, fx: Fx, r: () => number, x: number, z: number, yq: number, rot: number, solid?: Solid): void {
   const { gb, night } = k;
   const col = [0xd0a020, 0x4a7a9a, 0xb03a2a][Math.floor(r() * 3)];
   gb.at(x, yq, z, rot);
@@ -286,6 +288,11 @@ function jib(k: Kit, fx: Fx, r: () => number, x: number, z: number, yq: number, 
   gb.box(0, 5.4, 0, 7.4, 0.8, 7.4, 0x6a6e72);
   gb.surf = SURF.METAL;
   gb.box(0, 12, 0, 2.6, 14, 2.6, col);
+  solid?.(x, z, 1.6, 20);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const w = wp(x, yq, z, rot, sx * 3, 0, sz * 3);
+    solid?.(w.x, w.z, 0.7, 6);
+  }
   // The house, jib and hook turn on the tower (WP5: a `Swing`, drawn about the tower's axis).
   const sw = new GB();
   sw.at(0, 0, 0, 0);

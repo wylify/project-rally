@@ -145,6 +145,41 @@ function family(o: Biome, b: Biome, s: Season): void {
     o.leafColor = 0xc8321e;
     o.leafColor2 = 0xa82418;
   }
+  if (b.blossom && s === 'winter') lightSnow(o, b);
+}
+
+/** Winter in the blossom lands (WP7): a light dusting, not the white world of
+ *  the alpine winter. `groundKind` stays 'snow' (roofs, shrines, sugi tips and
+ *  the Fuji snow line key on it), but the ground is brown and grey with white
+ *  patches (the third ground colour is the patch colour), the sakura and maples
+ *  are bare, and the verge and the gravel are only frosty. */
+function lightSnow(o: Biome, b: Biome): void {
+  o.groundColor = mix(b.groundColor, 0x84694a, 0.88);
+  o.groundColor2 = mix(b.groundColor2, 0x6e5e48, 0.85);
+  o.groundColor3 = 0xe6eaee;
+  o.grassColor = 0x8c7c58;
+  o.grass = b.grass * 0.7;
+  o.fieldColor = 0x8a7c5e; // stubble in the paddies
+  o.fieldColor2 = 0x6c604a;
+  o.snowLine = b.id === 'touge' ? 85 : 400; // a white cap on the high ground of the pass only
+  o.groundAmb = 0x9a948a;
+  o.rockColor = mix(b.rockColor, 0x7c7a80, 0.4);
+  o.fog = mix(b.fog, 0xd6d6d2, 0.45);
+  o.fogFar = b.fogFar * 0.9;
+  o.leaves = 0;
+  if (o.water) o.water.ice = false, (o.water.color = 0x6a8290);
+  o.verge = grip(b.verge, 0.82, b.verge.name === 'grass' ? 'frosty grass' : b.verge.name);
+  if (b.roadKind === 'tarmac') {
+    o.road = grip(b.road, 0.88, 'cold tarmac');
+    o.snowbanks = 0.2;
+  } else {
+    // Gravel with a skin of frost; no packed snow.
+    o.roadKind = b.roadKind;
+    o.road = grip(b.road, 0.86, 'frosty gravel');
+    o.roadColor = mix(b.roadColor, 0x9a9aa0, 0.2);
+    o.roadColor2 = mix(b.roadColor2, 0x80808a, 0.2);
+    o.snowbanks = 0.2;
+  }
 }
 
 function alpine(o: Biome, s: Season): Biome {

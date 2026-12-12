@@ -10,7 +10,7 @@ import { rope } from './highlandMesh';
 import type { P3 } from './highlandMesh';
 import { stream } from './noise';
 import type { SetRoad, StretchCtx } from './setpieces';
-import type { Fx } from './industryParts';
+import type { Fx, Solid } from './industryParts';
 import { mul, framePoint, yawOf, beam, PAINT } from './industryParts';
 import type { Kit } from './townKitMesh';
 import { harbour } from './industryHarbour';
@@ -18,11 +18,11 @@ import type { CellOwners } from './industryHarbour';
 
 const LAND_SALT = 0x2b6d1f55;
 
-export function districtLandmarks(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, districtAt: (i: number) => District | null, densityAt: (i: number) => number, owners: CellOwners): void {
+export function districtLandmarks(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, districtAt: (i: number) => District | null, densityAt: (i: number) => number, owners: CellOwners, solid?: Solid): void {
   const r = stream(ctx.k * 7919 + 13, LAND_SALT);
-  signals(k, ctx, road, districtAt);
-  fringe(k, fx, ctx, road, densityAt, r);
-  harbour(k, fx, ctx, road, owners, (i) => districtAt(i)?.kind ?? null, densityAt);
+  signals(k, ctx, road, districtAt, solid);
+  fringe(k, fx, ctx, road, densityAt, r, solid);
+  harbour(k, fx, ctx, road, owners, (i) => districtAt(i)?.kind ?? null, densityAt, solid);
 }
 
 /** A plot of this stretch within `m` of (x, z)? */
@@ -42,7 +42,7 @@ function nearPlot(ctx: StretchCtx, x: number, z: number, m: number): boolean {
 // ------------------------------------------------------------------ signals
 
 /** Signal gantries over the road before the rail yard's crossings. */
-function signals(k: Kit, ctx: StretchCtx, road: SetRoad, districtAt: (i: number) => District | null): void {
+function signals(k: Kit, ctx: StretchCtx, road: SetRoad, districtAt: (i: number) => District | null, solid?: Solid): void {
   const rails = road.yards?.rails ?? [];
   const { gb, win, night } = k;
   for (const rc of rails) {
@@ -59,6 +59,7 @@ function signals(k: Kit, ctx: StretchCtx, road: SetRoad, districtAt: (i: number)
       gb.at(p[0], road.heightAt(p[0], p[2]) - 0.3, p[2], yaw);
       gb.box(0, (H + 0.3) / 2, 0, 0.35, H + 0.3, 0.35, 0x6a6e72);
       gb.box(0, 0.1, 0, 0.9, 0.2, 0.9, 0x8a8a86);
+      solid?.(p[0], p[2], 0.45, H);
     }
     // The bridge: two chords and a zig-zag.
     const A: P3 = { x: framePoint(road, i, -S, 0)[0], y: road.ys[i] + H, z: framePoint(road, i, -S, 0)[2] };
@@ -89,7 +90,7 @@ const at3 = (A: P3, B: P3, t: number): P3 => ({ x: A.x + (B.x - A.x) * t, y: A.y
 // ------------------------------------------------------------------ fringe
 
 /** Pylons striding over the road, billboards, a substation: what the open land holds. */
-function fringe(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, density: (i: number) => number, r: () => number): void {
+function fringe(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, density: (i: number) => number, r: () => number, solid?: Solid): void {
   const { gb, win, night } = k;
   void fx;
   const lerpI = () => ctx.a + 30 + Math.floor(r() * Math.max(1, ctx.e - ctx.a - 60));
@@ -118,6 +119,7 @@ function fringe(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, density: (i: num
           gb.box(0, y, 0, 0.12, 0.12, w * 2, 0x6a6e72);
         }
         gb.cylinder(0, 0, 0.5, H * 0.6, H, 0x7a7e82, 1.5, 0x7a7e82, 4);
+        for (const [ax, az] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) solid?.(p[0] + ax * 3.4 * Math.cos(yaw) + az * 3.4 * Math.sin(yaw), p[2] - ax * 3.4 * Math.sin(yaw) + az * 3.4 * Math.cos(yaw), 0.7, 14);
         const arms: P3[] = [];
         for (const [y, w] of [[H * 0.7, 6.2], [H * 0.85, 4.8]]) {
           gb.box(0, y, 0, 0.3, 0.3, w * 2, 0x7a7e82);
@@ -145,7 +147,10 @@ function fringe(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, density: (i: num
         const yaw = Math.atan2(-sd * -road.dzs[i], sd * road.dxs[i]) + Math.PI;
         gb.at(p[0], g, p[2], yaw);
         gb.surf = SURF.STEEL;
-        for (const x of [-3.4, 3.4]) gb.box(x, 3.5, -0.2, 0.3, 7, 0.3, 0x5a5c60);
+        for (const x of [-3.4, 3.4]) {
+          gb.box(x, 3.5, -0.2, 0.3, 7, 0.3, 0x5a5c60);
+          solid?.(p[0] + x * Math.cos(yaw) - 0.2 * Math.sin(yaw), p[2] - x * Math.sin(yaw) - 0.2 * Math.cos(yaw), 0.3, 7);
+        }
         gb.surf = SURF.METAL;
         gb.box(0, 6.2, 0, 10, 4.2, 0.3, 0x2a2c30);
         const cols = [0xd0302a, 0xf0d020, 0x2a6ab0, 0xe8e8e0, 0x2a8a4a];
@@ -180,6 +185,7 @@ function fringe(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, density: (i: num
         for (const x of [-4.5, 0, 4.5]) {
           gb.box(x, 1.4, 0, 2.8, 2.8, 2.2, 0x7a8a7a);
           for (const dx of [-0.8, 0, 0.8]) gb.cylinder(x + dx, 0, 0.14, 2.8, 3.8, 0xd8d0c0, 0.3, 0xd8d0c0, 6);
+          solid?.(p[0] + x * Math.cos(yaw), p[2] - x * Math.sin(yaw), 1.4, 3.8);
         }
       }
     }
