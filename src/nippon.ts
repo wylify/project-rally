@@ -25,6 +25,7 @@ import { layoutPlot, toWorld } from './townKit';
 import { buildTown } from './townKitMesh';
 import type { TownHooks } from './townKitMesh';
 import { Fuji, snowLineFor } from './nipponFuji';
+import { drawRoadFeatures } from './nipponRoad';
 import { NIPPON_HOOKS, blob, jizo, redBridges, seasonOf, stoneLantern } from './nipponMesh';
 import { boathouse, busStop, castle, chevron, cornerMirror, hokora, moss, persimmon, picnic, scarecrow, shrineSteps, swanBoat } from './nipponSites';
 
@@ -317,6 +318,7 @@ class Scene {
       }
     }
     this.pass();
+    this.roadFeatures();
     this.fringe();
     this.fabricDressing();
     return this.finish(a, e);
@@ -578,6 +580,26 @@ class Scene {
       }
       placed++;
     }
+  }
+
+  /** The road's own features from WP2 (road.yards): torii runs, rock sheds, gutters, paddy dykes. */
+  private roadFeatures(): void {
+    const yards = this.road.yards;
+    if (!yards || (!yards.torii.length && !yards.sheds.length && !yards.gutters.length && !yards.dykes.length)) return;
+    drawRoadFeatures({
+      road: this.road,
+      yards,
+      b: this.b,
+      a: this.ctx.a,
+      e: this.ctx.e,
+      gb: this.gb,
+      win: this.win,
+      night: this.night,
+      detail: settings.graphics === 'high' || settings.graphics === 'ultra' ? 1 : 0,
+      half: this.half,
+      covered: (x, z) => !!this.fabricIndex?.covers(x, z, 1.5),
+      solid: (x, z, r, h) => this.solid(x, z, r, h),
+    });
   }
 
   // ---------------------------------------------------------------- the fringe: small things by the road
