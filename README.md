@@ -146,6 +146,15 @@ on its roof or stuck; endless runs also reset when you drive back the wrong way.
 Every push to `main` builds the game and deploys it to GitHub Pages
 (`.github/workflows/deploy.yml`). The build uses relative paths, so it works under any sub-path.
 To build locally: `RALLY_HTTP=1 deno run -A npm:vite build` (output in `dist/`).
+
+**Dev channel.** The `dev` branch is published at `./dev/` on the same site
+(for example `…/project-rally/dev/`): a push to `dev` starts the deploy
+(`.github/workflows/dev-channel.yml`), which builds `main` at the root and `dev`
+under `dev/` with `RALLY_CHANNEL=dev`. The dev build keeps its own saves (every
+key under `dev:`, see `src/channel.ts`), its own offline cache, and installs as
+"Project Rally Dev", so both can be installed side by side. The menu shows
+`DEV <commit> <date>` after the version. To build it locally:
+`RALLY_HTTP=1 RALLY_CHANNEL=dev deno run -A npm:vite build --outDir dist/dev`.
 After changing the icon design, regenerate the icons with `python3 scripts/make-icons.py`.
 
 ## Releasing a version

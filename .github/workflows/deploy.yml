@@ -3,6 +3,7 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  # dev-channel.yml starts this when the dev branch moves.
   workflow_dispatch:
 
 permissions:
@@ -18,15 +19,32 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      # The release comes from main, whatever triggered the run.
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
       - run: deno install
       - name: Type-check
         run: deno run -A npm:typescript/tsc --noEmit -p .
-      - name: Build
+      - name: Build release
         run: RALLY_HTTP=1 deno run -A npm:vite build
+      # The dev channel: the dev branch, if there is one, under ./dev/ with its
+      # own saves, caches and app name (see vite.config.ts and src/channel.ts).
+      - name: Build dev channel
+        run: |
+          if ! git ls-remote --exit-code --heads origin dev > /dev/null; then
+            echo "No dev branch: release only."; exit 0
+          fi
+          git worktree add ../dev origin/dev
+          cd ../dev
+          deno install
+          deno run -A npm:typescript/tsc --noEmit -p .
+          label="$(git log -1 --format='%h %cs')"
+          RALLY_HTTP=1 RALLY_CHANNEL=dev RALLY_DEV_LABEL="$label" deno run -A npm:vite build --outDir "$GITHUB_WORKSPACE/dist/dev" --emptyOutDir
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

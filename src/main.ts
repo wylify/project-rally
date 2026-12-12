@@ -1,7 +1,9 @@
 // Game shell: menus, stage lifecycle, fixed-timestep loop with interpolation,
 // HUD, ghosts, co-driver calls and the tuning panel.
 
-import './migrate'; // first: moves progress saved under the old name
+import './channel'; // first: the dev build keeps its saves apart
+import { DEV, DEV_LABEL } from './channel';
+import './migrate'; // then: moves progress saved under the old name
 import * as THREE from 'three';
 import GUI from 'lil-gui';
 import { BIOMES, Biome, ERA, ORIGINAL, newerBiome } from './biomes';
@@ -4152,7 +4154,7 @@ applyFps();
 applyDriftSetting();
 chase.setMode(settings.camera as CamMode);
 applyBackdropScenes();
-$('version').textContent = `v${VERSION}`;
+$('version').textContent = DEV ? `v${VERSION} · DEV ${DEV_LABEL}` : `v${VERSION}`;
 openMainMenu();
 $('boot').remove();
 {
