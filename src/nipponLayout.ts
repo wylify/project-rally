@@ -71,6 +71,8 @@ function clear(c: Ctx, lx: number, lz: number, w: number, d: number, pad = 0.3):
   if (Math.abs(lx) + w / 2 > p.w / 2 - 0.2 || Math.abs(lz) + d / 2 > p.d / 2 - 0.2) return false;
   for (const b of out.buildings) if (Math.abs(b.lx - lx) < (b.w + w) / 2 + pad && Math.abs(b.lz - lz) < (b.d + d) / 2 + pad) return false;
   for (const q of out.props) if (q.kind !== 'path' && Math.abs(q.lx - lx) < (q.w + w) / 2 + pad * 0.5 && Math.abs(q.lz - lz) < (q.d + d) / 2 + pad * 0.5) return false;
+  // (Town-layout-2: nor in a parked car; they stand nose to the street, 1.8 x 4.2 m.)
+  for (const q of out.cars) if (Math.abs(q.lx - lx) < (1.8 + w) / 2 + pad && Math.abs(q.lz - lz) < (4.2 + d) / 2 + pad) return false;
   return true;
 }
 

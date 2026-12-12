@@ -1,0 +1,168 @@
+// Town-layout-2 (playtest #5, #7, #13): the fronts of the town plots. Every
+// front-row plot in town gets a paved forecourt from the road's kerb to its
+// front, running on across the gaps to its neighbours, so the houses, lots and
+// alleys open onto the street instead of standing behind a strip of grass.
+// A pad that stands higher than its street gets steps the width of its front
+// (or up to its gate), a car park or yard a drive-in ramp. Drawn into the
+// stretch's merged builders: no draw calls of its own; nothing here is solid.
+//
+// The heights come from townKit.ts (`frontY`, `accessOf`), which the parked
+// things share, so they stand on the same surface.
+
+import { SURF } from './atlas';
+import type { Plot } from './fabric';
+import type { GB } from './structures';
+import type { PlotLayout } from './townKit';
+import { accessOf, frontY, hasFront, setbackAt, toLocal, toWorld } from './townKit';
+import type { Kit } from './townKitMesh';
+
+type V3 = [number, number, number];
+
+const mul = (hex: number, k: number): number => {
+  const r = Math.min(255, Math.round(((hex >> 16) & 255) * k));
+  const g = Math.min(255, Math.round(((hex >> 8) & 255) * k));
+  const b = Math.min(255, Math.round((hex & 255) * k));
+  return (r << 16) | (g << 8) | b;
+};
+
+/** How far a plot's forecourt runs on past its ends (half the gap to a neighbour in line with it). */
+function reach(p: Plot, fronts: Plot[]): [number, number] {
+  let left = 0;
+  let right = 0;
+  for (const q of fronts) {
+    if (q === p || q.side !== p.side) continue;
+    const { lx, lz } = toLocal(p, q.x, q.z);
+    // Its front about in line with this one's.
+    if (Math.abs(lz + q.d / 2 - p.d / 2) > 4) continue;
+    const gap = Math.abs(lx) - p.w / 2 - q.w / 2;
+    if (gap < -0.5 || gap > 16) continue;
+    const half = Math.max(0, gap / 2) + 0.05;
+    if (lx > 0) right = right ? Math.min(right, half) : half;
+    else left = left ? Math.min(left, half) : half;
+  }
+  return [left, right];
+}
+
+/** The forecourts, steps and ramps of one stretch's plots. */
+export function frontage(k: Kit, plots: Plot[], lays: Map<number, PlotLayout>): void {
+  const fronts = plots.filter(hasFront);
+  for (const p of fronts) {
+    const [l, r] = reach(p, fronts);
+    forecourt(k, p, -p.w / 2 - l, p.w / 2 + r);
+    const lay = lays.get(p.id);
+    if (lay) for (const a of accessOf(p, lay)) access(k, p, a.lx, a.w, a.kind);
+  }
+}
+
+function forecourt(k: Kit, p: Plot, x0: number, x1: number): void {
+  const { gb, road } = k;
+  const jp = k.fam === 'japan';
+  const paving = jp ? 0x9a968c : 0x8e8c88;
+  const kerb = mul(paving, 1.16);
+  const n = Math.max(1, Math.ceil((x1 - x0) / 2));
+  const G = (x: number, z: number) => road.heightAt(x, z);
+  // Columns across the front: from the kerb (u = 0) to the plot's front (u = 1).
+  const cols: { set: number; pts: V3[] }[] = [];
+  const bands = [0, 0.3];
+  for (let c = 0; c <= n; c++) {
+    const lx = x0 + ((x1 - x0) * c) / n;
+    const set = setbackAt(p, road, lx);
+    const nu = Math.max(1, Math.ceil(set / 2));
+    const pts: V3[] = [];
+    // The kerb band first (0.3 m), then the rest in ~2 m cells.
+    const us = set > 0.6 ? [0, Math.min(0.45, 0.3 / set), ...Array.from({ length: nu }, (_, j) => (j + 1) / nu).filter((u) => u > 0.3 / set + 0.02)] : [0, 1];
+    for (const u of us) {
+      const q = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + set * (1 - u));
+      pts.push([q.x, frontY(p, road, q.x, q.z), q.z]);
+    }
+    cols.push({ set, pts });
+  }
+  void bands;
+  gb.at(0, 0, 0, 0);
+  gb.surf = SURF.CONCRETE;
+  for (let c = 0; c < n; c++) {
+    const A = cols[c];
+    const B = cols[c + 1];
+    if (A.set < 0.25 || B.set < 0.25) continue;
+    const m = Math.min(A.pts.length, B.pts.length);
+    // (Columns of the same plot have the same number of rows unless the setback changes a lot; pair them by row.)
+    for (let j = 0; j < m - 1; j++) {
+      const a0 = A.pts[Math.round((j * (A.pts.length - 1)) / (m - 1))];
+      const a1 = A.pts[Math.round(((j + 1) * (A.pts.length - 1)) / (m - 1))];
+      const b0 = B.pts[Math.round((j * (B.pts.length - 1)) / (m - 1))];
+      const b1 = B.pts[Math.round(((j + 1) * (B.pts.length - 1)) / (m - 1))];
+      gb.quadW(a0, b0, b1, a1, j === 0 ? kerb : paving);
+    }
+    // The kerb's face down to the road.
+    const a = A.pts[0];
+    const b = B.pts[0];
+    gb.quadW([a[0], G(a[0], a[2]) - 0.05, a[2]], [b[0], G(b[0], b[2]) - 0.05, b[2]], b, a, mul(kerb, 0.9), 0.85);
+  }
+  // Its ends: a face down to the ground where it stands over it.
+  for (const c of [0, n]) {
+    const col = cols[c];
+    if (col.set < 0.25) continue;
+    for (let j = 0; j < col.pts.length - 1; j++) {
+      const a = col.pts[j];
+      const b = col.pts[j + 1];
+      const ga = G(a[0], a[2]) - 0.25;
+      const gbb = G(b[0], b[2]) - 0.25;
+      if (a[1] - ga < 0.32 && b[1] - gbb < 0.32) continue;
+      gb.quadW(a, b, [b[0], gbb, b[2]], [a[0], ga, a[2]], mul(paving, 0.8), 0.8);
+    }
+  }
+  // Where the pad stands lower than the forecourt's inner edge: a face down to it.
+  for (let c = 0; c < n; c++) {
+    const a = cols[c].pts[cols[c].pts.length - 1];
+    const b = cols[c + 1].pts[cols[c + 1].pts.length - 1];
+    if (cols[c].set < 0.25 || a[1] < p.y + 0.12) continue;
+    gb.quadW(a, b, [b[0], p.y, b[2]], [a[0], p.y, a[2]], mul(paving, 0.8), 0.8);
+  }
+}
+
+/** Steps or a ramp from the forecourt up onto the pad, across local x [lx - w/2, lx + w/2]. */
+function access(k: Kit, p: Plot, lx: number, w: number, kind: 'steps' | 'ramp'): void {
+  const { gb, road } = k;
+  const jp = k.fam === 'japan';
+  const set = Math.min(setbackAt(p, road, lx - w / 2 + 0.3), setbackAt(p, road, lx), setbackAt(p, road, lx + w / 2 - 0.3));
+  const f = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + 0.02);
+  const base = frontY(p, road, f.x, f.z);
+  const top = p.y + 0.03;
+  const rise = top - base;
+  if (rise < 0.12) return;
+  // Room in front: leave a strip of pavement along the kerb.
+  const room = Math.max(0.5, set - 0.7);
+  gb.at(p.x, 0, p.z, p.rot);
+  if (kind === 'ramp') {
+    const run = Math.min(room, Math.max(1.4, rise * 5));
+    stone(gb, jp, false);
+    const hex = jp ? 0x6a6a6e : 0x5a5c60;
+    const z0 = p.d / 2 + run;
+    const z1 = p.d / 2;
+    const xa = lx - w / 2;
+    const xb = lx + w / 2;
+    gb.quad([xa, base, z0], [xb, base, z0], [xb, top, z1], [xa, top, z1], hex);
+    // Its sides down to the forecourt.
+    for (const x of [xa, xb]) gb.quad([x, base - 0.05, z0], [x, top, z1], [x, base - 0.05, z1], [x, base - 0.05, z0], mul(hex, 0.8), 0.85);
+    return;
+  }
+  const n = Math.max(2, Math.ceil(rise / 0.19));
+  const tread = Math.max(0.14, Math.min(0.32, room / n));
+  const hex = jp ? 0x8e8a80 : 0x9a9892;
+  stone(gb, jp, true);
+  for (let j = 1; j <= n; j++) {
+    const y1 = base + (rise * j) / n;
+    const out = (n - j + 1) * tread;
+    const y0 = base - 0.2;
+    gb.box(lx, (y0 + y1) / 2, p.d / 2 + out / 2 - 0.02, w, y1 - y0, out, mul(hex, j % 2 ? 1 : 0.94), mul(hex, 1.08));
+  }
+  // Low cheek walls either side of a narrow flight.
+  if (w < 5) {
+    const out = n * tread;
+    for (const s of [-1, 1]) gb.box(lx + s * (w / 2 + 0.12), (base - 0.2 + top + 0.25) / 2, p.d / 2 + out / 2, 0.24, top + 0.25 - (base - 0.2), out, mul(hex, 0.9));
+  }
+}
+
+function stone(gb: GB, jp: boolean, steps: boolean): void {
+  gb.surf = jp && steps ? SURF.STONE : SURF.CONCRETE;
+}

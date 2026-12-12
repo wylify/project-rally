@@ -13,7 +13,7 @@ import { drawJapanese, mul } from './nipponHouses';
 import { mirror } from './nipponFixtures';
 import type { GB } from './structures';
 import type { BuildingPart } from './townKit';
-import { toWorld } from './townKit';
+import { hasFront, streetLevel, toWorld, STREET_END_D, STREET_WALK } from './townKit';
 import type { Kit } from './townKitMesh';
 import { settings } from './settings';
 
@@ -96,7 +96,9 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
       const r = stream((A.seed ^ B.seed) >>> 0, LANE_SALT);
       // From the road's edge (front row) or the back lane (rows behind), to the back lane behind.
       const fA = toWorld(A.x, A.z, A.rot, sg * (A.w / 2), A.d / 2);
-      const toRoad = A.row === 0 ? Math.max(0, road.distanceToRoad(fA.x, fA.z) - road.halfAt(A.i) - 0.1) : 0;
+      // (Town-layout-2: in front of the plots the forecourts pave it, townFront.ts.)
+      const mouth = A.row === 0 ? Math.max(0, road.distanceToRoad(fA.x, fA.z) - road.halfAt(A.i) - 0.1) : 0;
+      const toRoad = hasFront(A) && hasFront(B) ? 0 : mouth;
       const bA = behind(A);
       const back = bA ? Math.max(0, -local(A, bA.x, bA.z).lz - A.d / 2 - bA.d / 2) : 1.5;
       const ext = (q: Plot, lx: number, lz: number) => {
@@ -133,7 +135,7 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
         gb.box(0, 0.035, 0, 0.42, 0.01, 0.05, 0x3a3a3c);
         gb.box(0, 0.035, 0, 0.05, 0.01, 0.42, 0x3a3a3c);
       }
-      if (A.row === 0 && toRoad > 0.6 && r() < 0.5) {
+      if (A.row === 0 && mouth > 0.6 && r() < 0.5) {
         const side = r() < 0.5 ? 0 : 3;
         const q = corners[side];
         const o = side === 0 ? corners[3] : corners[0];
@@ -202,7 +204,7 @@ export function streetHouses(h: LaneHost, streets: Street[]): void {
         const d = u.d[0] + r() * (u.d[1] - u.d[0]);
         let hh = u.h[0] + r() * (u.h[1] - u.h[0]);
         if (Math.abs(hh - lastH) < 0.3) hh += 0.4;
-        if (t + w > len - 2) break;
+        if (t + w > len - STREET_END_D - 0.3) break;
         const off = s.half + 1.6 + d / 2;
         const cx = s.x0 + ux * (t + w / 2) + nx * off;
         const cz = s.z0 + uz * (t + w / 2) + nz * off;
@@ -222,7 +224,9 @@ export function streetHouses(h: LaneHost, streets: Street[]): void {
           t += 3;
           continue;
         }
-        const y = gmax;
+        // (Town-layout-2: at the street's level, not up on the highest ground; the slope behind runs into it.)
+        const sy = streetLevel(s, road, t + w / 2);
+        const y = Math.min(gmax, Math.max(sy, gmin) + 0.5);
         kit.gb.at(cx, gmin - 0.5, cz, rot);
         kit.gb.surf = SURF.DRYSTONE;
         kit.gb.box(0, (y - gmin + 0.5) / 2, 0, w + 0.1, y - gmin + 0.5, d + 0.1, mul(0x8a867c, 0.95));
@@ -235,5 +239,34 @@ export function streetHouses(h: LaneHost, streets: Street[]): void {
         t += w + (r() < 0.25 ? 1.2 : 0);
       }
     }
+    endHouse(h, s, len, ux, uz);
   }
+}
+
+/** Town-layout-2 (#11): a house across the end of a side street, its front down the street. */
+function endHouse(h: LaneHost, s: Street, len: number, ux: number, uz: number): void {
+  const { kit, road } = h;
+  const g = kit.ground;
+  const te = len - STREET_END_D / 2;
+  const cx = s.x0 + ux * te;
+  const cz = s.z0 + uz * te;
+  const rot = Math.atan2(-ux, -uz);
+  const y = streetLevel(s, road, te) - 0.03;
+  const w = 2 * (s.half + STREET_WALK) + 1.2;
+  const d = STREET_END_D - 0.4;
+  let gmin = y;
+  for (const a of [-0.5, 0.5])
+    for (const b of [-0.5, 0.5]) {
+      const q = toWorld(cx, cz, rot, a * w, b * d);
+      gmin = Math.min(gmin, g(q.x, q.z));
+    }
+  const r = stream(((Math.round(s.x1) * 73856093) ^ (Math.round(s.z1) * 19349663)) >>> 0, LANE_SALT ^ 0x51ed);
+  kit.gb.at(cx, gmin - 0.5, cz, rot);
+  kit.gb.surf = SURF.DRYSTONE;
+  kit.gb.box(0, (y - gmin + 0.5) / 2, 0, w + 0.1, y - gmin + 0.5, d + 0.1, mul(0x8a867c, 0.95));
+  const jp: BuildingPart['jp'] = r() < 0.5 ? 'shop' : r() < 0.5 ? 'machiya' : 'modern';
+  const bp: BuildingPart = { lx: 0, lz: 0, w, d, h: 5.6 + r() * 1.0, roof: 'gable', seed: Math.floor(r() * 1e9), jp };
+  kit.gb.at(cx, y + 0.03, cz, rot);
+  kit.win.at(cx, y + 0.03, cz, rot);
+  drawJapanese(kit, bp, true);
 }

@@ -11,6 +11,8 @@
 
 import type { Family } from './biomes';
 import type { Fabric, FabricRoad, Link, Plot, Street } from './fabric';
+import { PAD_STEP } from './fabric';
+import { inShell, type YardPlan } from './yards';
 import { industrialExtras } from './industryPlots';
 import { layoutJapan } from './nipponLayout';
 import type { JpProp, JpType } from './nipponLayout';
@@ -22,6 +24,8 @@ export const STOREY = 3.2;
 const LAYOUT_SALT = 0x3a11b0d1;
 const SLOT_SALT = 0x4c2d9e63;
 const STREET_SALT = 0x51f3a7b9;
+/** Town-layout-2: which fabric car slots keep their car. */
+const CAR_SALT = 0x2c71a4e9;
 
 export type Roof = 'gable' | 'flat' | 'hip' | 'saw';
 
@@ -88,7 +92,7 @@ export function layoutPlot(p: Plot, fam: Family): PlotLayout {
   const jp = fam === 'japan';
   const out: PlotLayout = { wall: p.drop > 1.5, buildings: [], props: [], cars: [], fence: 'none', fenceH: 0, gate: null };
   // The Japanese family's own layouts (small units, temples, onsen, farmsteads); a shrine keeps the kit's compound.
-  if (jp && !(p.kind === 'compound' && p.district === 'shrine' && p.seed % 3 === 0)) return layoutJapan(p, out);
+  if (jp && !(p.kind === 'compound' && p.district === 'shrine' && p.seed % 3 === 0)) return gateUp(p, layoutJapan(p, out));
   const { w, d } = p;
   const m = jp ? 0.3 : 0.6;
   const roofOf = (bw: number): Roof => {
@@ -195,6 +199,12 @@ export function layoutPlot(p: Plot, fam: Family): PlotLayout {
   }
   // The districts of the industrial family add their own things (industryPlots.ts).
   if (!jp) industrialExtras(p, out);
+  return gateUp(p, out);
+}
+
+/** Town-layout-2: a fenced front over its street gets a gap to come up through (steps or a ramp, `accessOf`). */
+function gateUp(p: Plot, out: PlotLayout): PlotLayout {
+  if (p.row === 0 && out.fence !== 'none' && out.gate === null && (p.face ?? 0) > PAD_STEP && p.w > GATE_W + 1.5) out.gate = 0;
   return out;
 }
 
@@ -219,6 +229,65 @@ export function crossedByRoad(p: Plot, road: FabricRoad): boolean {
   return false;
 }
 
+// ------------------------------------------------------------------ fronts (town-layout-2)
+
+/** Height of the kerb at the road's edge, where a forecourt starts. */
+export const KERB = 0.12;
+
+/** A front-row plot in town: paved from the road's kerb to its front (a pavement, a forecourt). */
+export function hasFront(p: Plot): boolean {
+  return p.row === 0 && p.density >= 0.42 && p.kind !== 'field';
+}
+
+/** (x, z) in a plot's local frame. */
+export function toLocal(p: Plot, x: number, z: number): { lx: number; lz: number } {
+  const c = Math.cos(p.rot);
+  const s = Math.sin(p.rot);
+  const dx = x - p.x;
+  const dz = z - p.z;
+  return { lx: dx * c - dz * s, lz: dx * s + dz * c };
+}
+
+/** How far the road's edge lies in front of a plot's front at local x (m, at least 0). */
+export function setbackAt(p: Plot, road: FabricRoad, lx: number): number {
+  const f = toWorld(p.x, p.z, p.rot, lx, p.d / 2);
+  const ni = road.nearestIndex(f.x, f.z);
+  return Math.max(0, road.distanceToRoad(f.x, f.z) - road.halfAt(ni < 0 ? p.i : ni));
+}
+
+/**
+ * The top of a plot's forecourt at (x, z) (in front of it, `hasFront`): from the
+ * kerb at the road's edge up (or down) to the pad, where the pad is within reach;
+ * a pad higher than that has steps up from it (`accessOf`). Never under the ground.
+ */
+export function frontY(p: Plot, road: FabricRoad, x: number, z: number): number {
+  const { lx, lz } = toLocal(p, x, z);
+  const set = Math.max(0.05, setbackAt(p, road, lx));
+  const e = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + set - 0.2);
+  const hE = road.heightAt(e.x, e.z) + KERB;
+  const hI = Math.min(Math.max(p.y + 0.03, hE - 0.3), hE + 0.35);
+  const u = Math.min(1, Math.max(0, 1 - (lz - p.d / 2) / set));
+  return Math.max(hE + (hI - hE) * u, road.heightAt(x, z) + 0.05);
+}
+
+/** A way up from the street onto a pad: steps or a drive-in ramp across local x [lx - w/2, lx + w/2]. */
+export interface Access {
+  lx: number;
+  w: number;
+  kind: 'steps' | 'ramp';
+}
+
+/** How a plot that stands over its street is reached from it (none when it is level with it). */
+export function accessOf(p: Plot, lay: PlotLayout): Access[] {
+  if (p.row !== 0 || (p.face ?? 0) <= PAD_STEP || p.kind === 'field') return [];
+  const drive = p.kind === 'parking' || p.kind === 'yard' || p.kind === 'compound' || p.kind === 'empty';
+  const at = lay.gate ?? 0;
+  if (drive) return [{ lx: at, w: Math.min(GATE_W, p.w - 1), kind: 'ramp' }];
+  // A fence or wall along the front: steps up to its gate; else steps the width of the front.
+  if (lay.fence !== 'none') return [{ lx: at, w: Math.min(GATE_W - 0.6, p.w - 1), kind: 'steps' }];
+  return [{ lx: 0, w: p.w - 0.6, kind: 'steps' }];
+}
+
 // ------------------------------------------------------------------ parked things
 
 export type Thing = 'car' | 'bin' | 'crate' | 'vending';
@@ -238,6 +307,13 @@ export function placeSlots(f: Fabric, fam: Family, road: FabricRoad): Placed[] {
   const out: Placed[] = [];
   const plots = new Map<number, Plot>();
   for (const p of f.plots) plots.set(p.id, p);
+  // Town-layout-2 (#15): what a parked thing must keep clear of.
+  const posts: { x: number; z: number }[] = f.poles.map((q) => ({ x: q.x, z: q.z }));
+  const half = fabricHalf(f, road);
+  for (const l of f.links) {
+    for (const q of linkSupports(l, road, half)) posts.push(q);
+    if (l.kind === 'steps') posts.push({ x: l.a.x, z: l.a.z }, { x: l.b.x, z: l.b.z });
+  }
   for (const s of f.slots) {
     const p = plots.get(s.plot);
     if (!p) continue;
@@ -252,6 +328,9 @@ export function placeSlots(f: Fabric, fam: Family, road: FabricRoad): Placed[] {
     const roll = r();
     if (s.kind === 'car') {
       thing = 'car';
+      // Fewer of them (town-layout-2): about one fabric car slot in three keeps its car, and only on a town front.
+      const keep = stream((Math.round(s.x * 7) * 73856093) ^ (Math.round(s.z * 7) * 19349663), CAR_SALT)();
+      if (keep > (fam === 'japan' ? 0.45 : 0.32) || !hasFront(p)) continue;
       // Nose-in where there is room, else along the kerb.
       const noseIn = roadGap > CAR_L / 2 + 0.5 && plotGap > CAR_L / 2 + 0.3;
       if (noseIn) yaw = p.rot + (roll < 0.5 ? 0 : Math.PI);
@@ -262,9 +341,65 @@ export function placeSlots(f: Fabric, fam: Family, road: FabricRoad): Placed[] {
       if (roadGap < 1.0 || plotGap < 0.7) continue;
       yaw = p.rot;
     }
-    out.push({ x: s.x, y: road.heightAt(s.x, s.z), z: s.z, yaw, thing, tint: Math.floor(r() * 6), plot: s.plot });
+    const hw = thing === 'car' ? CAR_W / 2 : 0.45;
+    const hd = thing === 'car' ? CAR_L / 2 : 0.45;
+    if (!roomFor(s.x, s.z, yaw, hw, hd, f, road, posts, out)) continue;
+    out.push({ x: s.x, y: hasFront(p) ? frontY(p, road, s.x, s.z) : road.heightAt(s.x, s.z), z: s.z, yaw, thing, tint: Math.floor(r() * 6), plot: s.plot });
   }
   return out;
+}
+
+/** Is a footprint (centre, yaw, half sizes) clear of the road, the tight corners, the plots, the side
+ *  streets, the posts and poles, and the things already parked? (town-layout-2) */
+function roomFor(x: number, z: number, yaw: number, hw: number, hd: number, f: Fabric, road: FabricRoad, posts: { x: number; z: number }[], placed: Placed[]): boolean {
+  const ux = Math.cos(yaw);
+  const uz = -Math.sin(yaw);
+  const vx = Math.sin(yaw);
+  const vz = Math.cos(yaw);
+  // Corners off the road, out of the halls, sheds, canyons and quays of the road (yards.ts).
+  const yards = (road as { yards?: YardPlan | null }).yards;
+  for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const cx = x + ux * a * hw + vx * b * hd;
+    const cz = z + uz * a * hw + vz * b * hd;
+    const ni = road.nearestIndex(cx, cz);
+    if (ni < 0) continue;
+    const dist = road.distanceToRoad(cx, cz);
+    if (dist < road.halfAt(ni) + 0.35) return false;
+    if (yards && inShell(yards, ni, dist, road.halfAt(ni))) return false;
+  }
+  // Not on the outside of a tight corner, where the bales and boards go.
+  const i = road.nearestIndex(x, z);
+  if (i >= 15 && i < road.xs.length - 15) {
+    let turn = Math.atan2(road.dxs[i + 15], road.dzs[i + 15]) - Math.atan2(road.dxs[i - 15], road.dzs[i - 15]);
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    if (Math.abs(turn) > 0.7) return false;
+  }
+  // The point's distance in the footprint's frame, less its half sizes.
+  const gap = (px: number, pz: number) => {
+    const dx = px - x;
+    const dz = pz - z;
+    return Math.hypot(Math.max(0, Math.abs(dx * ux + dz * uz) - hw), Math.max(0, Math.abs(dx * vx + dz * vz) - hd));
+  };
+  for (const q of posts) if (gap(q.x, q.z) < 0.6) return false;
+  for (const q of placed) if (gap(q.x, q.z) < (q.thing === 'car' ? 1.3 : 0.6)) return false;
+  for (const p of f.plots) {
+    if (Math.abs(p.x - x) > p.w + p.d + 6 || Math.abs(p.z - z) > p.w + p.d + 6) continue;
+    // Any corner of the footprint in the plot, or the plot's front corners in the footprint.
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) {
+      const l = toLocal(p, x + ux * a * hw + vx * b * hd, z + uz * a * hw + vz * b * hd);
+      if (Math.abs(l.lx) < p.w / 2 + 0.2 && Math.abs(l.lz) < p.d / 2 + 0.2) return false;
+    }
+  }
+  for (const s of f.streets) {
+    // Clear of a side street, its pavements and the flare of its mouth.
+    const dx = s.x1 - s.x0;
+    const dz = s.z1 - s.z0;
+    const len = Math.hypot(dx, dz) || 1;
+    const t = ((x - s.x0) * dx + (z - s.z0) * dz) / len;
+    const off = Math.abs(((x - s.x0) * dz - (z - s.z0) * dx) / len);
+    if (t > -6 && t < len + 2 && off < s.half + STREET_WALK + 4 + hd) return false;
+  }
+  return true;
 }
 
 /** The things in a car park, in the world. */
@@ -326,11 +461,51 @@ export function fabricHalf(f: Fabric, road: FabricRoad): number {
 
 // ------------------------------------------------------------------ side streets
 
-export type StreetEnd = 'wall' | 'gate' | 'barrier';
+/** How a side street ends (town-layout-2): a house across its end (Japan), a shed or a works
+ *  gate with a shed behind it (industry). Never a bare wall: it leads to buildings. */
+export type StreetEnd = 'house' | 'shed' | 'gate';
 
-export function streetEnd(s: Street): StreetEnd {
+export function streetEnd(s: Street, fam: Family = 'industrial'): StreetEnd {
   const v = stream(((Math.round(s.x1) * 73856093) ^ (Math.round(s.z1) * 19349663)) >>> 0, STREET_SALT)();
-  return v < 0.45 ? 'wall' : v < 0.75 ? 'gate' : 'barrier';
+  if (fam === 'japan') return 'house';
+  return v < 0.5 ? 'shed' : 'gate';
+}
+
+/** Depth of the building that closes a side street's end (it stands on the street's last metres). */
+export const STREET_END_D = 6;
+/** Pavement width either side of a side street. */
+export const STREET_WALK = 1.3;
+/** The rally's closure across a side street, metres in from its mouth. */
+export const CLOSE_AT = 5;
+
+/** Where a side street leaves the road's edge: metres along it from (x0, z0). */
+export function streetMouth(s: Street, road: FabricRoad): number {
+  const dx = s.x1 - s.x0;
+  const dz = s.z1 - s.z0;
+  const len = Math.hypot(dx, dz) || 1;
+  const half = road.halfAt(s.i);
+  for (let t = 0; t < Math.min(16, len - 10); t += 0.25) {
+    const x = s.x0 + (dx / len) * t;
+    const z = s.z0 + (dz / len) * t;
+    if (road.distanceToRoad(x, z) >= half) return t;
+  }
+  return 0;
+}
+
+/** Height of a side street's surface `t` m along it: the road's level at its mouth, easing to the ground. */
+export function streetLevel(s: Street, road: FabricRoad, t: number, mouth = streetMouth(s, road)): number {
+  const len = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
+  const at = (u: number) => ({ x: s.x0 + ((s.x1 - s.x0) * u) / len, z: s.z0 + ((s.z1 - s.z0) * u) / len });
+  const m = at(mouth);
+  const y0 = road.heightAt(m.x, m.z);
+  const q = at(Math.max(t, mouth));
+  const g = road.heightAt(q.x, q.z);
+  // A ramp of at most about 1 in 8 from the road down (or up) to the land.
+  const far = at(Math.min(len, mouth + 14));
+  const run = Math.min(Math.max(8, Math.abs(road.heightAt(far.x, far.z) - y0) / 0.12), Math.max(8, (len - mouth) * 0.6));
+  const k = Math.min(1, Math.max(0, (Math.max(t, mouth) - mouth) / run));
+  const e = k * k * (3 - 2 * k);
+  return Math.max(y0 + (g - y0) * e, g) + 0.03;
 }
 
 // ------------------------------------------------------------------ colliders
@@ -404,9 +579,13 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
     const dx = (s.x1 - s.x0) / len;
     const dz = (s.z1 - s.z0) / len;
     const yaw = Math.atan2(dx, dz);
-    const end = streetEnd(s);
-    const gy = road.heightAt(s.x1, s.z1);
-    addBox(out, -1, s.x1 + dx * 0.4, s.z1 + dz * 0.4, yaw, s.half + 0.8, 0.4, gy + (end === 'barrier' ? 1.1 : 3));
+    // Town-layout-2: the building across its end, and the closure boards near its mouth.
+    const mouth = streetMouth(s, road);
+    const te = len - STREET_END_D / 2;
+    const gy = streetLevel(s, road, te, mouth);
+    addBox(out, -1, s.x0 + dx * te, s.z0 + dz * te, yaw, s.half + STREET_WALK, STREET_END_D / 2, gy + 5);
+    const tc = mouth + CLOSE_AT;
+    addBox(out, -1, s.x0 + dx * tc, s.z0 + dz * tc, yaw, s.half - 0.2, 0.2, streetLevel(s, road, tc, mouth) + 1.0);
   }
   for (const pole of f.poles) out.push({ plot: -1, o: { x: pole.x, z: pole.z, r: 0.28, kind: 'house', scale: 1, h: fam === 'japan' ? 8.5 : 7 } });
   for (const l of f.links)
