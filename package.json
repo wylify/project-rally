@@ -1,7 +1,7 @@
 {
   "name": "project-rally",
   "private": true,
-  "version": "0.27.0",
+  "version": "0.28.0-alpha1",
   "type": "module",
   "scripts": {
     "dev": "vite",

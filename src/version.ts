@@ -468,8 +468,9 @@ export const CHANGELOG: Release[] = [
 
 /** -1, 0 or 1 comparing dotted version numbers. */
 export function compareVersions(a: string, b: string): number {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
+  // A pre-release ("0.28.0-alpha1") counts as its release.
+  const pa = a.split('-')[0].split('.').map(Number);
+  const pb = b.split('-')[0].split('.').map(Number);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const d = (pa[i] ?? 0) - (pb[i] ?? 0);
     if (d) return Math.sign(d);
