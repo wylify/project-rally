@@ -14,6 +14,7 @@
 // builders and returns nothing; the data (layouts, colliders) stays in
 // townKit.ts so the car hits what is drawn.
 
+import { streetLines } from './roadLines';
 import * as THREE from 'three';
 import { SURF, surfaceAtlas } from './atlas';
 import type { Biome, Family } from './biomes';
@@ -831,6 +832,8 @@ function street(k: Kit, s: Street): void {
       }
     }
   }
+  const run = end - mouth - JUNCTION_FLARE;
+  streetLines(gb, (t, off) => at(mouth + JUNCTION_FLARE + t * run, off), run, W, jp);
   // The junction: an apron from the road's edge, flared round both corners.
   junction(k, s, mouth, at, asphalt);
   // The rally's closure a few metres in: barrier boards on trestles, cones, tape.

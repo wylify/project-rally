@@ -16,6 +16,7 @@
 //   maple   spring: fresh green with red tips; summer: green; autumn: red; winter: bare
 //   sugi    dark blue-green all year (snow on it in winter)
 
+import { noteCrown } from './canopy';
 import * as THREE from 'three';
 import type { Biome } from './biomes';
 import { mulberry32 } from './noise';
@@ -403,7 +404,10 @@ export function roadSide(x: number, y: number, z: number): { kind: SakuraKind; y
   const dx = r.xs[i] - x;
   const dz = r.zs[i] - z;
   const d = Math.hypot(dx, dz);
-  if (d <= r.halfAt(i) + 7 && Math.abs(r.ys[i] - y) <= 1.6) return { kind: 'arch', yaw: Math.atan2(-dz, dx) };
+  if (d <= r.halfAt(i) + 7 && Math.abs(r.ys[i] - y) <= 1.6) {
+    noteCrown(r, x, y, z, Math.atan2(-dz, dx)); // the camera ducks under it (canopy.ts)
+    return { kind: 'arch', yaw: Math.atan2(-dz, dx) };
+  }
   return { kind: d > FAR_FROM ? 'far' : 'field', yaw: null };
 }
 

@@ -3,6 +3,7 @@
 // alpha-cut tree cards, grass and flowers that sway, rocks, rally dressing
 // (chevrons, bales, spectators behind tape), gantries and the sky dome.
 
+import { hasLines, RoadLines, type LineRow } from './roadLines';
 import { addVistas } from './vistaMesh';
 import { addEnds } from './endsMesh';
 import * as THREE from 'three';
@@ -1252,6 +1253,9 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const onBridge = (i: number) => stage.bridges.some((br) => Math.abs(br.i - i) <= br.half + 1);
     const overGap = (i: number) => stage.bridges.some((br) => Math.abs(br.i - i) <= br.half - 2);
     void pal;
+    // Painted lines (era-2 lands): into the ribbon's own meshes, on the paved parts.
+    const lines = hasLines(b) ? new RoadLines(stage, () => (stage.fabric ? [stage.fabric] : [])) : null;
+    const lineRows: LineRow[] = [];
     for (let r = 0; r < rows; r++) {
       const i = r * step;
       const px = stage.xs[i];
@@ -1336,6 +1340,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         tmp.multiplyScalar(shadeAt(x, z));
         verts.push({ x, z, a: [tmp.r, tmp.g, tmp.b, (cols[c] + half) / (2 * half), i / 18] });
       }
+      if (lines) lineRows.push({ i, x: px, z: pz, sx, sz, hw, rgb: verts[verts.length - 4].a, shade: shadeAt(px, pz) * (tunnel ? 0.45 : 1), reach: deckHalf - 0.35 });
     }
     // Wet roads (and ice) pick up sky reflections; tarmac most of all.
     const tarmac = b.roadKind === 'tarmac';
@@ -1386,6 +1391,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
             drape.tri(b2, d, cc);
           }
         }
+        if (lines && (stage.roadKindAt(r * step) ?? b.roadKind) === 'tarmac') lines.paint(drape, b, lineRows[r], lineRows[r + 1], deck ? 0.03 + 0.012 : undefined);
       }
       const midI = ((r0 + r1) >> 1) * step;
       const mk = stage.roadKindAt(midI);
