@@ -16,6 +16,7 @@ import { applyConditions, conditionsFor, randomWeather, TIME_LABEL, WEATHER_LABE
 import type { TimeOfDay } from './weather';
 import { buildJungleKit, jungleAsCards } from './jungleTree';
 import { buildSky, colorGeo, crossCard, instanced, instancedCards, instancedJungle, placeMerged, rockGeometry, treeCardTextures, TREE_DIM, TREE_WIND } from './stageMesh';
+import { setTreeRoad } from './nipponTrees';
 import type { CardInst, Inst, Species } from './stageMesh';
 import { retroMaterial } from './retro';
 import type { RetroPipeline } from './retro';
@@ -444,6 +445,7 @@ function* buildScene(spec: SceneSpec, quality: number, dress?: SceneDresser): Ge
     }
     if (all.length) {
       const mat = retroMaterial({ map: atlas.tex, cards: true, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1 });
+      setTreeRoad(null); // no road to arch over in a menu picture
       instancedCards(root, mat, all, 500);
     }
   }

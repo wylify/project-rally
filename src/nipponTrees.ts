@@ -1,8 +1,15 @@
-// Trees of Japan in blossom (WP4): the sakura (round pink crown on a dark,
-// forking trunk), the sugi (a tall narrow cedar) and a maple for the broadleaf
-// kind of the two Japanese landscapes. Painted as cards for the shared card
-// atlas, like the other species (textures.ts), so a tree is a handful of
-// triangles and a whole forest is one draw call.
+// Trees of Japan in blossom (WP4, reworked after playtest): the sakura, the
+// sugi (a tall cedar with drooping boughs) and a maple (flat layered pads of
+// leaves) for the broadleaf kind of the two Japanese landscapes.
+//
+// Sugi and maple are cards for the shared card atlas like the other species.
+// A sakura is more than a cross of cards: its picture is a *sheet* (a strip of
+// cherry bark and four clumps of blossom), and it has a shape of its own
+// (`sakuraShape`): a dark, leaning, forking trunk, limbs, and clumps hung on
+// them, so branches and sky show between the blossom. It is drawn by the same
+// card material in the same texture, so it costs a draw call per cell for each
+// of the two shapes and no new material. Beside the road the shape that reaches
+// over it is used (`roadSide`), so two rows make a tunnel.
 //
 // What colour a tree wears follows the season the biome was dressed for:
 //   sakura  spring: blossom; summer: deep green; autumn: red-orange; winter: bare
@@ -20,191 +27,554 @@ const hex = (c: number): C3 => [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255,
 const shade = (c: C3, k: number, a = 1) => rgb(Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k), a);
 const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
 
-function card(c: HTMLCanvasElement): THREE.Texture {
+/** A card picture as a texture; its mips hold on to their alpha, so blossom and
+ *  needles don't thin away to bare branches in the distance. */
+function card(c: HTMLCanvasElement, boost = 1.14): THREE.Texture {
   const t = toTexture(c, false);
   t.anisotropy = 1;
+  const base = t.image as HTMLCanvasElement;
+  const mips: HTMLCanvasElement[] = [base];
+  let prev = base;
+  let w = base.width;
+  let h = base.height;
+  while (w > 1 || h > 1) {
+    w = Math.max(1, w >> 1);
+    h = Math.max(1, h >> 1);
+    const [m, ctx] = makeCanvas(w, h);
+    ctx.drawImage(prev, 0, 0, w, h);
+    // The boosted copy is what is shown; the next level is made from the honest one.
+    prev = m;
+    const [b, bx] = makeCanvas(w, h);
+    const k = Math.pow(boost, mips.length);
+    bx.drawImage(m, 0, 0);
+    // (Drawing a picture over itself raises its alpha without touching its colour.)
+    for (let a = 1; a < k; a += 0.5) bx.drawImage(m, 0, 0);
+    mips.push(b);
+  }
+  t.mipmaps = mips;
+  t.generateMipmaps = false;
   return t;
 }
 
-/** Sizes of the cards in metres (width, height): the card shader scales a unit cross to these. */
+/** Sizes of the cards in metres (width, height): the card shader scales a unit shape to these. */
 export const NIPPON_DIM = { sakura: [9.6, 8.6] as [number, number], sugi: [3.6, 17] as [number, number] };
 
 type Ctx = CanvasRenderingContext2D;
 
-/** Soft clumps of foliage: a dark core, then lit speckles from the upper left. */
-function crown(ctx: Ctx, rnd: () => number, clumps: [number, number, number][], light: C3, dark: C3, accent: C3, topY: number, speck = 260): void {
-  for (const [cx, cy, r] of clumps) {
-    const g = ctx.createRadialGradient(cx - r * 0.2, cy - r * 0.3, r * 0.1, cx, cy, r);
-    g.addColorStop(0, shade(dark, 0.95));
-    g.addColorStop(1, shade(dark, 0.62));
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, r * 0.88, r * 0.76, 0, 0, Math.PI * 2);
-    ctx.fill();
+// ---------------------------------------------------------------------- sakura sheet
+
+const SHEET = 256;
+/** The bark strip, in sheet pixels. */
+const BARK = { x: 0, w: 48 };
+/** The four clumps of blossom: top-left corner and size, in sheet pixels. */
+const CLUMPS: [number, number][] = [
+  [56, 6],
+  [156, 6],
+  [56, 110],
+  [156, 110],
+];
+const CLUMP = 94;
+
+/** Cherry bark: near black with a purple cast, long furrows and the short pale cross-marks a cherry has. */
+function barkStrip(ctx: Ctx, rnd: () => number, trunk: number, snow: boolean): void {
+  const tr = hex(mix(trunk, 0x2c1e22, 0.55));
+  ctx.fillStyle = shade(tr, 1);
+  ctx.fillRect(BARK.x, 0, BARK.w, SHEET);
+  for (let i = 0; i < 150; i++) {
+    ctx.fillStyle = shade(tr, rnd() < 0.5 ? 0.55 : 1.75, 0.9);
+    ctx.fillRect(BARK.x + rnd() * BARK.w, rnd() * SHEET, 1 + rnd() * 3, 8 + rnd() * 30);
   }
-  for (const [cx, cy, r] of clumps) {
-    for (let i = 0; i < speck; i++) {
-      const a = rnd() * Math.PI * 2;
-      const rr = r * Math.sqrt(rnd());
-      const x = cx + Math.cos(a) * rr;
-      const y = cy + Math.sin(a) * rr * 0.85;
-      const l = 0.78 + ((cy - y) / r) * 0.22 + ((cx - x) / r) * 0.12 + (rnd() - 0.5) * 0.3 + (cy < topY ? 0.08 : 0);
-      ctx.fillStyle = shade(rnd() < 0.62 ? light : accent, l);
-      ctx.fillRect(x - 1.5, y - 1.5, 2 + rnd() * 2.6, 2 + rnd() * 2.2);
+  for (let i = 0; i < 110; i++) {
+    ctx.fillStyle = shade(hex(0xa8928c), 0.6 + rnd() * 0.5, 0.75);
+    ctx.fillRect(BARK.x + rnd() * BARK.w, rnd() * SHEET, 4 + rnd() * 9, 1.6);
+  }
+  if (snow) {
+    ctx.fillStyle = rgb(0.9, 0.92, 0.96, 0.55);
+    for (let i = 0; i < 26; i++) ctx.fillRect(BARK.x + rnd() * BARK.w, rnd() * SHEET, 3 + rnd() * 6, 2 + rnd() * 3);
+  }
+}
+
+/** Twigs fanning out from low in the middle of a clump. */
+function twigs(ctx: Ctx, rnd: () => number, cx: number, cy: number, col: C3, n: number, snow: boolean): void {
+  ctx.lineCap = 'round';
+  const fork = (x: number, y: number, a: number, len: number, w: number, depth: number) => {
+    const ex = x + Math.cos(a) * len;
+    const ey = y + Math.sin(a) * len * 0.8;
+    ctx.strokeStyle = shade(col, 0.8 + rnd() * 0.5);
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo((x + ex) / 2 + (rnd() - 0.5) * 7, (y + ey) / 2 + (rnd() - 0.5) * 7, ex, ey);
+    ctx.stroke();
+    if (snow && Math.abs(Math.sin(a)) < 0.7 && rnd() < 0.5) {
+      ctx.strokeStyle = rgb(0.92, 0.94, 0.97, 0.9);
+      ctx.lineWidth = w * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(x, y - w * 0.5);
+      ctx.lineTo(ex, ey - w * 0.5);
+      ctx.stroke();
+    }
+    if (depth > 0) for (const s of [-1, 1]) fork(ex, ey, a + s * (0.35 + rnd() * 0.5), len * 0.68, Math.max(1.4, w * 0.62), depth - 1);
+  };
+  for (let i = 0; i < n; i++) fork(cx, cy + 6, -Math.PI * (i / (n - 1)) * 1.5 + Math.PI * 0.25 + (rnd() - 0.5) * 0.3, 14 + rnd() * 8, 3.2, 1);
+}
+
+/** One clump of blossom (or leaves): many small bunches, light above and deep
+ *  below, with holes where the twigs and the sky show. */
+function clump(ctx: Ctx, rnd: () => number, x0: number, y0: number, light: C3, mid: C3, deep: C3, twig: C3, dense: number): void {
+  const cx = x0 + CLUMP / 2;
+  const cy = y0 + CLUMP / 2;
+  const R = CLUMP / 2 - 5;
+  twigs(ctx, rnd, cx, cy, twig, 6, false);
+  const bunches: [number, number, number][] = [];
+  const n = Math.round(30 * dense);
+  for (let i = 0; i < n; i++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = Math.pow(rnd(), 0.55) * (R - 7);
+    bunches.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * 0.84, 6 + rnd() * 5]);
+  }
+  // Far and low ones first, so the lit tops lie over them.
+  bunches.sort((a, b) => b[1] - a[1]);
+  for (const [bx, by, br] of bunches) {
+    const h = (cy - by) / R; // -1 at the bottom, +1 at the top
+    const blossoms = Math.round(br * 2.4);
+    for (let pass = 0; pass < 2; pass++)
+      for (let k = 0; k < (pass ? blossoms : blossoms * 0.6); k++) {
+        const a = rnd() * Math.PI * 2;
+        const rr = br * Math.sqrt(rnd());
+        const x = bx + Math.cos(a) * rr;
+        const y = by + Math.sin(a) * rr * 0.8 + (pass ? 0 : 3.5);
+        const up = (by - y) / br + h * 0.6 + (rnd() - 0.5) * 0.9;
+        const col = !pass ? deep : up > 0.45 ? light : up > -0.45 ? mid : deep;
+        ctx.fillStyle = shade(col, 0.92 + rnd() * 0.16);
+        const s = 2.6 + rnd() * 1.8;
+        ctx.fillRect(x - s / 2, y - s / 4, s, s / 2);
+        ctx.fillRect(x - s / 4, y - s / 2, s / 2, s);
+      }
+  }
+  // Single blossoms loose at the edge, which breaks the outline up.
+  for (let i = 0; i < 40 * dense; i++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = R * (0.82 + rnd() * 0.22);
+    ctx.fillStyle = shade(rnd() < 0.5 ? light : mid, 1);
+    ctx.fillRect(cx + Math.cos(a) * rr - 1.5, cy + Math.sin(a) * rr * 0.84 - 1.5, 3, 3);
+  }
+}
+
+/** The sheet of one sakura: `kind` 'bare' leaves only the twigs on the clumps. */
+function sakuraSheet(seed: number, light: number, col: number, deep: number, trunk: number, kind: 'bloom' | 'bare', snow: boolean): THREE.Texture {
+  const [c, ctx] = makeCanvas(SHEET, SHEET);
+  const rnd = mulberry32(seed);
+  barkStrip(ctx, rnd, trunk, snow);
+  const tw = hex(mix(trunk, 0x1c1418, 0.55));
+  for (const [x, y] of CLUMPS) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, CLUMP, CLUMP);
+    ctx.clip();
+    if (kind === 'bare') twigs(ctx, rnd, x + CLUMP / 2, y + CLUMP / 2, hex(mix(trunk, 0x5a4a4c, 0.6)), 7, snow);
+    else clump(ctx, rnd, x, y, hex(light), hex(col), hex(deep), tw, 1);
+    ctx.restore();
+  }
+  return card(c, kind === 'bare' ? 1.1 : 1.12);
+}
+
+// ---------------------------------------------------------------------- sakura shape
+
+type V = [number, number, number];
+const add = (a: V, b: V): V => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a: V, b: V): V => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a: V, k: number): V => [a[0] * k, a[1] * k, a[2] * k];
+const cross = (a: V, b: V): V => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a: V): V => mul(a, 1 / (Math.hypot(a[0], a[1], a[2]) || 1));
+
+/** A limb: points along it and its thickness at each. */
+interface Limb {
+  p: V[];
+  r: number[];
+  sides: number;
+}
+
+interface Plan {
+  limbs: Limb[];
+  /** Clumps: centre, radius. */
+  clumps: [V, number][];
+  /** Middle of the crown, which the clumps' normals point away from. */
+  heart: V;
+}
+
+/** A tree at scale 1, in metres, the road (if any) towards +x. */
+const PLANS: Record<'field' | 'arch', Plan> = {
+  field: {
+    limbs: [
+      // A squat, kinked trunk: flared at the foot, knuckled where it forks.
+      { p: [[0, 0, 0], [0.05, 0.35, 0.02], [0.45, 1.0, 0.12], [0.2, 1.6, -0.12], [0.6, 2.3, 0.05]], r: [0.68, 0.45, 0.34, 0.36, 0.28], sides: 6 },
+      { p: [[0.5, 2.1, 0], [1.5, 2.9, 0.4], [2.2, 4.0, 0.3], [3.7, 4.3, 0.9]], r: [0.22, 0.17, 0.11, 0.04], sides: 4 },
+      { p: [[0.55, 2.3, 0], [-0.5, 3.0, -0.3], [-1.8, 4.3, -0.4], [-2.6, 4.2, -1.1], [-3.8, 4.5, -1.2]], r: [0.22, 0.16, 0.12, 0.08, 0.03], sides: 4 },
+      { p: [[0.5, 2.2, 0.05], [0.6, 3.6, 0.9], [-0.2, 4.6, 1.6], [-0.5, 5.3, 2.9]], r: [0.19, 0.14, 0.09, 0.03], sides: 4 },
+      { p: [[0.6, 2.3, 0], [0.5, 3.7, -0.6], [1.2, 4.8, -1.2], [0.7, 6.2, -1.7]], r: [0.19, 0.14, 0.09, 0.03], sides: 4 },
+    ],
+    clumps: [
+      [[3.4, 4.4, 0.9], 1.6],
+      [[-3.3, 4.5, -1.1], 1.65],
+      [[-0.5, 5.4, 2.7], 1.65],
+      [[0.8, 6.4, -1.6], 1.6],
+      [[1.9, 5.3, 0.6], 1.75],
+      [[-1.6, 5.6, 0.3], 1.85],
+      [[0.2, 6.7, 0.5], 1.7],
+      [[2.0, 4.3, -1.9], 1.5],
+      [[-2.1, 4.0, 1.6], 1.5],
+      [[2.3, 3.8, 2.0], 1.35],
+      [[-1.3, 6.4, -0.9], 1.45],
+      [[-0.9, 4.2, -2.4], 1.45],
+      [[-3.0, 3.1, 0.4], 1.05],
+      [[3.2, 3.2, -0.6], 1.0],
+    ],
+    heart: [0.3, 4.4, 0],
+  },
+  arch: {
+    limbs: [
+      { p: [[0, 0, 0], [0.02, 0.35, 0.02], [0.45, 1.05, 0.14], [0.35, 1.7, -0.14], [0.95, 2.5, 0.02]], r: [0.72, 0.48, 0.37, 0.39, 0.3], sides: 6 },
+      // The long limb out over the road, elbowed on the way.
+      { p: [[0.9, 2.35, 0], [2.0, 3.6, 0.35], [2.9, 4.8, 0], [4.4, 5.0, 0.45], [5.4, 5.8, 0.2], [6.8, 5.7, 0.6]], r: [0.25, 0.19, 0.15, 0.11, 0.07, 0.03], sides: 4 },
+      { p: [[0.85, 2.4, 0], [1.3, 3.9, -0.8], [2.6, 4.9, -1.2], [3.4, 6.3, -2.1], [4.9, 6.9, -2.3]], r: [0.22, 0.16, 0.11, 0.07, 0.03], sides: 4 },
+      { p: [[0.9, 2.5, 0], [0.3, 3.9, 0.7], [1.0, 5.0, 1.4], [0.6, 6.2, 2.5]], r: [0.2, 0.14, 0.09, 0.03], sides: 4 },
+      { p: [[0.8, 2.2, 0], [-0.3, 3.0, -0.4], [-1.3, 4.3, -0.3], [-2.5, 4.4, -0.8]], r: [0.18, 0.13, 0.08, 0.03], sides: 4 },
+      { p: [[2.9, 4.8, 0], [3.3, 4.6, 1.3], [4.6, 5.0, 2.5]], r: [0.1, 0.07, 0.02], sides: 3 },
+    ],
+    clumps: [
+      [[6.6, 5.9, 0.6], 1.65],
+      [[5.0, 6.0, 0.2], 1.8],
+      [[4.8, 6.9, -2.2], 1.65],
+      [[4.5, 5.0, 2.5], 1.5],
+      [[3.0, 5.5, 1.2], 1.7],
+      [[3.0, 6.3, -0.9], 1.85],
+      [[1.0, 6.1, 2.2], 1.7],
+      [[1.1, 6.7, 0], 1.85],
+      [[-1.0, 5.4, 0.8], 1.75],
+      [[-2.4, 4.3, -0.7], 1.65],
+      [[0.2, 5.7, -2.0], 1.65],
+      [[2.4, 4.6, -2.3], 1.4],
+      [[6.2, 5.0, -1.0], 1.35],
+      // Hanging low on the side away from the road.
+      [[-2.0, 3.0, 1.2], 1.15],
+      [[-0.6, 3.7, -2.0], 1.2],
+    ],
+    heart: [2.0, 4.7, 0],
+  },
+};
+
+/** `far`: the field tree seen from the road's distance: trunk, two limbs, fewer and larger clumps. */
+export type SakuraKind = keyof typeof PLANS | 'far';
+
+const shapes = new Map<string, THREE.BufferGeometry>();
+
+/** Beyond this from the road's middle a sakura is drawn as the `far` shape (m). */
+const FAR_FROM = 24;
+
+/**
+ * The sakura's shape, in the unit space of the cards (x, z by the card's width,
+ * y by its height), its UVs on the sheet. `low` (the lower graphics settings)
+ * takes fewer, larger clumps and thinner limbs. About 190 triangles (arch, field),
+ * 130 on low, 60 far.
+ */
+export function sakuraShape(kind: SakuraKind, low: boolean): THREE.BufferGeometry {
+  const key = kind + (low ? ':low' : '');
+  let g = shapes.get(key);
+  if (g) return g;
+  const plan = PLANS[kind === 'far' ? 'field' : kind];
+  const far = kind === 'far';
+  const [W, H] = NIPPON_DIM.sakura;
+  const rnd = mulberry32(kind === 'arch' ? 0x5a4b : 0x1c9d);
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  // Canvas y runs down, texture v up.
+  const vert = (p: V, n: V, px: number, py: number, k: number) => {
+    pos.push(p[0] / W, p[1] / H, p[2] / W);
+    nor.push(n[0], n[1], n[2]);
+    uv.push(px / SHEET, 1 - py / SHEET);
+    col.push(k, k, k);
+  };
+  // Trunk and limbs: tubes with the bark running along them.
+  for (const limb of far ? plan.limbs.slice(0, 3) : plan.limbs) {
+    // The trunk is the thick one; the limbs make do with three sides.
+    const sides = far || low ? 3 : limb.sides > 4 ? 5 : 3;
+    let run = rnd() * 60;
+    // Far off, every other knuckle of a limb is enough.
+    const keep = limb.p.map((_, k) => k).filter((k) => !far || k % 2 === 0 || k === limb.p.length - 1);
+    const points = keep.map((k) => limb.p[k]);
+    const radii = keep.map((k) => limb.r[k]);
+    for (let s = 0; s + 1 < points.length; s++) {
+      const a = points[s];
+      const b = points[s + 1];
+      const len = Math.hypot(...sub(b, a));
+      const span = Math.min(150, len * 45);
+      if (run + span > SHEET - 4) run = 4;
+      const dirA = unit(s ? sub(b, points[s - 1]) : sub(b, a));
+      const dirB = unit(s + 2 < points.length ? sub(points[s + 2], a) : sub(b, a));
+      const ring = (c: V, d: V, r: number): [V, V][] => {
+        const u = unit(cross(d, Math.abs(d[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0]));
+        const w = cross(u, d);
+        return Array.from({ length: sides + 1 }, (_, k) => {
+          const t = (k / sides) * Math.PI * 2;
+          const n = add(mul(u, Math.cos(t)), mul(w, Math.sin(t)));
+          return [add(c, mul(n, r)), n] as [V, V];
+        });
+      };
+      const ra = ring(a, dirA, radii[s]);
+      const rb = ring(b, dirB, radii[s + 1]);
+      const at = pos.length / 3;
+      for (let k = 0; k <= sides; k++) {
+        const px = BARK.x + 3 + (k / sides) * (BARK.w - 6);
+        vert(ra[k][0], ra[k][1], px, run, 1);
+        vert(rb[k][0], rb[k][1], px, run + span, 1);
+      }
+      for (let k = 0; k < sides; k++) {
+        const o = at + k * 2;
+        idx.push(o, o + 2, o + 1, o + 1, o + 2, o + 3);
+      }
+      run += span;
     }
   }
+  // Clumps: an upright card and a lying one, each turned its own way.
+  const clumps = far ? plan.clumps.slice(0, 8) : low ? plan.clumps.slice(0, 10) : plan.clumps;
+  const grow = far ? 1.32 : low ? 1.18 : 1;
+  clumps.forEach(([c, r], i) => {
+    const out = sub(c, plan.heart);
+    const n = unit([out[0], Math.max(-0.15, out[1]) + 1.1, out[2]]);
+    // Lower clumps and those inside the crown are in the shade of the others.
+    const tone = Math.max(0.7, Math.min(1.14, 0.62 + (c[1] / H) * 0.6 + (Math.hypot(out[0], out[2]) / 14) * 0.5 + (rnd() - 0.5) * 0.14));
+    const yaw = rnd() * Math.PI;
+    const tilt = 0.25 + rnd() * 0.25;
+    const faces: [V, V, number][] = [
+      [[Math.cos(yaw), 0, Math.sin(yaw)], [0, 1, 0], 1],
+      [[Math.cos(yaw + 1.9), Math.sin(tilt) * 0.5, Math.sin(yaw + 1.9)], unit([Math.sin(yaw + 1.9), tilt * (rnd() < 0.5 ? -2 : 2), -Math.cos(yaw + 1.9)]), 0.95],
+    ];
+    faces.forEach(([ax, ay, size], f) => {
+      const [x0, y0] = CLUMPS[(i + f * 2 + (kind === 'arch' ? 1 : 0)) % CLUMPS.length];
+      const at = pos.length / 3;
+      const s = r * size * grow;
+      const flip = rnd() < 0.5;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const p = add(c, add(mul(ax, sx * s), mul(ay, sy * s * (f ? 1 : 0.82))));
+        vert(p, n, x0 + 1 + (sx * (flip ? -1 : 1) + 1) * 0.5 * (CLUMP - 2), y0 + 1 + (1 - sy) * 0.5 * (CLUMP - 2), f ? tone * 0.94 : tone);
+      }
+      idx.push(at, at + 1, at + 2, at + 1, at + 3, at + 2);
+    });
+  });
+  g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  shapes.set(key, g);
+  return g;
 }
 
-/** A sakura: a short dark trunk forking low into wide, arching limbs under a round crown. */
-export function sakuraCard(seed: number, col: number, col2: number, trunk: number): THREE.Texture {
-  const W = 192;
-  const H = 172;
-  const [c, ctx] = makeCanvas(W, H);
-  const rnd = mulberry32(seed);
-  const tr = hex(mix(trunk, 0x2a2024, 0.45));
-  ctx.lineCap = 'round';
-  // Trunk and the limbs that carry the crown.
-  ctx.strokeStyle = shade(tr, 1);
-  ctx.lineWidth = 9;
-  ctx.beginPath();
-  ctx.moveTo(W / 2 + 2, H);
-  ctx.quadraticCurveTo(W / 2 - 3, H - 40, W / 2, H - 62);
-  ctx.stroke();
-  ctx.lineWidth = 5;
-  for (const s of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(W / 2, H - 58);
-    ctx.quadraticCurveTo(W / 2 + s * 20, H - 78, W / 2 + s * (44 + rnd() * 14), H - 98 - rnd() * 14);
-    ctx.stroke();
-  }
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(W / 2, H - 62);
-  ctx.lineTo(W / 2 + (rnd() - 0.5) * 18, H - 104);
-  ctx.stroke();
-  // Bark flecks.
-  for (let i = 0; i < 34; i++) {
-    ctx.fillStyle = shade(tr, rnd() < 0.5 ? 0.6 : 1.4, 0.8);
-    ctx.fillRect(W / 2 - 4 + rnd() * 8, H - 60 + rnd() * 58, 1, 2 + rnd() * 6);
-  }
-  // A wide, flat-bottomed dome of blossom clumps.
-  const clumps: [number, number, number][] = [];
-  for (let i = 0; i < 17; i++) {
-    const a = rnd() * Math.PI;
-    const rad = 0.2 + 0.8 * Math.sqrt(rnd());
-    clumps.push([W / 2 + Math.cos(a) * rad * 80 * (rnd() < 0.5 ? 1 : -1), 74 - Math.sin(a) * rad * 52, 17 + rnd() * 14]);
-  }
-  crown(ctx, rnd, clumps, hex(col), hex(mix(col2, 0x3a1a28, 0.35)), hex(mix(col, 0xffffff, 0.5)), 50, 230);
-  return card(c);
+// ---------------------------------------------------------------------- the road a tree stands by
+
+/** What `roadSide` needs of a stage or an endless track. */
+export interface TreeRoad {
+  xs: ArrayLike<number>;
+  ys: ArrayLike<number>;
+  zs: ArrayLike<number>;
+  nearestIndex(x: number, z: number): number;
+  halfAt(i: number): number;
 }
 
-/** A sugi: a tall, narrow cone of dark, drooping foliage on a long clean trunk. */
+let treeRoad: TreeRoad | null = null;
+
+/** The road now being dressed (null: none, a menu scene). */
+export function setTreeRoad(road: TreeRoad | null): void {
+  treeRoad = road;
+}
+
+/** How the road sees a sakura at (x, y, z): the shape to draw it with, and for
+ *  one close enough to reach over (and not far above or below) the yaw that
+ *  turns it that way. With no road (a menu scene), a field tree. */
+export function roadSide(x: number, y: number, z: number): { kind: SakuraKind; yaw: number | null } {
+  const r = treeRoad;
+  const i = r ? r.nearestIndex(x, z) : -1;
+  if (!r || i < 0) return { kind: r ? 'far' : 'field', yaw: null };
+  const dx = r.xs[i] - x;
+  const dz = r.zs[i] - z;
+  const d = Math.hypot(dx, dz);
+  if (d <= r.halfAt(i) + 7 && Math.abs(r.ys[i] - y) <= 1.6) return { kind: 'arch', yaw: Math.atan2(-dz, dx) };
+  return { kind: d > FAR_FROM ? 'far' : 'field', yaw: null };
+}
+
+// ---------------------------------------------------------------------- sugi
+
+/** A sugi: a tall, narrow cone of drooping boughs on a straight, red-barked trunk. */
 export function sugiCard(seed: number, col: number, col2: number, trunk: number, snow: boolean): THREE.Texture {
-  const W = 72;
-  const H = 360;
+  const W = 96;
+  const H = 448;
   const [c, ctx] = makeCanvas(W, H);
   const rnd = mulberry32(seed);
   const a = hex(col);
   const b = hex(col2);
-  const tr = hex(mix(trunk, 0x8a4a30, 0.4));
-  const base = H * 0.78; // the foliage starts here and runs to the point
-  ctx.fillStyle = shade(tr, 0.9);
-  ctx.fillRect(W / 2 - 3, base - 20, 6, H - base + 20);
-  for (let i = 0; i < 40; i++) {
-    ctx.fillStyle = shade(tr, rnd() < 0.5 ? 0.6 : 1.3, 0.8);
-    ctx.fillRect(W / 2 - 3 + rnd() * 5, base + rnd() * (H - base), 1, 3 + rnd() * 8);
+  const tr = hex(mix(trunk, 0x8a4a30, 0.55));
+  const base = H * 0.76; // the foliage starts here and runs to the point
+  const mid = W / 2;
+  // Trunk: flared at the foot, long furrows of shredding bark.
+  ctx.fillStyle = shade(tr, 0.82);
+  ctx.beginPath();
+  ctx.moveTo(mid - 9, H);
+  ctx.lineTo(mid - 5, H - 26);
+  ctx.lineTo(mid - 3, H * 0.2);
+  ctx.lineTo(mid + 3, H * 0.2);
+  ctx.lineTo(mid + 5, H - 26);
+  ctx.lineTo(mid + 9, H);
+  ctx.fill();
+  for (let i = 0; i < 90; i++) {
+    ctx.fillStyle = shade(tr, rnd() < 0.5 ? 0.55 : 1.35, 0.85);
+    ctx.fillRect(mid - 5 + rnd() * 9, base - 40 + rnd() * (H - base + 30), 1, 4 + rnd() * 16);
   }
+  // A few dead stubs below the crown.
+  ctx.fillStyle = shade(tr, 0.6);
+  for (let i = 0; i < 5; i++) ctx.fillRect(mid + (rnd() < 0.5 ? -11 : 4), base + 8 + rnd() * 56, 7, 2);
   // Half width of the cone at height y: widest low, a spike at the top.
   const half = (y: number) => {
     const u = (base - y) / (base - 6);
     if (u < 0 || u > 1) return 0;
-    return (W / 2 - 4) * Math.pow(1 - u, 0.8) * (0.55 + 0.45 * Math.min(1, (1 - u) * 3.5));
+    return (W / 2 - 3) * Math.pow(1 - u, 0.72) * (0.5 + 0.5 * Math.min(1, (1 - u) * 3.5));
   };
-  for (let y = 4; y < base; y++) {
-    const w = half(y);
-    if (w <= 0) continue;
-    ctx.fillStyle = shade(b, 0.4);
-    ctx.fillRect(W / 2 - w, y, w * 2, 1);
+  // A dark, narrow heart.
+  ctx.fillStyle = shade(b, 0.38);
+  for (let y = 8; y < base - 30; y++) ctx.fillRect(mid - half(y) * 0.34, y, half(y) * 0.68, 1);
+  // Boughs from the lowest up: each sags outwards from the trunk, dark beneath
+  // and lit along its back, with a gap before the next.
+  for (let y = base - 8, k = 0; y > 12; y -= 9 + rnd() * 5, k++) {
+    for (const side of [-1, 1]) {
+      const reach = half(y) * (0.7 + rnd() * 0.45);
+      if (reach < 3) continue;
+      const droop = 6 + reach * 0.3 + rnd() * 5;
+      const lift = side < 0 ? 0.14 : -0.06; // light from the upper left
+      const n = Math.round(reach * 3.2);
+      for (let i = 0; i < n; i++) {
+        const u = rnd();
+        const x = mid + side * u * reach;
+        const sag = u * u * droop;
+        const depth = rnd();
+        const yy = y - 4 + sag + depth * (7 - u * 3);
+        const light = (0.95 - depth * 0.55 + lift + u * 0.22 + (rnd() - 0.5) * 0.2);
+        ctx.fillStyle = shade(rnd() < 0.5 ? a : b, light);
+        ctx.fillRect(x - 1.2, yy - 1.2, 2.2 + rnd() * 2, 2 + rnd() * 3.5);
+      }
+    }
   }
-  // Drooping tufts in whorls, lit from the upper left.
-  for (let i = 0; i < 1900; i++) {
-    const y = 4 + rnd() * (base - 4);
-    const w = half(y);
-    if (w <= 0) continue;
-    const x = W / 2 + (rnd() * 2 - 1) * w;
-    const whorl = 0.8 + 0.2 * Math.sin(y * 0.33);
-    const light = (0.62 + ((W / 2 - x) / (w + 1)) * 0.2 + (rnd() - 0.5) * 0.3) * whorl;
-    ctx.fillStyle = shade(rnd() < 0.5 ? a : b, light);
-    ctx.fillRect(x - 1, y - 1, 2 + rnd() * 1.6, 2 + rnd() * 4);
-  }
+  // The leading shoot.
+  ctx.fillStyle = shade(a, 0.9);
+  ctx.fillRect(mid - 1.5, 2, 3, 16);
   if (snow) {
     ctx.globalCompositeOperation = 'source-atop';
-    ctx.fillStyle = rgb(0.92, 0.94, 0.97, 0.85);
-    for (let i = 0; i < 160; i++) ctx.fillRect(W / 2 + (rnd() - 0.5) * 34, 12 + rnd() * (base - 20), 4, 1.5);
+    ctx.fillStyle = rgb(0.92, 0.94, 0.97, 0.88);
+    for (let i = 0; i < 240; i++) {
+      const y = 8 + rnd() * (base - 20);
+      ctx.fillRect(mid + (rnd() * 2 - 1) * half(y) - 2, y, 3 + rnd() * 5, 1.8);
+    }
     ctx.globalCompositeOperation = 'source-over';
   }
   return card(c);
 }
 
-/** A maple: layered, lobed clumps in a rounded crown. */
+// ---------------------------------------------------------------------- maple
+
+/** A Japanese maple: a slender forking trunk under flat, layered pads of star-shaped leaves. */
 export function mapleCard(seed: number, col: number, col2: number, tip: number, trunk: number): THREE.Texture {
-  const W = 160;
-  const H = 208;
+  const W = 192;
+  const H = 256;
   const [c, ctx] = makeCanvas(W, H);
   const rnd = mulberry32(seed);
-  const tr = hex(trunk);
-  ctx.fillStyle = shade(tr, 0.95);
-  ctx.fillRect(W / 2 - 4, 112, 8, H - 112);
-  ctx.strokeStyle = shade(tr, 0.85);
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(W / 2, 140);
-  ctx.lineTo(W / 2 - 32, 96);
-  ctx.moveTo(W / 2, 128);
-  ctx.lineTo(W / 2 + 30, 88);
-  ctx.stroke();
-  const clumps: [number, number, number][] = [];
-  // Tiers: wider below, a rounded top.
-  for (let t = 0; t < 4; t++) {
-    const y = 128 - t * 28;
-    const reach = 54 - t * 11;
-    for (let k = 0; k < 4 - (t > 2 ? 2 : 0); k++) clumps.push([W / 2 + (rnd() * 2 - 1) * reach, y + (rnd() - 0.5) * 10, 15 + rnd() * 9]);
-  }
-  crown(ctx, rnd, clumps, hex(col), hex(col2), hex(tip), 60, 240);
-  // A few tiny star-shaped leaf marks on the rim.
-  ctx.fillStyle = shade(hex(tip), 1.05);
-  for (let i = 0; i < 26; i++) {
-    const [cx, cy, r] = clumps[Math.floor(rnd() * clumps.length)];
-    const ang = rnd() * Math.PI * 2;
-    const x = cx + Math.cos(ang) * r * 0.9;
-    const y = cy + Math.sin(ang) * r * 0.75;
-    ctx.fillRect(x - 2, y - 1, 5, 2);
-    ctx.fillRect(x - 1, y - 2, 2, 5);
+  const tr = hex(mix(trunk, 0x2a2024, 0.4));
+  const mid = W / 2;
+  // Pads: centre, half width, half height. Wide low ones, small ones on top.
+  const pads: [number, number, number, number][] = [
+    [mid - 46, 140, 40, 17],
+    [mid + 44, 126, 44, 18],
+    [mid - 6, 106, 50, 20],
+    [mid - 50, 90, 36, 16],
+    [mid + 46, 78, 38, 17],
+    [mid - 14, 62, 46, 19],
+    [mid + 16, 34, 36, 17],
+    [mid + 26, 164, 30, 12],
+  ].map(([x, y, rx, ry]) => [x + (rnd() - 0.5) * 16, y + (rnd() - 0.5) * 12, rx * (0.85 + rnd() * 0.25), ry] as [number, number, number, number]);
+  // Trunks and boughs: a stem that leans, splits, and reaches for each pad.
+  ctx.lineCap = 'round';
+  const stem = (x0: number, y0: number, x1: number, y1: number, w: number) => {
+    ctx.strokeStyle = shade(tr, 0.85 + rnd() * 0.35);
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(x0 + (x1 - x0) * 0.2 + (rnd() - 0.5) * 16, (y0 + y1) / 2, x1, y1);
+    ctx.stroke();
+  };
+  stem(mid + 4, H, mid - 8, 186, 13);
+  stem(mid - 8, 190, mid - 20, 130, 8);
+  stem(mid - 6, 196, mid + 18, 134, 7);
+  for (const [x, y] of pads) stem(x < mid ? mid - 18 : mid + 14, y > 110 ? 172 : 128, x, y + 6, 3.4);
+  const light = hex(tip);
+  const body = hex(col);
+  const deep = hex(col2);
+  // A leaf: a little five-pointed star.
+  const leaf = (x: number, y: number, r: number) => {
+    ctx.beginPath();
+    for (let k = 0; k < 10; k++) {
+      const t = (k / 10) * Math.PI * 2;
+      const rr = k % 2 ? r * 0.45 : r;
+      ctx[k ? 'lineTo' : 'moveTo'](x + Math.cos(t) * rr, y + Math.sin(t) * rr * 0.8);
+    }
+    ctx.fill();
+  };
+  for (const [px, py, rx, ry] of pads) {
+    const n = Math.round((rx * ry) / 4.2);
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * Math.PI * 2;
+      const rr = Math.sqrt(rnd());
+      const x = px + Math.cos(a) * rr * rx;
+      const y = py + Math.sin(a) * rr * ry;
+      const up = (py - y) / ry + (rnd() - 0.5) * 0.8;
+      ctx.fillStyle = shade(up > 0.4 ? (rnd() < 0.45 ? light : body) : up > -0.35 ? body : deep, (up > -0.35 ? 1 : 0.8) + (rnd() - 0.5) * 0.18);
+      leaf(x, y, 3.6 + rnd() * 2.6);
+    }
   }
   return card(c);
 }
 
-/** Cards for the sakura in the season the biome is dressed for. */
+// ---------------------------------------------------------------------- per season
+
+/** Sheets for the sakura in the season the biome is dressed for. */
 export function sakuraCards(b: Biome): THREE.Texture[] {
-  if (b.bareTrees) return broadleafCards(b, false);
   const s = b.season ?? 'spring';
-  if (s === 'autumn') return [sakuraCard(b.seed + 21, 0xc8501e, 0x8a2a14, b.trunkColor), sakuraCard(b.seed + 22, 0xd8802a, 0x9a3a1a, b.trunkColor)];
-  if (s === 'summer') return [sakuraCard(b.seed + 21, 0x3e8a2c, 0x2a6a22, b.trunkColor), sakuraCard(b.seed + 22, 0x4a9a34, 0x2e7024, b.trunkColor)];
+  const snow = b.groundKind === 'snow';
+  const sheet = (n: number, light: number, col: number, deep: number, kind: 'bloom' | 'bare' = 'bloom') => sakuraSheet(b.seed + n, light, col, deep, b.trunkColor, kind, snow);
+  if (b.bareTrees) return [sheet(21, 0, 0, 0, 'bare'), sheet(22, 0, 0, 0, 'bare')];
+  if (s === 'autumn') return [sheet(21, 0xf08a2e, 0xc8501e, 0x7a2412), sheet(22, 0xf4a838, 0xd8702a, 0x8a3018)];
+  if (s === 'summer') return [sheet(21, 0x6aae3c, 0x3e8a2c, 0x1e521c), sheet(22, 0x7ab844, 0x4a9a34, 0x24601e)];
   const p = b.blossom ?? { color: 0xf4b8cc, color2: 0xe89ab4 };
-  return [sakuraCard(b.seed + 21, p.color, p.color2, b.trunkColor), sakuraCard(b.seed + 22, mix(p.color, 0xffffff, 0.3), p.color2, b.trunkColor), sakuraCard(b.seed + 23, p.color2, mix(p.color2, 0xb04a70, 0.4), b.trunkColor)];
+  const deep = mix(p.color2, 0x8a3458, 0.55);
+  return [
+    sheet(21, mix(p.color, 0xffffff, 0.55), p.color, deep),
+    sheet(22, mix(p.color, 0xffffff, 0.75), mix(p.color, 0xffffff, 0.3), mix(p.color2, 0x8a3458, 0.3)),
+    sheet(23, mix(p.color, 0xffffff, 0.3), p.color2, mix(deep, 0x5a1c3a, 0.3)),
+  ];
 }
 
 /** Cards for the sugi (a little blue-green, snow on it in winter). */
 export function sugiCards(b: Biome): THREE.Texture[] {
   const snow = b.groundKind === 'snow';
-  return [sugiCard(b.seed + 24, 0x2e5a3a, 0x1e4630, b.trunkColor, snow), sugiCard(b.seed + 25, 0x3a6a42, 0x244e34, b.trunkColor, snow)];
+  return [sugiCard(b.seed + 24, 0x3a6a3e, 0x244e34, b.trunkColor, snow), sugiCard(b.seed + 25, 0x4a7a42, 0x2c5a36, b.trunkColor, snow)];
 }
 
 /** Cards for the Japanese maple that stands in for the broadleaf kind. */
 export function mapleCards(b: Biome): THREE.Texture[] {
   if (b.bareTrees) return broadleafCards(b, false);
   const s = b.season ?? 'spring';
-  if (s === 'autumn') return [mapleCard(b.seed + 26, 0xd0361c, 0x8a1c14, 0xf0a030, b.trunkColor), mapleCard(b.seed + 27, 0xe0701e, 0xa02a14, 0xf8c040, b.trunkColor)];
-  if (s === 'summer') return [mapleCard(b.seed + 26, 0x3e8a2c, 0x246a20, 0x7ab83a, b.trunkColor), mapleCard(b.seed + 27, 0x4a9a34, 0x2c7424, 0x8ac840, b.trunkColor)];
-  return [mapleCard(b.seed + 26, 0x7ab83a, 0x4a8a2c, 0xc8503a, b.trunkColor), mapleCard(b.seed + 27, 0x8ac848, 0x56962e, 0xd86a3a, b.trunkColor)];
+  if (s === 'autumn') return [mapleCard(b.seed + 26, 0xd0361c, 0x7a1612, 0xf07a28, b.trunkColor), mapleCard(b.seed + 27, 0xe0701e, 0x9a2414, 0xf8c040, b.trunkColor)];
+  if (s === 'summer') return [mapleCard(b.seed + 26, 0x3e8a2c, 0x1e581c, 0x7ab83a, b.trunkColor), mapleCard(b.seed + 27, 0x4a9a34, 0x246420, 0x8ac840, b.trunkColor)];
+  return [mapleCard(b.seed + 26, 0x7ab83a, 0x3a7426, 0xc8503a, b.trunkColor), mapleCard(b.seed + 27, 0x8ac848, 0x468226, 0xb8d850, b.trunkColor)];
 }

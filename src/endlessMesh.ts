@@ -37,7 +37,7 @@ import type { CardInst, Inst } from './stageMesh';
 import { retroMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
-import { mapleCards, sakuraCards, sugiCards } from './nipponTrees';
+import { mapleCards, sakuraCards, setTreeRoad, sugiCards } from './nipponTrees';
 import { BLOCK, Drape, RUT, blockStep, blockTriangles, onGround, strip, vergeSection } from './ground';
 import type { DV } from './ground';
 
@@ -429,6 +429,7 @@ export class EndlessView {
     /** Share of the normal view distance to build (Ultra Low graphics shortens it). */
     reach = 1,
   ) {
+    setTreeRoad(track);
     this.kit = new Kit(track.base, track.switching);
     this.kit.shared.add(this.mudMat);
     this.sand.setHex(track.base.sandColor ?? 0xd0bc8c).multiplyScalar(1.2);
