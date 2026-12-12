@@ -444,7 +444,7 @@ function* buildScene(spec: SceneSpec, quality: number, dress?: SceneDresser): Ge
     }
     if (all.length) {
       const mat = retroMaterial({ map: atlas.tex, cards: true, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1 });
-      instancedCards(root, mat, all, 500);
+      instancedCards(root, mat, all, 500, false); // no road to arch over in a menu picture
     }
   }
   yield;

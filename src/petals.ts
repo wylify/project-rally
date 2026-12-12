@@ -1,14 +1,20 @@
-// Falling blossom: petals that come off sakura crowns near the camera, drift
-// down slowly on the wind with a flutter, and are lifted off the ground again
-// by the car's wheels. One instanced draw call (a quad per petal, turned to
-// face the camera in the vertex shader); the motion of each petal is kept on
-// the CPU because the car and the ground push it about.
+// Falling blossom and the petals it leaves. Three things, all only in blossom
+// lands (`biome.blossom`) in spring and only near sakura: roadside sakura of
+// the land's own scatter (obstacles) and those the Japanese set pieces plant
+// (nippon.ts, `crownsNear`).
 //
-// Only in blossom lands (`biome.blossom`) in spring, spawned only within
-// SPAWN_R of the camera and only under crowns: roadside sakura of the land's
-// own scatter (obstacles) and the sakura the Japanese set pieces plant
-// (nippon.ts, `crownsNear`). Same wind as precip.ts (its drift) and the same
-// retro light and fog as the rest of the world. docs/new-biomes-plan.md §2.4.
+//  - Petals shed by the crowns, coming down on the wind.
+//  - Petals adrift in the air ahead of the camera, across the road: a car at
+//    speed passes a crown long before its petals reach the road, so without
+//    these the air in front of the windscreen is empty.
+//  - What has already fallen: banks of petals along the verges under the
+//    trees and a scatter of them on the road (petalCarpet.ts).
+//
+// The petals in the air are one instanced draw call (a quad per petal, turned
+// to face the camera in the vertex shader); the motion of each is kept on the
+// CPU because the car and the ground push it about. Same wind as precip.ts
+// (its drift) and the same retro light and fog as the rest of the world.
+// Visual only: nothing here is felt by the car. docs/new-biomes-plan.md §2.4.
 
 import * as THREE from 'three';
 import type { Biome } from './biomes';
@@ -17,10 +23,17 @@ import { RAIN_DRIFT } from './precip';
 import type { Obstacle } from './stage';
 import type { SetRoad } from './setpieces';
 import { stream } from './noise';
+import { PetalCarpet } from './petalCarpet';
 
 const SALT = 0x7e3b9a15;
-/** Petals at most, by graphics setting (ULTRA LOW: none) and on phones. */
+/** Petals in the air at most, by graphics setting (ULTRA LOW: none) and on phones. */
 export const PETALS = { high: 1500, low: 500, ultra: 0, touch: 500 } as const;
+/** Of those, how many drift in the air ahead of the camera where sakura stand. */
+const ADRIFT = { high: 650, low: 240 };
+/** The box they drift in: metres ahead of the camera, to each side, and up from the road. */
+const BOX_AHEAD = 34;
+const BOX_SIDE = 11;
+const BOX_UP = 6;
 /** Crowns this close to the camera shed petals (m); petals die beyond DIE_R. */
 const SPAWN_R = 60;
 const DIE_R = 76;
@@ -68,7 +81,10 @@ function speciesOf(o: Obstacle, b: Biome): string | undefined {
 }
 
 export class Petals {
-  readonly mesh: THREE.Mesh;
+  /** Everything it draws. */
+  readonly mesh = new THREE.Group();
+  private air: THREE.Mesh;
+  private carpet = new PetalCarpet();
   private geo: THREE.InstancedBufferGeometry;
   private mat: THREE.ShaderMaterial;
   private max = 0;
@@ -98,6 +114,16 @@ export class Petals {
   private t = 0;
   private frame = 0;
   private rng = stream(1, SALT);
+  /** 1: adrift ahead of the camera, 0: shed by a crown. */
+  private adrift = new Uint8Array(PETALS.high);
+  private adriftN = 0;
+  /** How much blossom there is about, 0..1. */
+  private near = 0;
+  private last = { x: NaN, z: NaN };
+  private vx = 0;
+  private vz = 0;
+  private fwd = { x: 0, z: 1 };
+  private kicked = 0;
   private wind = { x: 0, z: 0 };
   private spawnDebt = 0;
 
@@ -125,6 +151,7 @@ export class Petals {
         uScale: { value: 320 },
         uA: { value: new THREE.Color(0xf4b8cc) },
         uB: { value: new THREE.Color(0xfce4ec) },
+        uC: { value: new THREE.Color(0xe87aa4) },
       },
       vertexShader: /* glsl */ `
         uniform float uTime, uScale, uFogNear, uFogFar;
@@ -140,11 +167,11 @@ export class Petals {
           float sq = mix(0.3 + 0.7 * abs(cos(uTime * (2.2 + ph * 2.5) + ph * 17.0)), 1.0, laid);
           float ang = ph * 6.2832 + uTime * (1.2 + ph * 2.0) * (1.0 - laid);
           float ca = cos(ang), sa = sin(ang);
-          c = vec2(c.x * sq * ca - c.y * sa, c.x * sq * sa + c.y * ca) * vec2(1.0, 1.35);
+          c = vec2(c.x * sq * ca - c.y * sa, c.x * sq * sa + c.y * ca) * vec2(1.0, 1.3);
           vec4 mv0 = viewMatrix * vec4(aPos, 1.0);
           float d = -mv0.z;
           // Never thinner than about a pixel and a half (the picture is low resolution).
-          float size = max(aInfo.y, 1.7 * d / max(projectionMatrix[1][1] * uScale * 0.5, 1.0));
+          float size = max(aInfo.y, 2.4 * d / max(projectionMatrix[1][1] * uScale * 0.5, 1.0));
           vec4 mv;
           if (laid > 0.5) mv = viewMatrix * vec4(aPos + vec3(c.x, 0.0, c.y) * size, 1.0);
           else { mv = mv0; mv.xy += c * size; }
@@ -152,19 +179,23 @@ export class Petals {
           vUv = position.xy + 0.5;
           vMix = fract(ph * 7.31);
           vFog = smoothstep(uFogNear, uFogFar, d);
-          vA = aInfo.w * smoothstep(0.6, 1.8, d) * (1.0 - smoothstep(48.0, 70.0, d));
+          vA = aInfo.w * smoothstep(2.0, 5.5, d) * (1.0 - smoothstep(48.0, 70.0, d));
         }`,
       fragmentShader: /* glsl */ `
-        uniform vec3 uA, uB, uAmbient, uSunColor, uFogColor;
+        uniform vec3 uA, uB, uC, uAmbient, uSunColor, uFogColor;
         uniform float uNight;
         varying vec2 vUv;
         varying float vA, vMix, vFog;
         void main() {
           if (vA <= 0.02) discard;
-          vec2 q = (vUv - 0.5) * vec2(1.0, 1.15);
-          float r = length(q);
-          if (r > 0.5) discard;
-          vec3 col = mix(uA, uB, vMix) * min(uAmbient + uSunColor * 0.32, vec3(0.97));
+          // A petal: round at the tip with a notch in it, pointed at the foot.
+          vec2 q = vUv - 0.5;
+          float w = 0.5 * sqrt(max(0.0, 1.0 - 4.0 * q.y * q.y)) * (0.78 + 0.44 * q.y);
+          if (abs(q.x) > w || q.y > 0.36 + abs(q.x) * 0.7) discard;
+          vec3 pale = mix(uA, uB, clamp(vMix * 2.0, 0.0, 1.0));
+          vec3 col = vMix > 0.6 ? mix(uA, uC, (vMix - 0.6) * 2.5) : pale;
+          col *= 0.88 + 0.22 * vUv.y;
+          col *= clamp(uAmbient * 1.1 + uSunColor * 0.45 + 0.08, vec3(0.0), vec3(1.05));
           col = mix(col, uFogColor, vFog * 0.8);
           gl_FragColor = vec4(col, vA);
         }`,
@@ -172,10 +203,11 @@ export class Petals {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    this.mesh = new THREE.Mesh(this.geo, this.mat);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 2;
-    this.mesh.visible = false;
+    this.air = new THREE.Mesh(this.geo, this.mat);
+    this.air.frustumCulled = false;
+    this.air.renderOrder = 2;
+    this.air.visible = false;
+    this.mesh.add(this.air, this.carpet.root);
   }
 
   /** True while it is making petals (a blossom land in spring, and not switched off). */
@@ -189,6 +221,7 @@ export class Petals {
     this.max = this.cap;
     for (let i = this.cap; i < PETALS.high; i++) this.free(i);
     this.recount();
+    this.carpet.setDetail(this.cap === 0 ? 0 : this.cap >= PETALS.high ? 1 : 0.45);
   }
 
   setScale(verticalRes: number): void {
@@ -202,6 +235,8 @@ export class Petals {
     this.source = source;
     this.rng = stream((road.biome?.seed ?? 1) >>> 0, SALT);
     this.scanAt.x = NaN;
+    this.last.x = NaN;
+    this.carpet.attach(road, (x, z, r, out) => this.gather(x, z, r, out));
   }
 
   detach(): void {
@@ -211,8 +246,11 @@ export class Petals {
     this.seen.clear();
     for (let i = 0; i < PETALS.high; i++) this.free(i);
     this.alive = 0;
+    this.adriftN = 0;
+    this.near = 0;
     this.geo.instanceCount = 0;
-    this.mesh.visible = false;
+    this.air.visible = false;
+    this.carpet.detach();
     this.on = false;
   }
 
@@ -223,9 +261,24 @@ export class Petals {
 
   /** A wheel at `p` on ground that moves with `v`: lifts the petals lying near it (dust.ts's hook). */
   kick(p: THREE.Vector3, v: THREE.Vector3): void {
-    if (!this.active || this.alive === 0) return;
+    if (!this.active) return;
     const sp = Math.hypot(v.x, v.z);
     if (sp < 2.5) return;
+    // Through the petals lying on a road under sakura: a few more go up.
+    this.kicked += this.near * Math.min(1, sp / 25) * 0.35;
+    while (this.kicked >= 1) {
+      this.kicked--;
+      const i = this.take();
+      if (i < 0) break;
+      const x = p.x + (this.rng() - 0.5) * 0.8;
+      const z = p.z + (this.rng() - 0.5) * 0.8;
+      this.born(i, x, p.y + 0.1, z, p.y, 1);
+      const j = i * 3;
+      this.vel[j] = v.x * (0.2 + 0.3 * this.rng()) + (this.rng() - 0.5) * 3;
+      this.vel[j + 1] = 1.2 + this.rng() * 2.2;
+      this.vel[j + 2] = v.z * (0.2 + 0.3 * this.rng()) + (this.rng() - 0.5) * 3;
+    }
+    if (this.alive === 0) return;
     const R = 1.9 + Math.min(1.6, sp * 0.06);
     const R2 = R * R;
     const n = this.max;
@@ -256,7 +309,7 @@ export class Petals {
   update(dt: number, cam: THREE.Vector3, index: number, roofed: boolean): void {
     const road = this.road;
     if (!road || this.cap === 0) {
-      this.mesh.visible = false;
+      this.air.visible = false;
       return;
     }
     this.t += dt;
@@ -264,44 +317,68 @@ export class Petals {
     const i0 = Math.max(0, Math.min(road.length - 1, Math.floor(index)));
     const b = road.biomeAt ? road.biomeAt(i0) : road.biome;
     this.on = !!b.blossom && (b.season ?? 'spring') === 'spring' && this.amount > 0;
+    const spring = !!b.blossom && (b.season ?? 'spring') === 'spring';
+    this.carpet.update(i0, spring, b);
     if (!this.on && this.alive === 0) {
-      this.mesh.visible = false;
+      this.air.visible = false;
       return;
     }
     if (b.blossom) {
+      (this.mat.uniforms.uC.value as THREE.Color).setHex(b.blossom.color2).lerp(DEEP, 0.4);
       (this.mat.uniforms.uA.value as THREE.Color).setHex(b.blossom.color);
       (this.mat.uniforms.uB.value as THREE.Color).setHex(b.blossom.color2).lerp(WHITE, 0.2);
     }
-    this.scan(dt, cam, b);
+    this.heading(dt, cam, i0);
+    this.scan(dt, cam);
     this.spawn(dt);
+    this.drift(dt, cam, i0);
     this.step(dt, cam);
-    this.mesh.visible = !roofed && this.alive > 0;
+    this.air.visible = !roofed && this.alive > 0;
     this.geo.instanceCount = this.max;
     this.posAttr.needsUpdate = true;
     this.infoAttr.needsUpdate = true;
   }
 
+  /** Which way the camera is going, or the road where it stands still. */
+  private heading(dt: number, cam: THREE.Vector3, i: number): void {
+    let dx = cam.x - this.last.x;
+    let dz = cam.z - this.last.z;
+    // (A first frame or a jump, a reset to the road: not a speed.)
+    if (!(dx * dx + dz * dz < 100)) dx = dz = 0;
+    this.last.x = cam.x;
+    this.last.z = cam.z;
+    const k = Math.min(1, dt * 4);
+    this.vx += (dx / Math.max(dt, 1e-3) - this.vx) * k;
+    this.vz += (dz / Math.max(dt, 1e-3) - this.vz) * k;
+    const road = this.road!;
+    const sp = Math.hypot(this.vx, this.vz);
+    let x = this.vx;
+    let z = this.vz;
+    if (sp < 4) {
+      const j = Math.min(road.length - 1, i + 8);
+      x = road.xs[j] - road.xs[i];
+      z = road.zs[j] - road.zs[i];
+    }
+    const l = Math.hypot(x, z) || 1;
+    this.fwd.x = x / l;
+    this.fwd.z = z / l;
+  }
+
   // ---------------------------------------------------------------- crowns
 
-  /** The crowns near the camera: about once a second, or when it has moved on. */
-  private scan(dt: number, cam: THREE.Vector3, b: Biome): void {
-    this.rescan -= dt;
-    const moved = Math.hypot(cam.x - this.scanAt.x, cam.z - this.scanAt.z);
-    if (this.rescan > 0 && !(moved > 14)) return;
-    this.rescan = 1;
-    this.scanAt.x = cam.x;
-    this.scanAt.z = cam.z;
+  /** The sakura within `r` m of (x, z). */
+  private gather(x: number, z: number, r: number, out: Crown[]): void {
     const road = this.road!;
-    const out = this.crowns;
-    out.length = 0;
+    const i = Math.max(0, road.nearestIndex(x, z));
+    const b = road.biomeAt ? road.biomeAt(i) : road.biome;
     this.seen.clear();
-    if (!this.on) return;
-    for (let dx = -SPAWN_R; dx <= SPAWN_R; dx += 30)
-      for (let dz = -SPAWN_R; dz <= SPAWN_R; dz += 30) {
-        for (const o of road.obstaclesNear(cam.x + dx, cam.z + dz, this.obs)) {
+    const R = Math.ceil(r / 24) * 24;
+    for (let dx = -R; dx <= R; dx += 24)
+      for (let dz = -R; dz <= R; dz += 24) {
+        for (const o of road.obstaclesNear(x + dx, z + dz, this.obs)) {
           if (o.kind !== 'tree' || this.seen.has(o)) continue;
           this.seen.add(o);
-          if ((o.x - cam.x) ** 2 + (o.z - cam.z) ** 2 > SPAWN_R * SPAWN_R) continue;
+          if ((o.x - x) ** 2 + (o.z - z) ** 2 > r * r) continue;
           if (speciesOf(o, b) !== 'sakura') continue;
           out.push({ x: o.x, z: o.z, y: road.heightAt(o.x, o.z), s: o.scale });
         }
@@ -309,15 +386,32 @@ export class Petals {
     if (this.source) {
       const t = this.tmpCrowns;
       t.length = 0;
-      this.source.crownsNear(cam.x, cam.z, SPAWN_R, t);
+      this.source.crownsNear(x, z, r, t);
       for (const c of t) out.push(c);
     }
+  }
+
+  /** The crowns near the camera: about once a second, or when it has moved on. */
+  private scan(dt: number, cam: THREE.Vector3): void {
+    this.rescan -= dt;
+    const moved = Math.hypot(cam.x - this.scanAt.x, cam.z - this.scanAt.z);
+    if (this.rescan > 0 && !(moved > 14)) return;
+    this.rescan = 1;
+    this.scanAt.x = cam.x;
+    this.scanAt.z = cam.z;
+    this.crowns.length = 0;
+    if (!this.on) return;
+    this.gather(cam.x, cam.z, SPAWN_R, this.crowns);
   }
 
   // ---------------------------------------------------------------- petals
 
   private free(i: number): void {
-    if (this.state[i] !== FREE) this.alive--;
+    if (this.state[i] !== FREE) {
+      this.alive--;
+      if (this.adrift[i]) this.adriftN--;
+    }
+    this.adrift[i] = 0;
     this.state[i] = FREE;
     this.info[i * 4 + 3] = 0;
     this.pos[i * 3 + 1] = -9999;
@@ -325,33 +419,67 @@ export class Petals {
 
   private recount(): void {
     let n = 0;
-    for (let i = 0; i < PETALS.high; i++) if (this.state[i] !== FREE) n++;
+    let a = 0;
+    for (let i = 0; i < PETALS.high; i++)
+      if (this.state[i] !== FREE) {
+        n++;
+        if (this.adrift[i]) a++;
+      }
     this.alive = n;
+    this.adriftN = a;
   }
 
+  /** A free slot, or -1. */
+  private take(): number {
+    for (let k = 0; k < this.max; k++) {
+      const j = (this.cursor + k) % this.max;
+      if (this.state[j] === FREE) {
+        this.cursor = (j + 1) % this.max;
+        return j;
+      }
+    }
+    return -1;
+  }
+
+  /** Puts a petal into the air at (x, y, z) over ground at `gy`. */
+  private born(i: number, x: number, y: number, z: number, gy: number, adrift: number): void {
+    const j = i * 3;
+    this.pos[j] = x;
+    this.pos[j + 1] = Math.max(y, gy + 0.05);
+    this.pos[j + 2] = z;
+    this.vel[j] = this.vel[j + 2] = 0;
+    this.vel[j + 1] = -0.3;
+    this.ground[i] = gy;
+    this.state[i] = FALL;
+    this.alive++;
+    this.adrift[i] = adrift;
+    this.adriftN += adrift;
+    this.ttl[i] = 0;
+    const k = i * 4;
+    this.info[k] = this.rng();
+    this.info[k + 1] = 0.11 + this.rng() * 0.09;
+    this.info[k + 2] = 0;
+    this.info[k + 3] = 1;
+  }
+
+  /** Petals shed by the crowns about. */
   private spawn(dt: number): void {
     const crowns = this.crowns;
     if (!this.on || crowns.length === 0 || this.cap === 0) return;
     const road = this.road!;
-    // About 40 petals in the air per crown, up to the budget; refreshed over ~11 s.
-    const want = Math.min(this.max * this.amount, crowns.length * 40);
-    const short = want - this.alive;
+    // About 30 in the air per crown, up to what the drift leaves; refreshed over ~11 s.
+    const room = this.max - (this.cap >= PETALS.high ? ADRIFT.high : ADRIFT.low);
+    const want = Math.min(room * this.amount, crowns.length * 30);
+    const shed = this.alive - this.adriftN;
+    const short = want - shed;
     if (short <= 0) return;
     // A fast fill when the sky is empty, then a steady trickle.
-    this.spawnDebt += Math.min(short, (want / 11 + (this.alive < want * 0.3 ? want * 0.5 : 0)) * dt);
+    this.spawnDebt += Math.min(short, (want / 11 + (shed < want * 0.3 ? want * 0.5 : 0)) * dt);
     let n = Math.floor(this.spawnDebt);
     this.spawnDebt -= n;
-    const first = this.alive < want * 0.15;
+    const first = shed < want * 0.15;
     while (n-- > 0) {
-      let i = -1;
-      for (let k = 0; k < this.max; k++) {
-        const j = (this.cursor + k) % this.max;
-        if (this.state[j] === FREE) {
-          i = j;
-          this.cursor = (j + 1) % this.max;
-          break;
-        }
-      }
+      const i = this.take();
       if (i < 0) return;
       const c = crowns[Math.floor(this.rng() * crowns.length)];
       const a = this.rng() * Math.PI * 2;
@@ -362,21 +490,40 @@ export class Petals {
       let y = c.y + CROWN_H * c.s * (0.45 + this.rng() * 0.45);
       const gy = road.heightAt(x, z);
       if (first) y = gy + (y - gy) * this.rng();
-      const j = i * 3;
-      this.pos[j] = x;
-      this.pos[j + 1] = Math.max(y, gy + 0.2);
-      this.pos[j + 2] = z;
-      this.vel[j] = this.vel[j + 2] = 0;
-      this.vel[j + 1] = -0.3;
-      this.ground[i] = gy;
-      this.state[i] = FALL;
-      this.alive++;
-      this.ttl[i] = 0;
-      const k = i * 4;
-      this.info[k] = this.rng();
-      this.info[k + 1] = 0.12 + this.rng() * 0.07;
-      this.info[k + 2] = 0;
-      this.info[k + 3] = 1;
+      this.born(i, x, y, z, gy, 0);
+    }
+  }
+
+  /** Keeps the air ahead of the camera full of petals where sakura are near. */
+  private drift(dt: number, cam: THREE.Vector3, index: number): void {
+    const fx = this.fwd.x;
+    const fz = this.fwd.z;
+    // How much blossom: crowns about the road a little way ahead.
+    const ax = cam.x + fx * 18;
+    const az = cam.z + fz * 18;
+    let n = 0;
+    if (this.on) for (const c of this.crowns) if ((c.x - ax) ** 2 + (c.z - az) ** 2 < 28 * 28) n++;
+    const near = Math.min(1, n / 6);
+    this.near += (near - this.near) * Math.min(1, dt * 2);
+    const want = Math.round((this.cap >= PETALS.high ? ADRIFT.high : ADRIFT.low) * near * this.amount);
+    let short = want - this.adriftN;
+    if (short <= 0) return;
+    const road = this.road!;
+    const speed = Math.hypot(this.vx, this.vz);
+    // Filling an empty sky: all through the box. Driving on: from its far end,
+    // so none appears out of nothing in front of the car.
+    const far = speed > 9 && this.adriftN > want * 0.3 ? 0.6 : 0;
+    short = Math.min(short, 90);
+    const y0 = road.ys[index];
+    while (short-- > 0) {
+      const i = this.take();
+      if (i < 0) return;
+      const d = 2 + (far + this.rng() * (1 - far)) * BOX_AHEAD;
+      const side = (this.rng() * 2 - 1) * BOX_SIDE;
+      const x = cam.x + fx * d - fz * side;
+      const z = cam.z + fz * d + fx * side;
+      const gy = Math.abs(side) < 5 ? y0 + (road.ys[Math.min(road.length - 1, index + Math.round(d))] - y0) : road.heightAt(x, z);
+      this.born(i, x, gy + 0.2 + Math.pow(this.rng(), 0.85) * BOX_UP, z, gy, 1);
     }
   }
 
@@ -398,7 +545,8 @@ export class Petals {
       let x = this.pos[j];
       let y = this.pos[j + 1];
       let z = this.pos[j + 2];
-      if ((x - cam.x) ** 2 + (z - cam.z) ** 2 > R2) {
+      // (A drifting petal left behind the camera makes room for one ahead.)
+      if ((x - cam.x) ** 2 + (z - cam.z) ** 2 > R2 || (this.adrift[i] && (x - cam.x) * this.fwd.x + (z - cam.z) * this.fwd.z < -5)) {
         this.free(i);
         continue;
       }
@@ -415,7 +563,8 @@ export class Petals {
       const fl = 1.2 + ph * 1.6;
       const sx = Math.sin(t * fl + ph * 40) * 0.42;
       const sz = Math.cos(t * fl * 0.83 + ph * 23) * 0.42;
-      const fall = 0.42 + 0.3 * ph + 0.18 * Math.abs(Math.sin(t * fl * 1.9 + ph * 9));
+      // (Those adrift are caught up on the air and barely sink.)
+      const fall = (0.42 + 0.3 * ph + 0.18 * Math.abs(Math.sin(t * fl * 1.9 + ph * 9))) * (this.adrift[i] ? 0.55 : 1);
       const gust = 0.7 + 0.6 * ph;
       this.vel[j] += (wx * gust + sx - this.vel[j]) * relax;
       this.vel[j + 1] += (-fall - this.vel[j + 1]) * relax;
@@ -440,10 +589,12 @@ export class Petals {
     this.detach();
     this.geo.dispose();
     this.mat.dispose();
+    this.carpet.dispose();
   }
 }
 
 const WHITE = new THREE.Color(0xffffff);
+const DEEP = new THREE.Color(0xd0406e);
 
 /** The retro world's light and fog, shared by reference so the petals follow the time of day. */
 function pickUniforms(): Record<string, THREE.IUniform> {

@@ -8,7 +8,7 @@
 // See docs/new-biomes-plan.md §2 and docs/biome-handover/wp4-japan.md.
 
 import * as THREE from 'three';
-import { SURF, surfaceAtlas } from './atlas';
+import { surfaceAtlas } from './atlas';
 import type { Biome } from './biomes';
 import type { District } from './districts';
 import type { FabricRoad } from './fabric';
@@ -31,7 +31,7 @@ import type { TownHooks } from './townKitMesh';
 import { Fuji, snowLineFor } from './nipponFuji';
 import { drawRoadFeatures } from './nipponRoad';
 import type { Crown, CrownSource } from './petals';
-import { NIPPON_HOOKS, blob, jizo, redBridges, seasonOf, stoneLantern } from './nipponMesh';
+import { NIPPON_HOOKS, jizo, redBridges, seasonOf, stoneLantern } from './nipponMesh';
 import { boathouse, busStop, castle, chevron, cornerMirror, hokora, moss, persimmon, picnic, scarecrow, shrineSteps, swanBoat } from './nipponSites';
 
 /** Salt of this module's stretch seeds. Never change it once shipped. */
@@ -389,14 +389,10 @@ class Scene {
 
   // ---------------------------------------------------------------- districts
 
-  /** Two rows of sakura close beside the road, crowns meeting over it; lanterns, mats, petals on the ground. */
+  /** Two rows of sakura close beside the road, arching to meet over it (nipponTrees.ts); lanterns and mats.
+   *  (The petals under them are petalCarpet.ts's.) */
   private avenue(run: Run): void {
     const road = this.road;
-    const spring = this.season === 'spring';
-    const pink = this.b.blossom?.color ?? 0xf4b8cc;
-    const pink2 = this.b.blossom?.color2 ?? 0xe89ab4;
-    const autumn = this.season === 'autumn';
-    const leaf = autumn ? [0xd0501e, 0xa02a14] : this.season === 'summer' ? [0x4a9a34, 0x2e7024] : [pink, pink2];
     const gb = this.gb;
     const first = Math.ceil(Math.max(run.from, this.ctx.a) / 7) * 7;
     for (let i = first; i < Math.min(run.to, this.ctx.e); i += 7) {
@@ -410,32 +406,11 @@ class Scene {
         this.solid(p.x, p.z, 0.45, 6);
         row.push(p);
         this.n.markPlaced('sakura', p.x, p.z);
-        // Fallen petals under the crown, spring only.
-        if (spring) {
-          gb.at(p.x, 0, p.z, 0);
-          gb.surf = SURF.GRAIN;
-          for (let k = 0; k < 7; k++) {
-            const px = (this.r() - 0.5) * 7;
-            const pz = (this.r() - 0.5) * 7;
-            const gy = road.heightAt(p.x + px, p.z + pz) + 0.05;
-            const s = 0.25 + this.r() * 0.35;
-            gb.quad([px - s, gy, pz - s * 0.7], [px + s, gy, pz - s * 0.6], [px + s * 0.8, gy, pz + s], [px - s * 0.9, gy, pz + s * 0.8], this.r() < 0.5 ? pink : 0xfce4ec);
-          }
-        }
+        // (Petal quads once drawn here took these draws: taken still, so nothing after them moves.)
+        if (this.season === 'spring') for (let k = 0; k < 28; k++) this.r();
       }
-      if (row.length === 2 && !this.bare) {
-        // The crowns reaching across: a roof of blossom over the road. Drawn unlit (lit from beneath by the sky)
-        // so its underside stays leafy; it darkens with the day.
-        const cy = road.ys[i] + 6.3;
-        const b = this.b;
-        const k = b.night ? 0.2 : clamp(0.62 + 0.5 * b.sunDir[1], 0.7, 1.05);
-        const tone = (c: number) => new THREE.Color(c).lerp(new THREE.Color(b.sun), 0.18).multiplyScalar(k).getHex();
-        this.win.at(road.xs[i], 0, road.zs[i], 0);
-        for (const o of [-3.4, -0.9, 1.7, 4.0]) {
-          const q = this.n.sideAt(i, 1, o);
-          blob(this.win, q.x - road.xs[i], cy + (this.r() - 0.5) * 0.5, q.z - road.zs[i], 2.3 + this.r() * 0.7, tone(leaf[0]), tone(leaf[1]), 0.6);
-        }
-      }
+      // (Likewise the canopy blobs that hung over the road, before the sakura arched over it themselves.)
+      if (row.length === 2 && !this.bare) for (let k = 0; k < 8; k++) this.r();
       if (i % 28 === 0 && row.length) {
         // A stone lantern on the verge, a row of paper lanterns hung on every other pair.
         const q = row[0];
