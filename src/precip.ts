@@ -4,6 +4,10 @@
 import * as THREE from 'three';
 import { retroUniforms } from './retro';
 
+/** Sideways drift (m/s) of rain and of snow; petals.ts shares the wind. */
+export const RAIN_DRIFT = 1.2;
+export const SNOW_DRIFT = 0.6;
+
 const N = 2600;
 const BOX = new THREE.Vector3(36, 22, 36);
 
@@ -43,7 +47,7 @@ export class Precip {
           float fall = mix(13.0, 1.3, uSnow) * (0.8 + 0.4 * aSeed);
           p.y -= uTime * fall;
           // Snow drifts and flutters; rain falls with a slight slant.
-          p.x += uTime * mix(1.2, 0.6, uSnow) + uSnow * sin(uTime * 1.3 + aSeed * 40.0) * 0.6;
+          p.x += uTime * mix(${RAIN_DRIFT.toFixed(1)}, ${SNOW_DRIFT.toFixed(1)}, uSnow) + uSnow * sin(uTime * 1.3 + aSeed * 40.0) * 0.6;
           p.z += uSnow * cos(uTime * 1.1 + aSeed * 23.0) * 0.6;
           p = mod(p - uCam + uBox * 0.5, uBox) - uBox * 0.5 + uCam;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);

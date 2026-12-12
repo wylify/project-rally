@@ -21,6 +21,8 @@ export interface TracksideFrame {
   /** World direction of the car's left side. */
   leftX: number;
   leftZ: number;
+  /** Under the roof of a hall or a rock shed (era-2 lands only): the place rings hollow. */
+  covered?: boolean;
 }
 
 /** 0..1 each: how much of each kind of echo the surroundings give back. */
@@ -29,6 +31,8 @@ export interface Echo {
   slap: number;
   /** The long roll between canyon walls and steep banks. */
   long: number;
+  /** A short, hollow ring inside a hall or a rock shed (0 anywhere else). */
+  hollow: number;
 }
 
 /** How far each thing carries, metres (`pass`: room beside the car). */
@@ -67,7 +71,7 @@ class Source {
 }
 
 export class Trackside {
-  readonly echo: Echo = { slap: 0.3, long: 0 };
+  readonly echo: Echo = { slap: 0.3, long: 0, hollow: 0 };
   private air: AudioBuffer;
   private crowdSource: Source;
   private churchSource: Source;
@@ -182,6 +186,8 @@ export class Trackside {
       const buildings = (f.stage as { buildings?: { kind: string; x: number; z: number }[] }).buildings;
       this.church = buildings?.find((b) => b.kind === 'church') ?? null;
     }
+    // Walks in and out of a roofed hall over about half a second.
+    this.echo.hollow = Math.abs(this.echo.hollow - (f.covered ? 1 : 0)) < 0.01 ? (f.covered ? 1 : 0) : this.echo.hollow + ((f.covered ? 1 : 0) - this.echo.hollow) * Math.min(1, dt * 4);
     this.scanTimer -= dt;
     if (this.scanTimer <= 0) {
       this.scanTimer = 0.25;

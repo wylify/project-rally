@@ -371,7 +371,11 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
       if (!q.solid) continue;
       const c = toWorld(p.x, p.z, p.rot, q.lx, q.lz);
       if (q.kind === 'tree') out.push({ plot: p.id, o: { x: c.x, z: c.z, r: 0.45, kind: 'wall', scale: 1, y1: p.y + q.h } });
-      else addBox(out, p.id, c.x, c.z, p.rot, q.w / 2, q.d / 2, p.y + q.h);
+      else {
+        const first = out.length;
+        addBox(out, p.id, c.x, c.z, p.rot, q.w / 2, q.d / 2, p.y + q.h);
+        if (q.kind === 'barrel') for (let j = first; j < out.length; j++) out[j].o.boom = 1;
+      }
     }
     for (const c of lotCars(p, lay)) addBox(out, p.id, c.x, c.z, c.yaw, CAR_W / 2, CAR_L / 2, p.y + 1.5);
     if (lay.fence !== 'none' && lay.fenceH > 0) {

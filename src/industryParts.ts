@@ -116,9 +116,23 @@ export interface Fx {
   shafts: GB;
   smoke: SmokeSource[];
   cones: { x: number; y: number; z: number }[];
+  /** Parts of cranes that turn on their mast (WP5): drawn about the mast axis at (x, y, z), turned by `rot`, swung by `amp` rad. */
+  swing: Swing[];
 }
 
-export const newFx = (): Fx => ({ glow: new GB(), shafts: new GB(), smoke: [], cones: [] });
+export interface Swing {
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  amp: number;
+  /** Seconds for one swing there and back. */
+  period: number;
+  phase: number;
+  gb: GB;
+}
+
+export const newFx = (): Fx => ({ glow: new GB(), shafts: new GB(), smoke: [], cones: [], swing: [] });
 
 // ------------------------------------------------------------------ materials (shared, never disposed)
 

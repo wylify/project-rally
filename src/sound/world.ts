@@ -153,6 +153,64 @@ export class WorldSound {
     this.play(crashSamples(this.ctx.sampleRate, severity) as Float32Array<ArrayBuffer>, volume);
   }
 
+  /** A wheel over a rail of a crossing: a short ring of steel on steel. `pan` -1..1. */
+  clank(strength: number, pan = 0): void {
+    const s = Math.min(1, Math.max(0.15, strength));
+    const t = this.ctx.currentTime;
+    const out = this.ctx.createStereoPanner();
+    out.pan.value = pan;
+    out.connect(this.crashOut);
+    // A ping of two inharmonic partials, and a bright tick for the strike.
+    for (const [hz, level, decay] of [
+      [520 + Math.random() * 60, 0.55, 0.16],
+      [1380 + Math.random() * 120, 0.3, 0.09],
+      [2710, 0.12, 0.05],
+    ]) {
+      const o = this.ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(hz, t);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.5 * level * s, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0003, t + decay);
+      o.connect(g).connect(out);
+      o.start(t);
+      o.stop(t + decay + 0.03);
+    }
+    noiseHit(this.ctx, out, this.soft, 'bandpass', 3200, 1.5, 0.3 * s, 0.03, 0, 0.001);
+    noiseHit(this.ctx, out, this.deep, 'lowpass', 220, 0.8, 0.35 * s, 0.07, 0, 0.002);
+  }
+
+  /** A hollow drum struck: a barrel or a traffic cone hit. */
+  boom(strength: number): void {
+    const s = Math.min(1, Math.max(0.2, strength));
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(190, t);
+    o.frequency.exponentialRampToValueAtTime(52, t + 0.28);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.85 * s, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.55);
+    o.connect(g).connect(this.crashOut);
+    o.start(t);
+    o.stop(t + 0.6);
+    // The shell ringing a little above, and the slap of the blow.
+    const r = this.ctx.createOscillator();
+    r.type = 'triangle';
+    r.frequency.setValueAtTime(236, t);
+    const rg = this.ctx.createGain();
+    rg.gain.setValueAtTime(0.0001, t);
+    rg.gain.linearRampToValueAtTime(0.16 * s, t + 0.004);
+    rg.gain.exponentialRampToValueAtTime(0.0004, t + 0.4);
+    r.connect(rg).connect(this.crashOut);
+    r.start(t);
+    r.stop(t + 0.45);
+    noiseHit(this.ctx, this.crashOut, this.deep, 'lowpass', 320, 0.8, 0.7 * s, 0.22, 0, 0.003);
+    noiseHit(this.ctx, this.crashOut, this.soft, 'bandpass', 1500, 1.2, 0.2 * s, 0.05, 0, 0.002);
+  }
+
   glass(): void {
     this.play(glassSamples(this.ctx.sampleRate) as Float32Array<ArrayBuffer>);
   }

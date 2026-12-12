@@ -14,7 +14,7 @@ import type { P3 } from './highlandMesh';
 import { stream } from './noise';
 import { SHEET, BRICK_RED, RUST, SAFETY, PAINT, beam, bar, frustum, mul, weather } from './industryParts';
 import type { Fx } from './industryParts';
-import type { GB } from './structures';
+import { GB } from './structures';
 import { toWorld, linkSupports, STOREY } from './townKit';
 import type { BuildingPart, PlotLayout, PropPart } from './townKit';
 import { DEFAULT_HOOKS, tube } from './townKitMesh';
@@ -738,21 +738,24 @@ function prop(k: Kit, p: Plot, q: PropPart): void {
       const H = q.h;
       for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) gb.box(sx * 0.9, H / 2, sz * 0.9, 0.2, H, 0.2, 0xd0a020);
       for (let y = 0; y < H - 1; y += 2) for (const sg of [-1, 1]) bar(gb, -0.9, y, 0.9, y + 2, sg * 0.9, 0.1, 0xb08a1c);
-      gb.surf = SURF.METAL;
-      gb.box(0, H + 1.0, 0, 2.6, 2.0, 2.6, 0xd0a020);
-      win.surf = SURF.GLASS;
-      win.box(0, H + 1.2, 1.32, 1.5, 0.9, 0.05, night ? 0xffd27a : 0x28323e);
-      gb.surf = SURF.STEEL;
+      // The cab and jib turn on the mast (a `Swing` of its own, in the crane's frame about its axis).
+      const sw = new GB();
+      sw.at(0, 0, 0, 0);
+      sw.surf = SURF.METAL;
+      sw.box(0, H + 1.0, 0, 2.6, 2.0, 2.6, 0xd0a020);
+      sw.surf = SURF.GLASS;
+      sw.box(0, H + 1.2, 1.32, 1.5, 0.9, 0.05, night ? 0xffd27a : 0x28323e);
+      sw.surf = SURF.STEEL;
       const jl = 14;
-      gb.at(c.x, p.y + 0.03, c.z, p.rot);
-      gb.box(jl / 2 + 1, H + 2.0, 0, jl, 0.35, 0.5, 0xc09a1c);
-      gb.box(jl / 2 + 1, H + 2.7, 0, jl, 0.12, 0.12, 0xb08a1c);
-      for (let x = 1; x < jl; x += 2) bar(gb, x, H + 2.0, x + 2, H + 2.7, 0, 0.09, 0xb08a1c);
-      gb.box(-3, H + 1.8, 0, 3.6, 1.2, 1.4, 0x6a6e72);
+      sw.box(jl / 2 + 1, H + 2.0, 0, jl, 0.35, 0.5, 0xc09a1c);
+      sw.box(jl / 2 + 1, H + 2.7, 0, jl, 0.12, 0.12, 0xb08a1c);
+      for (let x = 1; x < jl; x += 2) bar(sw, x, H + 2.0, x + 2, H + 2.7, 0, 0.09, 0xb08a1c);
+      sw.box(-3, H + 1.8, 0, 3.6, 1.2, 1.4, 0x6a6e72);
       // The magnet hangs on its cable over the heap.
-      gb.box(jl - 1, H - 3.5, 0, 0.05, 11, 0.05, 0x2a2a2e);
-      gb.cylinder(jl - 1, 0, 1.15, H - 9.2, H - 8.6, 0x3a3c40, 0, 0, 10);
-      gb.cylinder(jl - 1, 0, 0.8, H - 8.6, H - 8.1, 0x6a6e72, 0.3, 0x5a5e62, 8);
+      sw.box(jl - 1, H - 3.5, 0, 0.05, 11, 0.05, 0x2a2a2e);
+      sw.cylinder(jl - 1, 0, 1.15, H - 9.2, H - 8.6, 0x3a3c40, 0, 0, 10);
+      sw.cylinder(jl - 1, 0, 0.8, H - 8.6, H - 8.1, 0x6a6e72, 0.3, 0x5a5e62, 8);
+      if (fx) fx.swing.push({ x: c.x, y: p.y + 0.03, z: c.z, rot: p.rot, amp: 0.5 + r() * 0.5, period: 50 + r() * 40, phase: r() * 6.28, gb: sw });
       break;
     }
     case 'wagon': {
