@@ -1,4 +1,4 @@
-// The menus' backdrop: six small dioramas, one per landscape, each a stretch
+// The menus' backdrop: small dioramas, one per landscape, each a stretch
 // of road with the chosen car parked in the middle and the camera slowly
 // circling it. Always daytime; the weather is rolled for the place.
 //
@@ -58,6 +58,11 @@ export const MENU_SCENES: SceneSpec[] = [
   { name: 'TUSCAN HILLS', biome: 'tuscany', season: 'autumn', turn: -0.5, shape: 'u', dip: 7, seed: 41 },
   { name: 'RAINFOREST', biome: 'jungle', season: 'summer', turn: 0.5, shape: 's', dip: 4, seed: 53 },
   { name: 'PALM BEACH', biome: 'beach', season: 'summer', turn: -0.35, shape: 'u', dip: 2, sea: 1, seed: 67 },
+  // Era 2 (0.28 and 0.29): the industrial and Japanese lands, in their best seasons.
+  { name: 'RUST YARDS', biome: 'ironworks', season: 'autumn', turn: 0.4, shape: 's', dip: 2, seed: 71 },
+  { name: 'DOCKLANDS', biome: 'docks', season: 'summer', turn: -0.3, shape: 'u', dip: 1, sea: 1, seed: 83 },
+  { name: 'SAKURA PASS', biome: 'touge', season: 'spring', turn: 0.5, shape: 'u', dip: 6, seed: 97 },
+  { name: 'SAKURA VALLEY', biome: 'sakura', season: 'spring', turn: -0.4, shape: 's', dip: 3, seed: 101 },
 ];
 
 const DAY: TimeOfDay[] = ['morning', 'noon', 'noon', 'golden'];
@@ -590,7 +595,7 @@ export class MenuBackdrop {
   ) {
     this.veil = document.getElementById('veil')!;
     this.tag = document.getElementById('sceneTag')!;
-    // A shuffled round of the six, starting anywhere.
+    // A shuffled round of all the scenes, starting anywhere.
     this.order = this.shuffled();
   }
 

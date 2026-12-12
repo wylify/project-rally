@@ -3368,7 +3368,7 @@ function setVoice(on: boolean): void {
 function speak(text: string): void {
   // Off (or silent): the device's speech engine is never woken.
   if (!settings.voice || !settings.voiceVolume || !settings.volume || !('speechSynthesis' in window)) return;
-  const u = new SpeechSynthesisUtterance(text.toLowerCase().replace('6', 'six').replace('hairpin', 'hairpin'));
+  const u = new SpeechSynthesisUtterance(text.toLowerCase().replace('6', 'six').replace('hairpin', 'hairpin').replace('torii', 'toree'));
   u.rate = 1.35;
   u.pitch = 0.9;
   u.volume = settings.volume * settings.voiceVolume;
