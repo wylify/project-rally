@@ -10,7 +10,6 @@ import type { Surf } from './atlas';
 import type { FabricRoad, Plot, Street } from './fabric';
 import { stream } from './noise';
 import { drawJapanese, mul } from './nipponHouses';
-import { mirror } from './nipponFixtures';
 import type { GB } from './structures';
 import type { BuildingPart } from './townKit';
 import { hasFront, streetLevel, toWorld, STREET_END_D, STREET_WALK } from './townKit';
@@ -124,7 +123,7 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
           pave(gb, g, [e0, e1, [e1[0] + nx * 0.12, e1[1] + nz * 0.12], [e0[0] + nx * 0.12, e0[1] + nz * 0.12]], 0.13, 0xe8e8e0);
         }
       }
-      // A manhole in the lane, a mirror at its mouth on the road.
+      // A manhole in the lane.
       if (rich && r() < 0.6) {
         const t = 0.3 + r() * 0.4;
         const mx = (corners[0][0] + corners[3][0]) / 2 + ((corners[1][0] + corners[2][0]) / 2 - (corners[0][0] + corners[3][0]) / 2) * t;
@@ -135,16 +134,8 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
         gb.box(0, 0.035, 0, 0.42, 0.01, 0.05, 0x3a3a3c);
         gb.box(0, 0.035, 0, 0.05, 0.01, 0.42, 0x3a3a3c);
       }
-      if (A.row === 0 && mouth > 0.6 && r() < 0.5) {
-        const side = r() < 0.5 ? 0 : 3;
-        const q = corners[side];
-        const o = side === 0 ? corners[3] : corners[0];
-        const mx = q[0] + (o[0] - q[0]) * 0.08;
-        const mz = q[1] + (o[1] - q[1]) * 0.08;
-        gb.at(mx, g(mx, mz), mz, A.rot);
-        mirror(kit);
-        h.solid(mx, mz, 0.15, 3);
-      }
+      // (Corner mirrors once stood at these mouths: their draws are still taken. nippon.ts places the few there are.)
+      if (A.row === 0 && mouth > 0.6 && r() < 0.5) r();
     }
   }
   // The back lane between a front row and the row behind it.

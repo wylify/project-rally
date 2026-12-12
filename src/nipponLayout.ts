@@ -11,7 +11,7 @@
 // onsen its ryokan rows, a bathhouse and steam fields; the shrine quarter its
 // temples (gate, main hall, pagoda, bell house, a big torii at the approach);
 // the countryside its farmsteads and gassho houses. In front of the units
-// stand the street's small things: vending machines, mirrors, bikes, pots.
+// stand the street's small things: vending machines, bikes, pots.
 //
 // Rolls come from `stream(p.seed, JP_SALT)`, a salt of its own: only the
 // Japanese family's plots ever come here.
@@ -43,7 +43,7 @@ export type JpType =
   | 'shrine';
 
 /** The Japanese family's props (PropPart.kind). */
-export type JpProp = 'vend' | 'pots' | 'bike' | 'bikes' | 'mailbox' | 'aboard' | 'lantern' | 'mirror' | 'chochin' | 'upole' | 'rail' | 'torii' | 'pillar' | 'dobei' | 'path' | 'censer' | 'veg' | 'hokora' | 'yubatake' | 'paysign' | 'channel';
+export type JpProp = 'vend' | 'pots' | 'bike' | 'bikes' | 'mailbox' | 'aboard' | 'lantern' | 'chochin' | 'rail' | 'torii' | 'pillar' | 'dobei' | 'path' | 'censer' | 'veg' | 'hokora' | 'yubatake' | 'paysign' | 'channel';
 
 const range = (r: () => number, a: number, b: number) => a + r() * (b - a);
 
@@ -178,17 +178,18 @@ function streetFront(c: Ctx, units: BuildingPart[], onsen: boolean): void {
     if ((u.jp === 'shop' || u.jp === 'inn') && r() < 0.35 && room >= 0.7) prop(c, 'aboard', u.lx + range(r, -0.25, 0.25) * u.w, edge - 0.45, 0.6, 0.5, 1.0, false);
     if (u.jp === 'inn' && room >= 0.8) for (const s of [-1, 1]) if (r() < 0.6) prop(c, 'lantern', u.lx + s * (u.w / 2 - 0.7), edge - 0.5, 0.7, 0.7, 1.9, true);
   }
-  // A corner mirror where an alley meets the street, on an orange pole.
+  // (Corner mirrors once stood at the alley mouths: their draws are still taken.)
   for (let k = 1; k < units.length; k++) {
     const a = units[k - 1];
     const b = units[k];
     const gap = b.lx - b.w / 2 - (a.lx + a.w / 2);
-    if (gap > 0.9 && r() < 0.6) prop(c, 'mirror', (a.lx + a.w / 2 + b.lx - b.w / 2) / 2, edge - 0.35, 0.3, 0.3, 3.0, true);
+    if (gap > 0.9) r();
   }
   // Paper lanterns strung along the fronts (onsen): glow at night.
   if (onsen && units.length) prop(c, 'chochin', 0, edge - 0.25, p.w - 1.2, 0.2, 3.0, false);
-  // A utility pole of its own at a plot corner now and then (transformer, drop lines).
-  if (!onsen && r() < 0.35 && p.w > 7) prop(c, 'upole', (r() < 0.5 ? -1 : 1) * (p.w / 2 - 0.4), edge - 0.35, 0.36, 0.36, 8.5, true);
+  // (Lone utility poles once stood at plot corners, wired to nothing: their draws are still taken.
+  // The poles along the road, fabric.ts, carry the line.)
+  if (!onsen && r() < 0.35 && p.w > 7) r();
   // Bollards and a guard rail on a footpath edge where the strip is wide.
   if (units.length && Math.min(...units.map((u) => edge - u.lz - u.d / 2)) > 1.4 && r() < 0.4) prop(c, 'rail', 0, edge - 0.2, p.w - 1.0, 0.15, 0.8, false);
 }

@@ -7,6 +7,7 @@
 import { SURF } from './atlas';
 import type { District } from './districts';
 import { rope } from './highlandMesh';
+import { evenGround } from './roadside';
 import type { P3 } from './highlandMesh';
 import { stream } from './noise';
 import type { SetRoad, StretchCtx } from './setpieces';
@@ -130,6 +131,17 @@ function fringe(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, density: (i: num
       }
       // Three wires each way, sagging between the arms but high over the road.
       for (let w = 0; w < tops[0].length; w++) rope(gb, tops[0][w], tops[1][w], 3, 0.07, 0x1c1c1e, 8);
+      // The line ends here: each tower's wires come down to an anchor block behind it.
+      for (const [n, sd] of [-1, 1].entries()) {
+        const p = framePoint(road, i, sd * (off + 26), 0);
+        const g = road.heightAt(p[0], p[2]);
+        gb.surf = SURF.CONCRETE;
+        gb.at(p[0], g, p[2], yaw);
+        gb.box(0, 0.3, 0, 2.2, 1.0, 6, 0x8a8a86);
+        gb.at(0, 0, 0, 0);
+        solid?.(p[0], p[2], 1.2, 0.8);
+        for (const [w, top] of tops[n].entries()) rope(gb, top, { x: p[0] + Math.sin(yaw) * (w - 1.5) * 1.6, y: g + 0.8, z: p[2] + Math.cos(yaw) * (w - 1.5) * 1.6 }, 1.5, 0.07, 0x1c1c1e, 8);
+      }
     }
   }
   // A billboard on two posts, facing the road, in the sparse fringe.
@@ -140,7 +152,7 @@ function fringe(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, density: (i: num
       const sd = r() < 0.5 ? -1 : 1;
       const off = (road.halfAt ? road.halfAt(i) : 4) + 11 + r() * 8;
       const p = framePoint(road, i, sd * off, 0);
-      if (!nearPlot(ctx, p[0], p[2], 6)) {
+      if (!nearPlot(ctx, p[0], p[2], 6) && evenGround(road, p[0], p[2], i, { slope: 0.25, below: 1.5, above: 2.5, reach: 3.4 })) {
         const g = road.heightAt(p[0], p[2]);
         const face = Math.atan2(-road.dzs[i] * -sd * -1, 0);
         void face;
@@ -170,7 +182,7 @@ function fringe(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, density: (i: num
       const sd = r() < 0.5 ? -1 : 1;
       const off = (road.halfAt ? road.halfAt(i) : 4) + 16;
       const p = framePoint(road, i, sd * off, 0);
-      if (!nearPlot(ctx, p[0], p[2], 12)) {
+      if (!nearPlot(ctx, p[0], p[2], 12) && evenGround(road, p[0], p[2], i, { slope: 0.14, below: 2, above: 3, reach: 8 })) {
         const g = road.heightAt(p[0], p[2]);
         const yaw = yawOf(road, i);
         gb.at(p[0], g, p[2], yaw);

@@ -238,6 +238,9 @@ function building(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   const storeys = Math.max(1, Math.round(h / STOREY));
   gb.at(c.x, p.y + 0.03, c.z, p.rot);
   win.at(c.x, p.y + 0.03, c.z, p.rot);
+  let seen = drawnPlots.get(k);
+  if (!seen) drawnPlots.set(k, (seen = new Map()));
+  seen.set(p.id, p);
   // The Japanese layouts' own types (nipponLayout.ts, nipponHouses.ts).
   if (bp.jp && drawJapanese(k, bp, full)) return;
 
@@ -757,12 +760,13 @@ function pole(k: Kit, pl: Pole): void {
   gb.cylinder(0, 0, 0.17, -0.3, 6.0, 0x9a988e, 0, 0, 8);
   gb.cylinder(0, 0, 0.13, 6.0, 8.5, 0x8e8c84, 0.12, 0x8e8c84, 8);
   gb.surf = SURF.STEEL;
-  // Two crossarms for the power lines, a third lower one for the telephone cables.
-  gb.box(0, 7.5, 0, 2.1, 0.1, 0.12, 0x5a5c58);
-  gb.box(0, 6.8, 0, 1.7, 0.1, 0.12, 0x5a5c58);
-  gb.box(0, 6.1, 0, 1.2, 0.08, 0.1, 0x5a5c58);
+  // Two crossarms for the power lines, a third lower one for the telephone cables: across
+  // the line (local z, toward the road), so the strands (wires()) sit on them.
+  gb.box(0, 7.5, 0, 0.12, 0.1, 2.1, 0x5a5c58);
+  gb.box(0, 6.8, 0, 0.12, 0.1, 1.7, 0x5a5c58);
+  gb.box(0, 6.1, 0, 0.1, 0.08, 1.2, 0x5a5c58);
   gb.surf = SURF.CONCRETE;
-  for (const [y, x] of [[7.62, -0.9], [7.62, 0], [7.62, 0.9], [6.92, -0.7], [6.92, 0.7]]) gb.cylinder(x, 0, 0.07, y, y + 0.22, 0xd8d8d0, 0.07, 0xd8d8d0, 5);
+  for (const [y, z] of [[7.62, -0.9], [7.62, 0], [7.62, 0.9], [6.92, -0.7], [6.92, 0.7]]) gb.cylinder(0, z, 0.07, y, y + 0.22, 0xd8d8d0, 0.07, 0xd8d8d0, 5);
   // Transformers: one to three grey cans on the pole, on about a third of them.
   if (hsh % 3 === 0) {
     gb.surf = SURF.METAL;
@@ -782,6 +786,20 @@ function pole(k: Kit, pl: Pole): void {
     gb.box(0, 6.95, 1.7, 0.3, 0.1, 0.5, 0x6a6c68);
     win.surf = SURF.GLASS;
     win.box(0, 6.88, 1.72, 0.26, 0.04, 0.42, night ? 0xffe8b0 : 0x9a9c98);
+  }
+  if (pl.stay) {
+    // The line's last pole: a stay wire down to an anchor beyond it, a yellow guard on its foot.
+    gb.at(0, 0, 0, 0);
+    let reach = 3.6;
+    // (Pulled in where the road bends round onto the anchor.)
+    while (reach > 0.8 && road.distanceToRoad(pl.x + pl.stay.x * reach, pl.z + pl.stay.z * reach) < road.halfAt(pl.i) + 0.5) reach -= 0.7;
+    const at = { x: pl.x + pl.stay.x * reach, z: pl.z + pl.stay.z * reach };
+    const foot = { x: at.x, y: road.heightAt(at.x, at.z), z: at.z };
+    const head = { x: pl.x, y: pl.y + 7.4, z: pl.z };
+    gb.surf = SURF.STEEL;
+    beam(gb, foot, head, 0.05, 0x2a2a2e);
+    const t = 1.5 / Math.max(head.y - foot.y, 1.6);
+    beam(gb, foot, { x: foot.x + (head.x - foot.x) * t, y: foot.y + (head.y - foot.y) * t, z: foot.z + (head.z - foot.z) * t }, 0.16, 0xe8c020);
   }
 }
 
@@ -804,6 +822,29 @@ function link(k: Kit, l: Link): void {
   }
 }
 
+/** The plots whose houses this stretch has drawn, for the drop lines to find their walls. */
+const drawnPlots = new WeakMap<Kit, Map<number, Plot>>();
+
+/** The nearest point on a front wall of a plot's houses, seen from a pole, just under its eaves; null when too far. */
+function houseWall(k: Kit, id: number, from: P3): P3 | null {
+  const p = drawnPlots.get(k)?.get(id);
+  if (!p) return null;
+  let best: P3 | null = null;
+  let near = 18;
+  for (const b of layoutPlot(p, 'japan').buildings) {
+    if (b.h < 2.4) continue;
+    for (const t of [-0.35, 0, 0.35]) {
+      const q = toWorld(p.x, p.z, p.rot, b.lx + t * b.w, b.lz + b.d / 2 - 0.05);
+      const d = Math.hypot(q.x - from.x, q.z - from.z);
+      if (d < near) {
+        near = d;
+        best = { x: q.x, y: p.y + Math.min(b.h - 0.5, from.y - p.y - 0.4), z: q.z };
+      }
+    }
+  }
+  return best;
+}
+
 /** Overhead lines: three strands from arm to arm, a slack spare run beside them, drops to houses as one thin line. */
 function wires(k: Kit, l: Link): void {
   const a: P3 = { x: l.a.x, y: l.a.y, z: l.a.z };
@@ -814,23 +855,27 @@ function wires(k: Kit, l: Link): void {
   const clamp = (sag: number, dy = 0) => (l.over !== undefined ? Math.max(0, Math.min(sag, Math.min(a.y, b.y) + dy - l.over - 0.1)) : sag);
   k.gb.surf = SURF.STEEL;
   if (!pole2pole) {
-    rope(k.gb, a, b, clamp(base), 0.05, 0x1a1a1c, Math.min(8, Math.max(3, Math.ceil(len / 4))));
+    // A drop from a pole to a house: it must land on a wall, or it isn't strung.
+    const wall = l.b.plot !== undefined ? houseWall(k, l.b.plot, a) : null;
+    if (wall) rope(k.gb, a, wall, 0.2, 0.05, 0x1a1a1c, 5);
     return;
   }
-  const dx = b.x - a.x;
-  const dz = b.z - a.z;
-  const ln = Math.hypot(dx, dz) || 1;
-  const nx = -dz / ln;
-  const nz = dx / ln;
+  // Where each end's crossarms point: across the road, as pole() sets them.
+  const arm = (p: P3): [number, number] => {
+    const i = Math.max(0, k.road.nearestIndex(p.x, p.z));
+    return [-k.road.dzs[i], k.road.dxs[i]];
+  };
+  const [ax, az] = arm(a);
+  const [bx, bz] = arm(b);
   const n = Math.min(10, Math.max(3, Math.ceil(len / 4)));
   // Across the arm: three strands 0.9 m apart (power), a lower pair (telephone) that sag more.
   for (const s of [-1, 0, 1]) {
     const o = s * 0.9;
-    rope(k.gb, { x: a.x + nx * o, y: a.y + 0.12, z: a.z + nz * o }, { x: b.x + nx * o, y: b.y + 0.12, z: b.z + nz * o }, clamp(base), 0.055, 0x1a1a1c, n);
+    rope(k.gb, { x: a.x + ax * o, y: a.y + 0.12, z: a.z + az * o }, { x: b.x + bx * o, y: b.y + 0.12, z: b.z + bz * o }, clamp(base), 0.055, 0x1a1a1c, n);
   }
   for (const s of [-1, 1]) {
     const o = s * 0.6;
-    rope(k.gb, { x: a.x + nx * o, y: a.y - 1.4, z: a.z + nz * o }, { x: b.x + nx * o, y: b.y - 1.4, z: b.z + nz * o }, clamp(base * 1.35, -1.4), 0.05, 0x2a2a2e, n);
+    rope(k.gb, { x: a.x + ax * o, y: a.y - 1.4, z: a.z + az * o }, { x: b.x + bx * o, y: b.y - 1.4, z: b.z + bz * o }, clamp(base * 1.35, -1.4), 0.05, 0x2a2a2e, n);
   }
   // The odd stray run: a thick cable bundle slung low between the poles.
   if (hashOf(a.x, a.z) % 3 === 0) rope(k.gb, { x: a.x, y: a.y - 2.1, z: a.z }, { x: b.x, y: b.y - 2.1, z: b.z }, clamp(base * 1.7, -2.1), 0.14, 0x1e1e22, n);

@@ -140,6 +140,8 @@ export interface Pole {
   x: number;
   z: number;
   y: number;
+  /** A line ends here: the unit direction its stay wire runs out in, away from the last span. */
+  stay?: { x: number; z: number };
 }
 
 export type LinkKind = 'pipe' | 'conveyor' | 'walkway' | 'gantry' | 'wires' | 'arcade' | 'overpass' | 'steps';
@@ -335,6 +337,10 @@ export interface FabricOptions {
   firstId?: number;
   /** Japan: where the pedestrian overpasses cross (yards.ts). */
   footbridges?: Footbridge[];
+  /** Endless: the last pole of the stretch before, for the line to run on from. */
+  priorPole?: Pole;
+  /** Endless: more road follows, so a line that reaches the end of this stretch runs on. */
+  open?: boolean;
 }
 
 /** The fabric along road samples [from, to). */
@@ -469,7 +475,8 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
     // Japanese wires change side now and then.
     const side: 1 | -1 = fam === 'japan' && r() < 0.15 ? (-poleSide as 1 | -1) : poleSide;
     const p = sideAt(i, side, road.halfAt(i) + 0.9);
-    if (wet(p.x, p.z) || o.blocked?.(p.x, p.z) || road.distanceToRoad(p.x, p.z) < road.halfAt(i) + 0.6) continue;
+    const ni = road.nearestIndex(p.x, p.z);
+    if (wet(p.x, p.z) || o.blocked?.(p.x, p.z) || road.distanceToRoad(p.x, p.z) < Math.max(road.halfAt(i), road.halfAt(ni < 0 ? i : ni)) + 0.6) continue;
     const box: Box = { x: p.x, z: p.z, rot: 0, hw: 0.3, hd: 0.3 };
     if (grid.hits(box, 0.2)) continue;
     out.poles.push({ i, side, x: p.x, z: p.z, y: road.heightAt(p.x, p.z) });
@@ -533,16 +540,29 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
     else if (fam === 'industrial' && built(p) && built(q) && r() < 0.3) out.links.push({ kind: 'pipe', a: end(q, p, 4), b: end(p, q, 4) });
   }
   // Wires from each pole to the next, and from the poles to the houses beside them (Japan).
+  // Every span runs from pole to pole; where the line stops, its last pole is stayed.
   if (fam === 'japan') {
-    for (let k = 1; k < out.poles.length; k++) {
-      const a = out.poles[k - 1];
-      const c = out.poles[k];
-      if (c.i - a.i > every * 1.6) continue;
-      const pa: End = { pole: k - 1, x: a.x, z: a.z, y: a.y + 7.5 };
-      const pc: End = { pole: k, x: c.x, z: c.z, y: c.y + 7.5 };
+    const reach = every * 2.2;
+    const spans = out.poles.map(() => 0);
+    const toward: Pole[] = [];
+    const string = (a: Pole, c: Pole, ia: number, ic: number) => {
+      const pa: End = { pole: ia, x: a.x, z: a.z, y: a.y + 7.5 };
+      const pc: End = { pole: ic, x: c.x, z: c.z, y: c.y + 7.5 };
       const crosses = a.side !== c.side;
       out.links.push({ kind: 'wires', a: pa, b: pc, ...(crosses ? { over: Math.max(road.ys[a.i], road.ys[c.i]) + 5.5 } : {}) });
-    }
+      if (ia >= 0) (spans[ia]++, (toward[ia] = c));
+      (spans[ic]++, (toward[ic] = a));
+    };
+    const prior = o.priorPole;
+    if (prior && out.poles.length && out.poles[0].i - prior.i <= reach) string(prior, out.poles[0], -1, 0);
+    for (let k = 1; k < out.poles.length; k++) if (out.poles[k].i - out.poles[k - 1].i <= reach) string(out.poles[k - 1], out.poles[k], k - 1, k);
+    out.poles.forEach((pole, k) => {
+      if (spans[k] !== 1 || (o.open && to - pole.i < reach && toward[k].i < pole.i)) return;
+      const dx = pole.x - toward[k].x;
+      const dz = pole.z - toward[k].z;
+      const l = Math.hypot(dx, dz) || 1;
+      pole.stay = { x: dx / l, z: dz / l };
+    });
     out.poles.forEach((pole, k) => {
       for (const p of front) if (p.side === pole.side && built(p) && Math.abs(p.i - pole.i) < 16) out.links.push({ kind: 'wires', a: { pole: k, x: pole.x, z: pole.z, y: pole.y + 6.8 }, b: end(p, pole, 3 * p.storeys - 0.5) });
     });
