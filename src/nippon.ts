@@ -23,6 +23,10 @@ import { GB } from './structures';
 import * as T from './textures';
 import { layoutPlot, toWorld } from './townKit';
 import { buildTown } from './townKitMesh';
+import { tessellateGroup } from './nipponTess';
+import { lanes, streetHouses } from './nipponLanes';
+import type { LaneHost } from './nipponLanes';
+import { paletteFor } from './structures';
 import type { TownHooks } from './townKitMesh';
 import { Fuji, snowLineFor } from './nipponFuji';
 import { drawRoadFeatures } from './nipponRoad';
@@ -156,6 +160,8 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
     const scene = new Scene(this, ctx, group);
     const steam = scene.run();
     if (!town && group.children.length === 0) return null;
+    // No big triangles: the affine texture mapping bends them (nipponTess.ts).
+    tessellateGroup(group);
     return { group, steam, crowns: scene.crowns };
   }
 
@@ -274,6 +280,39 @@ class Scene {
   }
 
   /** The car hits it (a trunk, a lantern base...). Added once per stretch. */
+  /** A rotated box the car hits (houses along the side streets), as the town kit lays its buildings: circles sharing one box. */
+  private solidBox(cx: number, cz: number, rot: number, hw: number, hd: number, y1: number): void {
+    if (!this.fresh) return;
+    const add = (this.road as unknown as { addObstacle?: (o: unknown) => void }).addObstacle;
+    if (typeof add !== 'function') return;
+    const ux = Math.cos(rot);
+    const uz = -Math.sin(rot);
+    const box = { cx, cz, ux, uz, hw, hd };
+    const long = Math.max(hw, hd) * 2;
+    const short = Math.min(hw, hd) * 2;
+    const ax = hw >= hd ? ux : Math.sin(rot);
+    const az = hw >= hd ? uz : Math.cos(rot);
+    const n = Math.max(1, Math.ceil(long / 8));
+    for (let k = 0; k < n; k++) {
+      const t = n === 1 ? 0 : (k / (n - 1) - 0.5) * Math.max(0, long - short);
+      add.call(this.road, { x: cx + ax * t, z: cz + az * t, r: Math.max(short / 2, 0.4), kind: 'house', scale: 1, y1, box, owner: -1e9 });
+    }
+  }
+
+  /** WP-towns: alleys and back lanes round the plots, houses down the side streets (nipponLanes.ts). */
+  private townLanes(): void {
+    const b = this.b;
+    const host: LaneHost = {
+      kit: { gb: this.gb, win: this.win, metal: this.gb, b, fam: 'japan', pal: paletteFor(b), night: this.night, road: this.road, ground: (x, z) => this.road.heightAt(x, z), halfNear: 4, rng: this.r },
+      road: this.road,
+      covers: (x, z, m) => !!this.fabricIndex?.covers(x, z, m),
+      solidBox: (cx, cz, rot, hw, hd, y1) => this.solidBox(cx, cz, rot, hw, hd, y1),
+      solid: (x, z, r, h) => this.solid(x, z, r, h),
+    };
+    lanes(host, this.ctx.fabric.plots);
+    streetHouses(host, this.ctx.fabric.streets);
+  }
+
   private solid(x: number, z: number, r: number, h: number): void {
     if (!this.fresh) return;
     const add = (this.road as unknown as { addObstacle?: (o: unknown) => void }).addObstacle;
@@ -344,6 +383,7 @@ class Scene {
     this.roadFeatures();
     this.fringe();
     this.fabricDressing();
+    this.townLanes();
     return this.finish(a, e);
   }
 
@@ -552,6 +592,23 @@ class Scene {
       if (!b) continue;
       const c = toWorld(p.x, p.z, p.rot, b.lx + b.w * 0.3, b.lz - b.d * 0.25);
       this.steamSrc.push({ x: c.x, y: p.y + b.h + 4.2, z: c.z, s: this.r(), n: 7 });
+    }
+    // The steam fields (yubatake) and the bathhouse roofs smoke the most.
+    for (const p of this.ctx.fabric.plots) {
+      if (p.district !== 'onsen' || p.i < run.from || p.i >= run.to) continue;
+      const lay = layoutPlot(p, 'japan');
+      for (const q of lay.props) {
+        if (q.kind !== 'yubatake') continue;
+        for (let k = 0; k < 4; k++) {
+          const c = toWorld(p.x, p.z, p.rot, q.lx + ((k + 0.5) / 4 - 0.5) * q.w * 0.8, q.lz + (this.r() - 0.5) * q.d * 0.5);
+          this.steamSrc.push({ x: c.x, y: p.y + 0.6, z: c.z, s: this.r(), n: 6 });
+        }
+      }
+      for (const b of lay.buildings)
+        if (b.jp === 'bath') {
+          const c = toWorld(p.x, p.z, p.rot, b.lx - b.w * 0.3, b.lz - b.d * 0.3);
+          this.steamSrc.push({ x: c.x, y: p.y + 4.2, z: c.z, s: this.r(), n: 7 });
+        }
     }
     const i = Math.floor((run.from + run.to) / 2);
     if (i >= this.ctx.a && i < this.ctx.e && this.r() < 0.8) {

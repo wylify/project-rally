@@ -17,6 +17,8 @@ import { GB, paletteFor } from './structures';
 import { STOREY, layoutPlot, toWorld } from './townKit';
 import type { BuildingPart, PlotLayout, PropPart } from './townKit';
 import { DEFAULT_HOOKS } from './townKitMesh';
+import { drawFixture } from './nipponFixtures';
+import { drawJapanese } from './nipponHouses';
 import type { Kit, TownHooks } from './townKitMesh';
 
 type V3 = [number, number, number];
@@ -235,6 +237,8 @@ function building(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   const storeys = Math.max(1, Math.round(h / STOREY));
   gb.at(c.x, p.y + 0.03, c.z, p.rot);
   win.at(c.x, p.y + 0.03, c.z, p.rot);
+  // The Japanese layouts' own types (nipponLayout.ts, nipponHouses.ts).
+  if (bp.jp && drawJapanese(k, bp, full)) return;
 
   if (kind === 'shrine') {
     const lay = layoutPlot(p, 'japan');
@@ -557,6 +561,7 @@ function prop(k: Kit, p: Plot, q: PropPart): void {
   const season = seasonOf(b);
   gb.at(c.x, p.y + 0.03, c.z, p.rot);
   win.at(c.x, p.y + 0.03, c.z, p.rot);
+  if (drawFixture(k, p, q)) return;
   if (p.district === 'shrine' && (q.kind === 'wood' || q.kind === 'crate' || q.kind === 'pile')) {
     // The yard of a shrine is kept clear: stone lanterns stand where stacks would.
     stoneLantern(gb, win, 0, 0, 0, night, 1);
@@ -605,7 +610,8 @@ function prop(k: Kit, p: Plot, q: PropPart): void {
 function fence(k: Kit, p: Plot, lay: PlotLayout): void {
   if (lay.fence === 'none') return;
   const { gb, win, night } = k;
-  const shrine = p.district === 'shrine' && p.kind === 'compound';
+  // (The kit's shrine compound; a temple of nipponLayout.ts has typed buildings and a roofed gate.)
+  const shrine = p.district === 'shrine' && p.kind === 'compound' && !lay.buildings.some((q) => q.jp);
   const fz = p.d / 2 - 0.3;
   const c = toWorld(p.x, p.z, p.rot, 0, fz);
   gb.at(c.x, p.y + 0.03, c.z, p.rot);

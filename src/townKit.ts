@@ -12,6 +12,8 @@
 import type { Family } from './biomes';
 import type { Fabric, FabricRoad, Link, Plot, Street } from './fabric';
 import { industrialExtras } from './industryPlots';
+import { layoutJapan } from './nipponLayout';
+import type { JpProp, JpType } from './nipponLayout';
 import { stream } from './noise';
 import type { Obstacle } from './stage';
 
@@ -33,9 +35,11 @@ export interface BuildingPart {
   h: number;
   roof: Roof;
   seed: number;
+  /** Japanese family: which kind of building (nipponLayout.ts). */
+  jp?: JpType;
 }
 
-export type PropKind = 'crate' | 'barrel' | 'container' | 'pile' | 'tank' | 'shrub' | 'tree' | 'rubble' | 'pallet' | 'wood' | 'pump' | 'sign' | 'crane' | 'wagon' | 'hull';
+export type PropKind = 'crate' | 'barrel' | 'container' | 'pile' | 'tank' | 'shrub' | 'tree' | 'rubble' | 'pallet' | 'wood' | 'pump' | 'sign' | 'crane' | 'wagon' | 'hull' | JpProp;
 
 /** A prop standing on a plot: an axis-aligned (local) block w x d x h. */
 export interface PropPart {
@@ -83,6 +87,8 @@ export function layoutPlot(p: Plot, fam: Family): PlotLayout {
   const r = stream(p.seed, LAYOUT_SALT);
   const jp = fam === 'japan';
   const out: PlotLayout = { wall: p.drop > 1.5, buildings: [], props: [], cars: [], fence: 'none', fenceH: 0, gate: null };
+  // The Japanese family's own layouts (small units, temples, onsen, farmsteads); a shrine keeps the kit's compound.
+  if (jp && !(p.kind === 'compound' && p.district === 'shrine' && p.seed % 3 === 0)) return layoutJapan(p, out);
   const { w, d } = p;
   const m = jp ? 0.3 : 0.6;
   const roofOf = (bw: number): Roof => {
