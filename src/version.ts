@@ -15,6 +15,18 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    // Draft: the package.json version is bumped at release.
+    version: '0.28.0',
+    date: '2026-12-12',
+    title: 'Rust Yards and Docklands',
+    notes: [
+      'Two new industrial landscapes: Rust Yards, with steelworks, scrapyards and rail yards, and Docklands, with quays, container stacks and dry docks by the sea. Their roads run through brick towns, past blast furnaces and cranes, with ships alongside.',
+      'Roads that follow the town: short stages that are packed from start to finish, and longer ones with busy works and harbors between open farmland and quiet shore.',
+      'New things to drive through: halls you pass straight through, drift pads round the tight corners, rail crossings and raised loading yards with ramps. The co-driver calls them: "into hall", "over rails", "ramp up" and "ramp down".',
+      'Six new ready-made stages, a five-round Iron & Harbor Cup championship, and both lands now show up in new seeds, the stage builder, endless runs and the menu backdrop.',
+    ],
+  },
+  {
     version: '0.27.0',
     date: '2026-12-11',
     title: 'Trail mode',

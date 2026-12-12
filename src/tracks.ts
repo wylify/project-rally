@@ -80,6 +80,19 @@ export const TRACKS: TrackSpec[] = [
   base({ id: 'cloudforest-summer', name: 'Misty Ascent', biome: 'cloudforest', season: 'summer', seed: 12917, twist: 0.65, elevation: 1.3, climb: 150, width: [2.8, 3.5], town: 0.2, farms: 0.3, bridges: 1, puddles: 1, ditch: 0.8, fords: 1, switchbacks: 0.3, length: 3600 }),
   base({ id: 'skyridge-summer', name: 'Above the Clouds', biome: 'skyridge', season: 'summer', seed: 40503, twist: 0.72, elevation: 1.5, climb: 210, width: [3.0, 3.6], farms: 0, puddles: 0.3, ditch: 0.3, barrier: 'wall', switchbacks: 0.5, surfaces: [[0, 'tarmac'], [0.35, 'gravel']], length: 3800 }),
   base({ id: 'cloudline-spring', name: 'Through the Veil', biome: 'cloudline', season: 'spring', seed: 27449, twist: 0.55, elevation: 1.35, climb: -140, width: [2.9, 3.6], town: 0.25, farms: 0.35, bridges: 1, jumps: 1, puddles: 0.8, ditch: 0.6, surfaces: [[0.5, 'tarmac']], length: 3500 }),
+  // Era 2 (0.28 industrial, 0.29 Japan): picked from seeds by scripts/era2-pick.ts, written by scripts/era2-fixed.ts.
+  base({ id: 'ironworks-sprint', name: 'Slag Sprint', biome: 'ironworks', season: 'autumn', seed: 1744, length: 2539, twist: 0.12, elevation: 1, climb: -7, width: [2.65, 3.132], town: -1, farms: 0.031, bridges: 0, jumps: 1, puddles: 0.521, ditch: 0.573, pace: 'compact', crossings: 1 }),
+  base({ id: 'ironworks-foundry', name: 'Foundry Crossing', biome: 'ironworks', season: 'winter', seed: 1411, length: 3657, twist: 0.794, elevation: 0.241, climb: 0, width: [3.482, 3.888], town: -1, farms: 0.023, bridges: 0, jumps: 2, puddles: 0.338, ditch: 0.613, fords: 1, pace: 'core' }),
+  base({ id: 'ironworks-belt', name: 'Rust Belt Run', biome: 'ironworks', season: 'summer', seed: 10920, length: 4352, twist: 0.515, elevation: 0.582, climb: -124, width: [3.13, 3.512], town: -1, farms: 0.025, bridges: 1, jumps: 2, puddles: 0.641, ditch: 0.015, surfaces: [[0, 'tarmac'], [0.309724, 'gravel'], [0.661818, 'tarmac']], pace: 'pearls' }),
+  base({ id: 'docks-dash', name: 'Dockyard Dash', biome: 'docks', season: 'summer', seed: 1023836, length: 2617, twist: 0.568, elevation: 0.11, climb: 0, width: [3.073, 3.464], town: -1, farms: 0.014, bridges: 1, jumps: 0, puddles: 0.908, ditch: 0.302, coast: { side: 1, cliffs: 0.08 }, surfaces: [[0, 'tarmac'], [0.382029, 'gravel'], [0.770351, 'tarmac']], fords: 1, pace: 'compact' }),
+  base({ id: 'docks-harbor', name: 'Harborside Crossing', biome: 'docks', season: 'autumn', seed: 1015807, length: 3809, twist: 0.64, elevation: 0.333, climb: 43, width: [2.773, 3.002], town: -1, farms: 0.012, bridges: 0, jumps: 2, puddles: 0.436, ditch: 0.86, coast: { side: -1, cliffs: 0.08 }, surfaces: [[0, 'tarmac'], [0.332319, 'gravel'], [0.709957, 'tarmac']], pace: 'core' }),
+  base({ id: 'docks-quay', name: 'Quayside Finale', biome: 'docks', season: 'spring', seed: 1000230, length: 4130, twist: 0.329, elevation: 0.31, climb: 45, width: [2.984, 3.451], town: -1, farms: 0.018, bridges: 1, jumps: 0, puddles: 0.339, ditch: 0.221, coast: { side: 1, cliffs: 0.08 }, surfaces: [[0, 'tarmac'], [0.424981, 'gravel'], [0.73769, 'tarmac']], pace: 'crescendo' }),
+  base({ id: 'touge-momiji', name: 'Momiji Sprint', biome: 'touge', season: 'autumn', seed: 2007966, length: 2493, twist: 0.571, elevation: 1.254, climb: 0, width: [3.327, 3.493], town: -1, farms: 0.134, bridges: 0, jumps: 0, puddles: 0.783, ditch: 0.831, pace: 'compact' }),
+  base({ id: 'touge-shrine', name: 'Shrine Gate Pass', biome: 'touge', season: 'spring', seed: 2000936, length: 3949, twist: 0.798, elevation: 1.097, climb: 0, width: [3.702, 3.994], town: -1, farms: 0.078, bridges: 0, jumps: 2, puddles: 0.873, ditch: 0.926, fords: 2, switchbacks: 0.307, ladder: true, pace: 'core' }),
+  base({ id: 'touge-snow', name: 'Snow Country Touge', biome: 'touge', season: 'winter', seed: 2016735, length: 4268, twist: 0.84, elevation: 0.799, climb: 0, width: [2.744, 3.145], town: -1, farms: 0.131, bridges: 0, jumps: 1, puddles: 0.989, ditch: 0.313, switchbacks: 0.351, ladder: true, pace: 'pearls' }),
+  base({ id: 'sakura-hanami', name: 'Hanami Dash', biome: 'sakura', season: 'spring', seed: 3036052, length: 2597, twist: 0.098, elevation: 0.659, climb: 0, width: [2.796, 3.383], town: -1, farms: 0.428, bridges: 0, jumps: 0, puddles: 0.955, ditch: 0.206, pace: 'compact' }),
+  base({ id: 'sakura-lanes', name: 'Lantern Lanes', biome: 'sakura', season: 'autumn', seed: 3015628, length: 3745, twist: 0.887, elevation: 0.444, climb: 0, width: [3.439, 4.03], town: -1, farms: 0.541, bridges: 0, jumps: 0, puddles: 0.747, ditch: 0.046, viaducts: 1, hilltop: true, pace: 'core' }),
+  base({ id: 'sakura-paddies', name: 'Paddy Terraces', biome: 'sakura', season: 'summer', seed: 3010152, length: 4106, twist: 0.045, elevation: 0.769, climb: 0, width: [3.331, 3.997], town: -1, farms: 0.446, bridges: 1, jumps: 1, puddles: 0.402, ditch: 0.678, viaducts: 1, hilltop: true, pace: 'crescendo' }),
 ];
 
 /** What each fixed stage is built to: twistiness, elevation and hairpin width
@@ -115,6 +128,18 @@ export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
   'cloudforest-summer': [4, 5],
   'skyridge-summer': [5, 5, 'tight'],
   'cloudline-spring': [4, 5],
+  'ironworks-sprint': [1, 4],
+  'ironworks-foundry': [4, 2],
+  'ironworks-belt': [3, 3],
+  'docks-dash': [3, 1],
+  'docks-harbor': [4, 2],
+  'docks-quay': [2, 2],
+  'touge-momiji': [3, 5],
+  'touge-shrine': [4, 4],
+  'touge-snow': [5, 3],
+  'sakura-hanami': [1, 3],
+  'sakura-lanes': [5, 2],
+  'sakura-paddies': [1, 3],
 };
 
 /** The levels a spec gets when none are chosen: from the table for a fixed
@@ -280,6 +305,9 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
   return spec;
 }
 
+/** How full the road is, in a few words (era-2 stages). */
+const PACE_LABEL: Record<NonNullable<TrackSpec['pace']>, string> = { compact: 'PACKED', core: 'CITY CORE', pearls: 'STRING OF TOWNS', crescendo: 'BUILDS UP', outskirts: 'OUTSKIRTS' };
+
 /** One line describing a spec, e.g. "SPRING · 3.2 KM · T4 TWISTY · E3 HILLY · NARROW". */
 export function describeSpec(s: TrackSpec): string {
   const parts = [SEASON_LABEL[s.season], `${(s.length / 1000).toFixed(1)} KM`];
@@ -287,8 +315,9 @@ export function describeSpec(s: TrackSpec): string {
   parts.push(twistLabel(l.twist), hillLabel(l.hills));
   if (l.hairpins !== 'mixed') parts.push(`${HAIRPIN_LABEL[l.hairpins].split(' ')[0]} HAIRPINS`);
   if (s.coast?.until !== undefined) parts.push(s.reverse ? 'SUMMIT TO SHORE' : 'SHORE TO SUMMIT');
-  else if (s.coast) parts.push(s.coast.cliffs < 0.4 ? 'BEACH' : 'COASTAL');
-  if (s.switchbacks !== undefined) parts.push('SWITCHBACKS');
+  else if (s.coast) parts.push(s.biome === 'docks' ? 'HARBOR' : s.coast.cliffs < 0.4 ? 'BEACH' : 'COASTAL');
+  if (s.switchbacks !== undefined) parts.push(s.ladder ? 'TOUGE LADDER' : 'SWITCHBACKS');
+  if (s.pace) parts.push(PACE_LABEL[s.pace]);
   if (s.crossings) parts.push('CROSSOVER');
   if (s.surfaces) parts.push('MIXED SURFACE');
   if (s.fords) parts.push('FORDS');
@@ -364,6 +393,30 @@ export const CHAMPIONSHIPS: Championship[] = [
       { spec: 'beach-summer', time: 'noon', weather: 'clear', title: 'BEACH' },
       { spec: 'harbour-autumn', time: 'morning', weather: 'cloudy', title: 'HARBOR' },
       { spec: 'coast-sea', time: 'sunset', weather: 'clear', title: 'CLIFFS' },
+    ],
+  },
+  {
+    id: 'iron-harbor-cup',
+    name: 'Iron & Harbor Cup',
+    blurb: 'five rounds from the steelworks to the quay · lowest total time wins',
+    stages: [
+      { spec: 'ironworks-sprint', time: 'morning', weather: 'cloudy', title: 'SLAG' },
+      { spec: 'ironworks-foundry', time: 'night', weather: 'clear', title: 'FOUNDRY' },
+      { spec: 'ironworks-belt', time: 'noon', weather: 'clear', title: 'RUST BELT' },
+      { spec: 'docks-dash', time: 'golden', weather: 'clear', title: 'DOCKYARD' },
+      { spec: 'docks-quay', time: 'sunset', weather: 'precip', title: 'THE QUAY' },
+    ],
+  },
+  {
+    id: 'sakura-cup',
+    name: 'Sakura Cup',
+    blurb: 'five rounds through shrines, paddies and mountain passes in every season · lowest total time wins',
+    stages: [
+      { spec: 'sakura-hanami', time: 'morning', weather: 'clear', title: 'HANAMI' },
+      { spec: 'touge-shrine', time: 'noon', weather: 'cloudy', title: 'SHRINE GATE' },
+      { spec: 'sakura-paddies', time: 'golden', weather: 'clear', title: 'PADDIES' },
+      { spec: 'touge-momiji', time: 'sunset', weather: 'clear', title: 'MOMIJI' },
+      { spec: 'touge-snow', time: 'night', weather: 'clear', title: 'SNOW COUNTRY' },
     ],
   },
 ];
