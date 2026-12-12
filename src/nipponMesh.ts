@@ -20,6 +20,7 @@ import type { BuildingPart, PlotLayout, PropPart } from './townKit';
 import { DEFAULT_HOOKS } from './townKitMesh';
 import { drawFixture } from './nipponFixtures';
 import { drawJapanese } from './nipponHouses';
+import { gardenTrees } from './nipponTrees';
 import type { Kit, TownHooks } from './townKitMesh';
 
 type V3 = [number, number, number];
@@ -569,22 +570,14 @@ function prop(k: Kit, p: Plot, q: PropPart): void {
     return;
   }
   if (q.kind === 'tree') {
-    // A garden tree: sakura in spring, maple in autumn, persimmon on a few, or a pine of the garden.
+    // A garden tree (sakura, maple or a clipped pine), drawn from the tree cards with the stretch's other trees.
     const kind = Math.floor(r() * 4);
-    gb.surf = SURF.TIMBER;
-    gb.cylinder(0, 0, 0.2, 0, q.h * 0.5, 0x3a2c28, 0, 0, 6);
-    const bare = b.bareTrees === true;
-    if (bare) {
-      for (const [dx, dz] of [[-0.8, 0], [0.8, 0.2], [0, -0.8]]) beam(gb, { x: 0, y: q.h * 0.4, z: 0 }, { x: dx, y: q.h * 0.85, z: dz }, 0.12, 0x3a2c28);
-      return;
+    gardenTrees.push({ x: c.x, y: p.y, z: c.z, h: q.h, kind: kind === 3 ? 'matsu' : kind === 2 ? 'maple' : 'sakura' });
+    // (A few are persimmons, hung with fruit in autumn.)
+    if (kind === 2 && season === 'autumn' && b.bareTrees !== true) {
+      const s = q.h / 5;
+      for (let i = 0; i < 6; i++) blob(gb, (r() - 0.5) * 2.4 * s, q.h * (0.4 + r() * 0.3), (r() - 0.5) * 2 * s, 0.14, 0xf08a1e, 0xd06a14, 1, 5);
     }
-    const col =
-      kind === 3 ? [0x3a7a34, 0x2a5e2a] : season === 'spring' ? [b.blossom?.color ?? 0xf4b8cc, b.blossom?.color2 ?? 0xe89ab4] : season === 'autumn' ? [0xd0361c, 0xa02a14] : [0x4a8a34, 0x2e6a26];
-    const s = q.h / 5;
-    blob(gb, 0, q.h * 0.62, 0, 2.0 * s, col[0], col[1], 0.7);
-    blob(gb, 1.1 * s, q.h * 0.5, 0.5 * s, 1.3 * s, mul(col[0], 1.05), col[1], 0.7);
-    blob(gb, -1.0 * s, q.h * 0.55, -0.4 * s, 1.4 * s, col[0], mul(col[1], 0.9), 0.7);
-    if (kind === 2 && season !== 'spring') for (let i = 0; i < 6; i++) blob(gb, (r() - 0.5) * 2.4 * s, q.h * (0.4 + r() * 0.3), (r() - 0.5) * 2 * s, 0.22, 0xf08a1e, 0xd06a14, 1, 5);
     return;
   }
   if (q.kind === 'shrub') {

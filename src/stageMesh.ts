@@ -327,6 +327,8 @@ export interface CardInst extends Inst {
   w: number;
   h: number;
   wind: number;
+  /** A garden tree: a sakura that keeps the field shape and is not turned to the road. */
+  free?: boolean;
 }
 
 /** Keeps each sakura shape's instances apart from the cards and each other. */
@@ -349,7 +351,8 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
   list.forEach((it, i) => {
     let k = (Math.floor(it.x / cell) + 500) * 1000 + Math.floor(it.z / cell) + 500;
     if (it.w === TREE_DIM.sakura[0] && it.h === TREE_DIM.sakura[1]) {
-      const { kind, yaw } = byRoad ? roadSide(it.x, it.y, it.z) : { kind: 'field' as const, yaw: null };
+      // A garden tree (`free`) is always the field shape, so they all share one mesh per cell.
+      const { kind, yaw } = byRoad && !it.free ? roadSide(it.x, it.y, it.z) : { kind: 'field' as const, yaw: null };
       kinds[i] = kind;
       if (yaw !== null) yaws[i] = yaw + (((it.rot * 7.13) % 1) - 0.5) * 0.45;
       // Coarser cells for these, so three shapes don't mean three times the draw calls.

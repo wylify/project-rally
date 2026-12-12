@@ -545,6 +545,75 @@ export function mapleCard(seed: number, col: number, col2: number, tip: number, 
   return card(c);
 }
 
+// ---------------------------------------------------------------------- garden pine
+
+/** A garden pine (matsu): a kinked, leaning trunk under a few flat clouds of needles. */
+export function matsuCard(seed: number, trunk: number, snow: boolean): THREE.Texture {
+  const W = 192;
+  const H = 192;
+  const [c, ctx] = makeCanvas(W, H);
+  const rnd = mulberry32(seed);
+  const tr = hex(mix(trunk, 0x3a2a24, 0.5));
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const stem = (pts: [number, number][], w: number) => {
+    for (let i = 0; i + 1 < pts.length; i++) {
+      ctx.strokeStyle = shade(tr, 0.8 + rnd() * 0.4);
+      ctx.lineWidth = w * (1 - (0.45 * i) / pts.length);
+      ctx.beginPath();
+      ctx.moveTo(...pts[i]);
+      ctx.lineTo(...pts[i + 1]);
+      ctx.stroke();
+    }
+  };
+  stem([[98, H], [92, 160], [108, 128], [90, 96], [100, 66], [94, 40]], 13);
+  stem([[104, 134], [136, 122], [152, 106]], 6);
+  stem([[94, 104], [62, 92], [44, 76]], 5.5);
+  stem([[96, 76], [128, 70], [140, 60]], 4.5);
+  // Clouds: centre, half width, half height (flat underneath).
+  const pads: [number, number, number, number][] = [
+    [152, 100, 34, 17],
+    [42, 70, 36, 18],
+    [140, 54, 32, 16],
+    [68, 122, 27, 13],
+    [96, 30, 42, 21],
+  ];
+  const light = hex(0x5a8a3c);
+  const body = hex(0x35662e);
+  const deep = hex(0x1c3e24);
+  for (const [px, py, rx, ry] of pads) {
+    const n = Math.round(rx * ry * 0.75);
+    for (let i = 0; i < n; i++) {
+      // A dome on a flat base.
+      const u = rnd() * 2 - 1;
+      const top = Math.sqrt(1 - u * u);
+      const v = rnd();
+      const x = px + u * rx + (rnd() - 0.5) * 3;
+      const y = py + ry * 0.35 - v * top * ry * 1.25 + (rnd() - 0.5) * 3;
+      const col = v > 0.68 ? light : v > 0.25 ? body : deep;
+      ctx.fillStyle = snow && v > 0.72 ? rgb(0.91, 0.93, 0.97) : shade(col, 0.85 + rnd() * 0.3);
+      ctx.fillRect(x - 3, y - 1, 6, 2.4);
+      ctx.fillRect(x - 1, y - 2.5, 2.2, 4.5);
+    }
+  }
+  return card(c);
+}
+
+// ---------------------------------------------------------------------- garden trees
+
+/** A small tree of a garden, temple court or farm yard: where the town's drawing
+ *  asks for one (nipponMesh.ts, nipponSites.ts), `h` metres tall. */
+export interface GardenTree {
+  x: number;
+  y: number;
+  z: number;
+  h: number;
+  kind: 'sakura' | 'maple' | 'matsu';
+}
+
+/** The stretch being built collects them here; the set piece draws them from its cards (nippon.ts). */
+export const gardenTrees: GardenTree[] = [];
+
 // ---------------------------------------------------------------------- per season
 
 /** Sheets for the sakura in the season the biome is dressed for. */
