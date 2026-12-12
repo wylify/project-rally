@@ -17,6 +17,7 @@ import type { Biome, DistrictKind, Family } from './biomes';
 import { CORE } from './districts';
 import type { Fullness } from './districts';
 import { densityAt, districtAt } from './districts';
+import { FOOT_CLEAR, FOOT_DECK, FOOT_OFF, inFootbridge, type Footbridge } from './yards';
 import { clamp, lerp, smoothstep, stream } from './noise';
 
 const FABRIC_SALT = 0x0b1a5e77;
@@ -87,6 +88,8 @@ export interface Link {
   b: End;
   /** It passes over the road: its underside stays at least this high. */
   over?: number;
+  /** The road sample it stands at, for one that hangs on no plot or pole (a footbridge). */
+  i?: number;
 }
 
 /** A spot for small things beside the road: parked cars, bins, vending machines, signs. */
@@ -251,6 +254,8 @@ export interface FabricOptions {
   prior?: Plot[];
   /** First plot id (so ids stay unique along an endless road). */
   firstId?: number;
+  /** Japan: where the pedestrian overpasses cross (yards.ts). */
+  footbridges?: Footbridge[];
 }
 
 /** The fabric along road samples [from, to). */
@@ -413,11 +418,21 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
     const roadY = Math.max(road.ys[a.i], road.ys[c.i]);
     let kind: LinkKind | null = null;
     if (fam === 'industrial' && r() < 0.35 * dd) kind = r() < 0.5 ? 'gantry' : a.district === 'steelworks' ? 'conveyor' : 'pipe';
-    if (fam === 'japan' && r() < 0.3 * dd) kind = a.district === 'machi' && r() < 0.4 ? 'arcade' : 'overpass';
+    // Japan: shopping arcades only; its footbridges are placed by yards.ts (below).
+    if (fam === 'japan' && r() < 0.3 * dd) kind = a.district === 'machi' && r() < 0.4 ? 'arcade' : null;
     if (!kind) continue;
+    // (No arcade where a footbridge stands.)
+    if (o.footbridges?.some((f) => Math.abs(f.i - a.i) < 20)) continue;
     const over = roadY + (kind === 'arcade' ? 4.8 : 5.6);
     const up = Math.max(over - Math.min(a.y, c.y) + 0.2, 3);
     out.links.push({ kind, a: end(a, c, up), b: end(c, a, up), over });
+  }
+  // Pedestrian overpasses: from deck end to deck end over the road (side +1 first).
+  for (const f of o.footbridges ?? []) {
+    if (f.i < from || f.i >= to) continue;
+    const y = road.ys[f.i] + FOOT_DECK;
+    const at = (side: number) => ({ ...sideAt(f.i, side, road.halfAt(f.i) + FOOT_OFF), y });
+    out.links.push({ kind: 'overpass', a: at(1), b: at(-1), over: road.ys[f.i] + FOOT_CLEAR, i: f.i });
   }
   // Front row to the row behind: steps between their levels, pipes in industry.
   for (const p of plots) {
@@ -450,7 +465,10 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
     for (let s = -p.w / 2 + 3; s < p.w / 2 - 2; s += 5 + r() * 7) {
       if (r() > 0.55) continue;
       const q = toWorld(p.x, p.z, p.rot, s, p.d / 2 + set * 0.55);
-      out.slots.push({ x: q.x, z: q.z, rot: p.rot + (r() < 0.5 ? 0 : Math.PI / 2), kind: set > 3.5 && p.kind !== 'garden' && r() < 0.5 ? 'car' : 'small', plot: p.id });
+      const slot: Slot = { x: q.x, z: q.z, rot: p.rot + (r() < 0.5 ? 0 : Math.PI / 2), kind: set > 3.5 && p.kind !== 'garden' && r() < 0.5 ? 'car' : 'small', plot: p.id };
+      const ni = o.footbridges?.length ? road.nearestIndex(q.x, q.z) : -1;
+      if (ni >= 0 && inFootbridge(o.footbridges!, ni, road.distanceToRoad(q.x, q.z), road.halfAt(ni))) continue;
+      out.slots.push(slot);
     }
   }
   return out;

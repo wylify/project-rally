@@ -76,6 +76,8 @@ export interface YardPlan {
   /** Rock sheds: a roof, a wall on the hill side, columns open to the valley (`side`). */
   sheds: CoveredSpan[];
   gutters: Gutter[];
+  /** Pedestrian overpasses in the towns (Japan): the deck crosses the road at sample `i`. */
+  footbridges: Footbridge[];
   /** Narrow roads raised between the paddies. */
   dykes: { a: number; b: number }[];
   /** Oil and diesel spilt on the inside of industrial corners: slippery under a wheel. */
@@ -84,6 +86,10 @@ export interface YardPlan {
   canyons: { a: number; b: number }[];
   /** Docklands: flat-out runs along the harbour (the sea on `side`), bollards where the water comes right up to the road. */
   quays: { a: number; b: number; side: 1 | -1; bollards: number[] }[];
+}
+
+export interface Footbridge {
+  i: number;
 }
 
 export interface Spill {
@@ -95,16 +101,32 @@ export interface Spill {
 }
 
 export function emptyYards(): YardPlan {
-  return { halls: [], pads: [], rails: [], raised: [], torii: [], sheds: [], gutters: [], dykes: [], spills: [], canyons: [], quays: [] };
+  return { halls: [], pads: [], rails: [], raised: [], torii: [], sheds: [], footbridges: [], gutters: [], dykes: [], spills: [], canyons: [], quays: [] };
 }
 
 export function yardsEmpty(p: YardPlan): boolean {
-  return !p.halls.length && !p.pads.length && !p.rails.length && !p.raised.length && !p.torii.length && !p.sheds.length && !p.gutters.length && !p.dykes.length && !p.spills.length && !p.canyons.length && !p.quays.length;
+  return !p.halls.length && !p.pads.length && !p.rails.length && !p.raised.length && !p.torii.length && !p.sheds.length && !p.footbridges.length && !p.gutters.length && !p.dykes.length && !p.spills.length && !p.canyons.length && !p.quays.length;
 }
 
-/** Torii: the gates' posts stand this far out from the road's edge, their beam this high (m). */
+/** Torii: the gates' posts stand this far out from the road's edge, their beam this high (m).
+ *  (High enough that the lower tie beam, 1.3 m under it, clears the camera.) */
 export const TORII_POST = 0.9;
-export const TORII_BEAM = 5.2;
+export const TORII_BEAM = 5.8;
+/** A run's length (m): a few gates at a shrine approach, not a tunnel of them. */
+const TORII_MIN = 15;
+const TORII_MAX = 25;
+/** Rock sheds only where the land on the wall side stands this high over the road, within SHED_REACH of its middle (m). */
+export const SHED_RISE = 4.5;
+export const SHED_REACH = 15;
+/** Footbridges: the deck's floor and underside over the road, the stairs' centre line out from the road's
+ *  edge, and how far along the road a flight runs (m). The stairs run forward on side +1, back on side -1. */
+export const FOOT_DECK = 5.4;
+export const FOOT_CLEAR = 5.05;
+export const FOOT_OFF = 1.5;
+export const FOOT_W = 1.5;
+export const FOOT_RUN = 10;
+/** The districts that are towns (footbridges stand only here). */
+const TOWN_DISTRICTS: DistrictKind[] = ['machi', 'onsen', 'castle'];
 /** Gates apart along a run (m). */
 export const TORII_STEP = 5;
 /** Rock sheds: roof over the road, the hill wall and the valley columns out from its edge (m). */
@@ -363,29 +385,20 @@ export function oilSurface(road: Surface): Surface {
   return { ...road, name: 'oil', grip: road.grip * 0.5, falloff: road.falloff * 0.85 };
 }
 
-/** How much higher the land is on side +1 than on side -1 at sample i (m). */
-function sideRise(r: YardRoad, i: number): number {
-  let d = 0;
-  for (const off of [8, 14, 22]) {
-    const o = r.halfAt(i) + off;
-    d += r.landAt(r.xs[i] - r.dzs[i] * o, r.zs[i] + r.dxs[i] * o) - r.landAt(r.xs[i] + r.dzs[i] * o, r.zs[i] - r.dxs[i] * o);
-  }
-  return d / 3;
-}
-
 function planJapan(plan: YardPlan, r: YardRoad, b: Biome, kindAt: (i: number) => DistrictKind | null, corners: PaceNote[], lo: number, hi: number, rng: () => number, roll: (perKm: number, km: number) => number, open: (a: number, e: number) => boolean, taken: [number, number][]): void {
   const km = (hi - lo) / 1000;
-  // Torii runs: a straight in a shrine approach (at least one where there is one).
+  // Torii runs: now and then, a short straight of gates at a shrine approach.
   {
     const cands: { a: number; b: number }[] = [];
     for (let i = lo + 30; i < hi - 60; i += 5) {
       if (kindAt(i) !== 'shrine') continue;
-      let e = i + 30;
+      let e = i + TORII_MIN;
       if (!straight(r, i, e, 0.03)) continue;
-      while (e < i + 80 && e + 5 < hi && straight(r, e - 6, e + 5, 0.03)) e += 5;
+      while (e < i + TORII_MAX && e + 5 < hi && straight(r, e - 6, e + 5, 0.03)) e += 5;
       cands.push({ a: i, b: e });
     }
-    const want = Math.max(cands.length ? 1 : 0, roll(b.spans?.torii ?? 0, km));
+    // One at most in a stretch: rarely more than one on a stage.
+    const want = Math.min(1, roll(b.spans?.torii ?? 0, km));
     for (let k = cands.length - 1; k > 0; k--) {
       const j = Math.floor(rng() * (k + 1));
       [cands[k], cands[j]] = [cands[j], cands[k]];
@@ -397,26 +410,7 @@ function planJapan(plan: YardPlan, r: YardRoad, b: Biome, kindAt: (i: number) =>
       taken.push([c.a - 40, c.b + 40]);
     }
   }
-  // Rock sheds: where the road runs along a steep slope, open to the valley.
-  {
-    const want = roll(b.spans?.shed ?? 0, km);
-    const cands: { a: number; b: number; side: 1 | -1; rise: number }[] = [];
-    for (let i = lo + 40; i < hi - 90; i += 10) {
-      const len = 30 + Math.floor(rng() * 40);
-      if (!straight(r, i, i + len, 0.12)) continue;
-      const rise = [i, i + (len >> 1), i + len].map((j) => sideRise(r, j));
-      // The same side higher all along, and steeply.
-      if (!(rise.every((x) => x > 6) || rise.every((x) => x < -6))) continue;
-      cands.push({ a: i, b: i + len, side: rise[0] > 0 ? -1 : 1, rise: Math.min(...rise.map(Math.abs)) });
-    }
-    cands.sort((p, q) => q.rise - p.rise);
-    for (const c of cands) {
-      if (plan.sheds.length >= want) break;
-      if (!open(c.a - 30, c.b + 30) || !roomBeside(r, c.a, c.b, () => SHED_HALF + SHED_WALL + 2)) continue;
-      plan.sheds.push({ a: c.a, b: c.b, kind: 'shed', side: c.side });
-      taken.push([c.a - 50, c.b + 50]);
-    }
-  }
+  // (Rock sheds and footbridges need the finished ground: pickStructures.)
   // Paddy dykes: a straight-ish stretch through the terraces, narrow and raised.
   {
     let terraceKm = 0;
@@ -455,6 +449,100 @@ function planJapan(plan: YardPlan, r: YardRoad, b: Biome, kindAt: (i: number) =>
   }
 }
 
+/** Sheds and footbridges have their own streams: they are chosen late, once the ground is made. */
+const SHED_SALT = 0x5ed0c11f;
+const FOOT_SALT = 0x0f007b1d;
+
+/**
+ * Rock sheds and footbridges (Japan), chosen once the road's heights and the ground beside it
+ * are final: `ground(i, side, off)` is the height `off` m from the road at sample i on `side`
+ * (as `sideOf`), `ys` the road's. `open(a, e)` says whether samples [a, e] are free for one.
+ *  - A rock shed only where the land rises SHED_RISE over the road within SHED_REACH on one
+ *    side all along it (its wall goes there) and not on the other (its columns look out there).
+ *  - A footbridge in a town, on a straight, where both stairs land on level verge.
+ */
+export function pickStructures(r: YardRoad, b: Biome, ys: ArrayLike<number>, kindAt: (i: number) => DistrictKind | null, ground: (i: number, side: number, off: number) => number, lo: number, hi: number, seed: number, open: (a: number, e: number) => boolean): { sheds: CoveredSpan[]; footbridges: Footbridge[] } {
+  const sheds: CoveredSpan[] = [];
+  const footbridges: Footbridge[] = [];
+  if (b.family !== 'japan') return { sheds, footbridges };
+  const sr = stream(seed, SHED_SALT);
+  const rate = b.spans?.shed ?? 0;
+  if (rate > 0) {
+    // Which side (±1) is a hill at sample i, or 0: neither, or both.
+    const seen = new Map<number, number>();
+    const hillAtSide = (i: number): number => {
+      let v = seen.get(i);
+      if (v !== undefined) return v;
+      const half = Math.max(r.halfAt(i), SHED_HALF);
+      const up = (s: number) => [half + SHED_WALL + 2, half + 6, 12, SHED_REACH].some((o) => ground(i, s, Math.min(o, SHED_REACH)) - ys[i] >= SHED_RISE);
+      const low = (s: number) => ground(i, s, half + 5) - ys[i] < 2;
+      v = up(1) && low(-1) ? 1 : up(-1) && low(1) ? -1 : 0;
+      seen.set(i, v);
+      return v;
+    };
+    const cands: { a: number; b: number; hill: number; score: number }[] = [];
+    for (let i = lo + 20; i < hi - 50; i += 4) {
+      const hill = hillAtSide(i);
+      const k = kindAt(i);
+      if (!hill || (k && TOWN_DISTRICTS.includes(k))) continue;
+      let e = i;
+      while (e < i + 60 && e + 3 < hi && hillAtSide(e + 3) === hill) e += 3;
+      if (e - i < 24 || !straight(r, i, e, 0.12)) continue;
+      cands.push({ a: i, b: e, hill, score: e - i + sr() * 20 });
+    }
+    cands.sort((p, q) => q.score - p.score);
+    const km = (hi - lo) / 1000;
+    const want = Math.floor(rate * km) + (sr() < (rate * km) % 1 ? 1 : 0);
+    for (const c of cands) {
+      if (sheds.length >= want) break;
+      if (sheds.some((h) => c.a < h.b + 90 && c.b > h.a - 90)) continue;
+      if (!open(c.a - 10, c.b + 10) || !roomBeside(r, c.a, c.b, () => SHED_HALF + SHED_WALL + 2)) continue;
+      // Every metre of it against the hill, not only where the scan looked.
+      let all = true;
+      for (let j = c.a; all && j <= c.b; j++) all = hillAtSide(j) === c.hill;
+      if (all) sheds.push({ a: c.a, b: c.b, kind: 'shed', side: c.hill > 0 ? -1 : 1 });
+    }
+  }
+  // Footbridges: one in each town the road passes through, a second in a long one.
+  const fr = stream(seed, FOOT_SALT);
+  const lands = (i: number): boolean => {
+    for (const s of [-1, 1])
+      for (let k = 0; k <= FOOT_RUN; k += 2) {
+        const j = i + s * k;
+        if (Math.abs(ground(j, s, r.halfAt(j) + FOOT_OFF) - ys[j]) > 0.6) return false;
+      }
+    return true;
+  };
+  const isTown = (i: number) => {
+    const k = kindAt(i);
+    return !!k && TOWN_DISTRICTS.includes(k);
+  };
+  for (let i = lo; i < hi; i++) {
+    if (!isTown(i)) continue;
+    let e = i;
+    while (e + 1 < hi && isTown(e + 1)) e++;
+    const cands: number[] = [];
+    for (let j = i + 20; j <= e - 20; j += 4) {
+      if (!straight(r, j - FOOT_RUN - 3, j + FOOT_RUN + 3, 0.03) || !open(j - FOOT_RUN - 6, j + FOOT_RUN + 6)) continue;
+      if (sheds.some((h) => j > h.a - 40 && j < h.b + 40)) continue;
+      if (lands(j) && roomBeside(r, j - FOOT_RUN, j + FOOT_RUN, (q) => r.halfAt(q) + FOOT_OFF + 1.5)) cands.push(j);
+    }
+    const want = e - i > 450 ? 2 : e - i > 120 ? 1 : 0;
+    for (let n = 0; n < want && cands.length; n++) {
+      const j = cands[Math.floor(fr() * cands.length)];
+      footbridges.push({ i: j });
+      for (let q = cands.length - 1; q >= 0; q--) if (Math.abs(cands[q] - j) < 220) cands.splice(q, 1);
+    }
+    i = e;
+  }
+  return { sheds, footbridges };
+}
+
+/** In a footbridge's footprint (its stairs on the verges)? Plots, scenery and street things keep off. */
+export function inFootbridge(list: Footbridge[], near: number, dist: number, half: number): boolean {
+  return dist < half + FOOT_OFF + FOOT_W && list.some((f) => Math.abs(near - f.i) <= FOOT_RUN + 3);
+}
+
 /** How far a pad's widening has reached at sample j (0 at its ends, 1 at the apex). */
 export function padShape(j: number, a: number, i: number, b: number): number {
   return j <= i ? smoothstep(a, a + (i - a) * 0.6, j) : smoothstep(b, b - (b - i) * 0.6, j);
@@ -465,7 +553,6 @@ export function yardHalf(plan: YardPlan, j: number, base: number): number {
   let w = base;
   for (const h of plan.halls) if (j > h.a - 25 && j < h.b + 25) w = Math.max(w, base + (HALL_HALF - base) * smoothstep(h.a - 25, h.a - 5, j) * smoothstep(h.b + 25, h.b + 5, j));
   for (const p of plan.pads) if (j > p.a && j < p.b) w = Math.max(w, base + (p.half - base) * padShape(j, p.a, p.i, p.b));
-  for (const h of plan.sheds) if (j > h.a - 20 && j < h.b + 20) w = Math.max(w, base + (SHED_HALF - base) * smoothstep(h.a - 20, h.a - 4, j) * smoothstep(h.b + 20, h.b + 4, j));
   for (const d of plan.dykes) if (j > d.a - 20 && j < d.b + 20 && base > DYKE_HALF) w = Math.min(w, base - (base - DYKE_HALF) * smoothstep(d.a - 20, d.a, j) * smoothstep(d.b + 20, d.b, j));
   return w;
 }
@@ -550,7 +637,6 @@ export function shapeYards(plan: YardPlan, ys: number[], from = 0): void {
     for (let k = y.a; k <= y.b; k++) ys[k - from] += y.h * smoothstep(y.a, y.a + y.ramp, k) * smoothstep(y.b, y.b - y.ramp, k);
   }
   for (const t of plan.torii) if (ok(t.a - 30, t.b + 30)) evenStretch(ys, t.a - from, t.b - from, 20);
-  for (const h of plan.sheds) if (ok(h.a - 60, h.b + 60)) evenTunnel(ys, h.a - from, h.b - from);
   for (const d of plan.dykes) {
     if (!ok(d.a - 30, d.b + 30)) continue;
     evenStretch(ys, d.a - from, d.b - from, 25);
@@ -568,6 +654,7 @@ export function yardClear(plan: YardPlan, i: number): boolean {
 export function roofOver(plan: YardPlan, near: number, dist: number, half: number): number {
   if (plan.halls.some((h) => near >= h.a - 2 && near <= h.b + 2 && dist < half + HALL_WALL + 0.2)) return HALL_ROOF;
   if (plan.sheds.some((h) => near >= h.a - 2 && near <= h.b + 2 && dist < half + SHED_WALL + 0.2)) return SHED_ROOF;
+  if (plan.footbridges.some((f) => Math.abs(near - f.i) <= 1 && dist < half + FOOT_OFF - FOOT_W / 2)) return FOOT_CLEAR;
   return Infinity;
 }
 
@@ -576,6 +663,7 @@ export function inShell(plan: YardPlan, near: number, dist: number, half: number
   const on = (s: { a: number; b: number }) => near >= s.a - 2 && near <= s.b + 2;
   if (plan.canyons.some((c) => on(c) && dist < half + CANYON_GAP + 3.2)) return true;
   if (plan.quays.some((q) => on(q) && dist < half + BOLLARD_OFF + 1)) return true;
+  if (inFootbridge(plan.footbridges, near, dist, half)) return true;
   return plan.halls.some((h) => on(h) && dist < half + HALL_WALL + 1.2) || plan.sheds.some((h) => on(h) && dist < half + SHED_WALL + 2) || plan.torii.some((t) => on(t) && dist < half + TORII_POST + 2.5);
 }
 
@@ -593,6 +681,12 @@ export function yardColliders(plan: YardPlan, r: { xs: ArrayLike<number>; zs: Ar
       if ((i - h.a) % 5 === 0) out.push({ ...at(i, open, r.halfAt(i) + SHED_WALL), r: 0.35, h: SHED_ROOF });
     }
   }
+  for (const f of plan.footbridges)
+    for (const s of [-1, 1])
+      for (let k = 0; k <= FOOT_RUN - 2; k += 1.25) {
+        const i = Math.round(f.i + s * k);
+        if (i >= a && i < b) out.push({ ...at(i, s, r.halfAt(i) + FOOT_OFF), r: 0.7, h: FOOT_DECK * (1 - k / FOOT_RUN) });
+      }
   for (const t of plan.torii)
     for (let i = t.a; i <= t.b; i += TORII_STEP) if (i >= a && i < b) for (const s of [-1, 1]) out.push({ ...at(i, s, r.halfAt(i) + TORII_POST), r: 0.3, h: TORII_BEAM });
   for (const c of plan.canyons)

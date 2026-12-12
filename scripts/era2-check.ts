@@ -10,11 +10,51 @@ import { BIOMES, ERA, newerBiome } from '../src/biomes.ts';
 import type { Obstacle } from '../src/stage.ts';
 import { CORE, districtAt } from '../src/districts.ts';
 import { crossedByRoad, layoutPlot, toWorld } from '../src/townKit.ts';
-import { yardColliders } from '../src/yards.ts';
+import { emptyYards, FOOT_OFF, FOOT_RUN, FOOT_W, SHED_REACH, SHED_RISE, yardColliders, type YardPlan } from '../src/yards.ts';
+import type { Plot } from '../src/fabric.ts';
 
 const n = Number(Deno.args[0] ?? 6);
 const era2 = BIOMES.filter((b) => b.era === 2);
 let fails = 0;
+
+/** A shed stands against a hill; a footbridge's stairs keep off the road and the plots. */
+function japanStructures(y: YardPlan, r: Stage | EndlessTrack, plots: Plot[], tag: string): void {
+  const beside = (i: number, side: number, off: number) => ({ x: r.xs[i] - r.dzs[i] * side * off, z: r.zs[i] + r.dxs[i] * side * off });
+  for (const h of y.sheds) {
+    const wall = -(h.side ?? 1);
+    for (let i = h.a; i <= h.b; i++) {
+      let rise = -99;
+      for (const off of [6, 9, 12, SHED_REACH]) {
+        const p = beside(i, wall, off);
+        rise = Math.max(rise, r.heightAt(p.x, p.z) - r.ys[i]);
+      }
+      // (An endless road's carve differs by a whisker from the one predicted.)
+      if (rise < SHED_RISE - (tag ? 0.5 : 0.05)) throw new Error(`${tag}shed ${h.a}: no hill at ${i} (${rise.toFixed(1)} m)`);
+    }
+  }
+  for (const c of yardColliders({ ...emptyYards(), footbridges: y.footbridges }, r, 0, r.xs.length)) {
+    const i = r.nearestIndex(c.x, c.z);
+    if (i >= 0 && r.distanceToRoad(c.x, c.z) - c.r < r.halfAt(i) + 0.3) throw new Error(`${tag}footbridge stairs on the road at ${i}`);
+  }
+  for (const f of y.footbridges) {
+    const roof = r.ceilingAt!(r.xs[f.i], r.zs[f.i]) - r.ys[f.i];
+    if (!(roof > 4.5 && roof < 6)) throw new Error(`${tag}footbridge ${f.i}: deck ${roof.toFixed(1)} m over the road`);
+    // No plot under the deck or the stairs (they run forward on side +1, back on side -1).
+    for (const side of [1, -1])
+      for (let k = -1; k <= FOOT_RUN; k++)
+        for (const off of [FOOT_OFF - FOOT_W / 2, FOOT_OFF, FOOT_OFF + FOOT_W / 2]) {
+          const i = f.i + side * k;
+          const p = beside(i, side, r.halfAt(i) + off);
+          for (const q of plots) {
+            const dx = p.x - q.x;
+            const dz = p.z - q.z;
+            const lx = dx * Math.cos(q.rot) - dz * Math.sin(q.rot);
+            const lz = dx * Math.sin(q.rot) + dz * Math.cos(q.rot);
+            if (Math.abs(lx) < q.w / 2 && Math.abs(lz) < q.d / 2) throw new Error(`${tag}footbridge ${f.i}: stairs in plot ${q.id} (${q.kind})`);
+          }
+        }
+  }
+}
 
 for (const b of era2) {
   console.log(`\n== ${b.id} (${b.name})`);
@@ -90,8 +130,9 @@ for (const b of era2) {
         for (const p of y.pads) if (grade(p.a, p.b) > 0.12) throw new Error(`pad ${p.i} not flat (${grade(p.a, p.b).toFixed(3)})`);
         for (const r of y.raised) if (grade(r.a, r.b) > 0.2) throw new Error(`raised yard ${r.a} ramp too steep (${grade(r.a, r.b).toFixed(3)})`);
         if (b.family === 'japan')
-          console.log(`             japan: torii ${y.torii.map((t) => `${t.b - t.a}m`).join(',') || 0} sheds ${y.sheds.map((h) => `${h.b - h.a}m`).join(',') || 0} gutters ${y.gutters.length} dykes ${y.dykes.map((d) => `${d.b - d.a}m/${st.halfAt((d.a + d.b) >> 1).toFixed(1)}`).join(',') || 0} ladder ${st.switchbacks ? `${st.switchbacks.legs.length} legs` : '-'}`);
+          console.log(`             japan: torii ${y.torii.map((t) => `${t.b - t.a}m`).join(',') || 0} sheds ${y.sheds.map((h) => `${h.b - h.a}m`).join(',') || 0} gutters ${y.gutters.length} dykes ${y.dykes.map((d) => `${d.b - d.a}m/${st.halfAt((d.a + d.b) >> 1).toFixed(1)}`).join(',') || 0} ladder ${st.switchbacks ? `${st.switchbacks.legs.length} legs` : '-'} footbridges ${y.footbridges.length}`);
         for (const h of y.sheds) for (let i = h.a; i <= h.b; i += 3) if (!(st.ceilingAt(st.xs[i], st.zs[i]) < 1e5)) throw new Error(`shed ${h.a}: no roof at ${i}`);
+        japanStructures(y, st, fab.plots, '');
         for (const g of y.gutters) {
           // A wheel on a lip rides up, one in the channel between doesn't, nor one on the road.
           const i = (g.a + g.b) >> 1;
@@ -135,7 +176,8 @@ for (const b of era2) {
     console.log(`               plots the finished road crosses: ${crossed}`);
     console.log(`               fabric: ${t.fabrics.size} stretches, ${ep.length} plots, ${[...t.fabrics.values()].reduce((a, f) => a + f.links.length, 0)} links`);
     const ty = t.yards;
-    console.log(`               yards: halls ${ty.halls.length} pads ${ty.pads.length} rails ${ty.rails.length} raised ${ty.raised.length} torii ${ty.torii.length} sheds ${ty.sheds.length} gutters ${ty.gutters.length} dykes ${ty.dykes.length} spills ${ty.spills.length} canyons ${ty.canyons.length} quays ${ty.quays.length} gates ${t.notesIn(0, t.length).filter((n) => n.kind === 'gate').length}`);
+    console.log(`               yards: halls ${ty.halls.length} pads ${ty.pads.length} rails ${ty.rails.length} raised ${ty.raised.length} torii ${ty.torii.length} sheds ${ty.sheds.length} gutters ${ty.gutters.length} dykes ${ty.dykes.length} footbridges ${ty.footbridges.length} spills ${ty.spills.length} canyons ${ty.canyons.length} quays ${ty.quays.length} gates ${t.notesIn(0, t.length).filter((n) => n.kind === 'gate').length}`);
+    if (b.family === 'japan') japanStructures(ty, t, ep, 'endless ');
     for (const h of ty.halls) {
       for (let i = h.a; i <= h.b; i += 3) if (!(t.ceilingAt(t.xs[i], t.zs[i]) < 1e5)) throw new Error(`endless hall ${h.a}: no roof at ${i}`);
       let g = 0;

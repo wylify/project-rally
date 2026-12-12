@@ -10,6 +10,8 @@ import type { Vehicle } from './vehicle';
 import type { Track as Stage } from './stage';
 import { clamp, lerp, smoothstep } from './noise';
 import { TUNNEL_VAULT } from './features';
+import type { Fabric, Link } from './fabric';
+import { FOOT_CLEAR, HALL_ROOF, SHED_ROOF, TORII_BEAM, type YardPlan } from './yards';
 
 export type CamMode = 'far' | 'chase' | 'close' | 'bonnet';
 export const CAM_MODES: CamMode[] = ['chase', 'far', 'close', 'bonnet'];
@@ -47,9 +49,75 @@ const REF_ASPECT = 4 / 3;
 const MAX_FOV = 88;
 /** Clearance kept under a tunnel roof (metres). */
 const ROOF_GAP = 0.95;
+/** Clearance kept under a gate, a beam or a deck over the road (metres). */
+const BEAM_GAP = 0.35;
 /** Beyond a portal the roof limit rises this much per metre, for this far. */
 const ROOF_SLOPE = 0.45;
 const ROOF_RAMP = 30;
+
+/** Something over the road the camera passes under: samples [a, b], its underside
+ *  `h` over the road, and whether it has walls or posts beside the road. */
+interface Overhead {
+  a: number;
+  b: number;
+  h: number;
+  walled: boolean;
+}
+
+/** What of a road says where its gates, roofs and footbridges are. */
+interface OverheadRoad {
+  yards?: YardPlan | null;
+  /** A stage's fabric, or an endless road's by stretch. */
+  fabric?: Fabric | null;
+  fabrics?: Map<number, Fabric>;
+  startIndex?: number;
+  finishIndex?: number;
+  checkpoints?: number[];
+}
+
+/** The fabric's connectors over the road, by fabric (the footbridges come from the yards). */
+const linkCache = new WeakMap<Fabric, Overhead[]>();
+function linkOverheads(f: Fabric, stage: Stage): Overhead[] {
+  let out = linkCache.get(f);
+  if (out) return out;
+  out = [];
+  for (const l of f.links as Link[]) {
+    if (l.over === undefined || l.kind === 'wires' || l.kind === 'overpass') continue;
+    const i = stage.nearestIndex((l.a.x + l.b.x) / 2, (l.a.z + l.b.z) / 2);
+    if (i < 0) continue;
+    // An arcade covers the road for its width; the rest are one beam across.
+    const w = l.kind === 'arcade' ? 4 : 1;
+    out.push({ a: i - w, b: i + w, h: l.over - stage.ys[i] - (l.kind === 'arcade' ? 0.35 : 0.1), walled: l.kind === 'arcade' });
+  }
+  linkCache.set(f, out);
+  return out;
+}
+
+/** Everything over the road within samples [lo, hi] (and the ramps either side of it). */
+function overheadsNear(stage: Stage, lo: number, hi: number, out: Overhead[]): Overhead[] {
+  out.length = 0;
+  const road = stage as unknown as OverheadRoad;
+  const add = (o: Overhead) => {
+    if (o.b >= lo - ROOF_RAMP && o.a <= hi + ROOF_RAMP) out.push(o);
+  };
+  const y = road.yards;
+  if (y) {
+    for (const t of y.torii) add({ a: t.a, b: t.b, h: TORII_BEAM - 1.5, walled: true });
+    for (const t of y.sheds) add({ a: t.a, b: t.b, h: SHED_ROOF - 0.5, walled: true });
+    for (const t of y.halls) add({ a: t.a, b: t.b, h: HALL_ROOF - 0.6, walled: true });
+    for (const f of y.footbridges) add({ a: f.i - 2, b: f.i + 2, h: FOOT_CLEAR, walled: false });
+  }
+  if (road.fabric) for (const o of linkOverheads(road.fabric, stage)) add(o);
+  if (road.fabrics) for (const f of road.fabrics.values()) for (const o of linkOverheads(f, stage)) add(o);
+  // The start, split and finish gantries (stageMesh.ts).
+  const gantry = (i: number | undefined) => {
+    if (i !== undefined && Number.isFinite(i)) add({ a: i, b: i, h: 4.4, walled: false });
+  };
+  gantry(road.startIndex);
+  gantry(road.finishIndex);
+  for (const i of road.checkpoints ?? []) gantry(i);
+  return out;
+}
 
 // Camera mount relative to the centre of mass (car local: +x left, +z forward).
 const BONNET_EYE = new THREE.Vector3(0, 0.64, 1.2);
@@ -84,6 +152,10 @@ export class ChaseCamera {
   private roadDir = 1;
   /** 0..1: how much the tunnel rules apply (eased in and out at the portals). */
   private tunnelK = 0;
+  /** Gates, roofs and footbridges near the camera this frame. */
+  private over: Overhead[] = [];
+  /** 0..1: how much the camera keeps between posts and walls (eased like `tunnelK`). */
+  private gateK = 0;
   /** How fast the camera comes down (eased, so switching is not a jolt). */
   private downRate = 1.8;
   private look = new THREE.Vector3();
@@ -253,6 +325,14 @@ export class ChaseCamera {
       this.tunnelK = lerp(this.tunnelK, tunnelNear ? 1 : 0, 1 - Math.exp(-dt * 2.5));
       const k = this.tunnelK;
 
+      // Gates, sheds, halls and footbridges: what is over the road from a
+      // little behind the camera to well ahead of the car.
+      if (sCar >= 0) overheadsNear(stage, Math.min(sCar - dir * (dist + 8), sCar + dir * 50), Math.max(sCar - dir * (dist + 8), sCar + dir * 50), this.over);
+      else this.over.length = 0;
+      const walledNear = this.over.some((o) => o.walled && this.between(o, sCar - dir * (dist + 4), sCar + dir * 12));
+      if (!this.initialised) this.gateK = walledNear ? 1 : 0;
+      this.gateK = lerp(this.gateK, walledNear ? 1 : 0, 1 - Math.exp(-dt * 2.5));
+
       // Rise if a brow, bank or the slope itself would hide the road ahead.
       // (Not in tunnels: the walls hide the road and the roof is the limit.)
       let lift = 0;
@@ -270,7 +350,7 @@ export class ChaseCamera {
       // Duck ahead of time for a tunnel roof the car is about to go under, so
       // the camera settles under it gently instead of being pushed down by it.
       let ducking = false;
-      if (sCar >= 0 && stage.tunnels?.length) {
+      if (sCar >= 0 && (stage.tunnels?.length || this.over.length)) {
         const backNow = dist + 0.6 * Math.max(0, this.rise - base);
         for (const ahead of [0, 0.35, 0.7, 1.1]) {
           const sc = this.clampS(stage, sCar + dir * Math.max(car.speed, 6) * ahead);
@@ -301,13 +381,17 @@ export class ChaseCamera {
         // car's offset from the centre line), not a straight line that would
         // cut through the walls on a bend.
         sCam = this.clampS(stage, sCar - dir * back);
-        if (k > 0) {
+        const w = Math.max(k, this.gateK);
+        if (w > 0) {
           const r = this.roadPoint(stage, sCam, this.hr);
           const n0 = Math.floor(sCar);
-          const off = (cp.x - stage.xs[n0]) * stage.dzs[n0] - (cp.z - stage.zs[n0]) * stage.dxs[n0];
-          px = lerp(px, r.x + stage.dzs[Math.floor(sCam)] * off, k);
-          pz = lerp(pz, r.z - stage.dxs[Math.floor(sCam)] * off, k);
-          floor = lerp(floor, r.y + 0.8, k);
+          let off = (cp.x - stage.xs[n0]) * stage.dzs[n0] - (cp.z - stage.zs[n0]) * stage.dxs[n0];
+          // Between posts and walls it stays over the road, even if the car is wide.
+          const lim = Math.max(0, stage.halfAt(Math.floor(sCam)) - 0.4);
+          off = lerp(off, clamp(off, -lim, lim), this.gateK);
+          px = lerp(px, r.x + stage.dzs[Math.floor(sCam)] * off, w);
+          pz = lerp(pz, r.z - stage.dxs[Math.floor(sCam)] * off, w);
+          floor = lerp(floor, r.y + 0.8, w);
         }
         roof = this.roofOver(stage, sCam, sCar, cp.y + 0.45);
       }
@@ -404,7 +488,14 @@ export class ChaseCamera {
     cam.position.copy(cp).add(off);
     const floor = stage.heightAt(cam.position.x, cam.position.z) + 0.8;
     const roof = (stage.ceilingAt?.(cam.position.x, cam.position.z) ?? Infinity) - 0.5;
-    cam.position.y = Math.min(Math.max(cam.position.y, floor), Math.max(roof, floor));
+    let top = roof;
+    // Swung round under a gate or a deck, it stays below that too.
+    if (this.over.length) {
+      const i = stage.nearestIndex(cam.position.x, cam.position.z);
+      if (i >= 0 && stage.distanceToRoad(cam.position.x, cam.position.z) < stage.halfAt(i) + 1.5)
+        for (const o of this.over) if (i >= o.a - 1 && i <= o.b + 1) top = Math.min(top, stage.ys[i] + o.h - BEAM_GAP);
+    }
+    cam.position.y = Math.min(Math.max(cam.position.y, floor), Math.max(top, floor));
   }
 
   /** Vertical FOV: wider with speed (it sells velocity), and on narrow screens. */
@@ -458,6 +549,10 @@ export class ChaseCamera {
     return out.set(lerp(stage.xs[i], stage.xs[j], f), lerp(stage.ys[i], stage.ys[j], f), lerp(stage.zs[i], stage.zs[j], f));
   }
 
+  private between(o: Overhead, s0: number, s1: number): boolean {
+    return o.b + 2 >= Math.min(s0, s1) && o.a - 2 <= Math.max(s0, s1);
+  }
+
   private tunnelBetween(stage: Stage, s0: number, s1: number): boolean {
     const lo = Math.min(s0, s1);
     const hi = Math.max(s0, s1);
@@ -467,11 +562,12 @@ export class ChaseCamera {
 
   /** Highest the camera at road position `sCam` may be so that neither it nor
    *  its line of sight to the car (aimed at height `carY`) goes through a
-   *  tunnel roof. Infinity with no roof in the way. Varies smoothly as the
+   *  tunnel roof, a gate or a deck over the road. Infinity with no roof in the way. Varies smoothly as the
    *  car moves: a roof that starts right at the car allows any height. */
   private roofOver(stage: Stage, sCam: number, sCar: number, carY: number): number {
-    const tunnels = stage.tunnels;
-    if (!tunnels?.length) return Infinity;
+    const tunnels = stage.tunnels ?? [];
+    const over = this.over;
+    if (!tunnels.length && !over.length) return Infinity;
     // Past each portal the limit slopes away (over the hill face) rather
     // than ending, so the camera never jumps as it comes out.
     const roofAt = (s: number): number => {
@@ -483,6 +579,12 @@ export class ChaseCamera {
         if (out > ROOF_RAMP) continue;
         const at = this.clampS(stage, clamp(s, a, b));
         r = Math.min(r, this.roadPoint(stage, at, this.hr).y + TUNNEL_VAULT - ROOF_GAP + out * ROOF_SLOPE);
+      }
+      for (const o of over) {
+        const out = s < o.a ? o.a - s : s > o.b ? s - o.b : 0;
+        if (out > ROOF_RAMP) continue;
+        const at = this.clampS(stage, clamp(s, o.a, o.b));
+        r = Math.min(r, this.roadPoint(stage, at, this.hr).y + o.h - BEAM_GAP + out * ROOF_SLOPE);
       }
       return r;
     };

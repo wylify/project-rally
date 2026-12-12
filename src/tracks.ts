@@ -293,6 +293,8 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
     spec.length = f.length;
     // Its districts are its towns: no separate village street.
     spec.town = -1;
+    // Japan's roads are sealed all the way: no gravel sections (rolled above, then dropped).
+    if (b.family === 'japan') delete spec.surfaces;
     if (f.season) spec.season = f.season;
     // A harbour: quays and low ground at the water, no cliffs.
     if (spec.coast) spec.coast = { ...spec.coast, cliffs: Math.min(spec.coast.cliffs, 0.08) };

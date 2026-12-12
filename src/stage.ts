@@ -19,11 +19,11 @@ import { Coast, SEA_LEVEL, SHORE_KEEP } from './coast';
 import type { CoastSpec } from './coast';
 import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, deckSurface, roadSurface } from './features';
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
-import { densityAt, denseHook, stageFullness } from './districts';
+import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
-import { gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
+import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import type { Fullness } from './districts';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
@@ -517,6 +517,8 @@ export interface Track {
   distanceToRoad(x: number, z: number): number;
   surfaceAt(x: number, z: number): SurfaceSample;
   nearestIndex(x: number, z: number): number;
+  /** Road half width at sample i. */
+  halfAt(i: number): number;
   obstaclesNear(x: number, z: number, out: Obstacle[]): Obstacle[];
   /** Adds the scattered bushes near (x, z) that only the car feels: kept apart,
    *  so nothing that places or dresses a stage sees them. */
@@ -763,6 +765,8 @@ export class Stage implements Track {
     this.layCloud();
     // Era-2 lands: plots, side streets, poles and connectors where the land is
     // built up, laid before anything else claims the ground beside the road.
+    // Japan's rock sheds and footbridges want the ground as it has been made.
+    if (this.fullness) this.placeStructures(this.fullness);
     if (this.fullness) this.layFabric();
     const rng = mulberry32(spec.seed * 31 + 11);
     if (this.town) this.buildTown(rng);
@@ -893,13 +897,41 @@ export class Stage implements Track {
     return y.halls.some(on) || y.pads.some(on) || y.torii.some(on) || y.sheds.some(on) || y.dykes.some(on) || y.canyons.some(on) || y.quays.some(on) || y.rails.some((r) => Math.abs(r.i - i) <= 12 + pad);
   }
 
+  /** Japan: rock sheds where a hill stands over the road, footbridges in the towns (yards.ts). */
+  private placeStructures(full: Fullness): void {
+    const open = (a: number, e: number) =>
+      this.taken.every(([x, y]) => e < x || a > y) &&
+      !this.checkpoints.some((c) => c > a - 50 && c < e + 50) &&
+      !this.tunnels.some((t) => t.a < e + 60 && t.b > a - 60) &&
+      !this.bridges.some((br) => a < br.i + br.half + 30 && e > br.i - br.half - 30) &&
+      !this.fords.some((f) => f.i > a - 60 && f.i < e + 60) &&
+      !this.crossings.some((c) => [c.a, c.b].some((i) => i > a - 80 && i < e + 80)) &&
+      !(this.switchbacks && a < this.switchbacks.b + 30 && e > this.switchbacks.a - 30) &&
+      !this.jumpAt.some((j) => j > a - 60 && j < e + 30) &&
+      this.bank.subarray(a, e + 1).every((v) => Math.abs(v) < 0.03);
+    const ground = (i: number, side: number, off: number) => {
+      const p = this.sideOf(i, side, off);
+      return this.heightAt(p.x, p.z);
+    };
+    const got = pickStructures(this, this.biome, this.ys, (i) => districtAt(full, i)?.kind ?? null, ground, this.startIndex + 140, this.finishIndex - 140, this.spec.seed, open);
+    if (!got.sheds.length && !got.footbridges.length) return;
+    const y = (this.yards ??= emptyYards());
+    y.sheds.push(...got.sheds);
+    y.footbridges.push(...got.footbridges);
+    this.spans.push(...got.sheds);
+    const added = { ...emptyYards(), sheds: got.sheds };
+    this.notes = this.notes.filter((n) => !(n.kind === 'crest' && yardClear(added, n.index + 14)));
+    this.notes.push(...yardNotes(added, this.notes));
+    this.notes.sort((a, b) => a.index - b.index);
+  }
+
   /** Era 2: what stands beside the road where the land is built up (fabric.ts). */
   fabric: Fabric | null = null;
   readonly fabricIndex = new FabricIndex();
 
   private layFabric(): void {
     const full = this.fullness;
-    this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, { blocked: (x, z) => this.blockedByStructure(x, z) || this.yardBlocks(x, z) });
+    this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, { blocked: (x, z) => this.blockedByStructure(x, z) || this.yardBlocks(x, z), footbridges: this.yards?.footbridges });
     this.fabricIndex.add(this.fabric);
     this.notes.push(...gateCalls(this.fabric.links, (x, z) => this.nearestIndex(x, z), (i) => i < this.startIndex + 60 || i > this.finishIndex || this.notes.some((n) => n.kind && n.index > i - 70 && n.index < i + 20)));
     // What the car can hit of it (townKit.ts draws the same layouts).
@@ -911,7 +943,7 @@ export class Stage implements Track {
     const y = this.yards;
     if (!y) return false;
     if (y.rails.length && onRails(y.rails, x, z, 3)) return true;
-    if (!y.halls.length && !y.sheds.length && !y.torii.length) return false;
+    if (!y.halls.length && !y.sheds.length && !y.torii.length && !y.footbridges.length) return false;
     const i = this.nearestIndex(x, z);
     return i >= 0 && inShell(y, i, this.distanceToRoad(x, z), this.hw[i]);
   }
@@ -1971,7 +2003,7 @@ export class Stage implements Track {
   }
 
   ceilingAt(x: number, z: number): number {
-    if (this.yards?.halls.length || this.yards?.sheds.length) {
+    if (this.yards?.halls.length || this.yards?.sheds.length || this.yards?.footbridges.length) {
       const i = this.nearestIndex(x, z);
       const roof = i >= 0 ? roofOver(this.yards, i, this.distanceToRoad(x, z), this.hw[i]) : Infinity;
       if (roof < Infinity) return this.ys[i] + roof;

@@ -9,7 +9,7 @@ import { SURF } from './atlas';
 import type { Biome } from './biomes';
 import { smoothstep } from './noise';
 import type { GB } from './structures';
-import { GUTTER_LIP, GUTTER_LIP_W, GUTTER_W, SHED_ROOF, SHED_WALL, TORII_BEAM, TORII_POST, TORII_STEP, type YardPlan } from './yards';
+import { GUTTER_LIP, GUTTER_LIP_W, GUTTER_W, SHED_REACH, SHED_ROOF, SHED_WALL, TORII_BEAM, TORII_POST, TORII_STEP, type YardPlan } from './yards';
 import { seasonOf, stoneLantern, torii } from './nipponMesh';
 
 type V3 = [number, number, number];
@@ -112,6 +112,27 @@ function rockShed(d: RoadDraw, a: number, b: number, open: 1 | -1): void {
     gb.quadW(v(i, open, hi + out, under), v(j, open, hj + out, under), v(j, -open, hj, under), v(i, -open, hi, under), mul(concrete, 0.7));
     gb.quadW(v(i, open, hi + out, under - 0.55), v(j, open, hj + out, under - 0.55), v(j, open, hj + out, top), v(i, open, hi + out, top), mul(concrete, 0.88));
     gb.quadW(v(j, open, hj + out, under - 0.55), v(i, open, hi + out, under - 0.55), v(i, open, hi, under - 0.55), v(j, open, hj, under - 0.55), mul(concrete, 0.6));
+    // Rock fill behind the roof out to the hillside, so it reads as built into the slope.
+    const back = (k: number, h: number): V3 => {
+      let p = at(d, k, -open, h + hill + 0.5);
+      let y = r.heightAt(p.x, p.z);
+      for (let off = h + hill + 1.5; off <= SHED_REACH + 1 && y < r.ys[k] + top - 0.3; off += 1) {
+        p = at(d, k, -open, off);
+        y = r.heightAt(p.x, p.z);
+      }
+      return [p.x, y - 0.1, p.z];
+    };
+    const earth = snow ? 0xdfe5ea : mixc(d.b.rockColor, d.b.groundColor, 0.4);
+    const bi = back(i, hi);
+    const bj = back(j, hj);
+    gb.surf = SURF.GRAIN;
+    gb.quadW(bi, bj, v(j, -open, hj + hill, top), v(i, -open, hi + hill, top), earth);
+    // Headwalls closing the fill at both ends.
+    gb.surf = SURF.CONCRETE;
+    for (const [k, hk, bk] of [[i, hi, bi], [j, hj, bj]] as [number, number, V3][]) {
+      if (k !== a && k !== b) continue;
+      gb.quadW(v(k, -open, hk, -0.4), v(k, -open, hk + hill, top), bk, [bk[0], r.ys[k] - 0.4, bk[2]], mul(concrete, 0.82));
+    }
     // The hill wall: its face on the road, down into the verge.
     const w = at(d, i, -open, hi);
     const base = Math.min(0, r.heightAt(w.x, w.z) - r.ys[i]) - 0.4;
