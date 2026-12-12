@@ -6,7 +6,7 @@
 // their own arrays (widths, notes, heights); set-piece modules draw them.
 // Everything is rolled on its own stream, and only for landscapes with a family.
 
-import type { Biome, DistrictKind } from './biomes';
+import type { Biome, DistrictKind, Surface } from './biomes';
 import { districtAt, densityAt, CORE, type Fullness } from './districts';
 import type { CoveredSpan } from './features';
 import { clamp, smoothstep, stream } from './noise';
@@ -78,14 +78,28 @@ export interface YardPlan {
   gutters: Gutter[];
   /** Narrow roads raised between the paddies. */
   dykes: { a: number; b: number }[];
+  /** Oil and diesel spilt on the inside of industrial corners: slippery under a wheel. */
+  spills: Spill[];
+  /** Docklands: straights walled in by stacked containers. */
+  canyons: { a: number; b: number }[];
+  /** Docklands: flat-out runs along the harbour (the sea on `side`), bollards where the water comes right up to the road. */
+  quays: { a: number; b: number; side: 1 | -1; bollards: number[] }[];
+}
+
+export interface Spill {
+  /** The corner's middle sample, and the spill's centre and radius (m). */
+  i: number;
+  x: number;
+  z: number;
+  r: number;
 }
 
 export function emptyYards(): YardPlan {
-  return { halls: [], pads: [], rails: [], raised: [], torii: [], sheds: [], gutters: [], dykes: [] };
+  return { halls: [], pads: [], rails: [], raised: [], torii: [], sheds: [], gutters: [], dykes: [], spills: [], canyons: [], quays: [] };
 }
 
 export function yardsEmpty(p: YardPlan): boolean {
-  return !p.halls.length && !p.pads.length && !p.rails.length && !p.raised.length && !p.torii.length && !p.sheds.length && !p.gutters.length && !p.dykes.length;
+  return !p.halls.length && !p.pads.length && !p.rails.length && !p.raised.length && !p.torii.length && !p.sheds.length && !p.gutters.length && !p.dykes.length && !p.spills.length && !p.canyons.length && !p.quays.length;
 }
 
 /** Torii: the gates' posts stand this far out from the road's edge, their beam this high (m). */
@@ -97,9 +111,11 @@ export const TORII_STEP = 5;
 export const SHED_ROOF = 6;
 export const SHED_WALL = 1.2;
 export const SHED_HALF = 3.6;
-/** Gutters: width and depth (m), just outside the road's edge. */
+/** Gutters: width (m), just outside the road's edge; its two concrete lips, their height and width (m),
+ *  stand over the shoulder with the channel floor at the shoulder between them (as nipponRoad draws it). */
 export const GUTTER_W = 0.6;
-export const GUTTER_D = 0.22;
+export const GUTTER_LIP = 0.09;
+export const GUTTER_LIP_W = 0.12;
 /** Dykes: the road's half width, and its rise over the paddies (m). */
 export const DYKE_HALF = 2.8;
 export const DYKE_RISE = 0.7;
@@ -122,6 +138,8 @@ export interface YardRoad {
   distanceToRoad(x: number, z: number): number;
   /** The land (before the road is laid into it) at (x, z). */
   landAt(x: number, z: number): number;
+  /** How far (x, z) is inland from the shore (m; negative out at sea, Infinity with no sea). */
+  inlandAt(x: number, z: number): number;
 }
 
 /** Nothing else of the road within `off` of samples [a, b] on either side (another leg, a hairpin's). */
@@ -257,7 +275,92 @@ export function planYards(r: YardRoad, b: Biome, full: (i: number) => Fullness |
     }
   }
   if (b.family === 'japan') planJapan(plan, r, b, kindAt, corners, lo, hi, rng, roll, open, taken);
+  // Oil spills (their own stream: the rolls above stay as they were).
+  if (b.family === 'industrial') {
+    const sr = stream(seed, SPILL_SALT);
+    for (const n of corners) {
+      if (!kindAt(n.index) || n.severity > 4 || sr() > SPILL_ODDS) continue;
+      const mid = n.index + (n.length >> 1);
+      if (mid >= hi) continue;
+      const side = turnBetween(r, Math.max(0, mid - 10), mid + 10) > 0 ? 1 : -1;
+      const off = side * r.halfAt(mid) * (0.15 + sr() * 0.55);
+      plan.spills.push({ i: mid, x: r.xs[mid] - r.dzs[mid] * off, z: r.zs[mid] + r.dxs[mid] * off, r: 1.4 + sr() * 1.6 });
+    }
+  }
+  if (b.id === 'docks') planDocks(plan, r, kindAt, corners, lo, hi, seed, open, taken);
   return plan;
+}
+
+/** Container canyons: the containers stand this far out from the road's edge, stacked this high (m). */
+export const CANYON_GAP = 1.2;
+export const CANYON_H = 5.2;
+/** Quays: bollards this far out on the water's side, every so many metres. */
+export const BOLLARD_OFF = 1.1;
+export const BOLLARD_STEP = 12;
+
+/** Docklands moments (their own stream): a container canyon, and a quay sprint ending at a square corner. */
+function planDocks(plan: YardPlan, r: YardRoad, kindAt: (i: number) => DistrictKind | null, corners: PaceNote[], lo: number, hi: number, seed: number, open: (a: number, e: number) => boolean, taken: [number, number][]): void {
+  const dr = stream(seed, DOCKS_SALT);
+  // The longest straight from i, in district k, up to `most` m.
+  // (Only as far as the road is free: a checkpoint or a pad further on cuts it short.)
+  const run = (i: number, k: DistrictKind, min: number, most: number, lim: number) => {
+    let e = i + min;
+    if (e >= hi || !straight(r, i, e, lim) || !open(i - 25, e + 25)) return -1;
+    while (e < i + most && e + 5 < hi && straight(r, e - 6, e + 5, lim) && kindAt(e + 5) === k && open(i - 25, e + 30)) e += 5;
+    return e;
+  };
+  const pick = (k: DistrictKind, min: number, most: number, lim: number, exitBonus: number) => {
+    const out: { a: number; b: number; score: number }[] = [];
+    for (let i = lo + 40; i < hi - min - 40; i += 5) {
+      if (kindAt(i) !== k) continue;
+      const e = run(i, k, min, most, lim);
+      if (e < 0) continue;
+      const exit = corners.find((n) => n.index > e - 4 && n.index < e + 40);
+      out.push({ a: i, b: e, score: (e - i) / most + (exit && (exit.shape === 'square' || exit.severity <= 2) ? exitBonus : 0) + dr() * 0.5 });
+    }
+    return out.sort((p, q) => q.score - p.score);
+  };
+  for (const c of pick('containers', 60, 150, 0.04, 0.3)) {
+    if (!open(c.a - 25, c.b + 25) || !roomBeside(r, c.a, c.b, () => CANYON_GAP + 3)) continue;
+    plan.canyons.push({ a: c.a, b: c.b });
+    taken.push([c.a - 60, c.b + 60]);
+    break;
+  }
+  for (const c of pick('quay', 80, 320, 0.08, 1)) {
+    if (!open(c.a - 25, c.b + 25)) continue;
+    // Only along the water: the sea within reach of the bollards' side all the way.
+    const shore = (i: number, s: number) => {
+      const o = r.halfAt(i) + 12;
+      return r.inlandAt(r.xs[i] - r.dzs[i] * s * o, r.zs[i] + r.dxs[i] * s * o);
+    };
+    const mid = (c.a + c.b) >> 1;
+    const side: 1 | -1 = shore(mid, 1) < shore(mid, -1) ? 1 : -1;
+    if (![c.a, mid, c.b].every((i) => shore(i, side) < QUAY_SEA)) continue;
+    const bollards: number[] = [];
+    for (let i = c.a; i <= c.b; i += BOLLARD_STEP) if (shore(i, side) < BOLLARD_SEA) bollards.push(i);
+    plan.quays.push({ a: c.a, b: c.b, side, bollards });
+    taken.push([c.a - 40, c.b + 40]);
+    break;
+  }
+}
+const DOCKS_SALT = 0x6d0c5a11;
+/** A quay sprint keeps the sea (and the harbour drawn along it) this close, 12 m past the road's edge, all along (m); bollards stand where it is closer than BOLLARD_SEA. */
+const QUAY_SEA = 130;
+const BOLLARD_SEA = 14;
+
+/** Spills: their own random stream, and the share of district corners that get one. */
+const SPILL_SALT = 0x0e15a11d;
+const SPILL_ODDS = 0.22;
+
+/** Whether (x, z) is on a spill. */
+export function onSpill(spills: Spill[], x: number, z: number): boolean {
+  for (const p of spills) if ((x - p.x) ** 2 + (z - p.z) ** 2 < p.r * p.r) return true;
+  return false;
+}
+
+/** The road's surface with oil on it: about half the grip, and it lets go sooner. */
+export function oilSurface(road: Surface): Surface {
+  return { ...road, name: 'oil', grip: road.grip * 0.5, falloff: road.falloff * 0.85 };
 }
 
 /** How much higher the land is on side +1 than on side -1 at sample i (m). */
@@ -384,8 +487,39 @@ export function yardNotes(plan: YardPlan, notes: PaceNote[]): PaceNote[] {
   }
   for (const t of plan.torii) out.push({ index: t.a - 14, dir: 1, severity: 0, length: t.b - t.a, kind: 'torii' });
   for (const h of plan.sheds) out.push({ index: h.a - 14, dir: 1, severity: 0, length: h.b - h.a, kind: 'shed' });
+  for (const c of plan.canyons) out.push({ index: c.a - 20, dir: 1, severity: 0, length: c.b - c.a, kind: 'canyon' });
+  for (const q of plan.quays) {
+    // "QUAY, FLAT OUT", and the corner it ends at.
+    const exit = notes.find((n) => !n.kind && n.index > q.b - 10 && n.index < q.b + 40);
+    const turn = exit ? `${exit.dir < 0 ? 'LEFT' : 'RIGHT'} ${exit.shape === 'square' ? 'SQUARE' : exit.shape === 'hairpin' ? 'HAIRPIN' : String(exit.severity)}` : '';
+    out.push({ index: q.a - 20, dir: 1, severity: 0, length: q.b - q.a, kind: 'quay', extra: turn ? `QUAY, FLAT OUT, INTO ${turn}` : undefined });
+  }
   return out;
 }
+
+/** The corners with oil on their inside are called "… OIL ON ROAD" (if nothing else is added). */
+export function markSpills(plan: YardPlan, notes: PaceNote[]): void {
+  for (const p of plan.spills) for (const n of notes) if (!n.kind && !n.extra && p.i >= n.index && p.i <= n.index + n.length) n.extra = 'OIL ON ROAD';
+}
+
+/**
+ * "THROUGH GATE": the road passes under a gantry, conveyor or footbridge joining the
+ * buildings either side (fabric links with `over`; pipes and arcades are too many to
+ * call). One call at most every GATE_GAP m; none where `taken` (another call is there).
+ */
+export function gateCalls(links: { kind: string; over?: number; a: { x: number; z: number }; b: { x: number; z: number } }[], nearest: (x: number, z: number) => number, taken: (i: number) => boolean): PaceNote[] {
+  const at = links.filter((l) => l.over !== undefined && (l.kind === 'gantry' || l.kind === 'conveyor' || l.kind === 'overpass')).map((l) => nearest((l.a.x + l.b.x) / 2, (l.a.z + l.b.z) / 2)).filter((i) => i >= 0).sort((p, q) => p - q);
+  const out: PaceNote[] = [];
+  let last = -Infinity;
+  for (const i of at) {
+    if (i - last < GATE_GAP || taken(i)) continue;
+    last = i;
+    out.push({ index: i - 30, dir: 1, severity: 0, length: 6, kind: 'gate' });
+  }
+  return out;
+}
+
+const GATE_GAP = 250;
 
 /** The corners with a gutter on their inside are called "DON'T CUT" (if nothing else is added). */
 export function markGutters(plan: YardPlan, notes: PaceNote[]): void {
@@ -440,6 +574,8 @@ export function roofOver(plan: YardPlan, near: number, dist: number, half: numbe
 /** Inside a hall's or a rock shed's shell, or among a torii run's posts (plots keep off)? */
 export function inShell(plan: YardPlan, near: number, dist: number, half: number): boolean {
   const on = (s: { a: number; b: number }) => near >= s.a - 2 && near <= s.b + 2;
+  if (plan.canyons.some((c) => on(c) && dist < half + CANYON_GAP + 3.2)) return true;
+  if (plan.quays.some((q) => on(q) && dist < half + BOLLARD_OFF + 1)) return true;
   return plan.halls.some((h) => on(h) && dist < half + HALL_WALL + 1.2) || plan.sheds.some((h) => on(h) && dist < half + SHED_WALL + 2) || plan.torii.some((t) => on(t) && dist < half + TORII_POST + 2.5);
 }
 
@@ -459,6 +595,10 @@ export function yardColliders(plan: YardPlan, r: { xs: ArrayLike<number>; zs: Ar
   }
   for (const t of plan.torii)
     for (let i = t.a; i <= t.b; i += TORII_STEP) if (i >= a && i < b) for (const s of [-1, 1]) out.push({ ...at(i, s, r.halfAt(i) + TORII_POST), r: 0.3, h: TORII_BEAM });
+  for (const c of plan.canyons)
+    for (let i = Math.max(a, c.a); i <= Math.min(b - 1, c.b); i++) for (const s of [-1, 1]) out.push({ ...at(i, s, r.halfAt(i) + CANYON_GAP + 0.5), r: 0.5, h: CANYON_H, tx: r.dxs[i], tz: r.dzs[i] });
+  for (const q of plan.quays)
+    for (const i of q.bollards) if (i >= a && i < b) out.push({ ...at(i, q.side, r.halfAt(i) + BOLLARD_OFF), r: 0.25, h: 0.8 });
   return out;
 }
 
@@ -468,9 +608,12 @@ export function gutterDip(plan: YardPlan, near: number, off: number, half: numbe
     if (near < g.a || near > g.b || Math.sign(off) !== g.side) continue;
     const e = Math.abs(off) - half;
     if (e <= 0 || e >= GUTTER_W) return 0;
-    // A U: steep walls, a flat bottom; fading in and out at the ends.
-    const u = Math.min(1, Math.sin((Math.PI * e) / GUTTER_W) * 1.6);
-    return -GUTTER_D * u * smoothstep(g.a, g.a + 4, near) * smoothstep(g.b, g.b - 4, near);
+    // Two lips with the channel between: a wheel cutting the corner hits a kerb, drops in, and hits another.
+    const R = 0.03;
+    const W = GUTTER_W;
+    const w = GUTTER_LIP_W;
+    const up = smoothstep(0, R, e) * (1 - smoothstep(w, w + R, e)) + smoothstep(W - w - R, W - w, e) * (1 - smoothstep(W - R, W, e));
+    return GUTTER_LIP * up * smoothstep(g.a, g.a + 4, near) * smoothstep(g.b, g.b - 4, near);
   }
   return 0;
 }

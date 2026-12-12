@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { SURF, surfaceAtlas } from './atlas';
+import { ROAD_LIFT, onGround } from './ground';
 import type { CoveredSpan } from './features';
 import { knock, registerKnockKind } from './knock';
 import { stream } from './noise';
@@ -16,8 +17,8 @@ import { beam, bar, frustum, mul, framePoint, yawOf, lowGraphics, RUST, BRICK_RE
 import type { Frame, Fx, V3 } from './industryParts';
 import type { Kit } from './townKitMesh';
 import { obox } from './townKitMesh';
-import { HALL_ROOF, HALL_WALL, TRACK_GAP } from './yards';
-import type { DriftPad, RailCrossing, RaisedYard } from './yards';
+import { BOLLARD_OFF, CANYON_GAP, HALL_ROOF, HALL_WALL, TRACK_GAP } from './yards';
+import type { DriftPad, RailCrossing, RaisedYard, Spill } from './yards';
 
 const HALL_SALT = 0x3b5c71e9;
 const RAIL_SALT = 0x6c19d2a7;
@@ -424,4 +425,112 @@ export function padCones(pads: DriftPad[], lo: number, hi: number, heightAt: (x:
   const out: { x: number; y: number; z: number }[] = [];
   for (const p of pads) if (p.i >= lo && p.i < hi) for (const c of p.cones) out.push({ x: c.x, y: heightAt(c.x, c.z), z: c.z });
   return out;
+}
+
+/** Oil spills on the road (yards.ts `spills`) of samples [lo, hi): dark, ragged pools lying on the
+ *  surface, a sheen at their rims. A mesh of their own, drawn in front of the road like its marks. */
+export function spillMesh(group: THREE.Group, spills: Spill[], lo: number, hi: number, hAt: (x: number, z: number) => number): void {
+  const gb = new GB();
+  gb.surf = SURF.STEEL;
+  let any = false;
+  for (const p of spills) {
+    if (p.i < lo || p.i >= hi) continue;
+    any = true;
+    const rr = stream(Math.round(p.x * 11) ^ Math.round(p.z * 17), SPILL_LOOK);
+    const N = 12;
+    const rim: V3[] = [];
+    for (let q = 0; q < N; q++) {
+      const a = (q / N) * Math.PI * 2;
+      const r = p.r * (0.7 + rr() * 0.45);
+      const x = p.x + Math.cos(a) * r;
+      const z = p.z + Math.sin(a) * r * (0.75 + rr() * 0.2);
+      rim.push([x, hAt(x, z) + ROAD_LIFT + 0.02, z]);
+    }
+    const c: V3 = [p.x, hAt(p.x, p.z) + ROAD_LIFT + 0.025, p.z];
+    for (let q = 0; q < N; q++) {
+      const a = rim[q];
+      const b = rim[(q + 1) % N];
+      // A thin rainbow-grey sheen at a few places on the rim, the dark pool elsewhere.
+      const sheen = q % 3 === 0 ? (q % 2 ? 0x4a4656 : 0x3e4a48) : 0x2c2a27;
+      gb.triW(c, a, b, 0x2c2a27);
+      gb.triW(c, b, a, 0x2c2a27);
+      const m: V3 = [(a[0] + c[0]) * 0.5, (a[1] + c[1]) * 0.5, (a[2] + c[2]) * 0.5];
+      if (sheen !== 0x2c2a27) {
+        gb.triW(m, a, b, sheen);
+        gb.triW(m, b, a, sheen);
+      }
+    }
+  }
+  if (!any) return;
+  const geo = gb.geometry();
+  if (!geo) return;
+  const mat = sharedMat('spill', () => onGround(retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas(), spec: 0.9, gloss: 60 }), 3));
+  group.add(new THREE.Mesh(geo, mat));
+}
+const SPILL_LOOK = 0x5b1110f2;
+
+/** A container canyon (yards.ts `canyons`): containers stacked two high, three now and then, end to end along both sides. */
+export function canyon(k: Kit, c: { a: number; b: number }, lo: number, hi: number, hAt: (x: number, z: number) => number): void {
+  const r = road(k);
+  const { gb } = k;
+  const LEN = 6.06;
+  const W = 2.44;
+  const H = 2.59;
+  const colours = [0x8a2a22, 0x2a4a7a, 0x3a6a3a, 0xb06a20, 0x7a8288, 0x6a2a5a, 0xb8a040, 0x9a4a2a];
+  gb.surf = SURF.METAL;
+  for (const s of [-1, 1]) {
+    const rr = stream(c.a * 31 + (s > 0 ? 7 : 3), CANYON_LOOK);
+    for (let i = c.a; i + LEN <= c.b + 4; i += LEN + 0.25 + rr() * 0.3) {
+      const tall = rr() < 0.2 ? 3 : 2;
+      const cols = Array.from({ length: tall }, () => colours[Math.floor(rr() * colours.length)]);
+      const shift = (rr() - 0.5) * 0.3;
+      // Drawn by the stretch holding its middle.
+      const m = Math.round(i + LEN / 2);
+      if (m < lo || m >= hi) continue;
+      const off = r.halfAt(m) + CANYON_GAP + W / 2 + shift;
+      const x = r.xs[m] - r.dzs[m] * s * off;
+      const z = r.zs[m] + r.dxs[m] * s * off;
+      gb.at(x, hAt(x, z) - 0.05, z, Math.atan2(r.dxs[m], r.dzs[m]));
+      for (let u = 0; u < tall; u++) {
+        gb.box(0, H * u + H / 2, 0, W, H - 0.04, LEN, cols[u], mul(cols[u], 0.8));
+        // Ribs on the face to the road, and the door bars at one end.
+        for (let q = -2.6; q <= 2.6; q += 0.65) gb.box(-s * (W / 2 + 0.02), H * u + H / 2, q, 0.04, H - 0.2, 0.12, mul(cols[u], 0.78));
+        for (const bx of [-0.35, 0.35]) gb.box(bx, H * u + H / 2, LEN / 2 + 0.03, 0.06, H - 0.3, 0.05, 0x3a3c40);
+      }
+    }
+  }
+}
+const CANYON_LOOK = 0x6c0a1e55;
+
+/** A quay sprint (yards.ts `quays`): a yellow line along the edge on the harbour side, iron bollards where the water comes right up. */
+export function quay(k: Kit, q: { a: number; b: number; side: 1 | -1; bollards: number[] }, lo: number, hi: number, hAt: (x: number, z: number) => number): void {
+  const r = road(k);
+  const { gb } = k;
+  gb.surf = SURF.METAL;
+  for (const i of q.bollards) {
+    if (i < lo || i >= hi) continue;
+    const off = r.halfAt(i) + BOLLARD_OFF;
+    const x = r.xs[i] - r.dzs[i] * q.side * off;
+    const z = r.zs[i] + r.dxs[i] * q.side * off;
+    gb.at(x, hAt(x, z) - 0.05, z, 0);
+    gb.cylinder(0, 0, 0.2, 0, 0.62, 0x1c1c1e, 0, 0x1c1c1e, 8);
+    gb.cylinder(0, 0, 0.3, 0.62, 0.78, 0x242426, 0, 0x2a2a2c, 8);
+  }
+  // The painted edge: a strip just inside the bollards.
+  gb.surf = SURF.CONCRETE;
+  for (let i = Math.max(q.a, lo); i < Math.min(q.b, hi); i += 2) {
+    const j = Math.min(q.b, i + 2);
+    const pt = (n: number, o: number): V3 => {
+      const x = r.xs[n] - r.dzs[n] * q.side * o;
+      const z = r.zs[n] + r.dxs[n] * q.side * o;
+      return [x, hAt(x, z) + ROAD_LIFT + 0.02, z];
+    };
+    const o0 = r.halfAt(i) + 0.45;
+    const o1 = r.halfAt(j) + 0.45;
+    const a = pt(i, o0), b = pt(j, o1), c = pt(j, o1 + 0.3), d = pt(i, o0 + 0.3);
+    gb.triW(a, b, c, 0xc8a828);
+    gb.triW(a, c, d, 0xc8a828);
+    gb.triW(a, c, b, 0xc8a828);
+    gb.triW(a, d, c, 0xc8a828);
+  }
 }

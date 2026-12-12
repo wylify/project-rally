@@ -9,7 +9,7 @@ import { SURF } from './atlas';
 import type { Biome } from './biomes';
 import { smoothstep } from './noise';
 import type { GB } from './structures';
-import { GUTTER_W, SHED_ROOF, SHED_WALL, TORII_BEAM, TORII_POST, TORII_STEP, type YardPlan } from './yards';
+import { GUTTER_LIP, GUTTER_LIP_W, GUTTER_W, SHED_ROOF, SHED_WALL, TORII_BEAM, TORII_POST, TORII_STEP, type YardPlan } from './yards';
 import { seasonOf, stoneLantern, torii } from './nipponMesh';
 
 type V3 = [number, number, number];
@@ -147,7 +147,7 @@ function rockShed(d: RoadDraw, a: number, b: number, open: 1 | -1): void {
 
 // ------------------------------------------------------------------ gutters
 
-/** A concrete U strip just outside the road's edge on the inside of a corner. The ground mesh stays level (the wheel's dip is physics only), so the strip is drawn as a channel between two raised lips, flush at its ends over the 4 samples the dip eases in. */
+/** A concrete U strip just outside the road's edge on the inside of a corner: a channel between two raised lips (the wheels feel the lips, yards.gutterDip), flush at its ends over the 4 samples they ease in. */
 function gutter(d: RoadDraw, a: number, b: number, side: 1 | -1): void {
   const r = d.road;
   const gb = d.gb;
@@ -157,8 +157,8 @@ function gutter(d: RoadDraw, a: number, b: number, side: 1 | -1): void {
   const ease = (i: number) => smoothstep(a, a + 4, i) * smoothstep(b, b - 4, i);
   const STEP = 2;
   const first = a + Math.ceil(Math.max(0, d.a - a) / STEP) * STEP;
-  const L = 0.09; // lip height at full depth
-  const w = 0.12; // lip width
+  const L = GUTTER_LIP; // lip height at full depth (the wheels feel the same: yards.gutterDip)
+  const w = GUTTER_LIP_W; // lip width
   const prof = (k: number) => {
     const h = d.half(k);
     const m = at(d, k, side, h + GUTTER_W / 2);

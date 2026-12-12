@@ -22,14 +22,14 @@ import type { CloudLayer } from './cloud';
 import { CREEK_CLEAR, FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { HillGround, TunnelHill } from './features';
 import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features';
-import { ENDLESS_BLOCK, denseHook, endlessFullness } from './districts';
+import { ENDLESS_BLOCK, densityAt, denseHook, endlessFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
-import { emptyYards, gutterDip, inShell, markGutters, onRails, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
+import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
 import type { Fullness } from './districts';
 import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
-import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, type RoadFeature } from './relief';
+import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, boxBlur, type RoadFeature } from './relief';
 import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm } from './levels';
 import type { HairpinStyle, Level, Levels } from './levels';
 import { RoadPlanner, bankProfile, wearAt, type PlanOptions } from './roadgen';
@@ -317,6 +317,7 @@ export class EndlessTrack implements Track {
     this.fabrics.set(k, f);
     this.fabricIndex.add(f);
     this.fabricPrev = f.plots;
+    for (const n of gateCalls(f.links, (x, z) => this.nearestIndex(x, z), (i) => i < START + 60 || this.featureNotes.some((m) => m.index > i - 70 && m.index < i + 20))) this.addCall(n);
     // What the car can hit of it (townKit.ts draws the same layouts). Straight into
     // the grid: no scenery tile is waiting on it.
     for (const c of kitColliders(f, b.family, this)) {
@@ -952,6 +953,10 @@ export class EndlessTrack implements Track {
     return this.land(x, z);
   }
 
+  inlandAt(x: number, z: number): number {
+    return this.coast ? this.coast.inland(x, z) : Infinity;
+  }
+
   land(x: number, z: number): number {
     const b = this.base;
     let h = terrainRawFor(b, x, z);
@@ -1315,6 +1320,17 @@ export class EndlessTrack implements Track {
     crestsBeforeCorners(ys, this.notes, HILL_LEVELS[rated].elevation, this.base.seed, (i) => i < START + 60, w0);
     const shapes: RoadFeature[] = rhythm(ys, rated, this.base.seed, (p, q) => p > START + 170 && !this.notesIn(p - 120, q + 30).some((n) => n.index + n.length > p - 15 && unseen(n)) && !this.switchbacks.some((sw) => p < sw.b + 40 && q > sw.a - 40), w0);
     ys = softenCrests(ys, rated, gradeEase(this.base.roadKind));
+    // Era 2: through a built-up part the road runs flatter, so its plots sit level beside it (as on stages).
+    if (this.fabricOn) {
+      let smooth: number[] | null = null;
+      for (let k = 0; k < len; k++) {
+        const i = w0 + k;
+        const d = densityAt(this.fullnessAt(i), i);
+        if (d <= 0.4) continue;
+        const sm = (smooth ??= boxBlur(ys, 45));
+        ys[k] = lerp(ys[k], sm[k], (this.biomeAt(i).family === 'industrial' ? 0.8 : 0.45) * smoothstep(0.4, 0.9, d));
+      }
+    }
     // Jumps the layout asked for: a kicker steepening to the lip, then the ground falls away.
     for (const nt of this.notesIn(w0 - 60, w1)) {
       if (nt.kind !== 'jump' || !nt.planned) continue;
@@ -1785,7 +1801,7 @@ export class EndlessTrack implements Track {
     // A shelf road's land was tilted before these: only gutters there, nothing that reshapes the road.
     if (this.shelf) {
       const onShelf = (s: { a: number; b: number }) => [s.a - 60, (s.a + s.b) >> 1, s.b + 60].some((j) => Math.abs(this.shelfAt(j)) > 0.1);
-      for (const k of ['halls', 'pads', 'raised', 'torii', 'sheds', 'dykes'] as const) (plan[k] as { a: number; b: number }[]) = plan[k].filter((s) => !onShelf(s));
+      for (const k of ['halls', 'pads', 'raised', 'torii', 'sheds', 'dykes', 'canyons', 'quays'] as const) (plan[k] as { a: number; b: number }[]) = plan[k].filter((s) => !onShelf(s));
       plan.rails = plan.rails.filter((r) => !onShelf({ a: r.i - 20, b: r.i + 20 }));
     }
     if (yardsEmpty(plan)) return;
@@ -1795,12 +1811,13 @@ export class EndlessTrack implements Track {
       if (w !== base) this.widths[j] = w;
     }
     // No lean through them, eased off either side.
-    const flat = (j: number) => [...plan.halls, ...plan.pads, ...plan.raised, ...plan.torii, ...plan.sheds, ...plan.dykes].some((s) => j > s.a - 25 && j < s.b + 25);
+    const flat = (j: number) => [...plan.halls, ...plan.pads, ...plan.raised, ...plan.torii, ...plan.sheds, ...plan.dykes, ...plan.canyons, ...plan.quays].some((s) => j > s.a - 25 && j < s.b + 25);
     for (let j = lo - 40; j < hi + 40; j++) if (this.bank[j] && flat(j)) this.bank[j] = 0;
     shapeYards(plan, this.ys);
     this.featureNotes = this.featureNotes.filter((n) => !(n.kind === 'crest' && yardClear(plan, n.index + 40)));
     for (const n of this.notesIn(lo - 60, hi + 60)) if (n.crest && yardClear(plan, n.index)) n.crest = false;
     markGutters(plan, this.notesIn(lo - 10, hi + 40));
+    markSpills(plan, this.notesIn(lo - 10, hi + 40));
     for (const n of yardNotes(plan, this.notesIn(lo - 10, hi + 40))) this.addCall(n);
     this.yards.halls.push(...plan.halls);
     this.yards.pads.push(...plan.pads);
@@ -1810,6 +1827,9 @@ export class EndlessTrack implements Track {
     this.yards.sheds.push(...plan.sheds);
     this.yards.gutters.push(...plan.gutters);
     this.yards.dykes.push(...plan.dykes);
+    this.yards.spills.push(...plan.spills);
+    this.yards.canyons.push(...plan.canyons);
+    this.yards.quays.push(...plan.quays);
     this.spans.push(...plan.halls, ...plan.torii, ...plan.sheds);
   }
 
@@ -2331,6 +2351,7 @@ export class EndlessTrack implements Track {
       if (onJunctionOf(this.junctions, x, z, 0.3)) return { surface: this.tarmac, onRoad: true, dist: d };
       if (padWeight(this.pads, this.base.seed, x, z) > 0.5) return { surface: this.gravel, onRoad: true, dist: d };
     }
+    if (onRoad && this.yards.spills.length && onSpill(this.yards.spills, x, z)) return { surface: oilSurface(s.road), onRoad, dist: d };
     if (onRoad && s.ice > 0 && iceAtFor(this.base.seed, s.ice, x, z)) {
       const ice = this.iceSurface();
       if (ice) return { surface: ice, onRoad, dist: d };

@@ -23,7 +23,7 @@ import { densityAt, denseHook, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
-import { gutterDip, inShell, markGutters, onRails, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
+import { gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import type { Fullness } from './districts';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
@@ -375,7 +375,7 @@ export interface PaceNote {
   severity: number; // 1 (hairpin) .. 6 (flat-out kink); 0 for non-corner calls
   length: number;
   /** Non-corner calls: jump, crest, bridge, village, narrows. */
-  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | 'hall' | 'rails' | 'ramp' | 'torii' | 'shed' | RoadKind;
+  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | 'hall' | 'rails' | 'ramp' | 'torii' | 'shed' | 'gate' | 'canyon' | 'quay' | RoadKind;
   /** Extra call after a corner, e.g. "DON'T CUT". */
   extra?: string;
   /** A corner that tightens: the severity it starts at ("4 TIGHTENS 2"). */
@@ -868,13 +868,14 @@ export class Stage implements Track {
     for (const r of plan.rails) for (let j = r.i - 20; j <= r.i + 20; j++) this.rough[j] = 0;
     for (const g of plan.gutters) for (let j = g.a; j <= g.b; j++) this.ditchD[j] = 0;
     markGutters(plan, this.notes);
+    markSpills(plan, this.notes);
     this.notes.push(...yardNotes(plan, this.notes));
     this.notes.sort((a, b) => a.index - b.index);
     for (const h of plan.halls) this.taken.push([h.a - 60, h.b + 60]);
     for (const p of plan.pads) this.taken.push([p.a - 20, p.b + 20]);
     for (const r of plan.rails) this.taken.push([r.i - 40, r.i + 40]);
     for (const y of plan.raised) this.taken.push([y.a - 30, y.b + 30]);
-    for (const s of [...plan.torii, ...plan.sheds, ...plan.dykes]) this.taken.push([s.a - 40, s.b + 40]);
+    for (const s of [...plan.torii, ...plan.sheds, ...plan.dykes, ...plan.canyons, ...plan.quays]) this.taken.push([s.a - 40, s.b + 40]);
   }
 
   /** The yards' heights in the road; no crest or jump left on them. */
@@ -889,7 +890,7 @@ export class Stage implements Track {
     const y = this.yards;
     if (!y) return false;
     const on = (s: { a: number; b: number }) => i >= s.a - pad && i <= s.b + pad;
-    return y.halls.some(on) || y.pads.some(on) || y.torii.some(on) || y.sheds.some(on) || y.dykes.some(on) || y.rails.some((r) => Math.abs(r.i - i) <= 12 + pad);
+    return y.halls.some(on) || y.pads.some(on) || y.torii.some(on) || y.sheds.some(on) || y.dykes.some(on) || y.canyons.some(on) || y.quays.some(on) || y.rails.some((r) => Math.abs(r.i - i) <= 12 + pad);
   }
 
   /** Era 2: what stands beside the road where the land is built up (fabric.ts). */
@@ -900,6 +901,7 @@ export class Stage implements Track {
     const full = this.fullness;
     this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, { blocked: (x, z) => this.blockedByStructure(x, z) || this.yardBlocks(x, z) });
     this.fabricIndex.add(this.fabric);
+    this.notes.push(...gateCalls(this.fabric.links, (x, z) => this.nearestIndex(x, z), (i) => i < this.startIndex + 60 || i > this.finishIndex || this.notes.some((n) => n.kind && n.index > i - 70 && n.index < i + 20)));
     // What the car can hit of it (townKit.ts draws the same layouts).
     if (this.biome.family) for (const c of kitColliders(this.fabric, this.biome.family, this)) this.addObstacle(c.o);
   }
@@ -957,6 +959,10 @@ export class Stage implements Track {
   /** The land at (x, z) before the road is laid into it (yards.ts). */
   landAt(x: number, z: number): number {
     return this.terrainRaw(x, z);
+  }
+
+  inlandAt(x: number, z: number): number {
+    return this.coast ? this.coast.inland(x, z) : Infinity;
   }
 
   sideOf(i: number, side: number, off: number): { x: number; z: number } {
@@ -1175,7 +1181,7 @@ export class Stage implements Track {
     const villageAt = spec.town >= 0 && hi - lo > 300 ? Math.round(lo + (hi - lo - 260) * spec.town) : -1;
     this.plannedTown = villageAt >= 0 ? [villageAt, villageAt + 260] : null;
     const full = this.fullness;
-    const planner = new RoadPlanner(layout, { twist: spec.twist, elevation: spec.elevation, village: this.plannedTown, length: target, start: 80, levels: this.levels, ...(full ? { dense: denseHook(() => full) } : {}) });
+    const planner = new RoadPlanner(layout, { twist: spec.twist, elevation: spec.elevation, village: this.plannedTown, length: target, start: 80, levels: this.levels, ...(full ? { dense: denseHook(() => full), give: aim < 1 ? clamp((1 - aim) * 2.5, 0, 1) : 0 } : {}) });
     // Rated roads may run closer beside themselves: the legs of a tight hairpin
     // stay near for longer than the sweeping roads of before ever did.
     const beside = spacing.beside;
@@ -3359,6 +3365,8 @@ export class Stage implements Track {
   }
 
   loose: [number, number][] = [];
+  /** The road with oil on it (spills, era-2 industry). */
+  private oilSurf: Surface | null = null;
 
   /** The sea of cloud over the stage (cloud lands only). */
   cloud: CloudLayer | null = null;
@@ -3415,6 +3423,7 @@ export class Stage implements Track {
       if (this.pads.length && this.padAt(x, z) > 0.5) return { surface: this.apronSurf, onRoad: true, dist: d };
     }
     if (onRoad) {
+      if (this.yards?.spills.length && onSpill(this.yards.spills, x, z)) return { surface: (this.oilSurf ??= oilSurface(b.road)), onRoad, dist: d };
       if (this.puddles.length && this.puddleAt(x, z)) return { surface: this.puddleSurf, onRoad, dist: d };
       const ice = b.ice;
       if (ice && this.iceAt(x, z)) return { surface: ice.surface, onRoad, dist: d };

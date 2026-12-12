@@ -10,6 +10,7 @@ import { BIOMES, ERA, newerBiome } from '../src/biomes.ts';
 import type { Obstacle } from '../src/stage.ts';
 import { CORE, districtAt } from '../src/districts.ts';
 import { crossedByRoad, layoutPlot, toWorld } from '../src/townKit.ts';
+import { yardColliders } from '../src/yards.ts';
 
 const n = Number(Deno.args[0] ?? 6);
 const era2 = BIOMES.filter((b) => b.era === 2);
@@ -65,7 +66,17 @@ for (const b of era2) {
           for (let i = a; i < b; i++) g = Math.max(g, Math.abs(st.ys[i + 1] - st.ys[i]));
           return g;
         };
-        console.log(`             yards: halls ${y.halls.map((h) => `${h.b - h.a}m`).join(',') || 0} pads ${y.pads.map((p) => p.half.toFixed(1)).join(',') || 0} rails ${y.rails.map((r) => r.tracks).join(',') || 0} raised ${y.raised.map((r) => `${r.h.toFixed(1)}m/${r.ramp}`).join(',') || 0} · calls ${st.notes.filter((n) => n.kind === 'hall' || n.kind === 'rails' || n.kind === 'ramp').map((n) => n.extra ?? n.kind).join(' | ')}`);
+        console.log(`             yards: halls ${y.halls.map((h) => `${h.b - h.a}m`).join(',') || 0} pads ${y.pads.map((p) => p.half.toFixed(1)).join(',') || 0} rails ${y.rails.map((r) => r.tracks).join(',') || 0} raised ${y.raised.map((r) => `${r.h.toFixed(1)}m/${r.ramp}`).join(',') || 0} spills ${y.spills.length} gates ${st.notes.filter((n) => n.kind === 'gate').length} canyon ${y.canyons.map((c) => `${c.b - c.a}m`).join(',') || 0} quay ${y.quays.map((q) => `${q.b - q.a}m`).join(',') || 0} · calls ${st.notes.filter((n) => n.kind === 'hall' || n.kind === 'rails' || n.kind === 'ramp' || n.kind === 'canyon' || n.kind === 'quay').map((n) => n.extra ?? n.kind).join(' | ')}`);
+        // Canyon walls and bollards stand clear of the road.
+        for (const c of yardColliders({ ...y, halls: [], sheds: [], torii: [] }, st, st.startIndex, st.finishIndex)) {
+          const i = st.nearestIndex(c.x, c.z);
+          if (st.distanceToRoad(c.x, c.z) - c.r < st.halfAt(i) + 0.3) throw new Error(`docks collider at ${i} on the road`);
+        }
+        for (const p of y.spills) {
+          // On the road, and slippery there.
+          if (st.distanceToRoad(p.x, p.z) > st.halfAt(p.i)) throw new Error(`spill at ${p.i} off the road`);
+          if (st.surfaceAt(p.x, p.z).surface.name !== 'oil') throw new Error(`spill at ${p.i} not slippery`);
+        }
         for (const h of y.halls) {
           // Level inside, under its roof, with nothing of the road through its walls.
           if (grade(h.a, h.b) > 0.08) throw new Error(`hall ${h.a} too steep inside (${grade(h.a, h.b).toFixed(3)})`);
@@ -82,10 +93,10 @@ for (const b of era2) {
           console.log(`             japan: torii ${y.torii.map((t) => `${t.b - t.a}m`).join(',') || 0} sheds ${y.sheds.map((h) => `${h.b - h.a}m`).join(',') || 0} gutters ${y.gutters.length} dykes ${y.dykes.map((d) => `${d.b - d.a}m/${st.halfAt((d.a + d.b) >> 1).toFixed(1)}`).join(',') || 0} ladder ${st.switchbacks ? `${st.switchbacks.legs.length} legs` : '-'}`);
         for (const h of y.sheds) for (let i = h.a; i <= h.b; i += 3) if (!(st.ceilingAt(st.xs[i], st.zs[i]) < 1e5)) throw new Error(`shed ${h.a}: no roof at ${i}`);
         for (const g of y.gutters) {
-          // A wheel just inside the gutter drops; one on the road doesn't.
+          // A wheel on a lip rides up, one in the channel between doesn't, nor one on the road.
           const i = (g.a + g.b) >> 1;
           const at = (off: number) => st.physicsHeightAt(st.xs[i] - st.dzs[i] * g.side * off, st.zs[i] + st.dxs[i] * g.side * off, 0) - st.heightAt(st.xs[i] - st.dzs[i] * g.side * off, st.zs[i] + st.dxs[i] * g.side * off);
-          if (at(st.halfAt(i) + 0.3) > -0.15 || Math.abs(at(st.halfAt(i) - 0.5)) > 0.01) throw new Error(`gutter ${g.a}: no dip (${at(st.halfAt(i) + 0.3).toFixed(3)})`);
+          if (at(st.halfAt(i) + 0.06) < 0.08 || Math.abs(at(st.halfAt(i) + 0.3)) > 0.005 || Math.abs(at(st.halfAt(i) - 0.5)) > 0.01) throw new Error(`gutter ${g.a}: lips wrong (${at(st.halfAt(i) + 0.06).toFixed(3)} / ${at(st.halfAt(i) + 0.3).toFixed(3)})`);
         }
       } else console.log('             yards: none');
       if (b.id === 'touge' && spec.ladder && !st.switchbacks) console.log('             (ladder asked for, none laid)');
@@ -124,7 +135,7 @@ for (const b of era2) {
     console.log(`               plots the finished road crosses: ${crossed}`);
     console.log(`               fabric: ${t.fabrics.size} stretches, ${ep.length} plots, ${[...t.fabrics.values()].reduce((a, f) => a + f.links.length, 0)} links`);
     const ty = t.yards;
-    console.log(`               yards: halls ${ty.halls.length} pads ${ty.pads.length} rails ${ty.rails.length} raised ${ty.raised.length} torii ${ty.torii.length} sheds ${ty.sheds.length} gutters ${ty.gutters.length} dykes ${ty.dykes.length}`);
+    console.log(`               yards: halls ${ty.halls.length} pads ${ty.pads.length} rails ${ty.rails.length} raised ${ty.raised.length} torii ${ty.torii.length} sheds ${ty.sheds.length} gutters ${ty.gutters.length} dykes ${ty.dykes.length} spills ${ty.spills.length} canyons ${ty.canyons.length} quays ${ty.quays.length} gates ${t.notesIn(0, t.length).filter((n) => n.kind === 'gate').length}`);
     for (const h of ty.halls) {
       for (let i = h.a; i <= h.b; i += 3) if (!(t.ceilingAt(t.xs[i], t.zs[i]) < 1e5)) throw new Error(`endless hall ${h.a}: no roof at ${i}`);
       let g = 0;

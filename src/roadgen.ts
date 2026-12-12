@@ -105,6 +105,9 @@ export interface PlanOptions {
   /** Era-2 landscapes: the section a full part of the road must be (from its
    *  district), or null to pick as usual. Unset: never asked. */
   dense?: (pos: number) => SectionKind | null;
+  /** Rated stages only, 0..1: on a try after one that turned more than its level asks, a district's
+   *  road gives some of its own turns up (longer straights, fewer squares and hairpins). 0: never. */
+  give?: number;
 }
 
 type Weights = Partial<Record<Grade, number>>;
@@ -185,6 +188,8 @@ export class RoadPlanner {
   private level: TwistLevel;
   /** Turning so far against the level's target (1: on target). */
   private pace = 1;
+  /** 0..1: how far a district's own road may give way to a rated road that turned too much (see PlanOptions.give). */
+  private give = 0;
 
   constructor(seed: number, opts: PlanOptions) {
     this.rng = mulberry32(seed ^ 0x2c1b3c6d);
@@ -196,6 +201,7 @@ export class RoadPlanner {
     this.elevation = opts.elevation;
     this.village = opts.village ?? null;
     this.dense = opts.dense;
+    this.give = clamp(opts.give ?? 0, 0, 1);
     const like = () => 0.35 + t() * 1.6;
     this.taste = { single: 1, sbend: like(), chicane: like(), into: like(), esses: like(), fast: like(), flowing: like(), technical: like(), mixed: like(), village: 1, calm: 1, yard: 1, machi: 1 };
     this.wobble = 0.04 + t() * 0.12;
@@ -363,12 +369,12 @@ export class RoadPlanner {
       else {
         // Most are short, now and then one runs on: a long-tailed draw.
         // A road turning more than its level asks for gets longer straights, and the reverse.
-        let level = own ? clamp(this.pace ** 2, 0.6, 1.4) : this.level.straight * clamp(this.pace ** 2, 0.3, 3);
+        let level = own ? clamp(this.pace ** 2, 0.6, 1.4 + this.give * 1.4) : this.level.straight * clamp(this.pace ** 2, 0.3, 3);
         // Along a shore, or boxed in, a rated road can't ask for longer straights: they would never fit.
         if (opts.noLong) level = Math.min(1, level);
         if (opts.simple) level = Math.min(0.4, level);
         const m = style.straight * lerp(1.35, 0.7, t) * level;
-        straight = Math.min(own ? 110 : 260, m * (-Math.log(1 - rng() * 0.985) / Math.LN2));
+        straight = Math.min(own ? 110 + this.give * 70 : 260, m * (-Math.log(1 - rng() * 0.985) / Math.LN2));
         if (rng() < 0.12) straight = rng() * 6; // corner straight after corner
       }
     }
@@ -543,7 +549,7 @@ export class RoadPlanner {
       const w = base[g] ?? 0;
       // Slow corners (tight grades) gain with twist, fast ones lose.
       const slow = g === 'sq' || g === 'hp' ? 1 : (6 - (g as number)) / 5;
-      out[g] = own ? w : w * lerp(1.8, 0.4, t * (1 - slow) + (1 - t) * slow) * (g === 'hp' ? 0.4 + Math.min(1.4, this.elevation) * 0.7 : 1);
+      out[g] = own ? w * (this.give > 0 && (g === 'sq' || g === 'hp') ? clamp(this.pace ** (-1.5 * this.give), 0.35, 1) : 1) : w * lerp(1.8, 0.4, t * (1 - slow) + (1 - t) * slow) * (g === 'hp' ? 0.4 + Math.min(1.4, this.elevation) * 0.7 : 1);
     }
     const l = this.level;
     // Hairpins split by width, and acute turns beside the squares.

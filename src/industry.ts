@@ -15,7 +15,7 @@ import { surfaceAtlas } from './atlas';
 import { retroMaterial } from './retro';
 import { buildTown } from './townKitMesh';
 import type { Kit, TownHooks } from './townKitMesh';
-import { coneMesh, hall, padCones, platform, railCrossing } from './industryMesh';
+import { canyon, coneMesh, hall, padCones, platform, quay, railCrossing, spillMesh } from './industryMesh';
 import { flicker, glowMaterial, newFx, shaftMaterial } from './industryParts';
 import type { Fx } from './industryParts';
 import { drawInto, industryHooks } from './industryTown';
@@ -75,6 +75,8 @@ export class Industry extends SetPieces<IndustryBuilt> {
           for (const h of yards.halls) if (h.b >= ctx.a && h.a <= ctx.e) hall(k, fx, h, ctx.a, ctx.e);
           for (const rc of yards.rails) if (rc.i >= ctx.a && rc.i < ctx.e) railCrossing(k, rc, ctx.a, ctx.e);
           for (const y of yards.raised) if (y.b >= ctx.a && y.a <= ctx.e) platform(k, y, ctx.a, ctx.e);
+          for (const c of yards.canyons) if (c.b >= ctx.a && c.a <= ctx.e) canyon(k, c, ctx.a, ctx.e, (x, z) => road.heightAt(x, z));
+          for (const q of yards.quays) if (q.b >= ctx.a && q.a <= ctx.e) quay(k, q, ctx.a, ctx.e, (x, z) => road.heightAt(x, z));
         }
         districtLandmarks(k, fx, ctx, road, (i) => this.district(i), (i) => this.density(i), this.cells);
         skyline(k, fx, ctx, road, (i) => this.density(i));
@@ -97,6 +99,7 @@ export class Industry extends SetPieces<IndustryBuilt> {
     add(fx.glow.geometry(), glowMaterial());
     add(fx.shafts.geometry(), shaftMaterial());
     if (yards) coneMesh(g, padCones(yards.pads, ctx.a, ctx.e, (x, z) => road.heightAt(x, z)));
+    if (yards) spillMesh(g, yards.spills, ctx.a, ctx.e, (x, z) => road.heightAt(x, z));
     s.smoke = smokeFor(g, fx.smoke, ctx.biome) ?? undefined;
     if (fx.swing.length) {
       swingMat ??= retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas() });

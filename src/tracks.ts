@@ -165,6 +165,10 @@ export function withLevels(spec: TrackSpec, choice: { twist?: number; hills?: nu
     hills: (choice.hills || own.hills) as Level,
     hairpins: choice.hairpins && choice.hairpins !== 'mixed' ? choice.hairpins : own.hairpins,
   };
+  // Era-2 stages the land makes twisty, rated so (their districts and ladders keep their own turns):
+  // a ladder of hairpins is never FLOWING, and a compact stage, built up nearly all the way, is never FAST.
+  if (!choice.twist && spec.ladder && levels.twist === 2) levels.twist = 3;
+  if (!choice.twist && spec.pace === 'compact' && levels.twist === 1) levels.twist = 2;
   const hill = HILL_LEVELS[levels.hills];
   // The net climb can't be more than the elevation level allows for.
   const most = Math.round((hill.target * 0.65 * spec.length) / 1000);
