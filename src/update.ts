@@ -39,19 +39,22 @@ function askVersion(sw: ServiceWorker): Promise<string> {
   });
 }
 
-async function noteWaiting(sw: ServiceWorker): Promise<void> {
-  // The very first install has nothing to replace: no prompt needed.
-  if (!navigator.serviceWorker.controller) return;
+async function noteWaiting(r: ServiceWorkerRegistration, sw: ServiceWorker): Promise<void> {
+  // The very first install has nothing to replace: no prompt needed. That
+  // includes the dev build's first visit, when the release worker (whose scope
+  // covers ./dev/) is the page's controller but this registration has no
+  // active worker of its own yet.
+  if (!navigator.serviceWorker.controller || !r.active) return;
   waitingVersion = await askVersion(sw);
   onReady(waitingVersion);
 }
 
 function watch(r: ServiceWorkerRegistration): void {
-  if (r.waiting) void noteWaiting(r.waiting);
+  if (r.waiting) void noteWaiting(r, r.waiting);
   r.addEventListener('updatefound', () => {
     const sw = r.installing;
     sw?.addEventListener('statechange', () => {
-      if (sw.state === 'installed' && r.waiting === sw) void noteWaiting(sw);
+      if (sw.state === 'installed' && r.waiting === sw) void noteWaiting(r, sw);
     });
   });
 }

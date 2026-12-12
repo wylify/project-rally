@@ -1,0 +1,19 @@
+name: Dev channel
+
+# A push to the dev branch republishes the whole site (release from main, dev
+# under ./dev/) by starting the deploy workflow on main. Deploying from main
+# keeps the github-pages environment's default rule (main only) as it is.
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  actions: write
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh workflow run deploy.yml --ref main --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -13,7 +13,13 @@
 
 const BUILD = '__BUILD_ID__';
 const VERSION = '__APP_VERSION__';
-const CACHE = `project-rally-${BUILD}`;
+// 'release' or 'dev'. The dev build lives under ./dev/ on the same site as the
+// release, and caches are shared by the whole site, so each channel keeps to
+// its own caches and the release worker leaves ./dev/ alone.
+const CHANNEL = '__CHANNEL__';
+const CACHE = CHANNEL === 'release' ? `project-rally-${BUILD}` : `project-rally-${CHANNEL}-${BUILD}`;
+const mine = (k) => (CHANNEL === 'release' ? /^(project|retro)-rally-[0-9a-f]+$/.test(k) : k.startsWith(`project-rally-${CHANNEL}-`));
+const NESTED = new URL('./dev/', self.registration.scope).href;
 const PRECACHE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 // Build files the page loads from script rather than from index.html (the
@@ -41,7 +47,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => /^(project|retro)-rally-/.test(k) && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => mine(k) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -56,6 +62,7 @@ self.addEventListener('message', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  if (req.url.startsWith(NESTED)) return; // the dev build under ./dev/ has its own worker
   e.respondWith(
     (async () => {
       const c = await caches.open(CACHE);
