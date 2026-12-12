@@ -26,6 +26,7 @@ import { buildTown } from './townKitMesh';
 import type { TownHooks } from './townKitMesh';
 import { Fuji, snowLineFor } from './nipponFuji';
 import { drawRoadFeatures } from './nipponRoad';
+import { inFootbridge } from './yards';
 import type { Crown, CrownSource } from './petals';
 import { NIPPON_HOOKS, blob, jizo, redBridges, seasonOf, stoneLantern } from './nipponMesh';
 import { boathouse, busStop, castle, chevron, cornerMirror, hokora, moss, persimmon, picnic, scarecrow, shrineSteps, swanBoat } from './nipponSites';
@@ -265,6 +266,8 @@ class Scene {
     if (wl !== null && road.heightAt(x, z) < wl + 0.5) return false;
     if (road.distanceToRoad(x, z) < this.half(i) + margin) return false;
     if (this.fabricIndex?.covers(x, z, 2.5)) return false;
+    // Nothing under a footbridge's stairs.
+    if (road.yards && inFootbridge(road.yards.footbridges, i, road.distanceToRoad(x, z), this.half(i))) return false;
     for (const s of this.spots) if ((s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + radius) ** 2) return false;
     return true;
   }

@@ -192,7 +192,7 @@ export abstract class SetPieces<S extends Built = Built> {
     const poles = f.poles.filter((p) => inside(p.i));
     const poleIds = new Set(poles.map((p) => f.poles.indexOf(p)));
     const mine = (end: { plot?: number; pole?: number }) => (end.plot !== undefined ? ids.has(end.plot) : end.pole !== undefined && poleIds.has(end.pole));
-    return { plots, streets: f.streets.filter((st) => inside(st.i)), poles, links: f.links.filter((l) => mine(l.a)), slots: f.slots.filter((sl) => ids.has(sl.plot)) };
+    return { plots, streets: f.streets.filter((st) => inside(st.i)), poles, links: f.links.filter((l) => (l.i !== undefined ? inside(l.i) : mine(l.a))), slots: f.slots.filter((sl) => ids.has(sl.plot)) };
   }
 
   /** ?debug=districts: a post every 25 m by the road, green in open nature,

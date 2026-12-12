@@ -15,6 +15,7 @@ import { lantern, pagoda, templeHall } from './asianMesh';
 import { stream } from './noise';
 import { GB, paletteFor } from './structures';
 import { STOREY, layoutPlot, toWorld } from './townKit';
+import { FOOT_RUN, FOOT_W } from './yards';
 import type { BuildingPart, PlotLayout, PropPart } from './townKit';
 import { DEFAULT_HOOKS } from './townKitMesh';
 import type { Kit, TownHooks } from './townKitMesh';
@@ -873,76 +874,111 @@ function arcadeExtras(k: Kit, l: Link): void {
   }
 }
 
-/** A footbridge over the road with steel stairs down the road's side at both ends; a red arched bridge in the onsen. */
-/** Set by the module while it draws a stretch: bridges in the onsen are red. */
-let forceRed = false;
-export function redBridges(on: boolean): void {
-  forceRed = on;
-}
+/** (The red arched bridges used to be footbridges over the road; they belong over water only.
+ *  Kept for the caller in nippon.ts.) */
+export function redBridges(_on: boolean): void {}
 
+/**
+ * A Japanese pedestrian overpass (hodōkyō), placed by yards.ts: a painted steel deck with
+ * railings from one verge to the other, on columns, and a flight of stairs at each end that
+ * runs along the road down to the verge (forward on the first end, back on the second).
+ */
 function overpass(k: Kit, l: Link): void {
-  const { gb } = k;
+  const { gb, win, night } = k;
   const a: P3 = { x: l.a.x, y: l.a.y, z: l.a.z };
   const b: P3 = { x: l.b.x, y: l.b.y, z: l.b.z };
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const ln = Math.hypot(dx, dz) || 1;
+  // Across the road (a to b), and along it.
   const ux = dx / ln;
   const uz = dz / ln;
-  // Along the road (across the link): where the stairs run.
   const tx = -uz;
   const tz = ux;
-  const hsh = hashOf(a.x, a.z);
-  const red = forceRed || hsh % 5 === 0;
-  const deck = red ? 0xb8281e : 0x6a7a72;
-  // The deck: a closed box girder with a solid parapet.
-  gb.surf = SURF.STEEL;
-  const w = 2.0;
-  const px = -uz * (w / 2);
-  const pz = ux * (w / 2);
-  if (red) {
-    // An arched wooden-look bridge: the deck humps over its middle.
-    const n = 8;
-    const up = (t: number) => Math.sin(t * Math.PI) * 0.9;
-    for (let i = 0; i < n; i++) {
-      const t0 = i / n;
-      const t1 = (i + 1) / n;
-      const P = (t: number, s: number, y: number): V3 => [a.x + dx * t + px * s, a.y + (b.y - a.y) * t + up(t) + y, a.z + dz * t + pz * s];
-      gb.quadW(P(t0, -1, 0), P(t0, 1, 0), P(t1, 1, 0), P(t1, -1, 0), deck);
-      gb.quadW(P(t0, -1, -0.35), P(t1, -1, -0.35), P(t1, -1, 0), P(t0, -1, 0), mul(deck, 0.8));
-      gb.quadW(P(t0, 1, -0.35), P(t0, 1, 0), P(t1, 1, 0), P(t1, 1, -0.35), mul(deck, 0.8));
-      for (const s of [-1, 1]) {
-        beam(gb, { x: P(t0, s, 1.0)[0], y: P(t0, s, 1.0)[1], z: P(t0, s, 1.0)[2] }, { x: P(t1, s, 1.0)[0], y: P(t1, s, 1.0)[1], z: P(t1, s, 1.0)[2] }, 0.1, deck);
-        beam(gb, { x: P(t0, s, 0)[0], y: P(t0, s, 0)[1], z: P(t0, s, 0)[2] }, { x: P(t0, s, 1.0)[0], y: P(t0, s, 1.0)[1], z: P(t0, s, 1.0)[2] }, 0.08, deck);
-      }
-    }
-  } else {
-    DEFAULT_HOOKS.link(k, l);
-    // Solid sheet sides over the default rails, in the typical grey-green.
-    gb.surf = SURF.METAL;
-    for (const s of [-1, 1]) gb.quadW([a.x + px * s, a.y + 0.3, a.z + pz * s], [b.x + px * s, b.y + 0.3, b.z + pz * s], [b.x + px * s, b.y + 0.95, b.z + pz * s], [a.x + px * s, a.y + 0.95, a.z + pz * s], deck);
+  const paint = pick(stream(hashOf(a.x, a.z), STYLE_SALT), [0x8fb8a8, 0x9ab4c8, 0xd8d0b8]);
+  const trim = mul(paint, 0.72);
+  const steel = 0x6a7276;
+  const tread = 0x7c8286;
+  /** `s` m across from end `e` (towards the road's middle is +), `t` m along the road. */
+  const at = (e: P3, into: number, s: number, t: number, y: number): P3 => ({ x: e.x + ux * into * s + tx * t, y, z: e.z + uz * into * s + tz * t });
+  const v = (p: P3): V3 => [p.x, p.y, p.z];
+  const quad = (p: P3, q: P3, r: P3, s: P3, hex: number) => gb.quadW(v(p), v(q), v(r), v(s), hex);
+  const deckY = a.y;
+  const HW = 0.9; // half the deck's width, along the road
+  const SW = FOOT_W / 2;
+
+  // The girder: floor, underside and a deep painted face either side, out over both landings.
+  gb.surf = SURF.METAL;
+  const a0 = at(a, 1, -SW, 0, deckY);
+  const b0 = at(b, -1, -SW, 0, deckY);
+  const side = (p: P3, t: number, y: number): P3 => ({ x: p.x + tx * t, y, z: p.z + tz * t });
+  quad(side(a0, -HW, deckY), side(b0, -HW, deckY), side(b0, HW, deckY), side(a0, HW, deckY), tread);
+  quad(side(a0, HW, deckY - 0.35), side(b0, HW, deckY - 0.35), side(b0, -HW, deckY - 0.35), side(a0, -HW, deckY - 0.35), trim);
+  for (const t of [-HW, HW]) quad(side(a0, t, deckY - 0.35), side(b0, t, deckY - 0.35), side(b0, t, deckY + 0.06), side(a0, t, deckY + 0.06), paint);
+  // A name plate over the middle of the road, facing each way.
+  const mid = at(a, 1, ln / 2, 0, deckY - 0.17);
+  for (const t of [-HW - 0.03, HW + 0.03]) {
+    const w = Math.min(2.6, ln * 0.35) / 2;
+    const p = (s: number, y: number): V3 => [mid.x + ux * s + tx * t, mid.y + y, mid.z + uz * s + tz * t];
+    gb.quadW(p(-w, -0.13), p(w, -0.13), p(w, 0.13), p(-w, 0.13), 0x2a5aa0);
+    gb.quadW(p(-w * 0.8, -0.03), p(w * 0.8, -0.03), p(w * 0.8, 0.04), p(-w * 0.8, 0.04), 0xe8eef2);
   }
-  // Stairs: from each end of the deck, down along the road's edge to the ground, in a short run with a landing.
-  for (const [end, dir] of [[a, -1], [b, 1]] as [P3, number][]) {
-    const g = k.ground(end.x, end.z);
-    const drop = end.y - g;
-    if (drop < 1.5) continue;
-    // Which way along the road is free is not known; run toward the side the road goes (arbitrary but consistent).
-    const sx = tx * (dir < 0 ? 1 : -1);
-    const sz = tz * (dir < 0 ? 1 : -1);
-    const run = Math.min(14, drop / 0.62);
-    const steps = Math.max(5, Math.ceil(drop / 0.19));
+  /** A railing from p to q: top and knee rails, balusters. */
+  const rail = (p: P3, q: P3) => {
     gb.surf = SURF.STEEL;
+    const n = Math.max(1, Math.round(Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) / 0.45));
+    const up = (r: P3, h: number): P3 => ({ x: r.x, y: r.y + h, z: r.z });
+    beam(gb, up(p, 1.05), up(q, 1.05), 0.08, paint);
+    beam(gb, up(p, 0.18), up(q, 0.18), 0.05, trim);
+    for (let i = 0; i <= n; i++) {
+      const r = { x: p.x + ((q.x - p.x) * i) / n, y: p.y + ((q.y - p.y) * i) / n, z: p.z + ((q.z - p.z) * i) / n };
+      beam(gb, up(r, 0.06), up(r, 1.05), i % 4 === 0 ? 0.08 : 0.04, i % 4 === 0 ? paint : trim);
+    }
+  };
+  for (const t of [-HW, HW]) rail(side(at(a, 1, SW, 0, deckY), t, deckY), side(at(b, -1, SW, 0, deckY), t, deckY));
+
+  // The two ends: a landing, its stairs, the columns under them.
+  for (const [end, into, dir] of [[a, 1, 1], [b, -1, -1]] as [P3, number, number][]) {
+    const g = k.ground(at(end, into, 0, dir * FOOT_RUN, 0).x, at(end, into, 0, dir * FOOT_RUN, 0).z);
+    const drop = deckY - g;
+    const top = HW; // the flight starts where the deck's edge is
+    const run = FOOT_RUN - top;
+    const P = (s: number, t: number, y: number) => at(end, into, s, dir * t, y);
+    // The landing on the deck's end: railed on its outside and its back.
+    gb.surf = SURF.METAL;
+    quad(P(-SW, -HW, deckY + 0.01), P(SW, -HW, deckY + 0.01), P(SW, top, deckY + 0.01), P(-SW, top, deckY + 0.01), tread);
+    rail(P(-SW, -HW, deckY), P(-SW, top, deckY));
+    rail(P(-SW, -HW, deckY), P(SW, -HW, deckY));
+    // Treads and risers.
+    const steps = Math.max(8, Math.round(drop / 0.19));
+    gb.surf = SURF.METAL;
     for (let i = 0; i < steps; i++) {
-      const t0 = i / steps;
-      const t1 = (i + 1) / steps;
-      const Pq = (t: number, s: number, y: number): V3 => [end.x + sx * run * t + (-sz) * s * 0.8, end.y - drop * t + y, end.z + sz * run * t + sx * s * 0.8];
-      gb.quadW(Pq(t0, -1, -0.02), Pq(t0, 1, -0.02), Pq(t1, 1, -0.02), Pq(t1, -1, -0.02), 0x7a8288);
+      const t0 = top + (run * i) / steps;
+      const t1 = top + (run * (i + 1)) / steps;
+      const y0 = deckY - (drop * i) / steps;
+      const y1 = deckY - (drop * (i + 1)) / steps;
+      quad(P(-SW, t0, y0), P(SW, t0, y0), P(SW, t1, y0), P(-SW, t1, y0), tread);
+      quad(P(-SW, t1, y0), P(SW, t1, y0), P(SW, t1, y1), P(-SW, t1, y1), mul(tread, 0.72));
     }
-    for (const s of [-1, 1]) {
-      beam(gb, { x: end.x + (-sz) * s * 0.85, y: end.y + 0.95, z: end.z + sx * s * 0.85 }, { x: end.x + sx * run + (-sz) * s * 0.85, y: g + 0.95, z: end.z + sz * run + sx * s * 0.85 }, 0.06, deck);
-      beam(gb, { x: end.x + sx * run + (-sz) * s * 0.85, y: g, z: end.z + sz * run + sx * s * 0.85 }, { x: end.x + (-sz) * s * 0.85, y: end.y - 0.25, z: end.z + sx * s * 0.85 }, 0.1, deck);
+    // Stringers closing the sides, and the underside.
+    for (const s of [-SW, SW]) quad(P(s, top, deckY - 0.45), P(s, FOOT_RUN, g - 0.45), P(s, FOOT_RUN, g + 0.12), P(s, top, deckY + 0.12), paint);
+    quad(P(-SW, top, deckY - 0.45), P(SW, top, deckY - 0.45), P(SW, FOOT_RUN, g - 0.45), P(-SW, FOOT_RUN, g - 0.45), trim);
+    for (const s of [-SW, SW]) rail(P(s, top, deckY), P(s, FOOT_RUN, g));
+    // Columns under the landing and halfway down.
+    gb.surf = SURF.STEEL;
+    for (const t of [0, FOOT_RUN * 0.5]) {
+      const y = t ? deckY - (drop * (t - top)) / run : deckY;
+      const c = P(0, t, 0);
+      const foot = k.ground(c.x, c.z);
+      if (y - foot < 1) continue;
+      beam(gb, { x: c.x, y: foot - 0.2, z: c.z }, { x: c.x, y: y - 0.35, z: c.z }, t ? 0.22 : 0.4, steel);
+      gb.box(c.x, foot + 0.1, c.z, 0.7, 0.2, 0.7, 0x9a968e);
     }
+    // A lamp on the landing.
+    const lamp = P(-SW + 0.08, -HW + 0.08, deckY);
+    beam(gb, lamp, { x: lamp.x, y: deckY + 2.2, z: lamp.z }, 0.08, trim);
+    win.surf = SURF.GLASS;
+    win.box(lamp.x, deckY + 2.3, lamp.z, 0.22, 0.2, 0.22, night ? 0xffe2a0 : 0xd8dcd8);
   }
 }
 

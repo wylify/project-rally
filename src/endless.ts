@@ -22,9 +22,9 @@ import type { CloudLayer } from './cloud';
 import { CREEK_CLEAR, FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { HillGround, TunnelHill } from './features';
 import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features';
-import { ENDLESS_BLOCK, densityAt, denseHook, endlessFullness } from './districts';
+import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
-import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
+import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
 import type { Fullness } from './districts';
@@ -313,7 +313,7 @@ export class EndlessTrack implements Track {
       this.fabricPrev = [];
       return;
     }
-    const f = layFabric(this, b, (i) => this.fullnessAt(i), a, e, this.cfg.seed, { blocked: (x, z) => this.clearSpot(x, z, false) || this.yardBlocks(x, z), prior: this.fabricPrev, firstId: this.fabricIndex.plots.length });
+    const f = layFabric(this, b, (i) => this.fullnessAt(i), a, e, this.cfg.seed, { blocked: (x, z) => this.clearSpot(x, z, false) || this.yardBlocks(x, z), footbridges: this.yards.footbridges, prior: this.fabricPrev, firstId: this.fabricIndex.plots.length });
     this.fabrics.set(k, f);
     this.fabricIndex.add(f);
     this.fabricPrev = f.plots;
@@ -1804,6 +1804,9 @@ export class EndlessTrack implements Track {
       for (const k of ['halls', 'pads', 'raised', 'torii', 'sheds', 'dykes', 'canyons', 'quays'] as const) (plan[k] as { a: number; b: number }[]) = plan[k].filter((s) => !onShelf(s));
       plan.rails = plan.rails.filter((r) => !onShelf({ a: r.i - 20, b: r.i + 20 }));
     }
+    // Japan's torii stand well apart along an endless road.
+    plan.torii = plan.torii.filter((t) => !this.yards.torii.some((u) => t.a - u.b < 1500));
+    this.addStructures(b, lo, hi, plan, free, this.cfg.seed ^ Math.imul(k + 1, 0x2545f491));
     if (yardsEmpty(plan)) return;
     for (let j = lo - 40; j < hi + 40; j++) {
       const base = this.halfAt(j);
@@ -1833,11 +1836,42 @@ export class EndlessTrack implements Track {
     this.spans.push(...plan.halls, ...plan.torii, ...plan.sheds);
   }
 
+  /** Japan: this stretch's rock sheds and footbridges, judged by the ground as it will be carved. */
+  private addStructures(b: Biome, lo: number, hi: number, plan: YardPlan, free: (a: number, e: number) => boolean, seed: number): void {
+    if (b.family !== 'japan') return;
+    const clear = (a: number, e: number) => free(a, e) && ![...plan.torii, ...plan.dykes].some((s) => a < s.b + 40 && e > s.a - 40);
+    const got = pickStructures(this, b, this.ys, (i) => districtAt(this.fullnessAt(i), i)?.kind ?? null, (i, side, off) => this.groundBeside(i, side, off), lo, hi, seed, clear);
+    if (!got.sheds.length && !got.footbridges.length) return;
+    this.yards.sheds.push(...got.sheds);
+    this.yards.footbridges.push(...got.footbridges);
+    this.spans.push(...got.sheds);
+    for (const h of got.sheds) for (let j = h.a - 25; j < h.b + 25; j++) if (this.bank[j]) this.bank[j] = 0;
+    for (const f of got.footbridges) for (let j = f.i - 25; j < f.i + 25; j++) if (this.bank[j]) this.bank[j] = 0;
+    for (const n of yardNotes({ ...emptyYards(), sheds: got.sheds }, this.notesIn(lo - 10, hi + 40))) this.addCall(n);
+  }
+
+  /** The ground `off` m beside sample i on `side` once the road is carved into it
+   *  (as `ensureHeights` will lay it; its tiles come later). */
+  private groundBeside(i: number, side: number, off: number): number {
+    const x = this.xs[i] - this.dzs[i] * side * off;
+    const z = this.zs[i] + this.dxs[i] * side * off;
+    let raw = this.land(x, z) + this.massifAt(x, z);
+    if (this.shelf) raw = onShelf(raw, this.shelf.height(x, z), this.waterLevel);
+    const hw = this.halfAt(i);
+    const sk = Math.abs(this.shelfAt(i));
+    const w = shelfBlend(smoothstep(hw + 2.5, STAMP_RADIUS - 6, off), off, hw, sk);
+    const h = lerp(this.ys[i], raw, w);
+    const ov = this.openVergeAt(i);
+    if (ov <= 0) return h;
+    const held = openVerge(h, this.ys[i], off, hw, this.levels.hills, this.base.seed, i, side > 0 ? -1 : 1, STAMP_RADIUS, sk);
+    return ov === 1 ? held : lerp(h, held, ov);
+  }
+
   /** Hall shells and the railway either side of a crossing keep plots off. */
   private yardBlocks(x: number, z: number): boolean {
     const y = this.yards;
     if (y.rails.length && onRails(y.rails, x, z, 3)) return true;
-    if (!y.halls.length && !y.sheds.length && !y.torii.length) return false;
+    if (!y.halls.length && !y.sheds.length && !y.torii.length && !y.footbridges.length) return false;
     const i = this.nearestIndex(x, z);
     return i >= 0 && inShell(y, i, this.distanceToRoad(x, z), this.halfAt(i));
   }
@@ -1978,7 +2012,7 @@ export class EndlessTrack implements Track {
   }
 
   ceilingAt(x: number, z: number): number {
-    if (this.yards.halls.length || this.yards.sheds.length) {
+    if (this.yards.halls.length || this.yards.sheds.length || this.yards.footbridges.length) {
       const i = this.nearestIndex(x, z);
       const roof = i >= 0 ? roofOver(this.yards, i, this.distanceToRoad(x, z), this.halfAt(i)) : Infinity;
       if (roof < Infinity) return this.ys[i] + roof;
