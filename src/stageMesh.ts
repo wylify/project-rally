@@ -1661,7 +1661,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const boardL = board.clone();
     const uvL = boardL.getAttribute('uv');
     for (let i = 0; i < uvL.count; i++) uvL.setX(i, 1 - uvL.getX(i));
-    const chevMat = retroMaterial({ map: T.chevronTexture(), texGain: 1, side: THREE.DoubleSide });
+    const chevMat = retroMaterial({ map: T.chevronTexture(), texGain: 1, side: THREE.DoubleSide, retro: true });
     const plainMat = retroMaterial();
     const postGeo = mergeGeometries([
       colorGeo(new THREE.BoxGeometry(0.08, 1.6, 0.08).translate(-0.6, 0.8, 0), 0x3a3a3a),

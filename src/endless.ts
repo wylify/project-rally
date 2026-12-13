@@ -24,6 +24,7 @@ import type { HillGround, TunnelHill } from './features';
 import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features';
 import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
+import { railJoins } from './railTrim';
 import { byShed, floorSets, gridKey, planStreets, townFloors, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, SIGN_GROUND, TAPE_GROUND } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
@@ -2819,7 +2820,12 @@ export class EndlessTrack implements Track {
           add({ ...p, r: 0.3, kind: 'wall', scale: 1, h: RAIL_TOP.armco, ...dir(i) });
           add({ ...at(Math.min(b, i + 1), side, this.halfAt(i) + 1.5), r: 0.3, kind: 'wall', scale: 1, h: RAIL_TOP.armco, ...dir(i + 1) });
         }
-        if (pts.length > 1) piece.rails.push({ kind: 'armco', pts });
+        if (pts.length > 1) {
+          const rail = { kind: 'armco' as const, pts };
+          // Cut where the piece ends: no terminals there.
+          railJoins.set(rail, [i0 === a && a > leg.a + 22, i1 === b && b < leg.b - 22]);
+          piece.rails.push(rail);
+        }
       }
   }
 

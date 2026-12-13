@@ -309,12 +309,21 @@ const fragment = /* glsl */ `
         rim = fringe;
       }
     #endif
+    float refl = 0.0;
+    #ifdef RETRO
+      // Whole painted faces: gentler than a reflector, so the paint still reads.
+      refl = 0.3;
+    #endif
     #ifdef ATLAS
       // A seamless tile from the surface atlas: uv is in repeats, the cell
       // picks the tile. Gradients come from the unwrapped uv so mip selection
       // doesn't jump at the tile seams.
       {
         float cell = floor(vCell + 0.5);
+        if (cell > 15.5) {
+          refl = 1.0;
+          cell -= 16.0;
+        }
         vec2 cxy = vec2(mod(cell, ATLAS_N), floor(cell / ATLAS_N));
         vec2 auv = (cxy + ATLAS_INSET + fract(uv) * ATLAS_SPAN) / ATLAS_N;
         float k = ATLAS_SPAN / ATLAS_N;
@@ -424,6 +433,9 @@ const fragment = /* glsl */ `
           vec3 rel = vWorld - uHeadPos;
           float ahead = dot(rel, uHeadDir);
           if (ahead > 0.0) {
+            // Reflectors send the light straight back: bright from far off,
+            // anywhere in a narrow cone ahead.
+            if (refl > 0.0) light += vec3(2.6 * refl) * (uHead * max(uHeadLamps.x, uHeadLamps.y) * smoothstep(0.86, 0.975, ahead / dh) / (1.0 + dh * dh * 0.00012));
             float inv = 1.0 / max(ahead, 0.1);
             float side = dot(rel, uHeadSide);
             float rise = dot(rel, cross(uHeadDir, uHeadSide)) * inv;
@@ -522,6 +534,9 @@ export interface RetroOptions {
   water?: boolean;
   /** Road ribbon (u 0..1 across): break up its outer edge. */
   roadEdge?: boolean;
+  /** Reflective all over (sign faces): headlights pick it out far off. With an
+   *  atlas, single faces are marked instead, by 16 added to their `aCell`. */
+  retro?: boolean;
   /** Surface atlas (see atlas.ts): geometry carries `aCell` and UVs in repeats. */
   atlas?: THREE.Texture;
   /** Tree cards from one shared texture: instances carry `aCard` and `aDim` (sway is wind × aDim.z). */
@@ -559,6 +574,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.cards) defines.CARDS = '';
   if (opts.grime) defines.GRIME = '';
   if (opts.mud) defines.MUD = '';
+  if (opts.retro) defines.RETRO = '';
   if (opts.atlas) {
     defines.ATLAS = '';
     defines.ATLAS_N = ATLAS_CELLS.toFixed(1);

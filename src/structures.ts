@@ -5,6 +5,7 @@
 // windows at night).
 
 import * as THREE from 'three';
+import { railTrim } from './railTrim';
 import type { Biome, HouseStyle } from './biomes';
 import { eastAsian } from './biomes';
 import { bridgeHeight, bridgePoint } from './stage';
@@ -29,6 +30,8 @@ export class GB {
   uv: number[] = [];
   cell: number[] = [];
   surf: Surf = SURF.GRAIN;
+  /** Faces laid while set are reflective: headlights pick them out (retro.ts). */
+  glow = false;
   private c = new THREE.Color();
   // Current local→world transform (yaw + offset).
   private ox = 0;
@@ -80,7 +83,7 @@ export class GB {
       this.pos.push(p[0], p[1], p[2]);
       this.col.push(this.c.r, this.c.g, this.c.b);
       this.uv.push((p[0] * tx + p[2] * tz) * inv, (p[0] * bx + p[1] * by + p[2] * bz) * inv);
-      this.cell.push(this.surf);
+      this.cell.push(this.glow ? this.surf + 16 : this.surf);
     }
   }
 
@@ -734,6 +737,7 @@ export function addRail(gb: GB, metal: GB, rail: Rail, st: Stage, b: Biome, seed
       if (winter) band(gb, 0.94, 0.97, SNOW);
     }
   }
+  if (kind !== 'hedge') railTrim(gb, rail, kind, pts, st, b);
 }
 
 // ------------------------------------------------------------------ bridges

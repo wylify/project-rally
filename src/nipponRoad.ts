@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { SURF } from './atlas';
+import { chevronPanel, panelColours, reflector } from './railTrim';
 import type { Biome } from './biomes';
 import { smoothstep } from './noise';
 import type { GB } from './structures';
@@ -166,11 +167,29 @@ function rockShed(d: RoadDraw, a: number, b: number, open: 1 | -1): void {
     gb.at(p.x, 0, p.z, across(d, i));
     gb.box(0, (foot + yy + under - 0.55) / 2, 0, 0.55, yy + under - 0.55 - foot, 0.55, mul(concrete, 0.92));
     gb.box(0, yy + 0.2, 0, 0.8, 0.4, 0.8, mul(concrete, 0.8));
-    // A pale reflector band at head height, for the dark.
-    gb.box(0, yy + 1.4, 0, 0.58, 0.28, 0.58, 0xd8d6cc);
+    // A reflector band at head height, for the dark.
+    gb.glow = true;
+    gb.box(0, yy + 1.4, 0, 0.58, 0.16, 0.58, 0xf2a018);
+    gb.glow = false;
     const wp = at(d, i, -open, hh - 0.03);
     gb.at(wp.x, yy, wp.z, across(d, i));
     gb.box(0, under / 2, 0, 0.1, under - 0.02, 0.06, mul(concrete, 0.55));
+    // And a round reflector on the wall beside each joint.
+    const eye = at(d, i, -open, hh - 0.09);
+    gb.at(0, 0, 0, 0);
+    reflector(gb, eye.x, yy + 0.9, eye.z, -r.dxs[i], -r.dzs[i], 0.09, 0xf58a14);
+    // Both mouths are marked: the end column and the end of the wall.
+    if (i === a || i + 5 > b) {
+      for (const k of i === a ? (b - a < 5 ? [a, b] : [a]) : [b]) {
+        const out = k === a ? -1 : 1;
+        for (const [s, off, wide] of [[open, hh, 0.46], [-open, hh - 0.14, 0.36]]) {
+          const q = at(d, s === open ? i : k, s, off);
+          const ix = r.dzs[k] * s;
+          const iz = -r.dxs[k] * s;
+          chevronPanel(gb, q.x + r.dxs[k] * out * (s === open ? 0.32 : 0.04), r.ys[k] + 0.45, q.z + r.dzs[k] * out * (s === open ? 0.32 : 0.04), ix, iz, wide, 1.5, panelColours('japan'));
+        }
+      }
+    }
     if ((i - a) % 10 === 0) {
       const c = at(d, i, open, 0);
       gb.at(c.x, yy + under - 0.12, c.z, across(d, i));

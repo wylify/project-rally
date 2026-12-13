@@ -215,7 +215,7 @@ class Kit {
     const uvL = boardL.getAttribute('uv');
     for (let i = 0; i < uvL.count; i++) uvL.setX(i, 1 - uvL.getX(i));
     this.chevronGeos = [s(colorGeo(board, 0xffffff)), s(colorGeo(boardL, 0xffffff))];
-    this.chevronMat = s(retroMaterial({ map: s(T.chevronTexture()), texGain: 1, side: THREE.DoubleSide }));
+    this.chevronMat = s(retroMaterial({ map: s(T.chevronTexture()), texGain: 1, side: THREE.DoubleSide, retro: true }));
     this.postGeo = s(
       mergeGeometries([
         colorGeo(new THREE.BoxGeometry(0.08, 1.6, 0.08).translate(-0.6, 0.8, 0), 0x3a3a3a),

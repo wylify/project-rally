@@ -228,6 +228,10 @@ function guardRail(k: Kit, q: PropPart): void {
   gb.surf = SURF.STEEL;
   const n = Math.max(1, Math.round(q.w / 2));
   for (let i = 0; i <= n; i++) gb.box(-q.w / 2 + (i * q.w) / n, 0.4, 0, 0.07, 0.8, 0.07, 0xe8e8e4);
+  // Reflective caps on the end posts.
+  gb.glow = true;
+  for (const x of [-q.w / 2, q.w / 2]) gb.box(x, 0.86, 0, 0.11, 0.11, 0.11, 0xf58a14);
+  gb.glow = false;
   gb.box(0, 0.78, 0, q.w, 0.07, 0.07, 0xe8e8e4);
   gb.box(0, 0.45, 0, q.w, 0.06, 0.06, 0xe8e8e4);
 }
