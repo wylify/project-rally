@@ -712,7 +712,7 @@ function sideAc(gb: GB, w: number, side: number, y: number, z: number): void {
 }
 
 /** A house block w x d, wall height h: walls, windows, a door with a canopy; the roof by `roof`. */
-function houseBlock(k: Kit, w: number, d: number, h: number, look: [number, number, number, Surf], r: () => number, full: boolean, opt: { door?: number; balcony?: boolean; roof: 'gable' | 'gablez' | 'hip' | 'mono'; solar?: boolean }): void {
+function houseBlock(k: Kit, w: number, d: number, h: number, look: [number, number, number, Surf], r: () => number, full: boolean, opt: { door?: number; balcony?: boolean; roof: 'gable' | 'gablez' | 'hip' | 'mono'; solar?: boolean; tiles: boolean }): void {
   const { gb, night } = k;
   const [wall, trim, roofHex, surf] = look;
   const zf = d / 2;
@@ -751,8 +751,7 @@ function houseBlock(k: Kit, w: number, d: number, h: number, look: [number, numb
     if (storeys >= 2 && r() < 0.5) sideAc(gb, w, r() < 0.5 ? -1 : 1, ST + 0.6, (r() - 0.5) * d * 0.5);
   } else plainFace(k, { lx: 0, lz: 0, w, d, h, roof: 'gable', seed: 0 }, r, storeys);
   const roof = winter(k) ? SNOW : roofHex;
-  const tiles = r() < 0.5;
-  const rs = roofSurf(k, tiles ? SURF.TILES : SURF.METAL);
+  const rs = roofSurf(k, opt.tiles ? SURF.TILES : SURF.METAL);
   if (opt.roof === 'hip') {
     gb.surf = rs;
     gb.flaredRoof(w / 2, d / 2, h + 0.03, Math.min(w, d) * 0.24, 0.55, 0.03, roof, mul(roof, 0.8));
@@ -777,9 +776,14 @@ function house(k: Kit, bp: BuildingPart, full: boolean, r: () => number): void {
   const look = HOUSE_LOOK[v & 7];
   const form = (v >> 3) & 3;
   const hip = bp.roof === 'hip';
-  const sun = r() < 0.3;
+  // The shape's choices on a stream of their own: lit windows draw more numbers at night than by day.
+  const g = stream(bp.seed, HOUSE_SALT ^ 0x5a17);
+  const sun = g() < 0.3;
+  const tiles = g() < 0.5;
+  const side = g() < 0.5 ? -1 : 1;
+  const annexMono = g() < 0.5;
   if (form === 0 || form === 1 || w < 6.4) {
-    houseBlock(k, w, d, h, look, r, full, { door: (r() < 0.5 ? -1 : 1) * (w / 2 - 1.1), balcony: form === 0, roof: hip ? 'hip' : 'gable', solar: sun });
+    houseBlock(k, w, d, h, look, r, full, { door: side * (w / 2 - 1.1), balcony: form === 0, roof: hip ? 'hip' : 'gable', solar: sun, tiles });
     return;
   }
   if (form === 2) {
@@ -787,16 +791,16 @@ function house(k: Kit, bp: BuildingPart, full: boolean, r: () => number): void {
     const dm = Math.max(5, d * 0.6);
     const ww = w * 0.5;
     const dw = d - dm + 0.4;
-    shifted([gb, win], 0, -d / 2 + dm / 2, () => houseBlock(k, w, dm, h, look, r, full, { door: -w * 0.25, balcony: true, roof: hip ? 'hip' : 'gable', solar: sun }));
-    shifted([gb, win], w / 2 - ww / 2, d / 2 - dw / 2, () => houseBlock(k, ww, dw, ST - 0.3, look, r, full, { roof: hip ? 'hip' : 'gablez' }));
+    shifted([gb, win], 0, -d / 2 + dm / 2, () => houseBlock(k, w, dm, h, look, r, full, { door: -w * 0.25, balcony: true, roof: hip ? 'hip' : 'gable', solar: sun, tiles }));
+    shifted([gb, win], w / 2 - ww / 2, d / 2 - dw / 2, () => houseBlock(k, ww, dw, ST - 0.3, look, r, full, { roof: hip ? 'hip' : 'gablez', tiles }));
     return;
   }
   // Two storeys on one side, a one-storey annex (lean-to or gable) on the other.
   const wm = w * 0.6;
   const wa = w - wm;
-  const s = r() < 0.5 ? -1 : 1;
-  shifted([gb, win], s * (w / 2 - wm / 2), 0, () => houseBlock(k, wm, d, h, look, r, full, { door: -s * (wm / 2 - 1.0), balcony: true, roof: hip ? 'hip' : 'gable', solar: sun }));
-  shifted([gb, win], -s * (w / 2 - wa / 2), 0.3, () => houseBlock(k, wa, d - 0.6, ST - 0.4, [mixc(look[0], look[1], 0.15), look[1], look[2], look[3]], r, full, { roof: r() < 0.5 ? 'mono' : 'gablez' }));
+  const s = side;
+  shifted([gb, win], s * (w / 2 - wm / 2), 0, () => houseBlock(k, wm, d, h, look, r, full, { door: -s * (wm / 2 - 1.0), balcony: true, roof: hip ? 'hip' : 'gable', solar: sun, tiles }));
+  shifted([gb, win], -s * (w / 2 - wa / 2), 0.3, () => houseBlock(k, wa, d - 0.6, ST - 0.4, [mixc(look[0], look[1], 0.15), look[1], look[2], look[3]], r, full, { roof: annexMono ? 'mono' : 'gablez', tiles }));
 }
 
 /** A carport: thin posts down one side, a translucent sheet roof. */
