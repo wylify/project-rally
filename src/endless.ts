@@ -24,6 +24,7 @@ import type { HillGround, TunnelHill } from './features';
 import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features';
 import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
+import { byShed, floorSets, gridKey, planStreets, townFloors, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, SIGN_GROUND, TAPE_GROUND } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import { kitColliders } from './townKit';
@@ -315,6 +316,25 @@ export class EndlessTrack implements Track {
       return;
     }
     const f = layFabric(this, b, (i) => this.fullnessAt(i), a, e, this.cfg.seed, { blocked: (x, z) => this.clearSpot(x, z, false) || this.yardBlocks(x, z), footbridges: this.yards.footbridges, prior: this.fabricPrev, priorPole: this.fabrics.get(k - 1)?.poles.at(-1), open: e < this.final, firstId: this.fabricIndex.plots.length });
+    // Town-layout-2: the side streets' own levels, and the ground under the streets, lots and
+    // forecourts set to the surfaces drawn on it (townGround.ts); the tiles under them redone.
+    planStreets(f, this);
+    const sets = floorSets(townFloors(f, this, b.family), CELL, (x, z) => {
+      const i = this.nearestIndex(x, z);
+      return (i >= 0 && this.distanceToRoad(x, z) < this.halfAt(i) + FLOOR_KEEP) || byShed(this.yards, this, x, z);
+    });
+    for (const [key, y] of sets) {
+      this.townGround.set(key, y);
+      const gi = Math.floor(key / 2097152) - (1 << 20);
+      const gj = (key % 2097152) - (1 << 20);
+      for (const [di, dj] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) {
+        const t = this.tileForCell(gi + di, gj + dj);
+        if (t && !t.heightsDirty) {
+          t.heightsDirty = true;
+          t.version++;
+        }
+      }
+    }
     this.fabrics.set(k, f);
     this.fabricIndex.add(f);
     this.fabricPrev = f.plots;
@@ -334,6 +354,9 @@ export class EndlessTrack implements Track {
       }
     }
   }
+
+  /** Town-layout-2: heights set at grid points (gridKey) under the town's streets, lots and forecourts. */
+  private townGround = new Map<number, number>();
 
   /** The colliders of each plot, so a plot the road came through later can take them away. */
   private fabricObs = new Map<number, EObstacle[]>();
@@ -2231,6 +2254,13 @@ export class EndlessTrack implements Track {
         if (this.hills.length) h = this.onHills(x, z, h, nn, d);
         t.height[idx] = this.carveFords(x, z, h, nn, d);
       }
+    // Town-layout-2: the town's set surfaces (era-2 fabric only).
+    if (this.townGround.size)
+      for (let j = 0; j < TV; j++)
+        for (let i = 0; i < TV; i++) {
+          const y = this.townGround.get(gridKey(Math.round(t.x0 / CELL) + i, Math.round(t.z0 / CELL) + j));
+          if (y !== undefined) t.height[j * TV + i] = y;
+        }
   }
 
   /** Ground `h` at (x, z) raised into the hills over the tunnels (nn: nearest road sample, d: distance to it). */

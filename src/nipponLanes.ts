@@ -12,8 +12,9 @@ import { stream } from './noise';
 import { drawJapanese, mul } from './nipponHouses';
 import type { GB } from './structures';
 import type { BuildingPart } from './townKit';
-import { hasFront, streetLevel, toWorld, STREET_END_D, STREET_WALK } from './townKit';
+import { hasFront, streetEndAt, streetLevel, toWorld, STREET_END_D, STREET_WALK } from './townKit';
 import type { Kit } from './townKitMesh';
+import { tarmacQuad } from './townKitMesh';
 import { settings } from './settings';
 
 type V3 = [number, number, number];
@@ -56,6 +57,24 @@ function pave(gb: GB, ground: (x: number, z: number) => number, c: [number, numb
       const p01 = P(i / nu, (j + 1) / nv);
       gb.quadW(p00, p01, p11, p10, hex);
     }
+}
+
+/** Town-layout-2: the same quad in the road's own tarmac, draped on the ground (a u..v grid of ~2 m cells). */
+function paveTar(kit: Kit, c: [number, number][]): void {
+  const [a, b, cc, d] = c;
+  const lenU = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(cc[0] - d[0], cc[1] - d[1]));
+  const lenV = Math.max(Math.hypot(d[0] - a[0], d[1] - a[1]), Math.hypot(cc[0] - b[0], cc[1] - b[1]));
+  const nu = Math.max(1, Math.ceil(lenU / 2));
+  const nv = Math.max(1, Math.ceil(lenV / 2));
+  const P = (u: number, v: number): V3 => {
+    const x0 = a[0] + (b[0] - a[0]) * u;
+    const z0 = a[1] + (b[1] - a[1]) * u;
+    const x1 = d[0] + (cc[0] - d[0]) * u;
+    const z1 = d[1] + (cc[1] - d[1]) * u;
+    return [x0 + (x1 - x0) * v, 0, z0 + (z1 - z0) * v];
+  };
+  for (let i = 0; i < nu; i++)
+    for (let j = 0; j < nv; j++) tarmacQuad(kit, P(i / nu, j / nv), P(i / nu, (j + 1) / nv), P((i + 1) / nu, j / nv), P((i + 1) / nu, (j + 1) / nv), [(j / nv) * 2 - 1, ((j + 1) / nv) * 2 - 1], [(i / nu) * lenU, ((i + 1) / nu) * lenU]);
 }
 
 /** (x, z) in plot `p`'s local frame. */
@@ -110,8 +129,8 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
         ext(B, -sg * (B.w / 2), -B.d / 2 - back),
         ext(B, -sg * (B.w / 2), B.d / 2 + toRoad),
       ];
-      const hex = stone(A) ? 0x8a867e : 0x5c5c60;
-      pave(gb, g, corners, 0.1, hex, stone(A) ? SURF.STONE : SURF.CONCRETE);
+      if (stone(A) || !kit.tar) pave(gb, g, corners, 0.1, stone(A) ? 0x8a867e : 0x5c5c60, stone(A) ? SURF.STONE : SURF.CONCRETE);
+      else paveTar(kit, corners);
       if (!stone(A) && gap > 2.2) {
         // White edge lines down both sides of an asphalt lane.
         for (const t of [0.12, 0.88]) {
@@ -120,7 +139,7 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
           const e1 = m(corners[1], corners[2]);
           const nx = (corners[3][0] - corners[0][0]) / (gap || 1);
           const nz = (corners[3][1] - corners[0][1]) / (gap || 1);
-          pave(gb, g, [e0, e1, [e1[0] + nx * 0.12, e1[1] + nz * 0.12], [e0[0] + nx * 0.12, e0[1] + nz * 0.12]], 0.13, 0xe8e8e0);
+          pave(gb, g, [e0, e1, [e1[0] + nx * 0.12, e1[1] + nz * 0.12], [e0[0] + nx * 0.12, e0[1] + nz * 0.12]], kit.tar ? 0.07 : 0.13, 0xe8e8e0);
         }
       }
       // A manhole in the lane.
@@ -128,7 +147,7 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
         const t = 0.3 + r() * 0.4;
         const mx = (corners[0][0] + corners[3][0]) / 2 + ((corners[1][0] + corners[2][0]) / 2 - (corners[0][0] + corners[3][0]) / 2) * t;
         const mz = (corners[0][1] + corners[3][1]) / 2 + ((corners[1][1] + corners[2][1]) / 2 - (corners[0][1] + corners[3][1]) / 2) * t;
-        gb.at(mx, g(mx, mz) + 0.12, mz, A.rot);
+        gb.at(mx, g(mx, mz) + (kit.tar && !stone(A) ? 0.05 : 0.12), mz, A.rot);
         gb.surf = SURF.STEEL;
         gb.cylinder(0, 0, 0.32, 0, 0.03, 0x4a4a4c, 0, 0, 10);
         gb.box(0, 0.035, 0, 0.42, 0.01, 0.05, 0x3a3a3c);
@@ -150,7 +169,9 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
       return [w.x, w.z];
     };
     const hw = A.w / 2;
-    pave(gb, g, [c(-hw, -A.d / 2), c(hw, -A.d / 2), c(hw, -A.d / 2 - gap), c(-hw, -A.d / 2 - gap)], 0.12, stone(A) ? 0x8e8a82 : 0x606064, stone(A) ? SURF.STONE : SURF.CONCRETE);
+    const back: [number, number][] = [c(-hw, -A.d / 2), c(-hw, -A.d / 2 - gap), c(hw, -A.d / 2 - gap), c(hw, -A.d / 2)];
+    if (stone(A) || !kit.tar) pave(gb, g, [c(-hw, -A.d / 2), c(hw, -A.d / 2), c(hw, -A.d / 2 - gap), c(-hw, -A.d / 2 - gap)], 0.12, stone(A) ? 0x8e8a82 : 0x606064, stone(A) ? SURF.STONE : SURF.CONCRETE);
+    else paveTar(kit, back);
     // A drain along it, and a block wall here and there on the back of the plot.
     if (rich) {
       gb.at(0, 0, 0, 0);
@@ -175,10 +196,12 @@ export function streetHouses(h: LaneHost, streets: Street[]): void {
   for (const s of streets) {
     const dx = s.x1 - s.x0;
     const dz = s.z1 - s.z0;
-    const len = Math.hypot(dx, dz);
-    if (len < 20) continue;
-    const ux = dx / len;
-    const uz = dz / len;
+    const full = Math.hypot(dx, dz);
+    // Town-layout-2: as far as it is planned to run (townGround.ts); not at all if it was dropped.
+    const len = streetEndAt(s);
+    if (s.run?.drop || len < 14) continue;
+    const ux = dx / full;
+    const uz = dz / full;
     const r = stream(((Math.round(s.x0) * 73856093) ^ (Math.round(s.z0) * 19349663)) >>> 0, LANE_SALT);
     for (const side of [-1, 1]) {
       const nx = -uz * side;
@@ -216,11 +239,13 @@ export function streetHouses(h: LaneHost, streets: Street[]): void {
           continue;
         }
         // (Town-layout-2: at the street's level, not up on the highest ground; the slope behind runs into it.)
+        // (At the street's own level and a step up from its pavement: cut into the land or on a base over it.)
         const sy = streetLevel(s, road, t + w / 2);
-        const y = Math.min(gmax, Math.max(sy, gmin) + 0.5);
-        kit.gb.at(cx, gmin - 0.5, cz, rot);
+        const y = sy + 0.3;
+        const foot = Math.min(gmin, y) - 0.5;
+        kit.gb.at(cx, foot, cz, rot);
         kit.gb.surf = SURF.DRYSTONE;
-        kit.gb.box(0, (y - gmin + 0.5) / 2, 0, w + 0.1, y - gmin + 0.5, d + 0.1, mul(0x8a867c, 0.95));
+        kit.gb.box(0, (y - foot) / 2, 0, w + 0.1, y - foot, d + 0.1, mul(0x8a867c, 0.95));
         const bp: BuildingPart = { lx: 0, lz: 0, w: w - 0.05, d, h: hh, roof: 'gable', seed: Math.floor(r() * 1e9), jp: u.jp };
         kit.gb.at(cx, y + 0.03, cz, rot);
         kit.win.at(cx, y + 0.03, cz, rot);

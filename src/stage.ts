@@ -21,6 +21,7 @@ import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAUL
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
+import { byShed, floorSets, planStreets, townFloors, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
 import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
@@ -933,6 +934,22 @@ export class Stage implements Track {
   private layFabric(): void {
     const full = this.fullness;
     this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, { blocked: (x, z) => this.blockedByStructure(x, z) || this.yardBlocks(x, z), footbridges: this.yards?.footbridges });
+    // Town-layout-2: the side streets' own levels, and the ground under the streets, lots and
+    // forecourts set to the surfaces drawn on it (townGround.ts), so the car drives on what it sees.
+    if (this.biome.family) {
+      planStreets(this.fabric, this);
+      const sets = floorSets(townFloors(this.fabric, this, this.biome.family), CELL, (x, z) => {
+        const i = this.nearestIndex(x, z);
+        return (i >= 0 && this.distanceToRoad(x, z) < this.hw[i] + FLOOR_KEEP) || byShed(this.yards, this, x, z);
+      });
+      const oi = Math.round(this.ox / CELL);
+      const oj = Math.round(this.oz / CELL);
+      for (const [key, y] of sets) {
+        const i = Math.floor(key / 2097152) - (1 << 20) - oi;
+        const j = (key % 2097152) - (1 << 20) - oj;
+        if (i >= 0 && j >= 0 && i < this.nx && j < this.nz) this.height[j * this.nx + i] = y;
+      }
+    }
     this.fabricIndex.add(this.fabric);
     this.notes.push(...gateCalls(this.fabric.links, (x, z) => this.nearestIndex(x, z), (i) => i < this.startIndex + 60 || i > this.finishIndex || this.notes.some((n) => n.kind && n.index > i - 70 && n.index < i + 20)));
     // What the car can hit of it (townKit.ts draws the same layouts).

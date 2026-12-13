@@ -131,6 +131,20 @@ export interface Street {
   half: number;
   /** Height of the road where it leaves it. */
   y: number;
+  /** Town-layout-2: its levels and how far it runs (townGround.ts `planStreets`, set after it is laid). */
+  run?: StreetRun;
+}
+
+/** A side street's planned surface: one level a metre from (x0, z0), at most about 1 in 8. */
+export interface StreetRun {
+  /** Where it leaves the road's edge (m along it). */
+  mouth: number;
+  /** Where it ends (m along it; its end building stands on the last metres before). */
+  end: number;
+  /** Surface height at each whole metre along it, 0..end. */
+  lv: number[];
+  /** Too steep to build: not drawn, not solid, nothing carved for it. */
+  drop: boolean;
 }
 
 /** A pole beside the road: wires (Japan) or a lamp (industry). */
@@ -616,7 +630,7 @@ export class FabricIndex {
     for (const id of this.grid.ids({ x, z, rot: 0, hw: 0, hd: 0 }, margin)) {
       const o = this.owners[id];
       if (!o) continue;
-      if ('half' in o || (!streetsOnly && o.row === 0 && o.density >= 0.42 && o.kind !== 'field')) return true;
+      if (('half' in o && !o.run?.drop) || (!('half' in o) && !streetsOnly && o.row === 0 && o.density >= 0.42 && o.kind !== 'field')) return true;
     }
     return false;
   }

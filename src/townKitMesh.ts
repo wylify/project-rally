@@ -21,7 +21,11 @@ import type { Biome, Family } from './biomes';
 import type { End, Fabric, FabricRoad, Link, Plot, Pole, Street } from './fabric';
 import { beam, rope } from './highlandMesh';
 import type { P3 } from './highlandMesh';
-import { stream } from './noise';
+import { fbm, stream } from './noise';
+import { Drape, onGround, ROAD_LIFT } from './ground';
+import type { DV, HeightSource } from './ground';
+import * as T from './textures';
+import { JUNCTION_FLARE, STREET_BAND } from './townGround';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
 import type { Built, SetRoad, StretchCtx } from './setpieces';
@@ -40,13 +44,14 @@ import {
   placeSlots,
   streetEnd,
   streetLevel,
+  streetEndAt,
   streetMouth,
   toWorld,
   CLOSE_AT,
   STREET_END_D,
   STREET_WALK,
 } from './townKit';
-import type { BuildingPart, Placed, PlotLayout, PropPart } from './townKit';
+import type { BuildingPart, GateBox, Placed, PlotLayout, PropPart } from './townKit';
 
 const MESH_SALT = 0x6d1c4a35;
 const WIN_SALT = 0x71b3e5c9;
@@ -74,6 +79,69 @@ export interface Kit {
   rng: () => number;
   /** The stretch's plots by id (town-layout-2; not set by every caller). */
   plots?: Map<number, Plot>;
+  /** Town-layout-2: side streets, aprons and lanes in the road's own tarmac, draped on the ground. */
+  tar?: Drape;
+  /** Town-layout-2: the stretch's fabric, and the gates placed so far (`gateClear`). */
+  fabric?: Fabric;
+  gates?: GateBox[];
+  /** Town-layout-2: paint on the tarmac (drawn over it). */
+  paint?: GB;
+}
+
+/** The road's tarmac look (as stageMesh/endlessMesh draw it) for the town's streets, by landscape. */
+const tarMats = new Map<string, THREE.Material>();
+function tarmacMaterial(b: Biome): THREE.Material {
+  const kind = b.roadKind === 'snow' ? 'snow' : 'tarmac';
+  const sheen = Math.max((b.wet ?? 0) * 0.5, b.ice ? 0.12 : 0, 0.05);
+  const key = `${b.seed}:${kind}:${Math.round(sheen * 40)}`;
+  let m = tarMats.get(key);
+  if (!m) {
+    // (A few landscapes at a time: a new stage brings its own.)
+    if (tarMats.size > 6) tarMats.delete(tarMats.keys().next().value!);
+    m = onGround(retroMaterial({ map: T.roadTexture(b.seed + 1, kind), texGain: 1.65, roadEdge: true, reflect: sheen, spec: sheen * 1.4 + 0.1, gloss: 40 }), 3);
+    tarMats.set(key, m);
+  }
+  return m;
+}
+
+/** The road's colour at (x, z), as the road ribbon paints a paved stretch of it. */
+function tarmacColour(b: Biome, x: number, z: number, out: THREE.Color): THREE.Color {
+  const n = fbm(x / 12, z / 12, b.seed + 11, 2) * 0.5 + 0.5;
+  out.setHex(b.roadColor).lerp(TMP_C.setHex(b.roadColor2), n);
+  if ((b.leaves ?? 0) > 0) out.lerp(TMP_C.setHex(b.season === 'autumn' ? 0xa0582a : 0xd8c8a0), (b.leaves ?? 0) * 0.45 * smooth(0.05, 0.5, fbm(x / 5, z / 5, b.seed + 17, 2)) * 0.6);
+  return out;
+}
+const TMP_C = new THREE.Color();
+const TMP_D = new THREE.Color();
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * A quad of tarmac lying on the ground: corners a, b along one edge (across it), c, d
+ * opposite them (a to c is along it). `u`: the two edges across, -1..1; `v`: metres along.
+ */
+export function tarmacQuad(k: Kit, a: V3, b: V3, c: V3, d: V3, u: [number, number], v: [number, number]): void {
+  const tar = k.tar;
+  if (!tar) return;
+  const dv = (p: V3, uu: number, vv: number): DV => {
+    tarmacColour(k.b, p[0], p[2], TMP_D);
+    return { x: p[0], z: p[2], a: [TMP_D.r, TMP_D.g, TMP_D.b, 0.5 + 0.28 * Math.max(-1, Math.min(1, uu)), vv / 18] };
+  };
+  const A = dv(a, u[0], v[0]);
+  const Bv = dv(b, u[1], v[0]);
+  const C = dv(c, u[0], v[1]);
+  const D = dv(d, u[1], v[1]);
+  // Facing up, whichever way round the corners came.
+  const up = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) >= 0;
+  if (up) {
+    tar.tri(A, Bv, C);
+    tar.tri(Bv, D, C);
+  } else {
+    tar.tri(Bv, A, D);
+    tar.tri(A, C, D);
+  }
 }
 
 /** The pieces a style can replace. The defaults are the generic kit. */
@@ -784,58 +852,82 @@ const LINKS: Record<Link['kind'], (k: Kit, l: Link) => void> = {
 // ------------------------------------------------------------------ side streets
 
 function street(k: Kit, s: Street): void {
+  if (s.run?.drop) return;
   const { gb, road } = k;
   const jp = k.fam === 'japan';
   const dx = s.x1 - s.x0;
   const dz = s.z1 - s.z0;
-  const len = Math.hypot(dx, dz) || 1;
-  const ux = dx / len;
-  const uz = dz / len;
+  const len = streetEndAt(s);
+  const L = Math.hypot(dx, dz) || 1;
+  const ux = dx / L;
+  const uz = dz / L;
   const nx = -uz;
   const nz = ux;
-  const asphalt = jp ? 0x55545a : 0x484a50;
   const walk = jp ? 0x9a968c : 0x8e8c88;
   const W = s.half;
   const P = W + STREET_WALK;
-  // Town-layout-2: from the road's edge (its mouth), at the road's level there, easing to the land.
+  const B = P + 0.6;
+  const Bw = P + STREET_BAND;
+  // Town-layout-2: its planned level (townGround.ts); the ground under it is set to that level.
   const mouth = streetMouth(s, road);
   const end = len - STREET_END_D + 0.5;
-  const lvl = (t: number) => streetLevel(s, road, t, mouth);
-  const at = (t: number, off: number, lift = 0): V3 => {
-    const x = s.x0 + ux * t + nx * off;
-    const z = s.z0 + uz * t + nz * off;
-    // (Over the land wherever it rises across the street.)
-    return [x, Math.max(lvl(t), road.heightAt(x, z) + 0.07) + lift, z];
-  };
-  const G = (p: V3) => road.heightAt(p[0], p[2]);
-  gb.at(0, 0, 0, 0);
+  const lvl = (t: number) => streetLevel(s, road, t, mouth) - 0.03;
+  const at = (t: number, off: number, lift = 0): V3 => [s.x0 + ux * t + nx * off, lvl(t) + 0.04 + lift, s.z0 + uz * t + nz * off];
+  const G = (x: number, z: number) => road.heightAt(x, z);
+  // The carriageway: the road's own tarmac, draped on the ground (from the road's edge, with the apron).
   const ts: number[] = [];
   for (let t = mouth + JUNCTION_FLARE; t < end; t += 2) ts.push(t);
   ts.push(end);
   for (let i = 0; i + 1 < ts.length; i++) {
     const t0 = ts[i];
     const t1 = ts[i + 1];
-    gb.surf = SURF.CONCRETE;
-    for (const [o0, o1] of [[-W, -W / 2], [-W / 2, 0], [0, W / 2], [W / 2, W]]) gb.quadW(at(t0, o0), at(t0, o1), at(t1, o1), at(t1, o0), asphalt);
+    const offs = [-W, -W / 2, 0, W / 2, W];
+    for (let c = 0; c + 1 < offs.length; c++) tarmacQuad(k, at(t0, offs[c]), at(t0, offs[c + 1]), at(t1, offs[c]), at(t1, offs[c + 1]), [offs[c] / W, offs[c + 1] / W], [t0, t1]);
+  }
+  gb.at(0, 0, 0, 0);
+  gb.surf = SURF.CONCRETE;
+  for (let i = 0; i + 1 < ts.length; i++) {
+    const t0 = ts[i];
+    const t1 = ts[i + 1];
     for (const sgn of [-1, 1]) {
-      // Kerb and pavement (a kerb's height over the street).
+      // Kerb and pavement (a kerb's height over the street), out to the street's retaining walls.
       const h = 0.14;
-      gb.quadW(at(t0, sgn * W, h), at(t1, sgn * W, h), at(t1, sgn * P, h), at(t0, sgn * P, h), walk);
-      gb.quadW(at(t0, sgn * W, h), at(t1, sgn * W, h), at(t1, sgn * W), at(t0, sgn * W), mul(walk, 1.15), 0.9);
-      // Where it stands over the land (a ramp up from it): a retaining face down to the ground.
-      const a = at(t0, sgn * P, h);
-      const b = at(t1, sgn * P, h);
-      if (a[1] - G(a) > 0.3 || b[1] - G(b) > 0.3) {
-        gb.surf = jp ? SURF.DRYSTONE : SURF.CONCRETE;
-        gb.quadW(a, b, [b[0], G(b) - 0.3, b[2]], [a[0], G(a) - 0.3, a[2]], jp ? 0x8a867c : 0x9a9892, 0.85);
-        gb.surf = SURF.CONCRETE;
+      gb.quadW(at(t0, sgn * W, h), at(t1, sgn * W, h), at(t1, sgn * B, h), at(t0, sgn * B, h), walk);
+      gb.quadW(at(t0, sgn * W, h), at(t1, sgn * W, h), at(t1, sgn * W, -0.06), at(t0, sgn * W, -0.06), mul(walk, 1.15), 0.9);
+      // The land beyond the level ground: a wall up to it (cut) or down to it (fill), with a parapet over a drop.
+      const a = at(t0, sgn * Bw, 0.02);
+      const b = at(t1, sgn * Bw, 0.02);
+      const oa = at(t0, sgn * (Bw + 3));
+      const ob = at(t1, sgn * (Bw + 3));
+      const ga = G(oa[0], oa[2]);
+      const gbb = G(ob[0], ob[2]);
+      gb.surf = jp ? SURF.DRYSTONE : SURF.CONCRETE;
+      const stone = jp ? 0x8a867c : 0x9a9892;
+      if (ga > a[1] + 0.25 || gbb > b[1] + 0.25) {
+        // Cut: the face toward the street, up to the land above.
+        gb.quadW([a[0], Math.max(ga, a[1]) + 0.15, a[2]], [b[0], Math.max(gbb, b[1]) + 0.15, b[2]], b, a, stone, 0.85);
+        gb.quadW(a, b, [b[0], Math.max(gbb, b[1]) + 0.15, b[2]], [a[0], Math.max(ga, a[1]) + 0.15, a[2]], stone, 0.85);
       }
+      if (ga < a[1] - 0.3 || gbb < b[1] - 0.3) {
+        // Fill: the wall down to the land below, and a low parapet along its top.
+        gb.quadW(a, b, [b[0], Math.min(gbb, b[1]) - 0.3, b[2]], [a[0], Math.min(ga, a[1]) - 0.3, a[2]], stone, 0.85);
+        gb.quadW([a[0], Math.min(ga, a[1]) - 0.3, a[2]], [b[0], Math.min(gbb, b[1]) - 0.3, b[2]], b, a, stone, 0.85);
+        if (a[1] - ga > 0.9 || b[1] - gbb > 0.9) {
+          const pa = at(t0, sgn * (Bw - 0.3), 0.02);
+          const pb = at(t1, sgn * (Bw - 0.3), 0.02);
+          const top = 0.75;
+          gb.quadW([pa[0], pa[1] + top, pa[2]], [pb[0], pb[1] + top, pb[2]], pb, pa, mul(stone, 1.05), 0.9);
+          gb.quadW(pa, pb, [pb[0], pb[1] + top, pb[2]], [pa[0], pa[1] + top, pa[2]], mul(stone, 1.05), 0.9);
+          gb.quadW([pa[0], pa[1] + top, pa[2]], [pb[0], pb[1] + top, pb[2]], [b[0], b[1] + top, b[2]], [a[0], a[1] + top, a[2]], mul(stone, 1.15), 0.9);
+        }
+      }
+      gb.surf = SURF.CONCRETE;
     }
   }
   const run = end - mouth - JUNCTION_FLARE;
-  streetLines(gb, (t, off) => at(mouth + JUNCTION_FLARE + t * run, off), run, W, jp);
+  streetLines(k.paint ?? gb, (t, off) => at(mouth + JUNCTION_FLARE + t * run, off, 0.01), run, W, jp);
   // The junction: an apron from the road's edge, flared round both corners.
-  junction(k, s, mouth, at, asphalt);
+  junction(k, s, mouth, at);
   // The rally's closure a few metres in: barrier boards on trestles, cones, tape.
   closure(k, at(mouth + CLOSE_AT, 0), ux, uz, W);
   // The end: a building across it (Japan: nipponLanes.ts puts a house there).
@@ -868,49 +960,52 @@ function street(k: Kit, s: Street): void {
   }
 }
 
-const JUNCTION_FLARE = 3;
-
-/** The apron where a side street meets the road: from the road's edge to the street's mouth, wider than the street. */
-function junction(k: Kit, s: Street, mouth: number, at: (t: number, off: number, lift?: number) => V3, hex: number): void {
+/** The apron where a side street meets the road: from the road's edge to the street, flared round
+ *  both corners, in the road's own tarmac on the ground set to it (townGround.ts). */
+function junction(k: Kit, s: Street, mouth: number, at: (t: number, off: number, lift?: number) => V3): void {
   const { gb, road } = k;
   const len = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
   const ux = (s.x1 - s.x0) / len;
   const uz = (s.z1 - s.z0) / len;
   const nx = -uz;
   const nz = ux;
-  const P = s.half + STREET_WALK;
-  const offs = [-P, -s.half, -s.half / 2, 0, s.half / 2, s.half, P];
+  const W = s.half;
+  const P = W + STREET_WALK;
+  const offs = [-P - JUNCTION_FLARE, -P, -W, -W / 2, 0, W / 2, W, P, P + JUNCTION_FLARE];
   const n = offs.length - 1;
-  gb.at(0, 0, 0, 0);
-  gb.surf = SURF.CONCRETE;
-  const edge: V3[] = [];
-  const inner: V3[] = [];
-  for (const o of offs) {
-    // A point out at the flare's width on the mouth's line, pulled onto the road's edge.
-    const w = (o / P) * (P + JUNCTION_FLARE);
-    let x = s.x0 + ux * mouth + nx * w;
-    let z = s.z0 + uz * mouth + nz * w;
-    const j = road.nearestIndex(x, z);
-    if (j >= 0) {
-      const d = road.distanceToRoad(x, z) - road.halfAt(j) + 0.15;
-      const cx = road.xs[j];
-      const cz = road.zs[j];
-      const l = Math.hypot(x - cx, z - cz) || 1;
-      x -= ((x - cx) / l) * d;
-      z -= ((z - cz) / l) * d;
+  const R = 4;
+  // Rows from the road's edge (r = 0) to the street (r = R); each point pulled onto the road's edge at r = 0.
+  const rows: V3[][] = [];
+  for (let r = 0; r <= R; r++) {
+    const row: V3[] = [];
+    const t = mouth + (JUNCTION_FLARE * r) / R;
+    for (const o of offs) {
+      const w = Math.sign(o) * Math.min(Math.abs(o), W + (P + JUNCTION_FLARE - W) * (1 - r / R));
+      let x = s.x0 + ux * t + nx * w;
+      let z = s.z0 + uz * t + nz * w;
+      const j = road.nearestIndex(x, z);
+      if (j >= 0) {
+        // Not into the road: start a little inside its edge so the two meet without a gap.
+        const d = road.distanceToRoad(x, z) - (road.halfAt(j) - 0.4);
+        if (d < 0 || r === 0) {
+          const cx = road.xs[j];
+          const cz = road.zs[j];
+          const l = Math.hypot(x - cx, z - cz) || 1;
+          x -= ((x - cx) / l) * d;
+          z -= ((z - cz) / l) * d;
+        }
+      }
+      row.push([x, 0, z]);
     }
-    edge.push([x, road.heightAt(x, z) + 0.03, z]);
-    const t = mouth + JUNCTION_FLARE;
-    inner.push(at(t, o, Math.abs(o) > s.half + 0.01 ? 0.14 : 0));
+    rows.push(row);
   }
-  // In three rows, each point kept over the land.
-  const mid = (a: V3, b: V3, f: number): V3 => {
-    const x = a[0] + (b[0] - a[0]) * f;
-    const z = a[2] + (b[2] - a[2]) * f;
-    return [x, Math.max(a[1] + (b[1] - a[1]) * f, road.heightAt(x, z) + 0.06), z];
-  };
-  for (let k2 = 0; k2 < n; k2++)
-    for (let r = 0; r < 3; r++) gb.quadW(mid(edge[k2], inner[k2], r / 3), mid(edge[k2 + 1], inner[k2 + 1], r / 3), mid(edge[k2 + 1], inner[k2 + 1], (r + 1) / 3), mid(edge[k2], inner[k2], (r + 1) / 3), hex);
+  for (let r = 0; r < R; r++)
+    for (let c = 0; c < n; c++) {
+      const u0 = offs[c] / (P + JUNCTION_FLARE);
+      const u1 = offs[c + 1] / (P + JUNCTION_FLARE);
+      tarmacQuad(k, rows[r][c], rows[r][c + 1], rows[r + 1][c], rows[r + 1][c + 1], [u0, u1], [mouth + r, mouth + r + 1]);
+    }
+  void gb;
 }
 
 /** Temporary closure across a side street: two trestles with red and white boards, cones, a tape. */
@@ -1044,7 +1139,11 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
   const fam = b.family!;
   const t = tier();
   const H: TownHooks = { ...DEFAULT_HOOKS, ...hooks };
-  const k: Kit = { gb: new GB(), win: new GB(), metal: new GB(), b, fam, pal: paletteFor(b), night: !!b.night, road, ground: (x, z) => road.heightAt(x, z), rng: ctx.rng, halfNear: fabricHalf(f, road), plots: new Map(f.plots.map((p) => [p.id, p])) };
+  const k: Kit = { gb: new GB(), win: new GB(), metal: new GB(), b, fam, pal: paletteFor(b), night: !!b.night, road, ground: (x, z) => road.heightAt(x, z), rng: ctx.rng, halfNear: fabricHalf(f, road), plots: new Map(f.plots.map((p) => [p.id, p])), fabric: f, gates: [] };
+  if ('normalAt' in road) {
+    k.tar = new Drape(road as unknown as HeightSource, ROAD_LIFT + 0.01, [3, 2], 0.018);
+    k.paint = new GB();
+  }
   const group = new THREE.Group();
   // A style's own pieces (halls, rails, landmarks) go into the same merged meshes.
   extra?.(k);
@@ -1114,6 +1213,11 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
     group.add(new THREE.Mesh(geometry, mat));
   };
   add(k.gb, lit);
+  if (k.tar && k.tar.idx.length) {
+    tris += k.tar.idx.length / 3;
+    group.add(new THREE.Mesh(k.tar.geometry(['color', 'uv']), tarmacMaterial(b)));
+  }
+  if (k.paint) add(k.paint, material('paint', () => onGround(retroMaterial({ side: THREE.DoubleSide, atlas }), 4)));
   add(k.win, material(k.night ? 'win-night' : 'win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: k.night ? 1.6 : 1.9 })));
   add(k.metal, material('metal', () => retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30, atlas })));
   group.userData.town = { plots: plots.length, dropped: dead.size, tris, draws: group.children.length } satisfies TownStats;

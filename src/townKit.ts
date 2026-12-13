@@ -471,6 +471,16 @@ export function streetEnd(s: Street, fam: Family = 'industrial'): StreetEnd {
   return v < 0.5 ? 'shed' : 'gate';
 }
 
+/** Where a side street ends (m along it): its planned end, else its full length. */
+export function streetEndAt(s: Street): number {
+  return s.run ? s.run.end : Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
+}
+
+/** A front-row lot the car may drive onto from the street (its ground is set to the pad). */
+export function drivable(p: Plot): boolean {
+  return hasFront(p) && (p.kind === 'parking' || p.kind === 'yard' || p.kind === 'empty');
+}
+
 /** Depth of the building that closes a side street's end (it stands on the street's last metres). */
 export const STREET_END_D = 6;
 /** Pavement width either side of a side street. */
@@ -480,6 +490,7 @@ export const CLOSE_AT = 5;
 
 /** Where a side street leaves the road's edge: metres along it from (x0, z0). */
 export function streetMouth(s: Street, road: FabricRoad): number {
+  if (s.run) return s.run.mouth;
   const dx = s.x1 - s.x0;
   const dz = s.z1 - s.z0;
   const len = Math.hypot(dx, dz) || 1;
@@ -494,6 +505,13 @@ export function streetMouth(s: Street, road: FabricRoad): number {
 
 /** Height of a side street's surface `t` m along it: the road's level at its mouth, easing to the ground. */
 export function streetLevel(s: Street, road: FabricRoad, t: number, mouth = streetMouth(s, road)): number {
+  // Planned (townGround.ts): its own level, the ground carved to it.
+  const r = s.run;
+  if (r) {
+    const k = Math.max(0, Math.min(r.lv.length - 1, t));
+    const i = Math.max(0, Math.min(r.lv.length - 2, Math.floor(k)));
+    return (r.lv.length > 1 ? r.lv[i] + (r.lv[i + 1] - r.lv[i]) * (k - i) : r.lv[0]) + 0.03;
+  }
   const len = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
   const at = (u: number) => ({ x: s.x0 + ((s.x1 - s.x0) * u) / len, z: s.z0 + ((s.z1 - s.z0) * u) / len });
   const m = at(mouth);
@@ -542,7 +560,8 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
     // WP7: every row, the back rows of a three-row core stand within reach too.
     const lay = layoutPlot(p, fam);
     // The pad itself: a retaining wall or plinth the car runs into from the road side.
-    if (p.drop > 0.5) addBox(out, p.id, p.x, p.z, p.rot, p.w / 2, p.d / 2, p.y + 0.15, 'wall');
+    // (Not a lot the car drives up onto: its ground is set to the pad, townGround.ts.)
+    if (p.drop > 0.5 && !drivable(p)) addBox(out, p.id, p.x, p.z, p.rot, p.w / 2, p.d / 2, p.y + 0.15, 'wall');
     for (const b of lay.buildings) {
       const c = toWorld(p.x, p.z, p.rot, b.lx, b.lz);
       const top = p.y + b.h + (b.roof === 'flat' ? 0.6 : Math.min(b.w, b.d) * 0.2 + 0.4);
@@ -575,13 +594,14 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
     }
   }
   for (const s of f.streets) {
+    if (s.run?.drop) continue;
     const len = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
     const dx = (s.x1 - s.x0) / len;
     const dz = (s.z1 - s.z0) / len;
     const yaw = Math.atan2(dx, dz);
     // Town-layout-2: the building across its end, and the closure boards near its mouth.
     const mouth = streetMouth(s, road);
-    const te = len - STREET_END_D / 2;
+    const te = streetEndAt(s) - STREET_END_D / 2;
     const gy = streetLevel(s, road, te, mouth);
     addBox(out, -1, s.x0 + dx * te, s.z0 + dz * te, yaw, s.half + STREET_WALK, STREET_END_D / 2, gy + 5);
     const tc = mouth + CLOSE_AT;
@@ -598,4 +618,72 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
     else if (t.thing === 'vending') out.push({ plot: t.plot, o: { x: t.x, z: t.z, r: 0.5, kind: 'house', scale: 1, h: 1.8 } });
   }
   return out;
+}
+
+// ------------------------------------------------------------------ gates (town-layout-2)
+
+/** A gate's footprint: centre, yaw, half width (pillars and beam span) and half depth (its roof). */
+export interface GateBox {
+  x: number;
+  z: number;
+  rot: number;
+  hw: number;
+  hd: number;
+}
+
+const slotCache = new WeakMap<Fabric, Placed[]>();
+
+/** Do two boxes (centre, yaw as `toWorld`, half sizes) overlap? */
+function boxesMeet(a: GateBox, b: GateBox): boolean {
+  const axes = [a.rot, b.rot].flatMap((r) => [
+    { x: Math.cos(r), z: -Math.sin(r) },
+    { x: Math.sin(r), z: Math.cos(r) },
+  ]);
+  const ext = (o: GateBox, ax: { x: number; z: number }) => {
+    const ux = Math.cos(o.rot);
+    const uz = -Math.sin(o.rot);
+    const vx = Math.sin(o.rot);
+    const vz = Math.cos(o.rot);
+    return Math.abs(ux * ax.x + uz * ax.z) * o.hw + Math.abs(vx * ax.x + vz * ax.z) * o.hd;
+  };
+  for (const ax of axes) {
+    const d = Math.abs((b.x - a.x) * ax.x + (b.z - a.z) * ax.z);
+    if (d > ext(a, ax) + ext(b, ax)) return false;
+  }
+  return true;
+}
+
+/**
+ * Is a gate's footprint clear of everything else of the town: the buildings and solid props of
+ * every plot (its own included), poles, link supports, the ends of flights, the parked cars and
+ * the gates already placed? `own`: the plot whose fence it stands in (its fence is meant).
+ */
+export function gateClear(g: GateBox, f: Fabric, fam: Family, road: FabricRoad, placed: GateBox[], plots: Iterable<Plot> = f.plots): boolean {
+  const pad = 0.25;
+  const box: GateBox = { ...g, hw: g.hw + pad, hd: g.hd + pad };
+  for (const o of placed) if (boxesMeet(box, o)) return false;
+  for (const pl of f.poles) if (boxesMeet(box, { x: pl.x, z: pl.z, rot: 0, hw: 0.3, hd: 0.3 })) return false;
+  const half = fabricHalf(f, road);
+  for (const l of f.links) {
+    for (const s of linkSupports(l, road, half)) if (boxesMeet(box, { x: s.x, z: s.z, rot: 0, hw: 0.35, hd: 0.35 })) return false;
+    if (l.kind === 'steps') for (const e of [l.a, l.b]) if (boxesMeet(box, { x: e.x, z: e.z, rot: 0, hw: 0.9, hd: 0.9 })) return false;
+  }
+  for (const p of plots) {
+    if ((p.x - g.x) ** 2 + (p.z - g.z) ** 2 > (Math.hypot(p.w, p.d) / 2 + 8) ** 2) continue;
+    const lay = layoutPlot(p, fam);
+    for (const b of lay.buildings) {
+      const c = toWorld(p.x, p.z, p.rot, b.lx, b.lz);
+      if (boxesMeet(box, { x: c.x, z: c.z, rot: p.rot, hw: b.w / 2, hd: b.d / 2 })) return false;
+    }
+    for (const q of lay.props) {
+      if (!q.solid && q.kind !== 'tree') continue;
+      const c = toWorld(p.x, p.z, p.rot, q.lx, q.lz);
+      if (boxesMeet(box, { x: c.x, z: c.z, rot: p.rot, hw: Math.max(0.3, q.w / 2), hd: Math.max(0.3, q.d / 2) })) return false;
+    }
+    for (const c of lotCars(p, lay)) if (boxesMeet(box, { x: c.x, z: c.z, rot: c.yaw, hw: CAR_W / 2, hd: CAR_L / 2 })) return false;
+  }
+  let slots = slotCache.get(f);
+  if (!slots) slotCache.set(f, (slots = placeSlots(f, fam, road)));
+  for (const t of slots) if (t.thing === 'car' && boxesMeet(box, { x: t.x, z: t.z, rot: t.yaw, hw: CAR_W / 2, hd: CAR_L / 2 })) return false;
+  return true;
 }
