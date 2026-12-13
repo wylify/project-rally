@@ -623,6 +623,11 @@ export class FabricIndex {
     for (const sl of f.slots) if (sl.kind === 'car') this.grid.add({ x: sl.x, z: sl.z, rot: 0, hw: 2.4, hd: 2.4 });
   }
 
+  /** Town-layout-4: ground near the road the town keeps clear (flights, gates, footbridge stairs). */
+  keep(b: Box): void {
+    this.grid.add(b);
+  }
+
   /** Town-layout-2: the mouth of a side street, or the front of a town plot (front row, in town,
    *  not a field), within `margin` m: no guard rail runs across there. */
   townFront(x: number, z: number, margin: number, streetsOnly = false): boolean {

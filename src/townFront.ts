@@ -13,7 +13,9 @@ import { SURF } from './atlas';
 import type { Plot } from './fabric';
 import type { GB } from './structures';
 import type { PlotLayout } from './townKit';
-import { accessOf, frontY, hasFront, setbackAt, toLocal, toWorld } from './townKit';
+import { accessOf, boxesMeet, flightBox, frontY, hasFront, setbackAt, toLocal, toWorld, townLog } from './townKit';
+import { footbridgeFeet } from './townGround';
+import { inShell, type YardPlan } from './yards';
 import type { Kit } from './townKitMesh';
 
 type V3 = [number, number, number];
@@ -157,19 +159,60 @@ function access(k: Kit, p: Plot, lx: number, w: number, kind: 'steps' | 'ramp'):
     n = Math.max(2, Math.ceil((top - foot) / 0.19));
     tread = Math.max(0.14, Math.min(0.32, room / n));
   }
+  {
+    const q = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + n * tread);
+    foot = Math.min(base, frontY(p, road, q.x, q.z));
+  }
+  // (Town-layout-4: a flight that needs more than its forecourt would run out onto the kerb: none.)
+  if (n * tread > set - 0.15) return;
+  // (Town-layout-4: none where a footbridge's stairs come down in front of it, nor into the shell
+  // of a hall or rock shed over the road.)
+  const yards = (road as { yards?: YardPlan | null }).yards;
+  if (yards) {
+    const nr = road as unknown as { nearestIndex(x: number, z: number): number; distanceToRoad(x: number, z: number): number; halfAt(i: number): number };
+    for (const u of [-0.5, 0, 0.5]) {
+      const q = toWorld(p.x, p.z, p.rot, lx + u * w, p.d / 2 + n * tread);
+      const ni = nr.nearestIndex(q.x, q.z);
+      if (ni >= 0 && inShell({ ...yards, footbridges: [] }, ni, nr.distanceToRoad(q.x, q.z), nr.halfAt(ni))) return;
+    }
+  }
+  const fbs = yards?.footbridges;
+  if (fbs?.length) {
+    const box = flightBox(toWorld(p.x, p.z, p.rot, lx, p.d / 2 + n * tread), toWorld(p.x, p.z, p.rot, lx, p.d / 2), w / 2 + 0.3);
+    if (footbridgeFeet(fbs.filter((q) => Math.abs(q.i - p.i) < 40), road).some((q) => boxesMeet(q, box))) return;
+  }
   const fall = top - foot;
   const hex = jp ? 0x8e8a80 : 0x9a9892;
+  // (Town-layout-4: the flight goes down to the lowest ground under it, so no side of it stands in
+  // the air where the forecourt falls away sideways.)
+  const cheek = w < 5 ? 0.24 : 0;
+  const out = n * tread;
+  let low = foot;
+  for (const u of [-1, -0.5, 0, 0.5, 1])
+    for (const v of [0, 0.5, 1]) {
+      const q = toWorld(p.x, p.z, p.rot, lx + u * (w / 2 + cheek), p.d / 2 + v * out);
+      low = Math.min(low, road.heightAt(q.x, q.z));
+    }
+  const y0 = low - 0.2;
+  gb.at(p.x, 0, p.z, p.rot);
   stone(gb, jp, true);
   for (let j = 1; j <= n; j++) {
     const y1 = foot + (fall * j) / n;
-    const out = (n - j + 1) * tread;
-    const y0 = foot - 0.2;
-    gb.box(lx, (y0 + y1) / 2, p.d / 2 + out / 2 - 0.02, w, y1 - y0, out, mul(hex, j % 2 ? 1 : 0.94), mul(hex, 1.08));
+    const o = (n - j + 1) * tread;
+    gb.box(lx, (y0 + y1) / 2, p.d / 2 + o / 2 - 0.02, w, y1 - y0, o, mul(hex, j % 2 ? 1 : 0.94), mul(hex, 1.08));
   }
   // Low cheek walls either side of a narrow flight.
-  if (w < 5) {
-    const out = n * tread;
-    for (const s of [-1, 1]) gb.box(lx + s * (w / 2 + 0.12), (foot - 0.2 + top + 0.25) / 2, p.d / 2 + out / 2, 0.24, top + 0.25 - (foot - 0.2), out, mul(hex, 0.9));
+  if (cheek) for (const s of [-1, 1]) gb.box(lx + s * (w / 2 + 0.12), (y0 + top + 0.25) / 2, p.d / 2 + out / 2, 0.24, top + 0.25 - y0, out, mul(hex, 0.9));
+  if (townLog.on) {
+    const W = w / 2 + cheek;
+    const c = Math.cos(p.rot);
+    const s = -Math.sin(p.rot);
+    const fq = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + out);
+    const tq = toWorld(p.x, p.z, p.rot, lx, p.d / 2 - 0.1);
+    const sides: { x: number; z: number; y: number }[] = [];
+    for (const u of [-1, 1]) for (const v of [0, 0.25, 0.5, 0.75, 1]) sides.push({ ...toWorld(p.x, p.z, p.rot, lx + u * W, p.d / 2 + v * out), y: y0 });
+    townLog.flights.push({ kind: 'front', foot: { ...fq, ax: c * W, az: s * W, y: foot, bottom: y0 }, top: { ...tq, ax: c * W, az: s * W, y: top, bottom: y0 }, sides, topPlot: p.id });
+    townLog.things.push({ kind: 'flight', box: flightBox(fq, toWorld(p.x, p.z, p.rot, lx, p.d / 2), W), plots: [p.id] });
   }
 }
 

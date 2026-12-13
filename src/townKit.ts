@@ -41,6 +41,9 @@ export interface BuildingPart {
   seed: number;
   /** Japanese family: which kind of building (nipponLayout.ts). */
   jp?: JpType;
+  /** Japanese family: a convenience store front (japan-towns-2 draws it): 0 = green/white/blue bands,
+   *  1 = blue band + white panel, 2 = orange/green/red stripes. On an 'apart' or 'shop': its ground floor. */
+  kon?: 0 | 1 | 2;
 }
 
 export type PropKind = 'crate' | 'barrel' | 'container' | 'pile' | 'tank' | 'shrub' | 'tree' | 'rubble' | 'pallet' | 'wood' | 'pump' | 'sign' | 'crane' | 'wagon' | 'hull' | JpProp;
@@ -285,7 +288,8 @@ export function accessOf(p: Plot, lay: PlotLayout): Access[] {
   if (drive) return [{ lx: at, w: Math.min(GATE_W, p.w - 1), kind: 'ramp' }];
   // A fence or wall along the front: steps up to its gate; else steps the width of the front.
   if (lay.fence !== 'none') return [{ lx: at, w: Math.min(GATE_W - 0.6, p.w - 1), kind: 'steps' }];
-  return [{ lx: 0, w: p.w - 0.6, kind: 'steps' }];
+  // (Town-layout-4: at most 12 m wide, in the middle of a long front.)
+  return [{ lx: 0, w: Math.min(p.w - 0.6, 12), kind: 'steps' }];
 }
 
 // ------------------------------------------------------------------ parked things
@@ -634,7 +638,7 @@ export interface GateBox {
 const slotCache = new WeakMap<Fabric, Placed[]>();
 
 /** Do two boxes (centre, yaw as `toWorld`, half sizes) overlap? */
-function boxesMeet(a: GateBox, b: GateBox): boolean {
+export function boxesMeet(a: GateBox, b: GateBox): boolean {
   const axes = [a.rot, b.rot].flatMap((r) => [
     { x: Math.cos(r), z: -Math.sin(r) },
     { x: Math.sin(r), z: Math.cos(r) },
@@ -686,4 +690,85 @@ export function gateClear(g: GateBox, f: Fabric, fam: Family, road: FabricRoad, 
   if (!slots) slotCache.set(f, (slots = placeSlots(f, fam, road)));
   for (const t of slots) if (t.thing === 'car' && boxesMeet(box, { x: t.x, z: t.z, rot: t.yaw, hw: CAR_W / 2, hd: CAR_L / 2 })) return false;
   return true;
+}
+
+// ------------------------------------------------------------------ what was drawn (town-audit)
+
+/** One end of a flight: its centre and the two corners of its edge, the level it is walked from or
+ *  onto (`y`), and the lowest its structure reaches there (`bottom`). */
+export interface FlightEnd {
+  x: number;
+  z: number;
+  /** Across the flight: the corners are (x ± ax, z ± az). */
+  ax: number;
+  az: number;
+  y: number;
+  bottom: number;
+}
+
+export interface FlightRec {
+  kind: 'front' | 'link' | 'shrine' | 'footbridge';
+  foot: FlightEnd;
+  top: FlightEnd;
+  /** Points along its two sides at their lowest drawn edge (none: it stands on columns). */
+  sides: { x: number; z: number; y: number }[];
+  /** A plot the top lands on (its pad level is the surface there), else the ground. */
+  topPlot?: number;
+  footPlot?: number;
+}
+
+export interface ThingRec {
+  kind: 'gate' | 'flight' | 'footbridge-foot';
+  box: GateBox;
+  /** Plots it belongs to (their own walls and fences are meant). */
+  plots: number[];
+}
+
+/** Filled by the drawing code while `on` (town-audit.ts); off in the game. */
+export const townLog: { on: boolean; flights: FlightRec[]; things: ThingRec[] } = { on: false, flights: [], things: [] };
+
+/** A flight's footprint from its foot to its top, `hw` wide either side. */
+export function flightBox(a: { x: number; z: number }, b: { x: number; z: number }, hw: number): GateBox {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const len = Math.hypot(dx, dz) || 1;
+  // (Yaw as `toWorld`: local +z along the flight.)
+  return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, rot: Math.atan2(dx, dz), hw, hd: len / 2 };
+}
+
+/** A paddy's bund over its level (nipponMesh.ts draws it so). */
+export const BUND_H = 0.34;
+
+/** The walked surface at a point: the pad of a plot it stands on (not a field), else the ground. */
+export function townSurface(plots: Iterable<Plot>, road: { heightAt(x: number, z: number): number }, x: number, z: number, inset = 0): number {
+  let y = road.heightAt(x, z);
+  let pad = -Infinity;
+  for (const p of plots) {
+    const { lx, lz } = toLocal(p, x, z);
+    if (Math.abs(lx) > p.w / 2 - inset || Math.abs(lz) > p.d / 2 - inset) continue;
+    // A paddy: walked on along its bund (a field's rim, BUND_H over its level), not in its water.
+    if (p.kind === 'field') {
+      if (Math.min(p.w / 2 - Math.abs(lx), p.d / 2 - Math.abs(lz)) <= 0.6) pad = Math.max(pad, p.y + BUND_H);
+      continue;
+    }
+    pad = Math.max(pad, p.y);
+  }
+  return pad > -Infinity ? pad : y;
+}
+
+/** What is walked on at a point: a pad or a bund (`townSurface`), a forecourt as drawn (`frontY`), else the ground. */
+export function walkedAt(plots: Plot[], road: FabricRoad, x: number, z: number): number {
+  const y = townSurface(plots, road, x, z);
+  if (y > road.heightAt(x, z) + 0.01) return y;
+  // (Where two forecourts meet, the one of the plot it stands in front of.)
+  let best: Plot | null = null;
+  let past = Infinity;
+  for (const p of plots) {
+    if (!hasFront(p)) continue;
+    const { lx, lz } = toLocal(p, x, z);
+    if (Math.abs(lx) > p.w / 2 + 0.3 || lz < p.d / 2 - 0.01 || lz > p.d / 2 + setbackAt(p, road, lx)) continue;
+    const o = Math.max(0, Math.abs(lx) - p.w / 2);
+    if (o < past) (past = o), (best = p);
+  }
+  return best ? frontY(best, road, x, z) : y;
 }

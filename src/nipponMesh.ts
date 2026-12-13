@@ -14,7 +14,7 @@ import type { P3 } from './highlandMesh';
 import { lantern, pagoda, templeHall } from './asianMesh';
 import { stream } from './noise';
 import { GB, paletteFor } from './structures';
-import { STOREY, gateClear, layoutPlot, toWorld } from './townKit';
+import { STOREY, flightBox, gateClear, layoutPlot, toWorld, townLog, walkedAt } from './townKit';
 import { FOOT_RUN, FOOT_W } from './yards';
 import type { BuildingPart, PlotLayout, PropPart } from './townKit';
 import { DEFAULT_HOOKS } from './townKitMesh';
@@ -566,6 +566,7 @@ function prop(k: Kit, p: Plot, q: PropPart): void {
   const season = seasonOf(b);
   gb.at(c.x, p.y + 0.03, c.z, p.rot);
   win.at(c.x, p.y + 0.03, c.z, p.rot);
+  if (lotMarks(k, q)) return;
   if (drawFixture(k, p, q)) return;
   if (p.district === 'shrine' && (q.kind === 'wood' || q.kind === 'crate' || q.kind === 'pile')) {
     // The yard of a shrine is kept clear: stone lanterns stand where stacks would.
@@ -600,6 +601,26 @@ function prop(k: Kit, p: Plot, q: PropPart): void {
     return;
   }
   DEFAULT_HOOKS.prop(k, p, q);
+}
+
+/** Town-layout-4: a konbini's car park: bays painted on the lot with wheel stops, and bollards. */
+function lotMarks(k: Kit, q: PropPart): boolean {
+  const { gb } = k;
+  if (q.kind === 'bays') {
+    const n = Math.round(q.w / 2.5);
+    gb.surf = SURF.CONCRETE;
+    for (let i = 0; i <= n; i++) gb.box(-q.w / 2 + i * 2.5, 0.015, 0, 0.12, 0.02, q.d, 0xe8e8e0);
+    gb.box(0, 0.015, -q.d / 2, q.w, 0.02, 0.12, 0xe8e8e0);
+    for (let i = 0; i < n; i++) gb.box(-q.w / 2 + (i + 0.5) * 2.5, 0.06, -q.d / 2 + 0.8, 1.5, 0.12, 0.18, 0xb8b4aa);
+    return true;
+  }
+  if (q.kind === 'bollard') {
+    gb.surf = SURF.STEEL;
+    gb.box(0, q.h / 2, 0, 0.16, q.h, 0.16, 0xd8c020);
+    gb.box(0, q.h - 0.12, 0, 0.18, 0.08, 0.18, 0x2a2a2a);
+    return true;
+  }
+  return false;
 }
 
 // ------------------------------------------------------------------ fences and gates
@@ -984,7 +1005,9 @@ function overpass(k: Kit, l: Link): void {
 
   // The two ends: a landing, its stairs, the columns under them.
   for (const [end, into, dir] of [[a, 1, 1], [b, -1, -1]] as [P3, number, number][]) {
-    const g = k.ground(at(end, into, 0, dir * FOOT_RUN, 0).x, at(end, into, 0, dir * FOOT_RUN, 0).z);
+    // (Town-layout-4: on a forecourt where one runs under its foot, else the ground.)
+    const fp = at(end, into, 0, dir * FOOT_RUN, 0);
+    const g = k.plots ? walkedAt([...k.plots.values()], k.road, fp.x, fp.z) : k.ground(fp.x, fp.z);
     const drop = deckY - g;
     const top = HW; // the flight starts where the deck's edge is
     const run = FOOT_RUN - top;
@@ -1005,7 +1028,27 @@ function overpass(k: Kit, l: Link): void {
       quad(P(-SW, t0, y0), P(SW, t0, y0), P(SW, t1, y0), P(-SW, t1, y0), tread);
       quad(P(-SW, t1, y0), P(SW, t1, y0), P(SW, t1, y1), P(-SW, t1, y1), mul(tread, 0.72));
     }
+    // (Town-layout-4: a concrete plinth under the foot, down to the lowest ground at its corners.)
+    let low = g;
+    for (const s of [-SW - 0.1, 0, SW + 0.1]) for (const t of [FOOT_RUN - 0.6, FOOT_RUN + 0.3]) low = Math.min(low, k.ground(P(s, t, 0).x, P(s, t, 0).z));
+    {
+      const c = P(0, FOOT_RUN - 0.15, 0);
+      const yaw = Math.atan2(tx, tz);
+      gb.surf = SURF.CONCRETE;
+      gb.at(c.x, 0, c.z, yaw);
+      gb.box(0, (low - 0.2 + g) / 2, 0, 2 * SW + 0.2, g - (low - 0.2), 0.9, 0x9a968e);
+      gb.at(0, 0, 0, 0);
+    }
+    if (townLog.on) {
+      const f = P(0, FOOT_RUN, 0);
+      const t = P(0, top, 0);
+      const ax = ux * into * SW;
+      const az = uz * into * SW;
+      townLog.flights.push({ kind: 'footbridge', foot: { x: f.x, z: f.z, ax, az, y: g, bottom: low - 0.2 }, top: { x: t.x, z: t.z, ax, az, y: deckY, bottom: deckY - 0.45 }, sides: [] });
+      townLog.things.push({ kind: 'footbridge-foot', box: flightBox(t, P(0, FOOT_RUN + 0.3, 0), SW + 0.1), plots: [] });
+    }
     // Stringers closing the sides, and the underside.
+    gb.surf = SURF.METAL;
     for (const s of [-SW, SW]) quad(P(s, top, deckY - 0.45), P(s, FOOT_RUN, g - 0.45), P(s, FOOT_RUN, g + 0.12), P(s, top, deckY + 0.12), paint);
     quad(P(-SW, top, deckY - 0.45), P(SW, top, deckY - 0.45), P(SW, FOOT_RUN, g - 0.45), P(-SW, FOOT_RUN, g - 0.45), trim);
     for (const s of [-SW, SW]) rail(P(s, top, deckY), P(s, FOOT_RUN, g));
@@ -1058,6 +1101,7 @@ function gateFree(k: Kit, x: number, z: number, rot: number, hw: number, hd: num
   const g = { x, z, rot, hw, hd };
   if (!gateClear(g, k.fabric, k.fam, k.road, k.gates ?? [], k.plots?.values())) return false;
   k.gates?.push(g);
+  if (townLog.on) townLog.things.push({ kind: 'gate', box: g, plots: [] });
   return true;
 }
 

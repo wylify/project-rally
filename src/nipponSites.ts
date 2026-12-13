@@ -10,6 +10,7 @@ import { lantern } from './asianMesh';
 import { GB } from './structures';
 import { blob, jizo, stoneLantern, torii, vending } from './nipponMesh';
 import { gardenTrees } from './nipponTrees';
+import { flightBox, townLog } from './townKit';
 
 type V3 = [number, number, number];
 
@@ -106,13 +107,14 @@ export function hokora(gb: GB, win: GB, x: number, y: number, z: number, rot: nu
 }
 
 /** A shrine's steps up a slope: stone treads with low cheeks, lanterns at the top, a torii at the foot. */
-export function shrineSteps(gb: GB, win: GB, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, night: boolean): void {
+export function shrineSteps(gb: GB, win: GB, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, night: boolean, ground?: (x: number, z: number) => number): void {
   const dx = x1 - x0;
   const dz = z1 - z0;
   const len = Math.hypot(dx, dz) || 1;
   const nx = (-dz / len) * 1.3;
   const nz = (dx / len) * 1.3;
   const n = Math.max(4, Math.ceil(Math.abs(y1 - y0) / 0.2));
+  const sides: { x: number; z: number; y: number }[] = [];
   gb.at(0, 0, 0, 0);
   gb.surf = SURF.DRYSTONE;
   const hex = 0x8e8a80;
@@ -124,8 +126,21 @@ export function shrineSteps(gb: GB, win: GB, x0: number, y0: number, z0: number,
     gb.quadW(P(t0, -1, yt), P(t0, 1, yt), P(t1, 1, yt), P(t1, -1, yt), hex);
     gb.quadW(P(t0, -1, y0 + (y1 - y0) * t0 - 0.2), P(t0, 1, y0 + (y1 - y0) * t0 - 0.2), P(t0, 1, yt), P(t0, -1, yt), mul(hex, 0.82));
     for (const s of [-1, 1]) {
-      gb.quadW(P(t0, s * 1.12, yt - 0.9), P(t1, s * 1.12, yt - 0.9), P(t1, s * 1.12, yt + 0.12), P(t0, s * 1.12, yt + 0.12), mul(hex, 0.9));
+      // (Town-layout-4: the cheeks go down to the slope under them, never short of it.)
+      const lo = (t: number) => {
+        const q = P(t, s * 1.12, 0);
+        return Math.min(yt - 0.9, ground ? ground(q[0], q[2]) - 0.15 : yt - 0.9);
+      };
+      const b0 = lo(t0);
+      const b1 = lo(t1);
+      gb.quadW(P(t0, s * 1.12, b0), P(t1, s * 1.12, b1), P(t1, s * 1.12, yt + 0.12), P(t0, s * 1.12, yt + 0.12), mul(hex, 0.9));
+      if (townLog.on) sides.push({ x: P(t0, s * 1.12, 0)[0], z: P(t0, s * 1.12, 0)[2], y: b0 }, { x: P(t1, s * 1.12, 0)[0], z: P(t1, s * 1.12, 0)[2], y: b1 });
     }
+  }
+  if (townLog.on) {
+    townLog.flights.push({ kind: 'shrine', foot: { x: x0, z: z0, ax: nx * 1.12, az: nz * 1.12, y: y0, bottom: y0 - 0.2 }, top: { x: x1, z: z1, ax: nx * 1.12, az: nz * 1.12, y: y1, bottom: y1 - 0.9 }, sides });
+    townLog.things.push({ kind: 'flight', box: flightBox({ x: x0, z: z0 }, { x: x1, z: z1 }, 1.3), plots: [] });
+    townLog.things.push({ kind: 'gate', box: { x: x0 - (dx / len) * 1.0, z: z0 - (dz / len) * 1.0, rot: Math.atan2(dx, dz), hw: 3.6 / 2 + 0.5, hd: 0.5 }, plots: [] });
   }
   for (const s of [-1, 1]) stoneLantern(gb, win, x1 + nx * s * 1.1, y1, z1 + nz * s * 1.1, night, 1);
   torii(gb, x0 - (dx / len) * 1.0, y0, z0 - (dz / len) * 1.0, Math.atan2(dx, dz) + Math.PI, 3.6, 4.0);

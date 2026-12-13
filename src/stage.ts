@@ -21,7 +21,7 @@ import { CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAUL
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
-import { byShed, floorSets, planStreets, townFloors, FLOOR_KEEP } from './townGround';
+import { byShed, clearPoles, floorSets, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
 import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
@@ -950,6 +950,13 @@ export class Stage implements Track {
         if (i >= 0 && j >= 0 && i < this.nx && j < this.nz) this.height[j * this.nx + i] = y;
       }
     }
+    // Town-layout-4: the flights, gates and footbridge stairs keep their ground (rails, bales, chevrons
+    // and scenery stay off it, the poles move along).
+    if (this.biome.family) {
+      const keeps = townKeeps(this.fabric, this, this.biome.family, this.yards?.footbridges);
+      clearPoles(this.fabric, this, keeps);
+      for (const k of keeps) this.fabricIndex.keep(k);
+    }
     this.fabricIndex.add(this.fabric);
     this.notes.push(...gateCalls(this.fabric.links, (x, z) => this.nearestIndex(x, z), (i) => i < this.startIndex + 60 || i > this.finishIndex || this.notes.some((n) => n.kind && n.index > i - 70 && n.index < i + 20)));
     // What the car can hit of it (townKit.ts draws the same layouts).
@@ -1090,7 +1097,7 @@ export class Stage implements Track {
       for (const side of [-1, 1]) {
         const p = sideOf(i, side, this.hw[i] + 3.2);
         if (!clearOf(p.x, p.z, ROAD_HALF + 2.5)) continue;
-        if (this.biome.family && !this.standsAt(p.x, p.z, i, SIGN_GROUND)) continue;
+        if (this.biome.family && (!this.standsAt(p.x, p.z, i, SIGN_GROUND) || this.streetMouthAt(p.x, p.z))) continue;
         this.props.push({ kind: 'board', ...p, rot: Math.atan2(this.xs[i] - p.x, this.zs[i] - p.z), seed: i });
       }
     // Fans at the jumps.
@@ -1131,7 +1138,7 @@ export class Stage implements Track {
       const j = clamp(Math.round(i + k), 0, n - 1);
       const x = this.xs[j] - this.dzs[j] * side * tapeOff;
       const z = this.zs[j] + this.dxs[j] * side * tapeOff;
-      if (this.distanceToRoad(x, z) < tapeOff - 0.8 || this.blockedByStructure(x, z) || (era2 && !this.standsAt(x, z, j, TAPE_GROUND))) {
+      if (this.distanceToRoad(x, z) < tapeOff - 0.8 || this.blockedByStructure(x, z) || (era2 && (!this.standsAt(x, z, j, TAPE_GROUND) || this.streetMouthAt(x, z)))) {
         prev = null;
         continue;
       }
@@ -1147,7 +1154,7 @@ export class Stage implements Track {
       if (this.distanceToRoad(x, z) < tapeOff + 0.8) continue;
       if (this.waterLevel !== null && this.heightAt(x, z) < this.waterLevel + 0.3) continue;
       if (this.blockedByStructure(x, z)) continue;
-      if (era2 && !this.standsAt(x, z, j, CROWD_GROUND)) continue;
+      if (era2 && (!this.standsAt(x, z, j, CROWD_GROUND) || this.streetMouthAt(x, z))) continue;
       // Face roughly toward the road.
       const rot = Math.atan2(this.xs[j] - x, this.zs[j] - z) + (rng() - 0.5) * 0.8;
       this.props.push({ kind: 'spectator', x, z, rot, seed: Math.floor(rng() * 1e6) });

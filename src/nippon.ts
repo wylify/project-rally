@@ -472,14 +472,14 @@ class Scene {
     if (!this.free(p0.x, p0.z, mid, 1.5) || !this.free(p1.x, p1.z, mid, 6, 3) || !this.level(p0.x, p0.z, mid)) return;
     const y0 = road.heightAt(p0.x, p0.z);
     // (Town-layout-2: the top lands on the slope, never in the air; a slope too low for a flight gets none.)
-    const y1 = road.heightAt(p1.x, p1.z) + 0.2;
+    const y1 = road.heightAt(p1.x, p1.z) + 0.02;
     if (y1 < y0 + 1.6) return;
     // (The torii at its foot, its pillars and beam: clear of the town and of anything placed here.)
     const tl = Math.hypot(p1.x - p0.x, p1.z - p0.z) || 1;
     const tx = p0.x - ((p1.x - p0.x) / tl) * 1.0;
     const tz = p0.z - ((p1.z - p0.z) / tl) * 1.0;
     if (!this.free(tx, tz, mid, 0.6, 2.4) || this.fabricIndex?.covers(tx, tz, 2.4)) return;
-    shrineSteps(this.gb, this.win, p0.x, y0 + 0.02, p0.z, p1.x, y1, p1.z, this.night);
+    shrineSteps(this.gb, this.win, p0.x, y0 + 0.02, p0.z, p1.x, y1, p1.z, this.night, (x, z) => road.heightAt(x, z));
     const f = Math.atan2(p0.x - p1.x, p0.z - p1.z);
     const sp = this.n.sideAt(mid, best.side, this.half(mid) + 19);
     hokora(this.gb, this.win, sp.x, y1, sp.z, f, this.night, this.b.groundKind === 'snow');
