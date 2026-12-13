@@ -56,6 +56,9 @@ export function mapping(ext: Extents): Record<Region, ToPx> {
 const css = (hex: number) => '#' + hex.toString(16).padStart(6, '0');
 const FONT = '"Arial Black", Impact, Arial, sans-serif';
 const DARK = '#121216';
+const GOLD = 0xc9a24a;
+/** Where the side stripes and the nose's meet. */
+const NOSE_LINE = -0.06;
 const PAPER = '#f4f2ea';
 const isLight = (hex: number) => new THREE.Color(hex).getHSL({ h: 0, s: 0, l: 0 }).l > 0.55;
 
@@ -149,6 +152,25 @@ function sideLivery(ctx: Ctx, to: ToPx, s: CarSpec, ext: Extents): void {
   const { second, third } = s.colors;
   const { zMin: z0, zMax: z1 } = ext;
   switch (s.livery) {
+    case 'heritage': {
+      // Dark flanks under a gold and red line: level above both wheel arches,
+      // down to the nose ahead of the front one, up over the rear wing.
+      const ease = (t: number) => {
+        const k = Math.min(1, Math.max(0, t));
+        return k * k * (3 - 2 * k);
+      };
+      const at = (z: number) => {
+        const level = Math.min(0.265, section(s, z).belt - 0.088);
+        const nose = ease((z - 1.7) / 0.28);
+        const rear = ease((-0.85 - z) / (-0.95 - z0));
+        const y = level + (NOSE_LINE - level) * nose;
+        return y + ((s.stripeTail ?? y) - y) * rear;
+      };
+      band(ctx, to, z0, z1, () => -0.5, at, third);
+      band(ctx, to, z0, z1, at, (z) => at(z) + 0.045, GOLD);
+      band(ctx, to, z0, z1, (z) => at(z) + 0.056, (z) => at(z) + 0.083, second);
+      break;
+    }
     case 'ribbons': {
       // Three ribbons that run low along the doors and climb over the rear arch.
       const climb = (z: number) => (z > -0.3 ? 0 : Math.pow(-0.3 - z, 1.6) * 0.34);
@@ -206,6 +228,11 @@ function topLivery(ctx: Ctx, to: ToPx, s: CarSpec, ext: Extents): void {
     poly(ctx, to, pts.map(([z, x]) => [z, -x] as P2), css(colour));
   };
   switch (s.livery) {
+    case 'heritage':
+      for (const side of [1, -1])
+        for (const [x, w, c] of [[0.05, 0.035, second], [0.098, 0.022, GOLD], [0.133, 0.075, third]])
+          poly(ctx, to, [[z1, x * side], [z1, (x + w) * side], [0.9, (x + w + 0.03) * side], [0.9, (x + 0.03) * side]], css(c));
+      break;
     case 'ribbons':
       for (const [x, w, c] of [[0.34, 0.1, second], [0.47, 0.05, 0x1b2350], [0.55, 0.08, third]]) {
         poly(ctx, to, [[z1, x], [z1, x + w], [0.95, x + w + 0.14], [0.95, x + 0.14]], css(c));
@@ -281,7 +308,9 @@ function paintSide(ctx: Ctx, to: ToPx, s: CarSpec, ext: Extents, r: Box): void {
     if (s.boxFlares) for (let i = 2; i < 20; i += 4) dot(ctx, ...to(...at(i, ARCH_R + 0.055)), 0.7, '#30343c');
   }
 
-  if (s.deckLouvres) {
+  // This livery keeps its flanks clear of vents and of stickers over the arches.
+  const clean = s.livery === 'heritage';
+  if (s.deckLouvres && !clean) {
     poly(ctx, to, [[-0.56, 0.36], [-1.2, 0.36], [-1.02, 0.58], [-0.56, 0.62]], DARK);
     for (let k = 0; k < 6; k++) line(ctx, to, [[-0.6, 0.39 + k * 0.038], [-1.14 + k * 0.028, 0.39 + k * 0.038]], '#6a6c74', 0.8);
   }
@@ -326,17 +355,22 @@ function paintSide(ctx: Ctx, to: ToPx, s: CarSpec, ext: Extents, r: Box): void {
     rect(ctx, to, z - w / 2, y - h / 2, z + w / 2, y + h / 2, bg);
     text(ctx, to, z, y, str, h * 52, fg, w * 54, true);
   };
-  sticker(1.29, 0.29, 0.38, 0.072, s.sponsor2, DARK, PAPER);
+  if (!clean) sticker(1.29, 0.29, 0.38, 0.072, s.sponsor2, DARK, PAPER);
   sticker(nz, -0.2, 0.62, 0.065, s.sponsor, css(flap), isLight(flap) ? DARK : PAPER);
   sticker(0.72, 0.21, 0.2, 0.06, 'KITE', '#e8c21a', DARK);
   sticker(0.72, 0.145, 0.2, 0.055, 'LUMA', '#c8242a', PAPER);
-  sticker(-1.0, 0.185, 0.14, 0.06, 'RR', PAPER, '#c8242a');
+  if (!clean) sticker(-1.0, 0.185, 0.14, 0.06, 'RR', PAPER, '#c8242a');
   rect(ctx, to, -0.84, -0.45, 0.84, -0.27, DARK);
   text(ctx, to, 0, -0.29, `${s.sponsor2}  ·  ${s.sponsor}`, 3.4, '#c8c8c4', 70);
 
   // Large title lettering, as big as the door allows.
-  text(ctx, to, -1.27, 0.25, s.sponsor, 8.5, isLight(body) ? DARK : PAPER, 34, true);
-  text(ctx, to, 1.3, -0.08, s.sponsor2, 4.5, isLight(body) ? DARK : PAPER, 24, true);
+  if (clean) {
+    text(ctx, to, -0.51, 0.11, s.sponsor, 9, PAPER, 25, true);
+    sticker(-0.51, -0.04, 0.36, 0.062, s.sponsor2, DARK, PAPER);
+  } else {
+    text(ctx, to, -1.27, 0.25, s.sponsor, 8.5, isLight(body) ? DARK : PAPER, 34, true);
+    text(ctx, to, 1.3, -0.08, s.sponsor2, 4.5, isLight(body) ? DARK : PAPER, 24, true);
+  }
 
   // Lamps wrapping round the corners.
   const wrap = (pts: P2[], at: (d: number) => number, lens: string) => {
@@ -384,6 +418,7 @@ function paintTop(ctx: Ctx, to: ToPx, s: CarSpec, ext: Extents): void {
     line(ctx, to, [[cab1 + 0.06, x * 1.09], [hoodF, x * 0.84]], 'rgba(0,0,0,0.2)', 0.8);
   }
 
+  if (s.livery === 'heritage') return eventPlate(ctx, to, s, cab1);
   // Bonnet sticker, readable from the front of the car.
   const darkPatch = isLight(second);
   const [sx, sy] = to(cab1 + (ext.zMax - cab1) * 0.7, 0);
@@ -392,7 +427,11 @@ function paintTop(ctx: Ctx, to: ToPx, s: CarSpec, ext: Extents): void {
   ctx.ellipse(sx, sy, 10, 36, 0, 0, Math.PI * 2);
   ctx.fill();
   label(ctx, sx, sy, s.sponsor, 13, darkPatch ? PAPER : DARK, 60, -Math.PI / 2);
-  // Event plate on the bonnet's trailing edge.
+  eventPlate(ctx, to, s, cab1);
+}
+
+/** Event plate on the bonnet's trailing edge. */
+function eventPlate(ctx: Ctx, to: ToPx, s: CarSpec, cab1: number): void {
   const [ex, ey] = to(cab1 + 0.17, 0);
   ctx.fillStyle = PAPER;
   ctx.fillRect(ex - 4.5, ey - 13, 9, 26);
@@ -434,6 +473,13 @@ function paintFront(ctx: Ctx, to: ToPx, s: CarSpec): void {
   rect(ctx, to, -HALF, END_Y.min, HALF, END_Y.max, css(body));
   if (s.livery === 'wave' || s.livery === 'slash') rect(ctx, to, -HALF, -0.4, HALF, s.bumperF - 0.02, css(second));
   if (s.livery === 'twinStripe') for (const x of [0.22, -0.22]) rect(ctx, to, x - 0.085, s.bumperF, x + 0.085, 0.4, css(second));
+  if (s.livery === 'heritage') {
+    // The same lines as the flanks, at the height they reach the nose.
+    const y = NOSE_LINE;
+    rect(ctx, to, -HALF, -0.4, HALF, y, css(s.colors.third));
+    rect(ctx, to, -HALF, y, HALF, y + 0.045, css(GOLD));
+    rect(ctx, to, -HALF, y + 0.056, HALF, y + 0.083, css(second));
+  }
   // Bumper shading and shut line.
   const [, y0] = to(0, s.bumperF);
   const [, y1] = to(0, -0.32);
@@ -469,12 +515,12 @@ function paintFront(ctx: Ctx, to: ToPx, s: CarSpec): void {
     // Indicator at the outer corner.
     const ox = Math.max(...f.head.flat().map((p) => p[0]));
     const oy = Math.min(...f.head.flat().map((p) => p[1]));
-    if (ox < 0.72) rect(ctx, to, (ox + 0.012) * side, oy + 0.02, (ox + 0.065) * side, oy + 0.06, '#f09a1c');
+    if (f.head.length && ox < 0.72) rect(ctx, to, (ox + 0.012) * side, oy + 0.02, (ox + 0.065) * side, oy + 0.06, '#f09a1c');
     for (const [x, y, rad] of f.fogs) dot(ctx, ...to(x * side, y), (rad / (2 * HALF)) * RECT.front.w * 1.35, '#0d0d10');
   }
   // Badge on the nose and bumper stickers.
   const by = Math.max(...f.head.flat().map((p) => p[1])) - 0.04;
-  if (s.id !== 'montara' && s.id !== 'furia') {
+  if (f.head.length && s.id !== 'montara' && s.id !== 'furia') {
     dot(ctx, ...to(0, by), 2.1, '#d8dade');
     dot(ctx, ...to(0, by), 1.2, css(second));
   }
@@ -484,7 +530,21 @@ function paintFront(ctx: Ctx, to: ToPx, s: CarSpec): void {
   }
 }
 
+/** Under a wraparound lamp strip the tail only needs its colours and name. */
+function paintTailBand(ctx: Ctx, to: ToPx, s: CarSpec): void {
+  const { y0 } = s.tailBand!;
+  const at = s.stripeTail ?? 0.4;
+  // Dark tail, edged along the spoiler by the flanks' two lines.
+  rect(ctx, to, -HALF, END_Y.min, HALF, END_Y.max, css(s.colors.body));
+  rect(ctx, to, -HALF, END_Y.min, HALF, at, css(s.colors.third));
+  rect(ctx, to, -HALF, at, HALF, at + 0.045, css(GOLD));
+  rect(ctx, to, -HALF, at + 0.056, HALF, at + 0.083, css(s.colors.second));
+  text(ctx, to, 0, y0 - 0.07, s.name, 5, PAPER, 56, true);
+  rect(ctx, to, -HALF, -0.4, HALF, -0.235, '#1c1c20');
+}
+
 function paintRear(ctx: Ctx, to: ToPx, s: CarSpec): void {
+  if (s.tailBand) return paintTailBand(ctx, to, s);
   const { body, roof } = s.colors;
   rect(ctx, to, -HALF, END_Y.min, HALF, END_Y.max, css(body));
   if (roof !== body) rect(ctx, to, -HALF, 0.68, HALF, END_Y.max, css(roof));

@@ -47,9 +47,10 @@ export function section(s: CarSpec, z: number): { belt: number; deck: number; hw
 /** Extra width over a wheel at z. */
 export function flareAt(s: CarSpec, z: number): number {
   let f = 0;
+  const r = s.archR ?? ARCH_R;
   for (const wz of WHEEL_Z) {
     const d = Math.abs(z - wz);
-    const t = s.boxFlares ? (ARCH_R + 0.13 - d) / 0.07 : (ARCH_R + 0.28 - d) / 0.3;
+    const t = s.boxFlares ? (r + 0.13 - d) / 0.07 : (r + 0.28 - d) / 0.3;
     const k = Math.min(1, Math.max(0, t));
     f = Math.max(f, k * k * (3 - 2 * k));
   }
@@ -59,9 +60,10 @@ export function flareAt(s: CarSpec, z: number): number {
 /** Lower edge of the body side: the sill, cut up into the wheel arches. */
 export function lowEdge(s: CarSpec, z: number): number {
   let y = section(s, z).sill;
+  const r = s.archR ?? ARCH_R;
   for (const wz of WHEEL_Z) {
     const d = z - wz;
-    if (Math.abs(d) < ARCH_R) y = Math.max(y, WHEEL_Y + Math.sqrt(ARCH_R * ARCH_R - d * d));
+    if (Math.abs(d) < r) y = Math.max(y, WHEEL_Y + Math.sqrt(r * r - d * d));
   }
   return y;
 }
@@ -80,7 +82,7 @@ export function roofHalf(s: CarSpec, z: number): number {
   const base = hw - SHOULDER_IN;
   const top = Math.max(...s.cabin.line.map((p) => p[1]));
   const t = Math.min(1, Math.max(0, (roofLine(s, z) - belt) / (top - belt)));
-  return base + (s.cabin.roofHalfW - base) * Math.pow(t, 0.9);
+  return base + (s.cabin.roofHalfW - base) * Math.pow(t, s.tumble ?? 0.9);
 }
 
 export const cabinRange = (s: CarSpec): P2 => [s.cabin.line[0][0], s.cabin.line[s.cabin.line.length - 1][0]];

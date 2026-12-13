@@ -1,4 +1,4 @@
-// The garage: six rally cars with the proportions and faces of the classic
+// The garage: seven rally cars with the proportions and faces of the classic
 // late-90s / 80s rally machines, under original names, liveries and sponsors.
 // A spec is pure data. Physics is identical for all cars today; `tuning` is
 // where a car will get its own handling later.
@@ -36,9 +36,9 @@ export interface CarColors {
   rearBumper?: number;
 }
 
-export type LiveryStyle = 'ribbons' | 'shards' | 'swoosh' | 'split' | 'slash' | 'twinStripe' | 'arrow' | 'wave';
-export type WingStyle = 'tall' | 'focus' | 'hatch' | 'ducktail' | 'giant' | 'double';
-export type RimStyle = 'six' | 'five' | 'steel' | 'mesh' | 'ten' | 'twinFive';
+export type LiveryStyle = 'ribbons' | 'shards' | 'swoosh' | 'split' | 'slash' | 'twinStripe' | 'arrow' | 'wave' | 'heritage';
+export type WingStyle = 'tall' | 'focus' | 'hatch' | 'ducktail' | 'giant' | 'double' | 'none';
+export type RimStyle = 'rally' | 'six' | 'five' | 'steel' | 'mesh' | 'ten' | 'twinFive';
 
 /** Lamps and openings are polygons, so each car gets its own face. */
 export interface Face {
@@ -92,6 +92,32 @@ export interface CarSpec {
   sideIntake?: boolean;
   bonnetPins?: boolean;
   deckLouvres?: boolean;
+  /** Rally-raid fittings. */
+  archR?: number;
+  tyre?: number;
+  cladding?: boolean;
+  roofRack?: boolean;
+  /** Four round lamps standing on the leading edge of the bonnet. */
+  bonnetLamps?: boolean;
+  /** How far the panels drop just inboard of the shoulder (0 level, default 0.6): low values lift the wings. */
+  crown?: number;
+  /** Rear wings that stand up from the deck to carry the spoiler: how high, and between which z they climb. */
+  haunch?: { h: number; from: number; full: number };
+  /** Height the side stripes climb to at the tail, to run round the spoiler's edge. */
+  stripeTail?: number;
+  /** One lamp strip round the tail: its bottom and top, and how far it runs up each side. */
+  tailBand?: { y0: number; y1: number; reach: number };
+  /** Height of the humps along the tops of the front wings. */
+  frontWings?: number;
+  /** Modelled oval headlamps lying back on the front wings, at [x, z]. They replace face.head. */
+  headPods?: [number, number];
+  /** Raises the whole body over the wheels. */
+  lift?: number;
+  /** Sets each wheel further out, under a wider body. */
+  track?: number;
+  /** Shape of the glasshouse sides: how late they lean in, and how far they swell. */
+  tumble?: number;
+  glassBulge?: number;
   /** Future per-car handling, merged over the default vehicle parameters. Empty for now. */
   tuning: Partial<VehicleParams>;
 }
@@ -400,6 +426,73 @@ const DESIGNS: CarSpec[] = [
     bonnetScoop: 'twin',
     bonnetVents: [[1.55, 0.42], [1.28, 0.24]],
     roofScoop: true,
+    tuning: {},
+  },
+  {
+    id: 'harmattan',
+    name: 'HARMATTAN RS',
+    blurb: 'rear-engined rally-raid coupe · AWD',
+    number: 11,
+    driver: 'N. BERGER',
+    codriver: 'I. SAADI',
+    sponsor: 'ERG',
+    sponsor2: 'KORA TIRES',
+    colors: { body: 0xf1eee4, second: 0xd22b28, third: 0x1c2a6e, roof: 0xf1eee4, wheel: 0xf2f0ea, flap: 0xf1eee4 },
+    livery: 'heritage',
+    profile: [
+      [-2.1, 0.2, 0.15, 0.66, -0.17],
+      [-2.06, 0.25, 0.155, 0.755, -0.2],
+      [-1.98, 0.28, 0.14, 0.822, -0.23],
+      [-1.85, 0.3, 0.155, 0.862, -0.24],
+      [-1.65, 0.32, 0.215, 0.875, -0.25],
+      [-1.2, 0.33, 0.29, 0.885, -0.25],
+      [-0.5, 0.27, 0.27, 0.83, -0.25],
+      [0.4, 0.25, 0.25, 0.82, -0.25],
+      [1.0, 0.26, 0.2, 0.845, -0.25],
+      [1.5, 0.22, 0.12, 0.85, -0.25],
+      [1.85, 0.14, 0.05, 0.825, -0.24],
+      [2.02, 0.05, -0.01, 0.77, -0.22],
+      [2.1, -0.04, -0.07, 0.67, -0.2],
+    ],
+    cabin: {
+      line: [[-1.52, 0.31], [-1.18, 0.56], [-0.78, 0.755], [-0.32, 0.845], [0.08, 0.85], [0.38, 0.765], [0.68, 0.54], [0.96, 0.25]],
+      roofHalfW: 0.6,
+      windows: [[-0.92, -0.52], [-0.44, 0.86]],
+      backlight: [-1.34, -0.66],
+      screen: [0.18, 0.96],
+    },
+    face: {
+      head: [],
+      bowls: [],
+      headSide: [],
+      grille: [box(-0.3, -0.2, 0.3, -0.1), [[0.42, -0.11], [0.62, -0.1], [0.6, -0.2], [0.44, -0.21]], [[-0.42, -0.11], [-0.62, -0.1], [-0.6, -0.2], [-0.44, -0.21]]],
+      fogs: [],
+      tail: [],
+      tailSide: [],
+    },
+    flare: 0.125,
+    wing: 'none',
+    rim: 'rally',
+    bumperF: -0.08,
+    bumperR: 0.02,
+    plateF: -0.135,
+    plateR: -0.11,
+    bonnetVents: [[1.35, 0.17]],
+    archR: 0.45,
+    tyre: 1.1,
+    lift: 0.05,
+    haunch: { h: 0.145, from: -0.7, full: -1.8 },
+    stripeTail: 0.385,
+    tailBand: { y0: 0.175, y1: 0.235, reach: 0.34 },
+    frontWings: 0.065,
+    headPods: [0.66, 1.83],
+    track: 0.05,
+    tumble: 1.7,
+    glassBulge: 0.032,
+    cladding: true,
+    roofRack: true,
+    bonnetLamps: true,
+    crown: 0.04,
     tuning: {},
   },
 ];

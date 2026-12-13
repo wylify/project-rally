@@ -111,6 +111,24 @@ const PROFILES: Record<string, EngineProfile> = {
     crackle: 0.7,
     antiLag: 0.3,
   },
+  // Rear-mounted flat six: smooth, hollow and climbing to a howl.
+  harmattan: {
+    ...turboFour,
+    firing: even(6),
+    header: [0, 0.024, 0.002, 0.027, 0.004, 0.022],
+    cylGain: [1, 0.8, 0.95, 0.78, 0.92, 0.82],
+    rpmScale: 1.02,
+    headerMs: 2.5,
+    pipeMs: 9.6,
+    formants: [[120, 1.5, 1.15], [520, 2.3, 0.85], [1650, 2.7, 0.45]],
+    drive: 2,
+    rasp: 0.5,
+    intake: 0.9,
+    turbo: 0.55,
+    bang: 0.75,
+    crackle: 0.85,
+    antiLag: 0.4,
+  },
   // Small, high-strung 1.6.
   pika: { ...turboFour, rpmScale: 1.13, headerMs: 1.7, pipeMs: 6.6, formants: [[175, 1.6, 0.95], [640, 2.4, 0.9], [1750, 2.8, 0.5]], turbo: 0.9, bang: 0.75, rasp: 0.6 },
   // Five cylinders, huge turbo, no manners.
