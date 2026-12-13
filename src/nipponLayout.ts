@@ -19,6 +19,7 @@
 import type { Plot } from './fabric';
 import { stream } from './noise';
 import type { BuildingPart, PlotLayout, PropKind, PropPart, Roof } from './townKit';
+import { isOld, layoutOld, type OldProp, type OldType } from './nipponOld';
 
 const JP_SALT = 0x6a7c3e15;
 const ST = 3.2;
@@ -40,10 +41,11 @@ export type JpType =
   | 'gate'
   | 'pagoda'
   | 'belfry'
-  | 'shrine';
+  | 'shrine'
+  | OldType;
 
 /** The Japanese family's props (PropPart.kind). */
-export type JpProp = 'vend' | 'pots' | 'bike' | 'bikes' | 'mailbox' | 'aboard' | 'lantern' | 'chochin' | 'rail' | 'torii' | 'pillar' | 'dobei' | 'path' | 'censer' | 'veg' | 'hokora' | 'yubatake' | 'paysign' | 'channel';
+export type JpProp = 'vend' | 'pots' | 'bike' | 'bikes' | 'mailbox' | 'aboard' | 'lantern' | 'chochin' | 'rail' | 'torii' | 'pillar' | 'dobei' | 'path' | 'censer' | 'veg' | 'hokora' | 'yubatake' | 'paysign' | 'channel' | OldProp;
 
 const range = (r: () => number, a: number, b: number) => a + r() * (b - a);
 
@@ -446,6 +448,8 @@ function coinParking(c: Ctx): void {
 
 /** The layout of a plot of the Japanese family (see townKit.ts layoutPlot). */
 export function layoutJapan(p: Plot, out: PlotLayout): PlotLayout {
+  // Old-town: the old quarters' own layouts (nipponOld.ts).
+  if (isOld(p.district)) return layoutOld(p, out);
   const c: Ctx = { p, r: stream(p.seed, JP_SALT), out };
   const onsen = p.district === 'onsen';
   const rural = p.district === 'terraces' || (p.density < 0.34 && p.district !== 'machi' && p.district !== 'onsen');

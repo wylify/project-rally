@@ -5,6 +5,7 @@
 // its hooks, or into a module's own GB for the districts' set pieces
 // (nippon.ts). Flat-shaded, merged: no draw calls of its own.
 
+import { drawOld, drawOldProp } from './nipponOldMesh';
 import * as THREE from 'three';
 import { SURF } from './atlas';
 import type { Biome } from './biomes';
@@ -243,7 +244,7 @@ function building(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   if (!seen) drawnPlots.set(k, (seen = new Map()));
   seen.set(p.id, p);
   // The Japanese layouts' own types (nipponLayout.ts, nipponHouses.ts).
-  if (bp.jp && drawJapanese(k, bp, full)) return;
+  if (bp.jp && (drawOld(k, p, bp, full) || drawJapanese(k, bp, full))) return;
 
   if (kind === 'shrine') {
     const lay = layoutPlot(p, 'japan');
@@ -566,7 +567,7 @@ function prop(k: Kit, p: Plot, q: PropPart): void {
   const season = seasonOf(b);
   gb.at(c.x, p.y + 0.03, c.z, p.rot);
   win.at(c.x, p.y + 0.03, c.z, p.rot);
-  if (drawFixture(k, p, q)) return;
+  if (drawFixture(k, p, q) || drawOldProp(k, p, q)) return;
   if (p.district === 'shrine' && (q.kind === 'wood' || q.kind === 'crate' || q.kind === 'pile')) {
     // The yard of a shrine is kept clear: stone lanterns stand where stacks would.
     stoneLantern(gb, win, 0, 0, 0, night, 1);
