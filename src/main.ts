@@ -22,6 +22,7 @@ import { BIOME_MIN_SECTORS, EndlessTrack, biomeCanChange, biomeEvery } from './e
 import { Highland } from './highland';
 import { Industry } from './industry';
 import { Nippon } from './nippon';
+import { setPlumeAir } from './plume';
 import type { SetPieces } from './setpieces';
 import type { EndlessConfig } from './endless';
 import { EndlessView } from './endlessMesh';
@@ -535,6 +536,7 @@ function unloadWorld(): void {
  *  (the world and the menu backdrop both use them). */
 function setLook(b: Biome): void {
   retroUniforms.uNight.value = b.night ? 1 : 0;
+  setPlumeAir(b.airTemp ?? 12);
   retroUniforms.uFogColor.value.set(b.fog);
   const fog = viewShare(b.fogFar);
   retroUniforms.uFogNear.value = b.fogNear * fog;
@@ -629,6 +631,7 @@ function blendLook(a: Biome, b: Biome, t: number): Biome {
     cloudColor: mixHex(a.cloudColor, b.cloudColor, t),
     headlights: n(a.headlights ?? 0, b.headlights ?? 0),
     wet: n(a.wet ?? 0, b.wet ?? 0),
+    airTemp: n(a.airTemp ?? 12, b.airTemp ?? 12),
     night: t < 0.5 ? a.night : b.night,
   };
 }

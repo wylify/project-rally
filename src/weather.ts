@@ -102,6 +102,7 @@ export function applyConditions(b: Biome, c: Conditions): Biome {
   o.headlights = 0;
   o.wet = 0;
   o.precip = c.precip;
+  o.airTemp = c.tempC;
   o.ice = null;
   const [sx, , sz] = b.sunDir;
   const flat = Math.hypot(sx, sz) || 1;

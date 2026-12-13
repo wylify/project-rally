@@ -29,6 +29,8 @@ import { paletteFor } from './structures';
 import type { TownHooks } from './townKitMesh';
 import { Fuji, snowLineFor } from './nipponFuji';
 import { drawRoadFeatures } from './nipponRoad';
+import { plumeMesh } from './plume';
+import type { Plume } from './plume';
 import { inFootbridge } from './yards';
 import { evenGround, SIGN_GROUND, THING_GROUND, type GroundRule } from './roadside';
 import type { Crown, CrownSource } from './petals';
@@ -42,19 +44,10 @@ const FUJI_SALT = 0x3f7a1c95;
 /** No two corner mirrors closer than this along the road (m). */
 const MIRROR_GAP = 350;
 
-interface Steam {
-  mesh: THREE.InstancedMesh;
-  src: { x: number; y: number; z: number; s: number; n: number }[];
-}
-
 interface NBuilt extends Built {
-  steam: Steam | null;
   /** Sakura crowns the stretch plants (petals.ts falls from them), spring only. */
   crowns: Crown[];
 }
-
-const PUFF = new THREE.IcosahedronGeometry(1, 0);
-const PUFF_MAT = new THREE.MeshBasicMaterial({ color: 0xf4f6f8, transparent: true, opacity: 0.3, depthWrite: false });
 
 const mats = new Map<string, THREE.Material>();
 function material(key: string, make: () => THREE.Material): THREE.Material {
@@ -114,31 +107,6 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
     this.fuji.dispose();
   }
 
-  protected tick(s: NBuilt, dt: number, _index: number, camera: THREE.Vector3): void {
-    void dt;
-    const st = s.steam;
-    if (!st || !st.src.length) return;
-    const near = st.src[0];
-    if ((near.x - camera.x) ** 2 + (near.z - camera.z) ** 2 > 260 * 260) return;
-    const m4 = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const sc = new THREE.Vector3();
-    const p = new THREE.Vector3();
-    let n = 0;
-    for (const src of st.src)
-      for (let j = 0; j < src.n; j++) {
-        const t = (this.time * 0.14 + j / src.n + src.s) % 1;
-        const grow = 0.6 + t * 2.6 * (src.n > 5 ? 1 : 0.6);
-        const size = grow * (1 - t * t * t);
-        p.set(src.x + t * 3.2 + Math.sin(j * 7.1 + src.s * 9) * 0.6, src.y + t * 8, src.z + t * 1.4 + Math.cos(j * 5.3 + src.s * 7) * 0.6);
-        m4.compose(p, q, sc.setScalar(Math.max(0.01, size)));
-        st.mesh.setMatrixAt(n++, m4);
-      }
-    st.mesh.count = n;
-    st.mesh.instanceMatrix.needsUpdate = true;
-    st.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(near.x, near.y + 6, near.z), 400);
-  }
-
   protected release(_s: NBuilt): void {}
 
   /** The sakura crowns of the built stretches within `r` m of (x, z). */
@@ -165,9 +133,9 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
     const town = buildTown(ctx, this.road, hooks);
     const group = town?.group ?? new THREE.Group();
     const scene = new Scene(this, ctx, group);
-    const steam = scene.run();
+    scene.run();
     if (!town && group.children.length === 0) return null;
-    return { group, steam, crowns: scene.crowns };
+    return { group, crowns: scene.crowns };
   }
 
   // ------------------------------------------------------------------ what scenery needs of the module
@@ -241,7 +209,7 @@ class Scene {
   private cards: CardInst[] = [];
   readonly crowns: Crown[] = [];
   private swans: { x: number; y: number; z: number; yaw: number }[] = [];
-  private steamSrc: Steam['src'] = [];
+  private steam: Plume[] = [];
   private road: FabricRoad & SetRoad;
   private b: Biome;
   private r: () => number;
@@ -391,7 +359,7 @@ class Scene {
     return out;
   }
 
-  run(): Steam | null {
+  run(): void {
     const { a, e } = this.ctx;
     for (const run of this.runs()) {
       switch (run.kind) {
@@ -595,9 +563,10 @@ class Scene {
     if (this.fresh) for (let k = 0; k < 8; k++) this.solid(best.x + Math.cos(k * 0.785) * 6.6, best.z + Math.sin(k * 0.785) * 6.6, 3, 12);
   }
 
-  /** Steam from the inns' bath houses and from vents by the road. */
+  /** Steam from the inns' bath houses, the steam fields and vents by the road. */
   private onsen(run: Run): void {
     const road = this.road;
+    const low = settings.graphics !== 'high';
     for (const p of this.ctx.fabric.plots) {
       if (p.district !== 'onsen' || p.row !== 0 || p.kind !== 'building' || p.i < run.from || p.i >= run.to) continue;
       if (this.r() < 0.45) continue;
@@ -605,31 +574,48 @@ class Scene {
       const b = lay.buildings[0];
       if (!b) continue;
       const c = toWorld(p.x, p.z, p.rot, b.lx + b.w * 0.3, b.lz - b.d * 0.25);
-      this.steamSrc.push({ x: c.x, y: p.y + b.h + 4.2, z: c.z, s: this.r(), n: 7 });
+      this.puff(c.x, p.y + b.h + 2.6, c.z, this.r(), 6.5, 0.4, 2, 0.5);
     }
-    // The steam fields (yubatake) and the bathhouse roofs smoke the most.
+    // The steam fields (yubatake) and the bathhouse roofs steam the most.
     for (const p of this.ctx.fabric.plots) {
       if (p.district !== 'onsen' || p.i < run.from || p.i >= run.to) continue;
       const lay = layoutPlot(p, 'japan');
       for (const q of lay.props) {
         if (q.kind !== 'yubatake') continue;
         for (let k = 0; k < 4; k++) {
-          const c = toWorld(p.x, p.z, p.rot, q.lx + ((k + 0.5) / 4 - 0.5) * q.w * 0.8, q.lz + (this.r() - 0.5) * q.d * 0.5);
-          this.steamSrc.push({ x: c.x, y: p.y + 0.6, z: c.z, s: this.r(), n: 6 });
+          const lz = (this.r() - 0.5) * q.d * 0.5;
+          const s = this.r();
+          const c = toWorld(p.x, p.z, p.rot, q.lx + ((k + 0.5) / 4 - 0.5) * q.w * 0.8, q.lz + lz);
+          this.puff(c.x, p.y + 0.7, c.z, s, 5 + s * 4, 1.1, 3, 0.55);
+          // A low bank lying over the troughs, and more of it at their far ends.
+          for (let j = 0; j < (low ? 1 : 2); j++) {
+            const f = (s * 7.3 + j * 0.47) % 1;
+            const e = toWorld(p.x, p.z, p.rot, q.lx + ((k + 0.2 + 0.6 * f) / 4 - 0.5) * q.w * 0.95, q.lz + (j ? -0.32 : 0.3) * q.d * (0.6 + 0.6 * f));
+            this.puff(e.x, p.y + 0.6, e.z, f, 2.6 + f * 2, 1.4, 2.6, 0.42);
+          }
         }
       }
       for (const b of lay.buildings)
         if (b.jp === 'bath') {
           const c = toWorld(p.x, p.z, p.rot, b.lx - b.w * 0.3, b.lz - b.d * 0.3);
-          this.steamSrc.push({ x: c.x, y: p.y + 4.2, z: c.z, s: this.r(), n: 7 });
+          this.puff(c.x, p.y + 4.2, c.z, this.r(), 10, 0.8, 3.2, 0.62);
+          if (!low) this.puff(c.x + 1.2, p.y + 4, c.z - 0.8, (c.x * 0.137) % 1, 6, 0.6, 2.2, 0.45);
         }
     }
     const i = Math.floor((run.from + run.to) / 2);
     if (i >= this.ctx.a && i < this.ctx.e && this.r() < 0.8) {
       const side = this.r() < 0.5 ? -1 : 1;
       const q = this.n.sideAt(i, side, this.half(i) + 3.5 + this.r() * 3);
-      if (this.free(q.x, q.z, i, 2.5, 1.5)) this.steamSrc.push({ x: q.x, y: road.heightAt(q.x, q.z) + 0.2, z: q.z, s: this.r(), n: 5 });
+      if (this.free(q.x, q.z, i, 2.5, 1.5)) {
+        const s = this.r();
+        this.puff(q.x, road.heightAt(q.x, q.z) + 0.1, q.z, s, 3.8, 0.35, 1.5, 0.55);
+      }
     }
+  }
+
+  /** One plume of hot-spring steam; `s` (0..1) varies it. */
+  private puff(x: number, y: number, z: number, s: number, h: number, r0: number, r1: number, alpha: number): void {
+    this.steam.push({ x, y, z, kind: 'steam', h: h * (0.85 + 0.3 * Math.abs(s)), r0, r1, drift: h * 0.45 + 1, low: 0xe2eaea, high: 0xffffff, alpha, speed: 0.9 + 0.6 * Math.abs(s), far: 320, glow: 0.55 });
   }
 
   // ---------------------------------------------------------------- corner mirrors
@@ -818,7 +804,7 @@ class Scene {
 
   // ---------------------------------------------------------------- the meshes
 
-  private finish(_a: number, _e: number): Steam | null {
+  private finish(_a: number, _e: number): void {
     const group = this.group;
     const atlas = surfaceAtlas();
     const lit = material('nippon-lit', () => retroMaterial({ side: THREE.DoubleSide, atlas }));
@@ -844,14 +830,8 @@ class Scene {
       mesh.computeBoundingSphere();
       group.add(mesh);
     }
-    if (!this.steamSrc.length) return null;
-    const total = this.steamSrc.reduce((a, s) => a + s.n, 0);
-    const mesh = new THREE.InstancedMesh(PUFF, PUFF_MAT, total);
-    mesh.userData.shared = true;
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 3;
-    group.add(mesh);
-    return { mesh, src: this.steamSrc };
+    const steam = plumeMesh(this.steam);
+    if (steam) group.add(steam);
   }
 }
 
