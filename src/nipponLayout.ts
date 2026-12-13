@@ -359,17 +359,21 @@ function landmarkSlot(p: Plot, every: number, win: number): boolean {
 
 /** Hilly ground: the pad stands over its street (steps up) or over its own ground. */
 function hilly(p: Plot): boolean {
-  return (p.face ?? 0) > 0.45 || p.drop > 0.8;
+  return (p.face ?? 0) > 1.2 || p.drop > 1.2;
 }
 
 /**
- * The great temple is rare: a wide, deep front-row plot of the shrine quarter, one in four on hilly
- * ground (Sakura Pass's hillsides above all), one in fourteen on the flat. Pure per plot.
+ * The great temple is rare: a wide, deep front-row plot of the shrine quarter, and only the one whose
+ * plot in a landmark window (the first 60 samples of every 120, sides taking turns), and then
+ * 55 % of those on hilly ground (Sakura Pass's hillsides above all) and 14 % on the flat. Pure per plot.
  */
 export function grandSlot(p: Plot): boolean {
-  if (p.kind !== 'compound' || p.district !== 'shrine' || p.row !== 0 || p.w < 15 || p.d < 19) return false;
+  const hill = hilly(p);
+  if (p.kind !== 'compound' || p.district !== 'shrine' || p.row !== 0 || p.w < 15 || p.d < (hill ? 17 : 19)) return false;
+  // In the first 60 samples of each 120, on alternating sides (at most a few plots), and then by chance.
+  if (!landmarkSlot(p, 120, 60)) return false;
   const h = (Math.imul(p.seed ^ 0x2b7e1516, 0x9e3779b1) >>> 0) / 4294967296;
-  return h < (hilly(p) ? 0.25 : 0.07);
+  return h < (hill ? 0.55 : 0.14);
 }
 
 /**
@@ -394,11 +398,11 @@ function grandTemple(c: Ctx): boolean {
   const P = Math.min(7, Math.max(5.6, W * 0.26));
   const withPagoda = W - P - 3 >= 11;
   const hw = Math.min(withPagoda ? W - P - 3 : W - 3, 18);
-  const hd = Math.min(Math.max(8, D * 0.4), 13);
+  const hd = Math.min(Math.max(7.5, D * 0.4), 13);
   const hz = -D / 2 + 0.8 + hd / 2;
   const hx = withPagoda ? (r2() < 0.5 ? -1 : 1) * (W / 2 - 0.6 - hw / 2) : 0;
   // The way from the torii to the hall's steps must be at least 6 m long.
-  if (tz - 1 - (hz + hd / 2) < 6 || hw < 9) return false;
+  if (tz - 1 - (hz + hd / 2) < 5 || hw < 9) return false;
   out.fence = 'none';
   prop(c, 'otorii', 0, tz, top, 1.4, H, false);
   for (const s of [-1, 1]) prop(c, 'pillar', (s * span) / 2, tz, pil * 1.25, pil * 1.25, H, true);
