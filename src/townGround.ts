@@ -12,7 +12,9 @@
 // a fabric, so older landscapes never come here.
 
 import type { Fabric, FabricRoad, Plot, Street, StreetRun } from './fabric';
-import { accessOf, drivable, frontY, hasFront, layoutPlot, setbackAt, streetMouth, toLocal, toWorld, CLOSE_AT, STREET_WALK } from './townKit';
+import { accessOf, boxesMeet, drivable, flightBox, frontY, hasFront, layoutPlot, setbackAt, streetMouth, toLocal, toWorld, CLOSE_AT, STREET_WALK } from './townKit';
+import type { GateBox } from './townKit';
+import { FOOT_OFF, FOOT_RUN, FOOT_W } from './yards';
 import type { Family } from './biomes';
 import { SHED_REACH, type YardPlan } from './yards';
 
@@ -280,4 +282,82 @@ export function byShed(y: YardPlan | null | undefined, road: FabricRoad, x: numb
     if (Math.sign(lat) === wall && Math.abs(lat) < SHED_REACH + 4) return true;
   }
   return false;
+}
+
+// ------------------------------------------------------------------ room kept clear (town-layout-4)
+
+/**
+ * The town's ground near the road that nothing else may stand on: each front plot's flight or ramp
+ * down to the kerb, its gate, the flights between plots (and the torii at their feet), and the
+ * stairs of the footbridges `fb` (road samples). The fabric index keeps them, so guard rails,
+ * bales, chevrons and scenery keep off; the poles are moved off them (`clearPoles`).
+ */
+export function townKeeps(f: Fabric, road: FabricRoad, fam: Family, fb: { i: number }[] = []): GateBox[] {
+  const out: GateBox[] = [];
+  for (const p of f.plots) {
+    if (p.kind === 'field') continue;
+    const lay = layoutPlot(p, fam);
+    if (hasFront(p))
+      for (const a of accessOf(p, lay)) {
+        const set = Math.max(0.5, Math.min(setbackAt(p, road, a.lx - a.w / 2), setbackAt(p, road, a.lx), setbackAt(p, road, a.lx + a.w / 2)) - 0.4);
+        const c = toWorld(p.x, p.z, p.rot, a.lx, p.d / 2 + set / 2);
+        out.push({ x: c.x, z: c.z, rot: p.rot, hw: a.w / 2 + 0.4, hd: set / 2 + 0.1 });
+      }
+    if (lay.gate !== null && lay.fence !== 'none' && lay.fence !== 'hedge') {
+      const c = toWorld(p.x, p.z, p.rot, lay.gate, p.d / 2 - 0.3);
+      out.push({ x: c.x, z: c.z, rot: p.rot, hw: 2.9, hd: 0.9 });
+    }
+  }
+  for (const l of f.links) {
+    if (l.kind !== 'steps') continue;
+    const b = flightBox(l.a, l.b, 1.1);
+    out.push({ ...b, hd: b.hd + 1.2 });
+  }
+  for (const q of fb)
+    for (const s of [-1, 1]) {
+      const at = (i: number) => {
+        const j = Math.max(0, Math.min(road.xs.length - 1, Math.round(i)));
+        const off = road.halfAt(j) + FOOT_OFF;
+        return { x: road.xs[j] - road.dzs[j] * s * off, z: road.zs[j] + road.dxs[j] * s * off };
+      };
+      out.push(flightBox(at(q.i - s * 1.5), at(q.i + s * (FOOT_RUN + 1.5)), FOOT_W / 2 + 0.4));
+    }
+  return out;
+}
+
+/** Moves a pole standing on kept ground along the road to the nearest clear spot (up to 14 m), and the
+ *  wires' ends with it. A pole with nowhere to go stays (town-audit counts it). */
+export function clearPoles(f: Fabric, road: FabricRoad, keeps: GateBox[]): void {
+  const hit = (x: number, z: number) => keeps.some((k) => (k.x - x) ** 2 + (k.z - z) ** 2 < (k.hw + k.hd + 1) ** 2 && boxesMeet(k, { x, z, rot: 0, hw: 0.35, hd: 0.35 }));
+  const move = (k: number, x: number, z: number) => {
+    const pole = f.poles[k];
+    const y = road.heightAt(x, z);
+    const dy = y - pole.y;
+    pole.x = x;
+    pole.z = z;
+    pole.y = y;
+    for (const l of f.links)
+      for (const e of [l.a, l.b])
+        if (e.pole === k) {
+          e.x = x;
+          e.z = z;
+          e.y += dy;
+        }
+  };
+  f.poles.forEach((pole, k) => {
+    // (On the ground as carved, not as it was when the pole was set out.)
+    move(k, pole.x, pole.z);
+    if (!hit(pole.x, pole.z)) return;
+    const tx = road.dxs[pole.i];
+    const tz = road.dzs[pole.i];
+    for (let d = 0.5; d <= 14; d += 0.5)
+      for (const sgn of [1, -1]) {
+        const x = pole.x + tx * d * sgn;
+        const z = pole.z + tz * d * sgn;
+        const ni = road.nearestIndex(x, z);
+        if (ni < 0 || road.distanceToRoad(x, z) < road.halfAt(ni) + 0.6 || hit(x, z)) continue;
+        move(k, x, z);
+        return;
+      }
+  });
 }

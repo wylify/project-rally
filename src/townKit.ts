@@ -634,7 +634,7 @@ export interface GateBox {
 const slotCache = new WeakMap<Fabric, Placed[]>();
 
 /** Do two boxes (centre, yaw as `toWorld`, half sizes) overlap? */
-function boxesMeet(a: GateBox, b: GateBox): boolean {
+export function boxesMeet(a: GateBox, b: GateBox): boolean {
   const axes = [a.rot, b.rot].flatMap((r) => [
     { x: Math.cos(r), z: -Math.sin(r) },
     { x: Math.sin(r), z: Math.cos(r) },
@@ -686,4 +686,60 @@ export function gateClear(g: GateBox, f: Fabric, fam: Family, road: FabricRoad, 
   if (!slots) slotCache.set(f, (slots = placeSlots(f, fam, road)));
   for (const t of slots) if (t.thing === 'car' && boxesMeet(box, { x: t.x, z: t.z, rot: t.yaw, hw: CAR_W / 2, hd: CAR_L / 2 })) return false;
   return true;
+}
+
+// ------------------------------------------------------------------ what was drawn (town-audit)
+
+/** One end of a flight: its centre and the two corners of its edge, the level it is walked from or
+ *  onto (`y`), and the lowest its structure reaches there (`bottom`). */
+export interface FlightEnd {
+  x: number;
+  z: number;
+  /** Across the flight: the corners are (x ± ax, z ± az). */
+  ax: number;
+  az: number;
+  y: number;
+  bottom: number;
+}
+
+export interface FlightRec {
+  kind: 'front' | 'link' | 'shrine' | 'footbridge';
+  foot: FlightEnd;
+  top: FlightEnd;
+  /** Points along its two sides at their lowest drawn edge (none: it stands on columns). */
+  sides: { x: number; z: number; y: number }[];
+  /** A plot the top lands on (its pad level is the surface there), else the ground. */
+  topPlot?: number;
+  footPlot?: number;
+}
+
+export interface ThingRec {
+  kind: 'gate' | 'flight' | 'footbridge-foot';
+  box: GateBox;
+  /** Plots it belongs to (their own walls and fences are meant). */
+  plots: number[];
+}
+
+/** Filled by the drawing code while `on` (town-audit.ts); off in the game. */
+export const townLog: { on: boolean; flights: FlightRec[]; things: ThingRec[] } = { on: false, flights: [], things: [] };
+
+/** A flight's footprint from its foot to its top, `hw` wide either side. */
+export function flightBox(a: { x: number; z: number }, b: { x: number; z: number }, hw: number): GateBox {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const len = Math.hypot(dx, dz) || 1;
+  // (Yaw as `toWorld`: local +z along the flight.)
+  return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, rot: Math.atan2(dx, dz), hw, hd: len / 2 };
+}
+
+/** The walked surface at a point: the pad of a plot it stands on (not a field), else the ground. */
+export function townSurface(plots: Iterable<Plot>, road: { heightAt(x: number, z: number): number }, x: number, z: number, inset = 0): number {
+  let y = road.heightAt(x, z);
+  let pad = -Infinity;
+  for (const p of plots) {
+    if (p.kind === 'field') continue;
+    const { lx, lz } = toLocal(p, x, z);
+    if (Math.abs(lx) <= p.w / 2 - inset && Math.abs(lz) <= p.d / 2 - inset) pad = Math.max(pad, p.y);
+  }
+  return pad > -Infinity ? pad : y;
 }

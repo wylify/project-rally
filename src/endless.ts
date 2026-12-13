@@ -24,7 +24,7 @@ import type { HillGround, TunnelHill } from './features';
 import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features';
 import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
-import { byShed, floorSets, gridKey, planStreets, townFloors, FLOOR_KEEP } from './townGround';
+import { byShed, clearPoles, floorSets, gridKey, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, SIGN_GROUND, TAPE_GROUND } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import { kitColliders } from './townKit';
@@ -335,6 +335,10 @@ export class EndlessTrack implements Track {
         }
       }
     }
+    // Town-layout-4: the flights, gates and footbridge stairs keep their ground (as stage.ts).
+    const keeps = townKeeps(f, this, b.family, this.yards.footbridges.filter((q) => q.i > a - 30 && q.i < e + 30));
+    clearPoles(f, this, keeps);
+    for (const q of keeps) this.fabricIndex.keep(q);
     this.fabrics.set(k, f);
     this.fabricIndex.add(f);
     this.fabricPrev = f.plots;

@@ -14,7 +14,7 @@ import type { P3 } from './highlandMesh';
 import { lantern, pagoda, templeHall } from './asianMesh';
 import { stream } from './noise';
 import { GB, paletteFor } from './structures';
-import { STOREY, gateClear, layoutPlot, toWorld } from './townKit';
+import { STOREY, flightBox, gateClear, layoutPlot, toWorld, townLog } from './townKit';
 import { FOOT_RUN, FOOT_W } from './yards';
 import type { BuildingPart, PlotLayout, PropPart } from './townKit';
 import { DEFAULT_HOOKS } from './townKitMesh';
@@ -1005,7 +1005,27 @@ function overpass(k: Kit, l: Link): void {
       quad(P(-SW, t0, y0), P(SW, t0, y0), P(SW, t1, y0), P(-SW, t1, y0), tread);
       quad(P(-SW, t1, y0), P(SW, t1, y0), P(SW, t1, y1), P(-SW, t1, y1), mul(tread, 0.72));
     }
+    // (Town-layout-4: a concrete plinth under the foot, down to the lowest ground at its corners.)
+    let low = g;
+    for (const s of [-SW - 0.1, 0, SW + 0.1]) for (const t of [FOOT_RUN - 0.6, FOOT_RUN + 0.3]) low = Math.min(low, k.ground(P(s, t, 0).x, P(s, t, 0).z));
+    {
+      const c = P(0, FOOT_RUN - 0.15, 0);
+      const yaw = Math.atan2(tx, tz);
+      gb.surf = SURF.CONCRETE;
+      gb.at(c.x, 0, c.z, yaw);
+      gb.box(0, (low - 0.2 + g) / 2, 0, 2 * SW + 0.2, g - (low - 0.2), 0.9, 0x9a968e);
+      gb.at(0, 0, 0, 0);
+    }
+    if (townLog.on) {
+      const f = P(0, FOOT_RUN, 0);
+      const t = P(0, top, 0);
+      const ax = ux * into * SW;
+      const az = uz * into * SW;
+      townLog.flights.push({ kind: 'footbridge', foot: { x: f.x, z: f.z, ax, az, y: g, bottom: low - 0.2 }, top: { x: t.x, z: t.z, ax, az, y: deckY, bottom: deckY - 0.45 }, sides: [] });
+      townLog.things.push({ kind: 'footbridge-foot', box: flightBox(t, P(0, FOOT_RUN + 0.3, 0), SW + 0.1), plots: [] });
+    }
     // Stringers closing the sides, and the underside.
+    gb.surf = SURF.METAL;
     for (const s of [-SW, SW]) quad(P(s, top, deckY - 0.45), P(s, FOOT_RUN, g - 0.45), P(s, FOOT_RUN, g + 0.12), P(s, top, deckY + 0.12), paint);
     quad(P(-SW, top, deckY - 0.45), P(SW, top, deckY - 0.45), P(SW, FOOT_RUN, g - 0.45), P(-SW, FOOT_RUN, g - 0.45), trim);
     for (const s of [-SW, SW]) rail(P(s, top, deckY), P(s, FOOT_RUN, g));
@@ -1058,6 +1078,7 @@ function gateFree(k: Kit, x: number, z: number, rot: number, hw: number, hd: num
   const g = { x, z, rot, hw, hd };
   if (!gateClear(g, k.fabric, k.fam, k.road, k.gates ?? [], k.plots?.values())) return false;
   k.gates?.push(g);
+  if (townLog.on) townLog.things.push({ kind: 'gate', box: g, plots: [] });
   return true;
 }
 

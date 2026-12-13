@@ -47,6 +47,9 @@ import {
   streetEndAt,
   streetMouth,
   toWorld,
+  townLog,
+  townSurface,
+  flightBox,
   CLOSE_AT,
   STREET_END_D,
   STREET_WALK,
@@ -834,6 +837,15 @@ const LINKS: Record<Link['kind'], (k: Kit, l: Link) => void> = {
     const jp = k.fam === 'japan';
     const hex = jp ? 0x8a867c : 0x9a9892;
     k.gb.surf = jp ? SURF.DRYSTONE : SURF.CONCRETE;
+    // (Town-layout-4: the sides go down to what is under them, the lower pad or the ground, so the
+    // flight never stands on its stringers in the air.)
+    const plots = k.plots ? [...k.plots.values()] : [];
+    const under = (t: number, s: number) => {
+      const x = a.x + dx * t + nx * s;
+      const z = a.z + dz * t + nz * s;
+      return Math.min(a.y, townSurface(plots, k.road, x, z)) - 0.15;
+    };
+    const sides: { x: number; z: number; y: number }[] = [];
     for (let i = 0; i < n; i++) {
       const t0 = i / n;
       const t1 = (i + 1) / n;
@@ -841,7 +853,25 @@ const LINKS: Record<Link['kind'], (k: Kit, l: Link) => void> = {
       const P = (t: number, s: number, y: number): V3 => [a.x + dx * t + nx * s, y, a.z + dz * t + nz * s];
       k.gb.quadW(P(t0, -1, y1), P(t0, 1, y1), P(t1, 1, y1), P(t1, -1, y1), hex);
       k.gb.quadW(P(t0, -1, a.y + dy * t0), P(t0, 1, a.y + dy * t0), P(t0, 1, y1), P(t0, -1, y1), hex, 0.82);
-      for (const s of [-1, 1]) k.gb.quadW(P(t0, s, y1 - 1.0), P(t1, s, y1 - 1.0), P(t1, s, y1), P(t0, s, y1), hex, 0.9);
+      for (const s of [-1, 1]) {
+        const b0 = Math.min(y1 - 0.3, under(t0, s));
+        const b1 = Math.min(y1 - 0.3, under(t1, s));
+        k.gb.quadW(P(t0, s, b0), P(t1, s, b1), P(t1, s, y1), P(t0, s, y1), hex, 0.9);
+        if (townLog.on) sides.push({ x: a.x + dx * t0 + nx * s, z: a.z + dz * t0 + nz * s, y: b0 }, { x: a.x + dx * t1 + nx * s, z: a.z + dz * t1 + nz * s, y: b1 });
+      }
+    }
+    if (townLog.on) {
+      const lo = a.y > b.y ? l.b : l.a;
+      const hi = a.y > b.y ? l.a : l.b;
+      townLog.flights.push({
+        kind: 'link',
+        foot: { x: a.x, z: a.z, ax: nx, az: nz, y: a.y, bottom: a.y - 0.15 },
+        top: { x: b.x, z: b.z, ax: nx, az: nz, y: b.y, bottom: b.y - 0.3 },
+        sides,
+        footPlot: lo.plot,
+        topPlot: hi.plot,
+      });
+      townLog.things.push({ kind: 'flight', box: flightBox(a, b, 0.9), plots: [lo.plot ?? -1, hi.plot ?? -1] });
     }
     // Handrails.
     k.gb.surf = SURF.STEEL;
