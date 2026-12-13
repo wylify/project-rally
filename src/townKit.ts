@@ -15,7 +15,7 @@ import { PAD_STEP } from './fabric';
 import { inShell, type YardPlan } from './yards';
 import { industrialExtras } from './industryPlots';
 import { layoutJapan } from './nipponLayout';
-import type { JpProp, JpType } from './nipponLayout';
+import type { JpProp, JpType, ShopKind } from './nipponLayout';
 import { stream } from './noise';
 import type { Obstacle } from './stage';
 
@@ -41,9 +41,13 @@ export interface BuildingPart {
   seed: number;
   /** Japanese family: which kind of building (nipponLayout.ts). */
   jp?: JpType;
-  /** Japanese family: a convenience store front (japan-towns-2 draws it): 0 = green/white/blue bands,
-   *  1 = blue band + white panel, 2 = orange/green/red stripes. On an 'apart' or 'shop': its ground floor. */
+  /** Japanese family: the look within the kind (form and colours), set so neighbours differ. */
+  v?: number;
+  /** Japanese family: a convenience store front (on a 'konbini', or the ground floor of an 'apart' or 'shop'):
+   *  0 green/white/blue bands, 1 blue band with a white panel, 2 orange/green/red stripes. */
   kon?: 0 | 1 | 2;
+  /** Japanese family: what a 'shop' sells (its front). */
+  shop?: ShopKind;
 }
 
 export type PropKind = 'crate' | 'barrel' | 'container' | 'pile' | 'tank' | 'shrub' | 'tree' | 'rubble' | 'pallet' | 'wood' | 'pump' | 'sign' | 'crane' | 'wagon' | 'hull' | JpProp;
