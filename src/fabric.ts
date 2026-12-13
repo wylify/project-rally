@@ -245,9 +245,9 @@ const DISTRICT: Partial<Record<DistrictKind, Partial<Style>>> = {
   onsen: { front: [10, 18], depth: [12, 18], storeys: [2, 3] },
   // Old-town (nipponOld.ts): narrow machiya fronts right on the street, samurai houses and gardens behind walls;
   // in festival a deeper front strip for the stalls and the crowd; the onsen street's ryokan tall and wide.
-  oldtown: { front: [9, 16], depth: [11, 17], setback: [0.3, 1.0], gap: [0, 0.8], storeys: [2, 2], kinds: { building: 9, compound: 1.4, garden: 0.5, parking: 0.25 } },
-  matsuri: { front: [9, 16], depth: [12, 18], setback: [0.6, 1.4], gap: [0, 0.8], storeys: [2, 2], kinds: { building: 9, compound: 0.6, parking: 1.1, empty: 0.4 } },
-  onsenstreet: { front: [10, 17], depth: [12, 18], setback: [0.4, 1.2], gap: [0, 1.0], storeys: [3, 4], kinds: { building: 10, parking: 0.6, empty: 0.3 } },
+  oldtown: { front: [9, 16], depth: [11, 17], setback: [1.3, 1.8], gap: [0, 0.8], storeys: [2, 2], kinds: { building: 9, compound: 1.4, garden: 0.5, parking: 0.25 } },
+  matsuri: { front: [9, 16], depth: [12, 18], setback: [1.4, 2.2], gap: [0, 0.8], storeys: [2, 2], kinds: { building: 9, compound: 0.6, parking: 1.1, empty: 0.4 } },
+  onsenstreet: { front: [10, 17], depth: [12, 18], setback: [1.3, 2.0], gap: [0, 1.0], storeys: [3, 4], kinds: { building: 10, parking: 0.6, empty: 0.3 } },
 };
 
 function styleFor(f: Family, d: DistrictKind | null): Style {
