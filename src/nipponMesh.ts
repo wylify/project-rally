@@ -14,7 +14,7 @@ import type { P3 } from './highlandMesh';
 import { lantern, pagoda, templeHall } from './asianMesh';
 import { stream } from './noise';
 import { GB, paletteFor } from './structures';
-import { STOREY, layoutPlot, toWorld } from './townKit';
+import { STOREY, gateClear, layoutPlot, toWorld } from './townKit';
 import { FOOT_RUN, FOOT_W } from './yards';
 import type { BuildingPart, PlotLayout, PropPart } from './townKit';
 import { DEFAULT_HOOKS } from './townKitMesh';
@@ -649,12 +649,13 @@ function fence(k: Kit, p: Plot, lay: PlotLayout): void {
     wallLen(lay.gate + 2.1, p.w / 2);
     if (shrine) {
       // The way in: two torii one behind the other, a pair of stone lanterns and guardian lions.
+      // (Town-layout-2: each only where nothing else stands in its pillars or under its beams.)
       const y0 = p.y + 0.03;
       const g0 = toWorld(p.x, p.z, p.rot, lay.gate, p.d / 2 - 0.3);
-      torii(gb, g0.x, y0, g0.z, p.rot, 4.2, 4.6);
+      if (gateFree(k, g0.x, g0.z, p.rot, 4.2 / 2 + 0.5, 0.5)) torii(gb, g0.x, y0, g0.z, p.rot, 4.2, 4.6);
       if (p.d > 17) {
         const g1 = toWorld(p.x, p.z, p.rot, lay.gate, p.d / 2 - 7.3);
-        torii(gb, g1.x, y0, g1.z, p.rot, 3.6, 4.0);
+        if (gateFree(k, g1.x, g1.z, p.rot, 3.6 / 2 + 0.5, 0.5)) torii(gb, g1.x, y0, g1.z, p.rot, 3.6, 4.0);
       }
       for (const s of [-1, 1]) {
         const lq = toWorld(p.x, p.z, p.rot, lay.gate + s * 2.0, p.d / 2 - 3.9);
@@ -662,7 +663,7 @@ function fence(k: Kit, p: Plot, lay: PlotLayout): void {
       }
       gb.at(c.x, y0, c.z, p.rot);
       for (const s of [-1, 1]) stoneLantern(gb, win, lay.gate + s * 3.4, 0, -1.6, night, 1.1);
-    } else {
+    } else if (gateFree(k, toWorld(p.x, p.z, p.rot, lay.gate, fz).x, toWorld(p.x, p.z, p.rot, lay.gate, fz).z, p.rot, 2.85, 0.85)) {
       // A wooden gate with a small tiled roof (kabukimon).
       gb.surf = SURF.TIMBER;
       for (const s of [-1, 1]) gb.box(lay.gate + s * 2.1, 1.3, 0, 0.3, 2.6, 0.3, 0x4a3226);
@@ -1044,7 +1045,20 @@ function stepsExtras(k: Kit, l: Link): void {
   // (Town-layout-2: only up to a shrine; the foot stands in the lane, never on a car park or in a house.)
   const lower = l.a.y <= l.b.y ? l.a : l.b;
   const foot = lower.plot !== undefined ? k.plots?.get(lower.plot) : undefined;
-  if (dy > 2 && foot?.district === 'shrine' && foot.kind !== 'parking') torii(gb, a.x + (dx / ln) * 0.6, a.y, a.z + (dz / ln) * 0.6, Math.atan2(dx, dz) + Math.PI, 3.4, 3.8);
+  const gx = a.x + (dx / ln) * 0.6;
+  const gz = a.z + (dz / ln) * 0.6;
+  const rot = Math.atan2(dx, dz) + Math.PI;
+  if (dy > 2 && foot?.district === 'shrine' && foot.kind !== 'parking' && gateFree(k, gx, gz, rot, 3.4 / 2 + 0.5, 0.5)) torii(gb, gx, a.y, gz, rot, 3.4, 3.8);
+}
+
+/** Town-layout-2 (#4): a gate's footprint (pillars, beam span, roof) clear of everything else of
+ *  the town and of the gates already placed; if so it is claimed. */
+function gateFree(k: Kit, x: number, z: number, rot: number, hw: number, hd: number): boolean {
+  if (!k.fabric) return true;
+  const g = { x, z, rot, hw, hd };
+  if (!gateClear(g, k.fabric, k.fam, k.road, k.gates ?? [], k.plots?.values())) return false;
+  k.gates?.push(g);
+  return true;
 }
 
 export const NIPPON_HOOKS: Partial<TownHooks> = { building, prop, fence, pad, pole, link };

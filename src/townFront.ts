@@ -146,20 +146,30 @@ function access(k: Kit, p: Plot, lx: number, w: number, kind: 'steps' | 'ramp'):
     for (const x of [xa, xb]) gb.quad([x, base - 0.05, z0], [x, top, z1], [x, base - 0.05, z1], [x, base - 0.05, z0], mul(hex, 0.8), 0.85);
     return;
   }
-  const n = Math.max(2, Math.ceil(rise / 0.19));
-  const tread = Math.max(0.14, Math.min(0.32, room / n));
+  // (Town-layout-2: the foot lands on the forecourt where the flight reaches it, which falls toward
+  // the kerb: the bottom step starts there, and every step goes down to it.)
+  let n = Math.max(2, Math.ceil(rise / 0.19));
+  let tread = Math.max(0.14, Math.min(0.32, room / n));
+  let foot = base;
+  for (let it = 0; it < 2; it++) {
+    const q = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + n * tread);
+    foot = Math.min(base, frontY(p, road, q.x, q.z));
+    n = Math.max(2, Math.ceil((top - foot) / 0.19));
+    tread = Math.max(0.14, Math.min(0.32, room / n));
+  }
+  const fall = top - foot;
   const hex = jp ? 0x8e8a80 : 0x9a9892;
   stone(gb, jp, true);
   for (let j = 1; j <= n; j++) {
-    const y1 = base + (rise * j) / n;
+    const y1 = foot + (fall * j) / n;
     const out = (n - j + 1) * tread;
-    const y0 = base - 0.2;
+    const y0 = foot - 0.2;
     gb.box(lx, (y0 + y1) / 2, p.d / 2 + out / 2 - 0.02, w, y1 - y0, out, mul(hex, j % 2 ? 1 : 0.94), mul(hex, 1.08));
   }
   // Low cheek walls either side of a narrow flight.
   if (w < 5) {
     const out = n * tread;
-    for (const s of [-1, 1]) gb.box(lx + s * (w / 2 + 0.12), (base - 0.2 + top + 0.25) / 2, p.d / 2 + out / 2, 0.24, top + 0.25 - (base - 0.2), out, mul(hex, 0.9));
+    for (const s of [-1, 1]) gb.box(lx + s * (w / 2 + 0.12), (foot - 0.2 + top + 0.25) / 2, p.d / 2 + out / 2, 0.24, top + 0.25 - (foot - 0.2), out, mul(hex, 0.9));
   }
 }
 
