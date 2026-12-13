@@ -5,6 +5,7 @@
 // the few glowing or see-through things go into the stretch's `Fx`.
 
 import * as THREE from 'three';
+import { chevronPanel, panelColours } from './railTrim';
 import { SURF, surfaceAtlas } from './atlas';
 import { ROAD_LIFT, onGround } from './ground';
 import type { CoveredSpan } from './features';
@@ -515,6 +516,36 @@ export function quay(k: Kit, q: { a: number; b: number; side: 1 | -1; bollards: 
     gb.at(x, hAt(x, z) - 0.05, z, 0);
     gb.cylinder(0, 0, 0.2, 0, 0.62, 0x1c1c1e, 0, 0x1c1c1e, 8);
     gb.cylinder(0, 0, 0.3, 0.62, 0.78, 0x242426, 0, 0x2a2a2c, 8);
+    // A yellow reflective band round the neck.
+    gb.glow = true;
+    gb.cylinder(0, 0, 0.21, 0.42, 0.54, 0xf2c010, 0, 0xf2c010, 8);
+    gb.glow = false;
+  }
+  // Reflective studs along the edge.
+  gb.glow = true;
+  gb.at(0, 0, 0, 0);
+  for (let i = q.a; i <= q.b; i += 4) {
+    if (i < lo || i >= hi) continue;
+    const off = r.halfAt(i) + 0.6;
+    const x = r.xs[i] - r.dzs[i] * q.side * off;
+    const z = r.zs[i] + r.dxs[i] * q.side * off;
+    gb.at(x, hAt(x, z) + ROAD_LIFT, z, Math.atan2(r.dxs[i], r.dzs[i]));
+    gb.box(0, 0.05, 0, 0.14, 0.09, 0.14, 0xf2c010);
+  }
+  gb.glow = false;
+  // A striped marker where the quay starts and where it ends.
+  for (const i of [q.a, q.b - 1]) {
+    if (i < lo || i >= hi) continue;
+    const off = r.halfAt(i) + BOLLARD_OFF;
+    const x = r.xs[i] - r.dzs[i] * q.side * off;
+    const z = r.zs[i] + r.dxs[i] * q.side * off;
+    const y = hAt(x, z);
+    gb.at(x, y, z, Math.atan2(r.dxs[i], r.dzs[i]));
+    gb.box(0, 0.55, 0, 0.09, 1.3, 0.09, 0x3a3a3e);
+    gb.at(0, 0, 0, 0);
+    // In front of its post, facing the car coming in (or going out).
+    const out = i === q.a ? -0.06 : 0.06;
+    chevronPanel(gb, x + r.dxs[i] * out, y + 0.7, z + r.dzs[i] * out, r.dzs[i] * q.side, -r.dxs[i] * q.side, 0.42, 0.7, panelColours('industrial'));
   }
   // The painted edge: a strip just inside the bollards.
   gb.surf = SURF.CONCRETE;

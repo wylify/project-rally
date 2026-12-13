@@ -7,6 +7,7 @@ import { hasLines, RoadLines, type LineRow } from './roadLines';
 import { addVistas } from './vistaMesh';
 import { addEnds } from './endsMesh';
 import * as THREE from 'three';
+import { addWarnings } from './warnSigns';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, ROCKINESS, SHRUB_SOFT, Stage } from './stage';
 import { cacti } from './trail/cactus';
@@ -1661,7 +1662,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const boardL = board.clone();
     const uvL = boardL.getAttribute('uv');
     for (let i = 0; i < uvL.count; i++) uvL.setX(i, 1 - uvL.getX(i));
-    const chevMat = retroMaterial({ map: T.chevronTexture(), texGain: 1, side: THREE.DoubleSide });
+    const chevMat = retroMaterial({ map: T.chevronTexture(), texGain: 1, side: THREE.DoubleSide, retro: true });
     const plainMat = retroMaterial();
     const postGeo = mergeGeometries([
       colorGeo(new THREE.BoxGeometry(0.08, 1.6, 0.08).translate(-0.6, 0.8, 0), 0x3a3a3a),
@@ -1678,6 +1679,9 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       const posts = instanced(root, postGeo, plainMat, list, 300);
       list.forEach((it, i) => knock.add(root, 'chevron', it, [faces[i], posts[i]]));
     }
+
+    // Warnings in towns and before side streets (warnSigns.ts).
+    addWarnings(root, { road: stage, lo: stage.startIndex + 20, hi: stage.finishIndex, notes: stage.notes, fabrics: stage.fabric ? [stage.fabric] : [], town: stage.town, props, rails: stage.rails });
 
     // Start-area boards
     const boards = props.filter((p) => p.kind === 'board').map((p) => at(p, 1.6));

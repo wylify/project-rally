@@ -9,6 +9,7 @@
 
 import { hasLines, RoadLines, type LineRow } from './roadLines';
 import * as THREE from 'three';
+import { addWarnings } from './warnSigns';
 import { nextGeometryId, releaseSceneryAfterUpload } from './memory';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Biome } from './biomes';
@@ -215,7 +216,7 @@ class Kit {
     const uvL = boardL.getAttribute('uv');
     for (let i = 0; i < uvL.count; i++) uvL.setX(i, 1 - uvL.getX(i));
     this.chevronGeos = [s(colorGeo(board, 0xffffff)), s(colorGeo(boardL, 0xffffff))];
-    this.chevronMat = s(retroMaterial({ map: s(T.chevronTexture()), texGain: 1, side: THREE.DoubleSide }));
+    this.chevronMat = s(retroMaterial({ map: s(T.chevronTexture()), texGain: 1, side: THREE.DoubleSide, retro: true }));
     this.postGeo = s(
       mergeGeometries([
         colorGeo(new THREE.BoxGeometry(0.08, 1.6, 0.08).translate(-0.6, 0.8, 0), 0x3a3a3a),
@@ -1091,6 +1092,8 @@ export class EndlessView {
         const posts = instanced(group, kit.postGeo, kit.plainMat, list, 1e6);
         list.forEach((it, i) => knock.add(group, 'chevron', it, [faces[i], posts[i]]));
       }
+      // Warnings in towns and before side streets (warnSigns.ts).
+      addWarnings(group, { road: tr, lo: Math.max(pc.a, 60), hi: pc.b, notes: tr.notesIn(pc.a - 200, pc.b + 60), fabrics: [...tr.fabrics.values()], town: null, props, rails: pc.rails });
       const boards = props.filter((p) => p.kind === 'board').map((p) => at(p, 1.6));
       if (boards.length) {
         const faces = instanced(group, kit.boardGeo, kit.boardMat, boards, 1e6);
