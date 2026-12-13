@@ -30,6 +30,7 @@ import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onS
 import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
 import type { Fullness } from './districts';
+import { streamBlocks, streamSetback, type StreamHost } from './nipponStream';
 import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
 import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, boxBlur, type RoadFeature } from './relief';
 import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm } from './levels';
@@ -315,7 +316,18 @@ export class EndlessTrack implements Track {
       this.fabricPrev = [];
       return;
     }
-    const f = layFabric(this, b, (i) => this.fullnessAt(i), a, e, this.cfg.seed, { blocked: (x, z) => this.clearSpot(x, z, false) || this.yardBlocks(x, z), footbridges: this.yards.footbridges, prior: this.fabricPrev, priorPole: this.fabrics.get(k - 1)?.poles.at(-1), open: e < this.final, firstId: this.fabricIndex.plots.length });
+    // Old-town: an onsen street's hot stream (nipponStream.ts, along the road) keeps plots off its banks.
+    const sh: StreamHost = { road: this, districtAt: (i) => districtAt(this.fullnessAt(i), i), density: (i) => densityAt(this.fullnessAt(i), i), stage: false };
+    const onsenSt = b.family === 'japan' && [a, (a + e) >> 1, e].some((i) => districtAt(this.fullnessAt(i), i)?.kind === 'onsenstreet');
+    const f = layFabric(this, b, (i) => this.fullnessAt(i), a, e, this.cfg.seed, {
+      blocked: (x, z) => this.clearSpot(x, z, false) || this.yardBlocks(x, z) || (onsenSt && streamBlocks(sh, x, z)),
+      footbridges: this.yards.footbridges,
+      prior: this.fabricPrev,
+      priorPole: this.fabrics.get(k - 1)?.poles.at(-1),
+      open: e < this.final,
+      firstId: this.fabricIndex.plots.length,
+      setback: onsenSt ? (i, side) => streamSetback(sh, i, side) : undefined,
+    });
     // Town-layout-2: the side streets' own levels, and the ground under the streets, lots and
     // forecourts set to the surfaces drawn on it (townGround.ts); the tiles under them redone.
     planStreets(f, this);

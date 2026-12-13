@@ -27,6 +27,7 @@ import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import type { Fullness } from './districts';
+import { streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
@@ -933,12 +934,22 @@ export class Stage implements Track {
 
   private layFabric(): void {
     const full = this.fullness;
-    this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, { blocked: (x, z) => this.blockedByStructure(x, z) || this.yardBlocks(x, z), footbridges: this.yards?.footbridges });
+    // Old-town: an onsen street's hot stream (nipponStream.ts) keeps plots and streets off its banks.
+    const sh: StreamHost = { road: this, districtAt: (i) => districtAt(full, i), density: (i) => densityAt(full, i), stage: true };
+    const onsenSt = !!full?.districts.some((d) => d.kind === 'onsenstreet');
+    this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, {
+      blocked: (x, z) => this.blockedByStructure(x, z) || this.yardBlocks(x, z) || (onsenSt && streamBlocks(sh, x, z)),
+      footbridges: this.yards?.footbridges,
+      setback: onsenSt ? (i, side) => streamSetback(sh, i, side) : undefined,
+    });
     // Town-layout-2: the side streets' own levels, and the ground under the streets, lots and
     // forecourts set to the surfaces drawn on it (townGround.ts), so the car drives on what it sees.
     if (this.biome.family) {
       planStreets(this.fabric, this);
-      const sets = floorSets(townFloors(this.fabric, this, this.biome.family), CELL, (x, z) => {
+      const floors = townFloors(this.fabric, this, this.biome.family);
+      // (The stream's banks first: they win over the forecourts.)
+      if (onsenSt) floors.unshift(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40));
+      const sets = floorSets(floors, CELL, (x, z) => {
         const i = this.nearestIndex(x, z);
         return (i >= 0 && this.distanceToRoad(x, z) < this.hw[i] + FLOOR_KEEP) || byShed(this.yards, this, x, z);
       });
@@ -1253,7 +1264,7 @@ export class Stage implements Track {
     const villageAt = spec.town >= 0 && hi - lo > 300 ? Math.round(lo + (hi - lo - 260) * spec.town) : -1;
     this.plannedTown = villageAt >= 0 ? [villageAt, villageAt + 260] : null;
     const full = this.fullness;
-    const planner = new RoadPlanner(layout, { twist: spec.twist, elevation: spec.elevation, village: this.plannedTown, length: target, start: 80, levels: this.levels, ...(full ? { dense: denseHook(() => full), give: aim < 1 ? clamp((1 - aim) * 2.5, 0, 1) : 0 } : {}) });
+    const planner = new RoadPlanner(layout, { twist: spec.twist, elevation: spec.elevation, village: this.plannedTown, length: target, start: 80, levels: this.levels, ...(full ? { dense: denseHook(() => full), give: aim < 1 ? clamp((1 - aim) * 2.5, 0, 1) : 0, turnBack: full.shape === 'town' ? (pos: number) => streamTurnBack(full, pos) : undefined } : {}) });
     // Rated roads may run closer beside themselves: the legs of a tight hairpin
     // stay near for longer than the sweeping roads of before ever did.
     const beside = spacing.beside;

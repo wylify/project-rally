@@ -108,6 +108,10 @@ export interface PlanOptions {
   /** Rated stages only, 0..1: on a try after one that turned more than its level asks, a district's
    *  road gives some of its own turns up (longer straights, fewer squares and hairpins). 0: never. */
   give?: number;
+  /** Old-town: an all-town stage's onsen street asks for the road to turn back on itself here once
+   *  (a straight up one bank of its hot stream, a hairpin over it, a straight back down the other).
+   *  Unset (every other road): never asked, nothing drawn. */
+  turnBack?: (pos: number) => boolean;
 }
 
 type Weights = Partial<Record<Grade, number>>;
@@ -171,6 +175,8 @@ export class RoadPlanner {
   private elevation: number;
   private village: [number, number] | null;
   private dense?: (pos: number) => SectionKind | null;
+  private turnBack?: (pos: number) => boolean;
+  private turnedBack = -1e9;
   /** The seed's own taste: how much it likes each group and section. */
   private taste: Record<Group | SectionKind, number>;
   /** How irregular the corners of this road are (0.04 .. 0.16). */
@@ -201,6 +207,7 @@ export class RoadPlanner {
     this.elevation = opts.elevation;
     this.village = opts.village ?? null;
     this.dense = opts.dense;
+    this.turnBack = opts.turnBack;
     this.give = clamp(opts.give ?? 0, 0, 1);
     const like = () => 0.35 + t() * 1.6;
     this.taste = { single: 1, sbend: like(), chicane: like(), into: like(), esses: like(), fast: like(), flowing: like(), technical: like(), mixed: like(), village: 1, calm: 1, yard: 1, machi: 1 };
@@ -355,6 +362,16 @@ export class RoadPlanner {
         return piece;
       }
     } else if (m && v && m.at > v[0] - 300 && m.at < v[1] + 100) m.at = v[1] + 150;
+
+    // ---- old-town: the onsen street's hairpin over its stream (its own draws, only where asked)
+    if (this.turnBack && pos > this.turnedBack + 600 && !beforeVillage && !opts.simple && opts.maxAngle === undefined && this.turnBack(pos)) {
+      this.turnedBack = pos;
+      this.straight(curv, Math.round(58 + rng() * 20));
+      this.corner(curv, corners, 'hp', dir, undefined, false, { R: 13.5 + rng() * 1.5, A: Math.PI });
+      this.straight(curv, Math.round(58 + rng() * 20));
+      if (kind === 'village' || kind === 'yard' || kind === 'machi') this.villageDir = dir;
+      return { curv, corners, events };
+    }
 
     // ---- the straight
     let straight: number;

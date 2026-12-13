@@ -243,6 +243,11 @@ const DISTRICT: Partial<Record<DistrictKind, Partial<Style>>> = {
   shrine: { front: [14, 28], depth: [16, 26], kinds: { compound: 3, garden: 2, building: 1 } },
   castle: { front: [9, 14], storeys: [2, 3] },
   onsen: { front: [10, 18], depth: [12, 18], storeys: [2, 3] },
+  // Old-town (nipponOld.ts): narrow machiya fronts right on the street, samurai houses and gardens behind walls;
+  // in festival a deeper front strip for the stalls and the crowd; the onsen street's ryokan tall and wide.
+  oldtown: { front: [9, 16], depth: [11, 17], setback: [0.3, 1.0], gap: [0, 0.8], storeys: [2, 2], kinds: { building: 9, compound: 1.4, garden: 0.5, parking: 0.25 } },
+  matsuri: { front: [9, 16], depth: [12, 18], setback: [0.6, 1.4], gap: [0, 0.8], storeys: [2, 2], kinds: { building: 9, compound: 0.6, parking: 1.1, empty: 0.4 } },
+  onsenstreet: { front: [10, 17], depth: [12, 18], setback: [0.4, 1.2], gap: [0, 1.0], storeys: [3, 4], kinds: { building: 10, parking: 0.6, empty: 0.3 } },
 };
 
 function styleFor(f: Family, d: DistrictKind | null): Style {
@@ -355,6 +360,9 @@ export interface FabricOptions {
   priorPole?: Pole;
   /** Endless: more road follows, so a line that reaches the end of this stretch runs on. */
   open?: boolean;
+  /** Old-town: how much further back the plots facing sample i on `side` stand (an onsen street's
+   *  hot stream runs in front of them, nipponStream.ts). No draws: older roads never pass it. */
+  setback?: (i: number, side: number) => number;
 }
 
 /** The fabric along road samples [from, to). */
@@ -425,6 +433,7 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
       // Its front faces back across to the road.
       const rot = head(ci) + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
       let off = road.halfAt(ci) + range(r, st.setback) * lerp(1.4, 1, d);
+      if (o.setback) off += o.setback(ci, side);
       for (let row = 0; row < rows; row++) {
         const dep = range(r, st.depth) * (row ? 0.85 : 1);
         const c = sideAt(ci, side, off + dep / 2);
