@@ -29,9 +29,11 @@ const SALT = 0x7e3b9a15;
 /** Petals in the air at most, by graphics setting (ULTRA LOW: none) and on phones. */
 export const PETALS = { high: 1500, low: 500, ultra: 0, touch: 500 } as const;
 /** Of those, how many drift in the air ahead of the camera where sakura stand. */
-const ADRIFT = { high: 650, low: 240 };
+const ADRIFT = { high: 260, low: 100 };
+/** Seconds a new petal takes to fade in, so none pops into view. */
+const FADE_IN = 1.8;
 /** The box they drift in: metres ahead of the camera, to each side, and up from the road. */
-const BOX_AHEAD = 34;
+const BOX_AHEAD = 42;
 const BOX_SIDE = 11;
 const BOX_UP = 6;
 /** Crowns this close to the camera shed petals (m); petals die beyond DIE_R. */
@@ -179,7 +181,7 @@ export class Petals {
           vUv = position.xy + 0.5;
           vMix = fract(ph * 7.31);
           vFog = smoothstep(uFogNear, uFogFar, d);
-          vA = aInfo.w * smoothstep(2.0, 5.5, d) * (1.0 - smoothstep(48.0, 70.0, d));
+          vA = aInfo.w * smoothstep(2.5, 7.0, d) * (1.0 - smoothstep(42.0, 62.0, d));
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 uA, uB, uC, uAmbient, uSunColor, uFogColor;
@@ -272,7 +274,7 @@ export class Petals {
       if (i < 0) break;
       const x = p.x + (this.rng() - 0.5) * 0.8;
       const z = p.z + (this.rng() - 0.5) * 0.8;
-      this.born(i, x, p.y + 0.1, z, p.y, 1);
+      this.born(i, x, p.y + 0.1, z, p.y, 1, 0.7);
       const j = i * 3;
       this.vel[j] = v.x * (0.2 + 0.3 * this.rng()) + (this.rng() - 0.5) * 3;
       this.vel[j + 1] = 1.2 + this.rng() * 2.2;
@@ -442,7 +444,7 @@ export class Petals {
   }
 
   /** Puts a petal into the air at (x, y, z) over ground at `gy`. */
-  private born(i: number, x: number, y: number, z: number, gy: number, adrift: number): void {
+  private born(i: number, x: number, y: number, z: number, gy: number, adrift: number, alpha = 0): void {
     const j = i * 3;
     this.pos[j] = x;
     this.pos[j + 1] = Math.max(y, gy + 0.05);
@@ -459,7 +461,7 @@ export class Petals {
     this.info[k] = this.rng();
     this.info[k + 1] = 0.11 + this.rng() * 0.09;
     this.info[k + 2] = 0;
-    this.info[k + 3] = 1;
+    this.info[k + 3] = alpha;
   }
 
   /** Petals shed by the crowns about. */
@@ -510,10 +512,11 @@ export class Petals {
     if (short <= 0) return;
     const road = this.road!;
     const speed = Math.hypot(this.vx, this.vz);
-    // Filling an empty sky: all through the box. Driving on: from its far end,
-    // so none appears out of nothing in front of the car.
-    const far = speed > 9 && this.adriftN > want * 0.3 ? 0.6 : 0;
-    short = Math.min(short, 90);
+    // Standing still: anywhere in the box. Driving on: from its far half, where
+    // the haze and the fade-in hide them, so none appears out of nothing in
+    // front of the car. A few a frame, so the air fills gradually.
+    const far = speed > 4 ? 0.55 : 0;
+    short = Math.min(short, Math.max(1, Math.round(want * dt * 0.8)));
     const y0 = road.ys[index];
     while (short-- > 0) {
       const i = this.take();
@@ -557,6 +560,8 @@ export class Petals {
         if (this.ttl[i] <= 0) this.free(i);
         continue;
       }
+      // Fading in after it is born (or kicked up off the ground).
+      if (this.info[k + 3] < 1) this.info[k + 3] = Math.min(1, this.info[k + 3] + dt / FADE_IN);
       // The ground under it, a few petals a frame.
       if ((i + this.frame) % 8 === 0) this.ground[i] = road.heightAt(x, z);
       // Drift with the wind, swaying across it with a flutter, sinking slowly.
