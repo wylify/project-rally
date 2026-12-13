@@ -9,6 +9,7 @@
 
 import { hasLines, RoadLines, type LineRow } from './roadLines';
 import * as THREE from 'three';
+import { addWarnings } from './warnSigns';
 import { nextGeometryId, releaseSceneryAfterUpload } from './memory';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Biome } from './biomes';
@@ -1091,6 +1092,8 @@ export class EndlessView {
         const posts = instanced(group, kit.postGeo, kit.plainMat, list, 1e6);
         list.forEach((it, i) => knock.add(group, 'chevron', it, [faces[i], posts[i]]));
       }
+      // Warnings in towns and before side streets (warnSigns.ts).
+      addWarnings(group, { road: tr, lo: Math.max(pc.a, 60), hi: pc.b, notes: tr.notesIn(pc.a - 200, pc.b + 60), fabrics: [...tr.fabrics.values()], town: null, props, rails: pc.rails });
       const boards = props.filter((p) => p.kind === 'board').map((p) => at(p, 1.6));
       if (boards.length) {
         const faces = instanced(group, kit.boardGeo, kit.boardMat, boards, 1e6);
