@@ -45,6 +45,9 @@ export interface BuildingPart {
 
 export type PropKind = 'crate' | 'barrel' | 'container' | 'pile' | 'tank' | 'shrub' | 'tree' | 'rubble' | 'pallet' | 'wood' | 'pump' | 'sign' | 'crane' | 'wagon' | 'hull' | JpProp;
 
+/** The plot props the car knocks over (so they have no collider), by their kind in looseProps.ts. */
+export const LOOSE_PROPS: Partial<Record<PropKind, string>> = { vend: 'vending', bikes: 'bikeRack', bike: 'bike', rail: 'guardRail', paysign: 'paysign', aboard: 'aboard', pots: 'pots', pallet: 'pallet', mailbox: 'mailbox' };
+
 /** A prop standing on a plot: an axis-aligned (local) block w x d x h. */
 export interface PropPart {
   kind: PropKind;
@@ -568,7 +571,8 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
       addBox(out, p.id, c.x, c.z, p.rot, b.w / 2, b.d / 2, top);
     }
     for (const q of lay.props) {
-      if (!q.solid) continue;
+      // (What the car can knock over has no collider: looseProps.ts.)
+      if (!q.solid || q.kind in LOOSE_PROPS) continue;
       const c = toWorld(p.x, p.z, p.rot, q.lx, q.lz);
       if (q.kind === 'tree') out.push({ plot: p.id, o: { x: c.x, z: c.z, r: 0.45, kind: 'wall', scale: 1, y1: p.y + q.h } });
       else {
@@ -599,15 +603,12 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
     const dx = (s.x1 - s.x0) / len;
     const dz = (s.z1 - s.z0) / len;
     const yaw = Math.atan2(dx, dz);
-    // Town-layout-2: the building across its end, and the closure boards near its mouth.
+    // Town-layout-2: the building across its end. (The closure boards near its mouth are knocked over.)
     const mouth = streetMouth(s, road);
     const te = streetEndAt(s) - STREET_END_D / 2;
     const gy = streetLevel(s, road, te, mouth);
     addBox(out, -1, s.x0 + dx * te, s.z0 + dz * te, yaw, s.half + STREET_WALK, STREET_END_D / 2, gy + 5);
-    const tc = mouth + CLOSE_AT;
-    addBox(out, -1, s.x0 + dx * tc, s.z0 + dz * tc, yaw, s.half - 0.2, 0.2, streetLevel(s, road, tc, mouth) + 1.0);
   }
-  for (const pole of f.poles) out.push({ plot: -1, o: { x: pole.x, z: pole.z, r: 0.28, kind: 'house', scale: 1, h: fam === 'japan' ? 8.5 : 7 } });
   for (const l of f.links)
     for (const s of linkSupports(l, road, half)) {
       const g = road.heightAt(s.x, s.z);
@@ -615,7 +616,6 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
     }
   for (const t of placeSlots(f, fam, road)) {
     if (t.thing === 'car') addBox(out, t.plot, t.x, t.z, t.yaw, CAR_W / 2, CAR_L / 2, t.y + 1.45);
-    else if (t.thing === 'vending') out.push({ plot: t.plot, o: { x: t.x, z: t.z, r: 0.5, kind: 'house', scale: 1, h: 1.8 } });
   }
   return out;
 }

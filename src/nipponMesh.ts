@@ -781,20 +781,23 @@ function pole(k: Kit, pl: Pole): void {
     win.surf = SURF.GLASS;
     win.box(0, 6.88, 1.72, 0.26, 0.04, 0.42, night ? 0xffe8b0 : 0x9a9c98);
   }
-  if (pl.stay) {
-    // The line's last pole: a stay wire down to an anchor beyond it, a yellow guard on its foot.
-    gb.at(0, 0, 0, 0);
-    let reach = 3.6;
-    // (Pulled in where the road bends round onto the anchor.)
-    while (reach > 0.8 && road.distanceToRoad(pl.x + pl.stay.x * reach, pl.z + pl.stay.z * reach) < road.halfAt(pl.i) + 0.5) reach -= 0.7;
-    const at = { x: pl.x + pl.stay.x * reach, z: pl.z + pl.stay.z * reach };
-    const foot = { x: at.x, y: road.heightAt(at.x, at.z), z: at.z };
-    const head = { x: pl.x, y: pl.y + 7.4, z: pl.z };
-    gb.surf = SURF.STEEL;
-    beam(gb, foot, head, 0.05, 0x2a2a2e);
-    const t = 1.5 / Math.max(head.y - foot.y, 1.6);
-    beam(gb, foot, { x: foot.x + (head.x - foot.x) * t, y: foot.y + (head.y - foot.y) * t, z: foot.z + (head.z - foot.z) * t }, 0.16, 0xe8c020);
-  }
+}
+
+/** The line's last pole: a stay wire down to an anchor beyond it, a yellow guard on its foot. */
+function stay(k: Kit, pl: Pole): void {
+  const { gb, road } = k;
+  if (!pl.stay) return;
+  gb.at(0, 0, 0, 0);
+  let reach = 3.6;
+  // (Pulled in where the road bends round onto the anchor.)
+  while (reach > 0.8 && road.distanceToRoad(pl.x + pl.stay.x * reach, pl.z + pl.stay.z * reach) < road.halfAt(pl.i) + 0.5) reach -= 0.7;
+  const at = { x: pl.x + pl.stay.x * reach, z: pl.z + pl.stay.z * reach };
+  const foot = { x: at.x, y: road.heightAt(at.x, at.z), z: at.z };
+  const head = { x: pl.x, y: pl.y + 7.4, z: pl.z };
+  gb.surf = SURF.STEEL;
+  beam(gb, foot, head, 0.05, 0x2a2a2e);
+  const t = 1.5 / Math.max(head.y - foot.y, 1.6);
+  beam(gb, foot, { x: foot.x + (head.x - foot.x) * t, y: foot.y + (head.y - foot.y) * t, z: foot.z + (head.z - foot.z) * t }, 0.16, 0xe8c020);
 }
 
 // ------------------------------------------------------------------ connectors
@@ -1061,6 +1064,6 @@ function gateFree(k: Kit, x: number, z: number, rot: number, hw: number, hd: num
   return true;
 }
 
-export const NIPPON_HOOKS: Partial<TownHooks> = { building, prop, fence, pad, pole, link };
+export const NIPPON_HOOKS: Partial<TownHooks> = { building, prop, fence, pad, pole, stay, link };
 
 export { paletteFor };

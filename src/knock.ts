@@ -41,6 +41,8 @@ export interface KindSpec {
   impact?: number;
   /** A restart: the kind clears what its `breaks` drew. */
   reset?: () => void;
+  /** Damage: the speed of the dent it leaves, as a share of the car's (0.5). */
+  dent?: number;
   /** Struck, it booms like a hollow drum (era-2 traffic cones): 0..1 loudness at full speed. */
   boom?: number;
 }
@@ -81,6 +83,15 @@ export interface Part {
   index: number;
   /** Its pose within the prop (a plain mesh inside a posed group); identity if left out. */
   local?: THREE.Matrix4;
+  /** Index -1 only: the prop is this run of vertices of a merged mesh (at the origin), not all of it. */
+  range?: Range;
+  /** The run as it was built, kept while it is hidden. */
+  kept?: Float32Array;
+}
+
+export interface Range {
+  start: number;
+  count: number;
 }
 
 interface Body {
@@ -143,6 +154,20 @@ interface Tape {
   key: number;
 }
 
+/** An overhead wire drawn in a merged mesh: it goes slack down to a pole that falls. */
+interface Wire {
+  owner: THREE.Object3D;
+  attr: THREE.BufferAttribute;
+  range: Range;
+  orig: Float32Array;
+  /** Its ends, and how far each has to fall (0: standing), has fallen, and how fast. */
+  ends: { x: number; y: number; z: number; fall: number; d: number; v: number }[];
+  ground: (x: number, z: number) => number;
+  /** Ground height under each vertex, found when it first falls. */
+  floor: Float32Array | null;
+  keys: string[];
+}
+
 const TAPE_H = 0.9;
 const TAPE_W = 0.08;
 const TAPE_LOW = 0.09;
@@ -180,6 +205,55 @@ export class Knockables {
   private tapeGrid = new Map<number, Tape[]>();
   private tapeFalling: Tape[] = [];
   private tapeDown = new Set<Tape>();
+  /** Wires by the pole at either end. */
+  private wireAt = new Map<string, Wire[]>();
+  private wiresOf = new Map<THREE.Object3D, Wire[]>();
+  private wireFalling = new Set<Wire>();
+  private wireDown = new Set<Wire>();
+
+  /** A run of vertices of `mesh` that is a wire between `a` and `b`; an end with `pole` set falls with it. */
+  wire(owner: THREE.Object3D, mesh: THREE.Mesh, range: Range, a: { x: number; y: number; z: number; pole?: number }, b: { x: number; y: number; z: number; pole?: number }, ground: (x: number, z: number) => number): void {
+    const attr = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const keys = [a, b].filter((e) => e.pole !== undefined).map((e) => postKey(e.x, e.z));
+    const end = (e: { x: number; y: number; z: number }) => ({ x: e.x, y: e.y, z: e.z, fall: 0, d: 0, v: 0 });
+    const w: Wire = { owner, attr, range, orig: (attr.array as Float32Array).slice(range.start * 3, (range.start + range.count) * 3), ends: [end(a), end(b)], ground, floor: null, keys };
+    for (const k of keys) {
+      let list = this.wireAt.get(k);
+      if (!list) this.wireAt.set(k, (list = []));
+      list.push(w);
+    }
+    let own = this.wiresOf.get(owner);
+    if (!own) this.wiresOf.set(owner, (own = []));
+    own.push(w);
+  }
+
+  /** The pole at (x, z) went: its end of each wire drops. */
+  private dropWires(x: number, z: number): void {
+    const key = postKey(x, z);
+    for (const w of this.wireAt.get(key) ?? []) {
+      for (const e of w.ends) if (postKey(e.x, e.z) === key) e.fall = Math.max(0.01, e.y - w.ground(e.x, e.z) - 0.2);
+      if (!w.floor) {
+        w.floor = new Float32Array(w.range.count);
+        for (let i = 0; i < w.range.count; i++) w.floor[i] = w.ground(w.orig[i * 3], w.orig[i * 3 + 2]) + 0.05;
+      }
+      this.wireFalling.add(w);
+      this.wireDown.add(w);
+    }
+  }
+
+  private stepWires(dt: number): void {
+    for (const w of this.wireFalling) {
+      let busy = false;
+      for (const e of w.ends) {
+        if (e.d >= e.fall) continue;
+        e.v += 9.81 * dt;
+        e.d = Math.min(e.fall, e.d + e.v * dt);
+        busy = true;
+      }
+      writeWire(w);
+      if (!busy) this.wireFalling.delete(w);
+    }
+  }
 
   /** Registers a prop standing at (x, y, z), turned `rot`, scaled `s`; `legs` are
    *  local (x, z) points the car hits instead of its base. `owner` must sit at the origin. */
@@ -215,6 +289,16 @@ export class Knockables {
     this.moving = this.moving.filter((it) => !gone.has(it));
     this.down = this.down.filter((it) => !gone.has(it));
     this.sinking = this.sinking.filter((b) => b.group.parent && b.group.parent !== owner);
+    for (const w of this.wiresOf.get(owner) ?? []) {
+      this.wireFalling.delete(w);
+      this.wireDown.delete(w);
+      for (const k of w.keys) {
+        const rest = (this.wireAt.get(k) ?? []).filter((x) => x.owner !== owner);
+        if (rest.length) this.wireAt.set(k, rest);
+        else this.wireAt.delete(k);
+      }
+    }
+    this.wiresOf.delete(owner);
     const tapes = this.tapesOf.get(owner);
     if (tapes) {
       this.tapesOf.delete(owner);
@@ -251,17 +335,27 @@ export class Knockables {
     this.tapeGrid.clear();
     this.tapeFalling.length = 0;
     this.tapeDown.clear();
+    this.wireAt.clear();
+    this.wiresOf.clear();
+    this.wireFalling.clear();
+    this.wireDown.clear();
   }
 
   /** Stands everything back up (a restart). */
   reset(): void {
+    for (const w of this.wireDown) {
+      for (const e of w.ends) e.fall = e.d = e.v = 0;
+      writeWire(w);
+    }
+    this.wireDown.clear();
+    this.wireFalling.clear();
     for (const it of this.down) {
-      it.body?.group.removeFromParent();
+      if (it.body) dropBody(it.body);
       it.body = null;
       it.knocked = false;
       this.show(it, true);
     }
-    for (const b of this.sinking) b.group.removeFromParent();
+    for (const b of this.sinking) dropBody(b);
     this.down.length = 0;
     this.moving.length = 0;
     this.sinking.length = 0;
@@ -335,10 +429,11 @@ export class Knockables {
       b.sink -= dt;
       b.group.position.y -= dt * 0.5;
       if (b.sink <= 0) {
-        b.group.removeFromParent();
+        dropBody(b);
         this.sinking.splice(i, 1);
       }
     }
+    this.stepWires(dt);
     for (let i = this.tapeFalling.length - 1; i >= 0; i--) {
       const t = this.tapeFalling[i];
       let busy = false;
@@ -383,6 +478,8 @@ export class Knockables {
         if (!cell) continue;
         for (const it of cell) {
           if (it.knocked || bottom > it.y + it.kind.h * it.s) continue;
+          // (A town's things can stand up on a pad, well over the road the car is on.)
+          if (it.parts[0]?.range && car.p.y + ROOF < it.y) continue;
           const r = it.kind.r * it.s;
           for (let k = 0; k < it.legs.length; k += 2) {
             const dx = it.legs[k] - car.p.x;
@@ -468,13 +565,14 @@ export class Knockables {
       const inv = qa.copy(car.q).invert();
       const at = vb.set(hx, hy, hz).sub(car.p).applyQuaternion(inv);
       const push = vc.set(-car.v.x, 0, -car.v.z).normalize().applyQuaternion(inv);
-      car.hits.push({ x: at.x, y: at.y, z: at.z, nx: push.x, ny: push.y, nz: push.z, speed: sp * 0.5, kind: 'post' });
+      car.hits.push({ x: at.x, y: at.y, z: at.z, nx: push.x, ny: push.y, nz: push.z, speed: sp * (it.kind.dent ?? 0.5), kind: 'post' });
     }
     this.show(it, false);
     it.knocked = true;
     this.moving.push(it);
     this.down.push(it);
     if (it.name === 'tapePost') this.dropTape(it.x, it.z);
+    if (it.parts[0]?.range) this.dropWires(it.x, it.z);
     this.trim();
   }
 
@@ -524,6 +622,26 @@ export class Knockables {
   /** Hides or shows the standing copy. */
   private show(it: Item, on: boolean): void {
     for (const p of it.parts) {
+      if (p.range) {
+        const attr = p.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const arr = attr.array as Float32Array;
+        const a = p.range.start * 3;
+        const b = a + p.range.count * 3;
+        if (on) {
+          if (p.kept) arr.set(p.kept, a);
+        } else {
+          // Collapsed to a point: it draws nothing.
+          p.kept ??= arr.slice(a, b);
+          for (let i = a; i < b; i += 3) {
+            arr[i] = p.kept[0];
+            arr[i + 1] = p.kept[1];
+            arr[i + 2] = p.kept[2];
+          }
+        }
+        attr.addUpdateRange(a, b - a);
+        attr.needsUpdate = true;
+        continue;
+      }
       if (p.index < 0) {
         p.mesh.visible = on;
         continue;
@@ -540,8 +658,9 @@ export class Knockables {
   /** A loose copy, posed where the standing one was, centred on its box. */
   private makeBody(it: Item): Body {
     box.makeEmpty();
-    for (const p of it.parts) {
-      const g = p.mesh.geometry;
+    const geos = it.parts.map((p) => (p.range ? cut(p, it) : p.mesh.geometry));
+    for (const [i, p] of it.parts.entries()) {
+      const g = geos[i];
       if (!g.boundingBox) g.computeBoundingBox();
       pbox.copy(g.boundingBox!);
       if (p.local) pbox.applyMatrix4(p.local);
@@ -552,8 +671,9 @@ export class Knockables {
     const c = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const group = new THREE.Group();
-    for (const p of it.parts) {
-      const mesh = new THREE.Mesh(p.mesh.geometry, p.mesh.material);
+    for (const [i, p] of it.parts.entries()) {
+      const mesh = new THREE.Mesh(geos[i], p.mesh.material);
+      mesh.userData.cut = !!p.range;
       // Back off the box centre, scale, then its own pose in the prop.
       mesh.matrixAutoUpdate = false;
       mesh.matrix.makeTranslation(-c.x, -c.y, -c.z).multiply(m4.makeScale(it.s, it.s, it.s));
@@ -655,6 +775,47 @@ export class Knockables {
     b.age += dt;
     if (b.still > 0.5 || b.age > 10) b.asleep = true;
   }
+}
+
+/** A copy of a run of a merged mesh, in the prop's own frame (from its standing shape). */
+function cut(p: Part, it: { x: number; y: number; z: number; rot: number }): THREE.BufferGeometry {
+  const src = p.mesh.geometry;
+  const { start, count } = p.range!;
+  const g = new THREE.BufferGeometry();
+  for (const [name, attr] of Object.entries(src.attributes)) {
+    const a = attr as THREE.BufferAttribute;
+    const data = name === 'position' && p.kept ? p.kept.slice() : (a.array as Float32Array).slice(start * a.itemSize, (start + count) * a.itemSize);
+    g.setAttribute(name, new THREE.BufferAttribute(data, a.itemSize));
+  }
+  qa.setFromAxisAngle(UP, -it.rot);
+  g.translate(-it.x, -it.y, -it.z);
+  g.applyQuaternion(qa);
+  return g;
+}
+
+/** Takes a loose copy out of the scene (and frees what was cut for it). */
+function dropBody(b: Body): void {
+  b.group.removeFromParent();
+  for (const m of b.group.children as THREE.Mesh[]) if (m.userData.cut) m.geometry.dispose();
+}
+
+/** Rewrites a wire's vertices: each end's fall, fading along the span, never under the ground. */
+function writeWire(w: Wire): void {
+  const arr = w.attr.array as Float32Array;
+  const [a, b] = w.ends;
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const len2 = dx * dx + dz * dz || 1;
+  for (let i = 0; i < w.range.count; i++) {
+    const x = w.orig[i * 3];
+    const y = w.orig[i * 3 + 1];
+    const z = w.orig[i * 3 + 2];
+    const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / len2));
+    const d = a.d * (1 - t) ** 1.5 + b.d * t ** 1.5;
+    arr[(w.range.start + i) * 3 + 1] = d > 0 ? Math.max(y - d, Math.min(y, w.floor![i])) : y;
+  }
+  w.attr.addUpdateRange(w.range.start * 3, w.range.count * 3);
+  w.attr.needsUpdate = true;
 }
 
 /** Where along a line (0 at its first end, 1 at its second) it crosses the car's
