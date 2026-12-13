@@ -147,7 +147,6 @@ export function sharedMat(key: string, make: () => THREE.ShaderMaterial): THREE.
 export const glowMaterial = () => sharedMat('glow', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas: surfaceAtlas(), texGain: 1.6 }));
 /** Light shafts: unlit, see-through. */
 export const shaftMaterial = () => sharedMat('shaft', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas: surfaceAtlas(), texGain: 1.7, opacity: 0.16 }));
-export const smokeMaterial = () => sharedMat('smoke', () => retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas(), opacity: 0.62 }));
 
 /** Moves the flicker of every glowing thing on (called once a frame). */
 export function flicker(time: number): void {

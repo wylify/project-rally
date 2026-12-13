@@ -180,6 +180,7 @@ export interface Biome {
   night?: boolean;
   wet?: number; // 0..1 wet surfaces (darker, reflective road)
   precip?: 'rain' | 'snow' | null;
+  airTemp?: number; // °C, for the steam (plume.ts)
   ice?: { surface: Surface; amount: number } | null; // icy patches on the road
   headlights?: number; // 0..1 headlight strength
 }

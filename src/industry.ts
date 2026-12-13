@@ -21,8 +21,7 @@ import type { Fx, Solid } from './industryParts';
 import { drawInto, industryHooks } from './industryTown';
 import { districtLandmarks } from './industryDistricts';
 import type { CellOwners } from './industryHarbour';
-import { smokeFor, tickSmoke, skyline } from './industrySky';
-import type { Smoke } from './industrySky';
+import { smokeFor, skyline } from './industrySky';
 
 /** Salt of this module's stretch seeds. Never change it once shipped. */
 const SALT = 0x1d0f4e7a;
@@ -40,7 +39,6 @@ interface Turning {
 let swingMat: THREE.Material | null = null;
 
 interface IndustryBuilt extends Built {
-  smoke?: Smoke;
   /** Cranes' turning parts (WP5). */
   turning?: Turning[];
   /** Sample range the stretch covers. */
@@ -109,7 +107,7 @@ export class Industry extends SetPieces<IndustryBuilt> {
     add(fx.shafts.geometry(), shaftMaterial());
     if (yards) coneMesh(g, padCones(yards.pads, ctx.a, ctx.e, (x, z) => road.heightAt(x, z)));
     if (yards) spillMesh(g, yards.spills, ctx.a, ctx.e, (x, z) => road.heightAt(x, z));
-    s.smoke = smokeFor(g, fx.smoke, ctx.biome) ?? undefined;
+    smokeFor(g, fx.smoke);
     if (fx.swing.length) {
       swingMat ??= retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas() });
       s.turning = [];
@@ -127,7 +125,6 @@ export class Industry extends SetPieces<IndustryBuilt> {
   }
 
   protected tick(s: IndustryBuilt, dt: number, index: number, camera: THREE.Vector3): void {
-    if (s.smoke && index >= s.a - 700 && index <= s.e + 700) tickSmoke(s.smoke, this.time, dt, camera);
     if (s.turning)
       for (const w of s.turning) {
         // Cranes turn slowly on their masts, only while anyone could see them.

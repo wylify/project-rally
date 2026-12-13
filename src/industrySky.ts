@@ -1,99 +1,52 @@
-// The industrial lands' air (WP3): smoke columns from chimneys, steam from
-// vents and a flare's black wisp (instanced puffs that drift with a steady
-// wind), and the distant skyline of chimneys, cooling towers, cranes, pylons
+// The industrial lands' air (WP3): smoke from chimneys, steam from cooling
+// towers and vents and a flare's black wisp (soft plumes, plume.ts), and the distant skyline of chimneys, cooling towers, cranes, pylons
 // and gasholders that stands on the horizon beyond the terrain's detail.
 
 import * as THREE from 'three';
-import { SURF, surfaceAtlas } from './atlas';
+import { SURF } from './atlas';
 import type { Biome } from './biomes';
-import { retroMaterial } from './retro';
+import { plumeMesh } from './plume';
+import type { Plume } from './plume';
 import { GB } from './structures';
-import { sharedMat, frustum, mul, lowGraphics } from './industryParts';
+import { frustum, mul, lowGraphics } from './industryParts';
 import type { Fx, SmokeSource } from './industryParts';
 import type { SetRoad, StretchCtx } from './setpieces';
 import type { Kit } from './townKitMesh';
 
-/** Puffs of one source. */
-const PUFFS = { smoke: 8, steam: 6, flare: 5 } as const;
-const WIND = { x: 1.0, z: 0.35 };
+const LIGHT = 0xffffff;
 
-let puffGeo: THREE.BufferGeometry | null = null;
-function puffGeometry(): THREE.BufferGeometry {
-  if (puffGeo) return puffGeo;
-  const g = new GB();
-  g.at(0, 0, 0, 0);
-  g.surf = SURF.GRAIN;
-  // A lumpy blob: two prisms and a cap, white so the instance colour paints it.
-  g.cylinder(0, 0, 0.8, -0.5, 0, 0xffffff, 0, 0xffffff, 7);
-  g.cylinder(0, 0, 0.8, 0, 0.45, 0xffffff, 0.5, 0xf0f0f0, 7);
-  g.cylinder(0.25, 0.1, 0.5, -0.3, 0.2, 0xe8e8e8, 0.55, 0xe0e0e0, 6);
-  puffGeo = g.geometry()!;
-  return puffGeo;
-}
-
-export interface Smoke {
-  mesh: THREE.InstancedMesh;
-  sources: SmokeSource[];
-  per: number[];
-  base: number[];
-  phase: number[];
-}
-
-const col = new THREE.Color();
-const m4 = new THREE.Matrix4();
-const q0 = new THREE.Quaternion();
-const v = new THREE.Vector3();
-const sc = new THREE.Vector3();
-
-/** One instanced mesh with all the puffs of a stretch's sources; null when it has none. */
-export function smokeFor(group: THREE.Group, sources: SmokeSource[], biome: Biome): Smoke | null {
-  void biome;
-  if (!sources.length) return null;
-  const per = sources.map((s) => PUFFS[s.kind]);
-  const total = per.reduce((a, b) => a + b, 0);
-  const mat = sharedMat('smoke', () => retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas(), opacity: 0.6 }));
-  const mesh = new THREE.InstancedMesh(puffGeometry(), mat, total);
-  mesh.userData.shared = true;
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 5;
-  const base: number[] = [];
-  let n = 0;
-  for (const p of per) {
-    base.push(n);
-    n += p;
+/** The plumes of one source: what it gives off, sized from the mouth's radius. */
+function plumesOf(src: SmokeSource, out: Plume[], low: boolean): void {
+  const { x, y, z, r, kind } = src;
+  const at = { x, y, z };
+  if (kind === 'flare') {
+    // A flare's black wisp, above the flame.
+    out.push({ ...at, kind: 'smoke', h: 14, r0: 0.4, r1: 2.6, drift: 11, low: 0x1c1a19, high: 0x55524f, alpha: 0.62, speed: 3, far: 900, glow: 0.5 });
+  } else if (kind === 'steam') {
+    // Cooling towers (wide mouth) throw up a whole cloud; vents a small white jet.
+    const big = r > 3;
+    const h = big ? 44 + r * 6 : 10 + r * 6;
+    const p: Plume = { ...at, y: y - (big ? 4 : 0.3), kind: 'steam', h, r0: r * (big ? 2 : 0.9), r1: big ? r * 4.8 : r * 3 + 1.8, drift: h * (big ? 0.8 : 0.6), low: big ? 0xc4cad2 : 0xe4e8ec, high: big ? 0xe6e9ee : LIGHT, alpha: big ? 0.92 : 0.7, speed: big ? 4 : 2.6, far: big ? 1500 : 500, glow: 0.45 };
+    out.push(p);
+    if (big && !low) out.push({ ...p, x: x + r * 0.6, z: z - r * 0.4, h: h * 0.75, r1: p.r1 * 0.85, drift: h, alpha: 0.7, speed: 3 });
+  } else {
+    // Chimneys: dark and sooty at the mouth, paling and spreading down wind.
+    const house = r < 0.6;
+    const h = house ? 8 : 14 + r * 13;
+    const p: Plume = { ...at, y: y - 0.4, kind: 'smoke', h, r0: r * 0.9 + 0.15, r1: house ? 1.7 : r * 6 + 3.5, drift: h * 1.25, low: house ? 0x6a6764 : 0x34312f, high: house ? 0xb4b2b0 : 0x96928e, alpha: house ? 0.6 : 0.9, speed: house ? 1.6 : 4, far: r > 2 ? 1500 : house ? 260 : 900, glow: house ? 0.15 : 0.3 };
+    out.push(p);
+    // A second, looser strand gives the big ones depth.
+    if (!house && !low) out.push({ ...p, y: y + r, h: h * 0.82, r1: p.r1 * 0.75, drift: h * 1.55, low: 0x48443f, alpha: 0.6, speed: 5 });
   }
-  const phase = sources.map((s) => ((Math.round(s.x * 3) * 31 + Math.round(s.z * 5) * 17) % 97) / 97);
-  const s: Smoke = { mesh, sources, per, base, phase };
-  tickSmoke(s, 0, 0, null);
-  group.add(mesh);
-  return s;
 }
 
-const LIFE = { smoke: [26, 24], steam: [11, 7], flare: [7, 5] } as const;
-
-/** Moves the puffs on: they rise, grow, lighten and thin out as they drift down wind. */
-export function tickSmoke(s: Smoke, time: number, _dt: number, camera: THREE.Vector3 | null): void {
-  const { mesh, sources } = s;
-  for (let k = 0; k < sources.length; k++) {
-    const src = sources[k];
-    if (camera && Math.abs(camera.x - src.x) + Math.abs(camera.z - src.z) > 900) continue;
-    const [H, secs] = LIFE[src.kind];
-    const n = s.per[k];
-    for (let j = 0; j < n; j++) {
-      const t = (((time / secs) + s.phase[k] + j / n) % 1 + 1) % 1;
-      const grow = src.kind === 'flare' ? 1.4 : src.kind === 'steam' ? 1.2 : 1.6;
-      const size = src.r * (0.7 + t * (src.kind === 'smoke' ? 7 : 4.5)) * grow * (1 - Math.max(0, (t - 0.8) / 0.2));
-      const rise = t * H;
-      v.set(src.x + WIND.x * t * t * H * 0.9, src.y + rise, src.z + WIND.z * t * t * H * 0.9);
-      m4.compose(v, q0, sc.set(size, size * 0.8, size));
-      mesh.setMatrixAt(s.base[k] + j, m4);
-      // Dark at the mouth, paling as it spreads (steam is white from the start).
-      const g = src.kind === 'steam' ? 0.95 - t * 0.1 : src.kind === 'flare' ? 0.18 + t * 0.2 : 0.22 + t * 0.55;
-      mesh.setColorAt(s.base[k] + j, col.setRGB(g, g * 0.98, g * 0.96));
-    }
-  }
-  mesh.instanceMatrix.needsUpdate = true;
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+/** One mesh with all the plumes of a stretch's sources; null when it has none. */
+export function smokeFor(group: THREE.Group, sources: SmokeSource[]): void {
+  const plumes: Plume[] = [];
+  const low = lowGraphics();
+  for (const src of sources) plumesOf(src, plumes, low);
+  const mesh = plumeMesh(plumes);
+  if (mesh) group.add(mesh);
 }
 
 // ------------------------------------------------------------------ skyline
