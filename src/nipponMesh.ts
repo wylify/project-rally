@@ -14,7 +14,7 @@ import type { P3 } from './highlandMesh';
 import { lantern, pagoda, templeHall } from './asianMesh';
 import { stream } from './noise';
 import { GB, paletteFor } from './structures';
-import { STOREY, flightBox, gateClear, layoutPlot, toWorld, townLog } from './townKit';
+import { STOREY, flightBox, gateClear, layoutPlot, toWorld, townLog, walkedAt } from './townKit';
 import { FOOT_RUN, FOOT_W } from './yards';
 import type { BuildingPart, PlotLayout, PropPart } from './townKit';
 import { DEFAULT_HOOKS } from './townKitMesh';
@@ -566,6 +566,7 @@ function prop(k: Kit, p: Plot, q: PropPart): void {
   const season = seasonOf(b);
   gb.at(c.x, p.y + 0.03, c.z, p.rot);
   win.at(c.x, p.y + 0.03, c.z, p.rot);
+  if (lotMarks(k, q)) return;
   if (drawFixture(k, p, q)) return;
   if (p.district === 'shrine' && (q.kind === 'wood' || q.kind === 'crate' || q.kind === 'pile')) {
     // The yard of a shrine is kept clear: stone lanterns stand where stacks would.
@@ -600,6 +601,26 @@ function prop(k: Kit, p: Plot, q: PropPart): void {
     return;
   }
   DEFAULT_HOOKS.prop(k, p, q);
+}
+
+/** Town-layout-4: a konbini's car park: bays painted on the lot with wheel stops, and bollards. */
+function lotMarks(k: Kit, q: PropPart): boolean {
+  const { gb } = k;
+  if (q.kind === 'bays') {
+    const n = Math.round(q.w / 2.5);
+    gb.surf = SURF.CONCRETE;
+    for (let i = 0; i <= n; i++) gb.box(-q.w / 2 + i * 2.5, 0.015, 0, 0.12, 0.02, q.d, 0xe8e8e0);
+    gb.box(0, 0.015, -q.d / 2, q.w, 0.02, 0.12, 0xe8e8e0);
+    for (let i = 0; i < n; i++) gb.box(-q.w / 2 + (i + 0.5) * 2.5, 0.06, -q.d / 2 + 0.8, 1.5, 0.12, 0.18, 0xb8b4aa);
+    return true;
+  }
+  if (q.kind === 'bollard') {
+    gb.surf = SURF.STEEL;
+    gb.box(0, q.h / 2, 0, 0.16, q.h, 0.16, 0xd8c020);
+    gb.box(0, q.h - 0.12, 0, 0.18, 0.08, 0.18, 0x2a2a2a);
+    return true;
+  }
+  return false;
 }
 
 // ------------------------------------------------------------------ fences and gates
@@ -984,7 +1005,9 @@ function overpass(k: Kit, l: Link): void {
 
   // The two ends: a landing, its stairs, the columns under them.
   for (const [end, into, dir] of [[a, 1, 1], [b, -1, -1]] as [P3, number, number][]) {
-    const g = k.ground(at(end, into, 0, dir * FOOT_RUN, 0).x, at(end, into, 0, dir * FOOT_RUN, 0).z);
+    // (Town-layout-4: on a forecourt where one runs under its foot, else the ground.)
+    const fp = at(end, into, 0, dir * FOOT_RUN, 0);
+    const g = k.plots ? walkedAt([...k.plots.values()], k.road, fp.x, fp.z) : k.ground(fp.x, fp.z);
     const drop = deckY - g;
     const top = HW; // the flight starts where the deck's edge is
     const run = FOOT_RUN - top;

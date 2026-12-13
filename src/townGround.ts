@@ -308,11 +308,23 @@ export function townKeeps(f: Fabric, road: FabricRoad, fam: Family, fb: { i: num
       out.push({ x: c.x, z: c.z, rot: p.rot, hw: 2.9, hd: 0.9 });
     }
   }
-  for (const l of f.links) {
+  // The footbridges' stairs first: a flight between plots that would cross them is not built.
+  const feet = footbridgeFeet(fb, road);
+  out.push(...feet);
+  for (let k = f.links.length - 1; k >= 0; k--) {
+    const l = f.links[k];
     if (l.kind !== 'steps') continue;
     const b = flightBox(l.a, l.b, 1.1);
-    out.push({ ...b, hd: b.hd + 1.2 });
+    const kept = { ...b, hd: b.hd + 1.2 };
+    if (feet.some((q) => boxesMeet(q, kept))) f.links.splice(k, 1);
+    else out.push(kept);
   }
+  return out;
+}
+
+/** The ground a footbridge's two flights of stairs stand on (`fb`: road samples). */
+export function footbridgeFeet(fb: { i: number }[], road: FabricRoad): GateBox[] {
+  const feet: GateBox[] = [];
   for (const q of fb)
     for (const s of [-1, 1]) {
       const at = (i: number) => {
@@ -320,9 +332,9 @@ export function townKeeps(f: Fabric, road: FabricRoad, fam: Family, fb: { i: num
         const off = road.halfAt(j) + FOOT_OFF;
         return { x: road.xs[j] - road.dzs[j] * s * off, z: road.zs[j] + road.dxs[j] * s * off };
       };
-      out.push(flightBox(at(q.i - s * 1.5), at(q.i + s * (FOOT_RUN + 1.5)), FOOT_W / 2 + 0.4));
+      feet.push(flightBox(at(q.i - s * 1.5), at(q.i + s * (FOOT_RUN + 1.5)), FOOT_W / 2 + 0.4));
     }
-  return out;
+  return feet;
 }
 
 /** Moves a pole standing on kept ground along the road to the nearest clear spot (up to 14 m), and the

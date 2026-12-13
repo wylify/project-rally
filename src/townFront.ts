@@ -13,7 +13,9 @@ import { SURF } from './atlas';
 import type { Plot } from './fabric';
 import type { GB } from './structures';
 import type { PlotLayout } from './townKit';
-import { accessOf, flightBox, frontY, hasFront, setbackAt, toLocal, toWorld, townLog } from './townKit';
+import { accessOf, boxesMeet, flightBox, frontY, hasFront, setbackAt, toLocal, toWorld, townLog } from './townKit';
+import { footbridgeFeet } from './townGround';
+import { inShell, type YardPlan } from './yards';
 import type { Kit } from './townKitMesh';
 
 type V3 = [number, number, number];
@@ -160,6 +162,24 @@ function access(k: Kit, p: Plot, lx: number, w: number, kind: 'steps' | 'ramp'):
   {
     const q = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + n * tread);
     foot = Math.min(base, frontY(p, road, q.x, q.z));
+  }
+  // (Town-layout-4: a flight that needs more than its forecourt would run out onto the kerb: none.)
+  if (n * tread > set - 0.15) return;
+  // (Town-layout-4: none where a footbridge's stairs come down in front of it, nor into the shell
+  // of a hall or rock shed over the road.)
+  const yards = (road as { yards?: YardPlan | null }).yards;
+  if (yards) {
+    const nr = road as unknown as { nearestIndex(x: number, z: number): number; distanceToRoad(x: number, z: number): number; halfAt(i: number): number };
+    for (const u of [-0.5, 0, 0.5]) {
+      const q = toWorld(p.x, p.z, p.rot, lx + u * w, p.d / 2 + n * tread);
+      const ni = nr.nearestIndex(q.x, q.z);
+      if (ni >= 0 && inShell({ ...yards, footbridges: [] }, ni, nr.distanceToRoad(q.x, q.z), nr.halfAt(ni))) return;
+    }
+  }
+  const fbs = yards?.footbridges;
+  if (fbs?.length) {
+    const box = flightBox(toWorld(p.x, p.z, p.rot, lx, p.d / 2 + n * tread), toWorld(p.x, p.z, p.rot, lx, p.d / 2), w / 2 + 0.3);
+    if (footbridgeFeet(fbs.filter((q) => Math.abs(q.i - p.i) < 40), road).some((q) => boxesMeet(q, box))) return;
   }
   const fall = top - foot;
   const hex = jp ? 0x8e8a80 : 0x9a9892;

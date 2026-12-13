@@ -94,7 +94,7 @@ for (const b of lands) {
 
 // ---- town-layout-4: the flights and what stands near the road, as drawn (set pieces built headless)
 import './_headless.ts';
-import { boxesMeet, flightBox, frontY, hasFront, setbackAt, toLocal, townLog, townSurface } from '../src/townKit.ts';
+import { boxesMeet, flightBox, townLog, walkedAt } from '../src/townKit.ts';
 import type { GateBox } from '../src/townKit.ts';
 import { Nippon } from '../src/nippon.ts';
 import { Industry } from '../src/industry.ts';
@@ -133,18 +133,7 @@ const shown: Record<string, number> = {};
 for (const { id, land, st } of auditStages()) {
   drawn(st);
   const plots = st.fabric!.plots;
-  const fronts = plots.filter(hasFront);
-  /** What is walked on: a pad, a forecourt as drawn (`frontY`), else the ground. */
-  const surface = (x: number, z: number) => {
-    const y = townSurface(plots, st, x, z);
-    if (y > st.heightAt(x, z) + 0.01) return y;
-    for (const p of fronts) {
-      const { lx, lz } = toLocal(p, x, z);
-      if (Math.abs(lx) > p.w / 2 + 0.3 || lz < p.d / 2 - 0.01 || lz > p.d / 2 + setbackAt(p, st, lx)) continue;
-      return frontY(p, st, x, z);
-    }
-    return y;
-  };
+  const surface = (x: number, z: number) => walkedAt(plots, st, x, z);
   const S = (sum[land] ??= {});
   const bad = (what: string, note: string) => {
     S[what] = (S[what] ?? 0) + 1;

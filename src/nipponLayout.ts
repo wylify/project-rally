@@ -21,6 +21,9 @@ import { stream } from './noise';
 import type { BuildingPart, PlotLayout, PropKind, PropPart, Roof } from './townKit';
 
 const JP_SALT = 0x6a7c3e15;
+/** Town-layout-4: which car parks are a konbini's lot, and which blocks have one on the ground floor (own streams). */
+const KONBINI_SALT = 0x4b0e1d27;
+const KON_FLOOR_SALT = 0x2c9f5a61;
 const ST = 3.2;
 
 /** The Japanese building types (BuildingPart.jp). */
@@ -43,7 +46,7 @@ export type JpType =
   | 'shrine';
 
 /** The Japanese family's props (PropPart.kind). */
-export type JpProp = 'vend' | 'pots' | 'bike' | 'bikes' | 'mailbox' | 'aboard' | 'lantern' | 'chochin' | 'rail' | 'torii' | 'pillar' | 'dobei' | 'path' | 'censer' | 'veg' | 'hokora' | 'yubatake' | 'paysign' | 'channel';
+export type JpProp = 'bays' | 'bollard' | 'vend' | 'pots' | 'bike' | 'bikes' | 'mailbox' | 'aboard' | 'lantern' | 'chochin' | 'rail' | 'torii' | 'pillar' | 'dobei' | 'path' | 'censer' | 'veg' | 'hokora' | 'yubatake' | 'paysign' | 'channel';
 
 const range = (r: () => number, a: number, b: number) => a + r() * (b - a);
 
@@ -229,6 +232,12 @@ function townPlot(c: Ctx, onsen: boolean): void {
   }
   // Laundry on poles and AC units hang off the units' backs and sides: drawn with them.
   if (p.row === 0) streetFront(c, units, onsen);
+  // Town-layout-4: now and then a konbini on the ground floor of a block on the street.
+  if (p.row === 0 && !onsen && dense) {
+    const kr = stream(p.seed, KON_FLOOR_SALT);
+    const at = units.find((u) => u.jp === 'apart' && u.w >= 8);
+    if (at && kr() < 0.3) at.kon = Math.floor(kr() * 3) as 0 | 1 | 2;
+  }
   void out;
 }
 
@@ -425,6 +434,47 @@ function steamField(c: Ctx): void {
   c.out.fenceH = 1.0;
 }
 
+/**
+ * Town-layout-4: a car park in town that is a konbini's lot. A low flat-roofed store across the back,
+ * the strip in front of its glass left for its dressing (japan-towns-2 `konbiniFront`), then a row of
+ * painted bays with wheel stops, cars nosed in, bollards at the ends; a shallow lot gets bollards only.
+ * Its own stream decides; returns false to leave the plot a coin car park.
+ */
+function konbiniLot(c: Ctx): boolean {
+  const { p, out } = c;
+  if (p.row !== 0 || p.density < 0.42 || p.district === 'shrine' || p.district === 'terraces' || p.w < 8 || p.d < 10) return false;
+  const kr = stream(p.seed, KONBINI_SALT);
+  if (kr() > 0.6) return false;
+  const strip = 1.2;
+  const back = -p.d / 2 + 0.7;
+  const bay = (lx: number, lz: number, n: number) => {
+    out.props.push({ kind: 'bays', lx, lz, w: n * 2.5, d: 5, h: 0.12, seed: Math.floor(kr() * 1e9), solid: false });
+    for (let k = 0; k < n; k++) if (kr() < 0.5) out.cars.push({ lx: lx + (k - (n - 1) / 2) * 2.5, lz: lz + 0.2, rot: Math.PI, tint: Math.floor(kr() * 5) });
+    for (const s of [-1, 1]) out.props.push({ kind: 'bollard', lx: lx + s * ((n * 2.5) / 2 + 0.3), lz: lz + 2.2, w: 0.3, d: 0.3, h: 0.9, seed: 0, solid: true });
+  };
+  // Deep enough: the store across the back, bays in front of it. Wide enough: the store to one side,
+  // the bays beside it off the street. Else the store alone, bollards along its front.
+  const deep = p.d >= 14.4;
+  const side = !deep && p.w >= 12.5;
+  const w = deep ? Math.min(p.w - 1.0, range(kr, 9.5, 14)) : side ? range(kr, 8.5, Math.min(10, p.w - 3.8)) : Math.min(p.w - 1.0, range(kr, 9, 12));
+  const d = Math.max(7, Math.min(p.d - (deep ? 7.4 : 2.6), range(kr, 8.5, 10.5)));
+  const left = kr() < 0.5 ? -1 : 1;
+  const lx = side ? left * (p.w / 2 - 0.6 - w / 2) : 0;
+  const store: BuildingPart = { lx, lz: back + d / 2, w, d, h: 4.2 + range(kr, -0.1, 0.2), roof: 'flat', seed: Math.floor(kr() * 1e9), jp: 'konbini', kon: Math.floor(kr() * 3) as 0 | 1 | 2 };
+  out.buildings.push(store);
+  const face = store.lz + d / 2;
+  if (deep) bay(0, face + strip + 2.5, Math.floor((p.w - 1.6) / 2.5));
+  else if (side) {
+    const span = p.w - w - 1.6;
+    const n = Math.floor(span / 2.5);
+    if (n >= 1) bay(-left * (p.w / 2 - 0.5 - (n * 2.5) / 2), p.d / 2 - 0.4 - 2.5 - 2.2 + 2.2, n);
+  } else {
+    const n = Math.max(2, Math.floor(w / 3));
+    for (let k = 0; k <= n; k++) out.props.push({ kind: 'bollard', lx: lx - w / 2 + (k * w) / n, lz: Math.min(face + strip + 0.2, p.d / 2 - 0.4), w: 0.3, d: 0.3, h: 0.9, seed: 0, solid: true });
+  }
+  return true;
+}
+
 function coinParking(c: Ctx): void {
   const { p, r, out } = c;
   const bays = Math.floor((p.w - 2) / 2.6);
@@ -463,6 +513,7 @@ export function layoutJapan(p: Plot, out: PlotLayout): PlotLayout {
       break;
     case 'parking':
       if (onsen && p.w >= 8) steamField(c);
+      else if (konbiniLot(c)) break;
       else coinParking(c);
       break;
     case 'garden':

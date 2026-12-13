@@ -23,6 +23,7 @@ import { beam, rope } from './highlandMesh';
 import type { P3 } from './highlandMesh';
 import { fbm, stream } from './noise';
 import { Drape, onGround, ROAD_LIFT } from './ground';
+import { ROAD_LOOK, type RoadKind } from './features';
 import type { DV, HeightSource } from './ground';
 import * as T from './textures';
 import { JUNCTION_FLARE, STREET_BAND } from './townGround';
@@ -50,6 +51,7 @@ import {
   townLog,
   townSurface,
   flightBox,
+  BUND_H,
   CLOSE_AT,
   STREET_END_D,
   STREET_WALK,
@@ -89,12 +91,18 @@ export interface Kit {
   gates?: GateBox[];
   /** Town-layout-2: paint on the tarmac (drawn over it). */
   paint?: GB;
+  /** Town-layout-4: what the street being drawn is made of: the road's own surface at its mouth where
+   *  the road changes surface (`roadKindAt`), else (null) the landscape's road. */
+  surface?: RoadKind | null;
+  /** The drapes of those other surfaces. */
+  tars?: Map<RoadKind, Drape>;
 }
 
 /** The road's tarmac look (as stageMesh/endlessMesh draw it) for the town's streets, by landscape. */
 const tarMats = new Map<string, THREE.Material>();
 function tarmacMaterial(b: Biome): THREE.Material {
-  const kind = b.roadKind === 'snow' ? 'snow' : 'tarmac';
+  // (Town-layout-4: the landscape's own road, whatever it is made of.)
+  const kind = b.roadKind;
   const sheen = Math.max((b.wet ?? 0) * 0.5, b.ice ? 0.12 : 0, 0.05);
   const key = `${b.seed}:${kind}:${Math.round(sheen * 40)}`;
   let m = tarMats.get(key);
@@ -102,6 +110,20 @@ function tarmacMaterial(b: Biome): THREE.Material {
     // (A few landscapes at a time: a new stage brings its own.)
     if (tarMats.size > 6) tarMats.delete(tarMats.keys().next().value!);
     m = onGround(retroMaterial({ map: T.roadTexture(b.seed + 1, kind), texGain: 1.65, roadEdge: true, reflect: sheen, spec: sheen * 1.4 + 0.1, gloss: 40 }), 3);
+    tarMats.set(key, m);
+  }
+  return m;
+}
+
+/** A changed surface's look, as stageMesh.ts `kindMat` makes it. */
+function kindMaterial(b: Biome, kind: RoadKind): THREE.Material {
+  const key = `${b.seed}:k:${kind}:${Math.round((b.wet ?? 0) * 40)}`;
+  let m = tarMats.get(key);
+  if (!m) {
+    if (tarMats.size > 6) tarMats.delete(tarMats.keys().next().value!);
+    const paved = kind === 'tarmac';
+    const wet = (b.wet ?? 0) * (paved ? 0.5 : 0.3);
+    m = onGround(retroMaterial({ map: T.roadTexture(b.seed + 3, ROAD_LOOK[kind].texture), texGain: 1.65, roadEdge: true, reflect: Math.max(wet, paved ? 0.05 : 0.0001), spec: wet * 1.4 + (paved ? 0.12 : 0.0001), gloss: 40 }), 3);
     tarMats.set(key, m);
   }
   return m;
@@ -126,10 +148,22 @@ const smooth = (a: number, b: number, x: number) => {
  * opposite them (a to c is along it). `u`: the two edges across, -1..1; `v`: metres along.
  */
 export function tarmacQuad(k: Kit, a: V3, b: V3, c: V3, d: V3, u: [number, number], v: [number, number]): void {
-  const tar = k.tar;
-  if (!tar) return;
+  if (!k.tar) return;
+  const kind = k.surface ?? null;
+  let tar = k.tar;
+  if (kind) {
+    k.tars ??= new Map();
+    let t = k.tars.get(kind);
+    if (!t) k.tars.set(kind, (t = new Drape(k.road as unknown as HeightSource, ROAD_LIFT + 0.01, [3, 2], 0.018)));
+    tar = t;
+  }
   const dv = (p: V3, uu: number, vv: number): DV => {
-    tarmacColour(k.b, p[0], p[2], TMP_D);
+    if (kind) {
+      // As the road ribbon paints a changed surface.
+      const n = fbm(p[0] / 12, p[2] / 12, k.b.seed + 11, 2) * 0.5 + 0.5;
+      const dim = k.b.road.grip < 0.75 ? 0.82 : 1;
+      TMP_D.setHex(ROAD_LOOK[kind].color).lerp(TMP_C.setHex(ROAD_LOOK[kind].color2), n).multiplyScalar(dim);
+    } else tarmacColour(k.b, p[0], p[2], TMP_D);
     return { x: p[0], z: p[2], a: [TMP_D.r, TMP_D.g, TMP_D.b, 0.5 + 0.28 * Math.max(-1, Math.min(1, uu)), vv / 18] };
   };
   const A = dv(a, u[0], v[0]);
@@ -270,7 +304,8 @@ function pad(k: Kit, p: Plot, lay: PlotLayout): void {
     // Concrete buttresses down the road face.
     for (let x = -hw + 2.5; x < hw - 1; x += 6) gb.box(x, -down / 2 + 0.1, hd + 0.18, 0.6, down, 0.36, mul(stone, 0.92));
   }
-  if (p.kind === 'parking') {
+  // (A konbini's lot paints its own bays: nipponMesh.ts.)
+  if (p.kind === 'parking' && !lay.buildings.some((q) => q.jp === 'konbini')) {
     gb.surf = SURF.CONCRETE;
     const bays = Math.floor((p.w - 2) / 2.7);
     const rows = p.d >= 12 ? [p.d / 2 - 3.2, -p.d / 2 + 3.2] : [0];
@@ -823,8 +858,10 @@ const LINKS: Record<Link['kind'], (k: Kit, l: Link) => void> = {
   },
   steps(k, l) {
     // A flight between two levels, on its own stringers.
-    let a = pt(l.a);
-    let b = pt(l.b);
+    // (Town-layout-4: an end on a paddy lands on its bund.)
+    const onBund = (e: End): P3 => ({ ...pt(e), y: e.y + (e.plot !== undefined && k.plots?.get(e.plot)?.kind === 'field' ? BUND_H : 0) });
+    let a = onBund(l.a);
+    let b = onBund(l.b);
     if (a.y > b.y) [a, b] = [b, a];
     const dy = b.y - a.y;
     if (dy < 0.4) return;
@@ -883,6 +920,15 @@ const LINKS: Record<Link['kind'], (k: Kit, l: Link) => void> = {
 
 function street(k: Kit, s: Street): void {
   if (s.run?.drop) return;
+  k.surface = (k.road as { roadKindAt?(i: number): RoadKind | null }).roadKindAt?.(s.i) ?? null;
+  try {
+    streetOn(k, s);
+  } finally {
+    k.surface = null;
+  }
+}
+
+function streetOn(k: Kit, s: Street): void {
   const { gb, road } = k;
   const jp = k.fam === 'japan';
   const dx = s.x1 - s.x0;
@@ -955,7 +1001,8 @@ function street(k: Kit, s: Street): void {
     }
   }
   const run = end - mouth - JUNCTION_FLARE;
-  streetLines(k.paint ?? gb, (t, off) => at(mouth + JUNCTION_FLARE + t * run, off, 0.01), run, W, jp);
+  // Lines on paved streets only, as on the road.
+  if ((k.surface ?? k.b.roadKind) === 'tarmac') streetLines(k.paint ?? gb, (t, off) => at(mouth + JUNCTION_FLARE + t * run, off, 0.01), run, W, jp);
   // The junction: an apron from the road's edge, flared round both corners.
   junction(k, s, mouth, at);
   // The rally's closure a few metres in: barrier boards on trestles, cones, tape.
@@ -1246,6 +1293,11 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
   if (k.tar && k.tar.idx.length) {
     tris += k.tar.idx.length / 3;
     group.add(new THREE.Mesh(k.tar.geometry(['color', 'uv']), tarmacMaterial(b)));
+  }
+  for (const [kind, d] of k.tars ?? []) {
+    if (!d.idx.length) continue;
+    tris += d.idx.length / 3;
+    group.add(new THREE.Mesh(d.geometry(['color', 'uv']), kindMaterial(b, kind)));
   }
   if (k.paint) add(k.paint, material('paint', () => onGround(retroMaterial({ side: THREE.DoubleSide, atlas }), 4)));
   add(k.win, material(k.night ? 'win-night' : 'win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: k.night ? 1.6 : 1.9 })));
