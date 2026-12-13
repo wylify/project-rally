@@ -45,7 +45,7 @@ function glow(k: Kit, r: () => number, on = 0.75): number {
 // ------------------------------------------------------------------ parts
 
 /** A paper lantern hung at (x, y, z): red with a black band or white, glowing at night. */
-export function chochin(k: Kit, x: number, y: number, z: number, red: boolean, s = 1): void {
+export function chochin(k: Pick<Kit, 'gb' | 'win' | 'night'>, x: number, y: number, z: number, red: boolean, s = 1): void {
   const { gb, win, night } = k;
   win.surf = SURF.GLASS;
   const hex = night ? (red ? 0xff6a3a : 0xffe2a8) : red ? 0xc8302a : 0xf0e8d8;
@@ -430,7 +430,8 @@ function dashi(k: Kit, q: PropPart, r: () => number): void {
   if (rich()) for (let i = 0; i < 4; i++) person(gb, (i % 2 ? 0.5 : -0.5), d / 2 + 0.9 + i * 0.6, 0, r);
 }
 
-function willow(k: Kit, h: number, r: () => number): void {
+/** A weeping willow `h` tall at the frame's origin (by the canals and the hot stream). */
+export function willow(k: Pick<Kit, 'gb' | 'b'>, h: number, r: () => number): void {
   const { gb } = k;
   const season = k.b.season;
   const bare = season === 'winter' || k.b.bareTrees === true;

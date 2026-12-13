@@ -161,7 +161,7 @@ function alongCalc(h: StreamHost, i: number): StreamPt | null {
     if (road.distanceToRoad(q.x, q.z) < e + off - 0.9) return null;
     if (road.waterLevel !== null && road.heightAt(q.x, q.z) < road.waterLevel + 0.6) return null;
     const g = road.heightAt(q.x, q.z);
-    if (off <= S_OFF + 2 && (g > y0 + 1.4 || g < y0 - 1.6)) return null;
+    if (off <= S_OFF + 2 && (g > y0 + (h.stage ? 1.4 : 0.35) || g < y0 - 1.6)) return null;
   }
   // A tight bend toward the stream would fold the channel on itself.
   if (Math.abs(turn(road, i, 6)) > 0.9) return null;

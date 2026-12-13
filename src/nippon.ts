@@ -29,6 +29,7 @@ import { paletteFor } from './structures';
 import type { TownHooks } from './townKitMesh';
 import { Fuji, snowLineFor } from './nipponFuji';
 import { drawRoadFeatures } from './nipponRoad';
+import { drawStreet } from './nipponStreet';
 import { plumeMesh } from './plume';
 import type { Plume } from './plume';
 import { inFootbridge } from './yards';
@@ -379,12 +380,14 @@ class Scene {
           this.castle(run);
           break;
         case 'onsen':
+        case 'onsenstreet':
           this.onsen(run);
           break;
         default:
           break;
       }
     }
+    this.oldQuarters();
     this.pass();
     this.roadFeatures();
     this.mirrors();
@@ -575,7 +578,7 @@ class Scene {
     const road = this.road;
     const low = settings.graphics !== 'high';
     for (const p of this.ctx.fabric.plots) {
-      if (p.district !== 'onsen' || p.row !== 0 || p.kind !== 'building' || p.i < run.from || p.i >= run.to) continue;
+      if (p.district !== run.kind || p.row !== 0 || p.kind !== 'building' || p.i < run.from || p.i >= run.to) continue;
       if (this.r() < 0.45) continue;
       const lay = layoutPlot(p, 'japan');
       const b = lay.buildings[0];
@@ -585,7 +588,7 @@ class Scene {
     }
     // The steam fields (yubatake) and the bathhouse roofs steam the most.
     for (const p of this.ctx.fabric.plots) {
-      if (p.district !== 'onsen' || p.i < run.from || p.i >= run.to) continue;
+      if (p.district !== run.kind || p.i < run.from || p.i >= run.to) continue;
       const lay = layoutPlot(p, 'japan');
       for (const q of lay.props) {
         if (q.kind !== 'yubatake') continue;
@@ -623,6 +626,33 @@ class Scene {
   /** One plume of hot-spring steam; `s` (0..1) varies it. */
   private puff(x: number, y: number, z: number, s: number, h: number, r0: number, r1: number, alpha: number): void {
     this.steam.push({ x, y, z, kind: 'steam', h: h * (0.85 + 0.3 * Math.abs(s)), r0, r1, drift: h * 0.45 + 1, low: 0xe2eaea, high: 0xffffff, alpha, speed: 0.9 + 0.6 * Math.abs(s), far: 320, glow: 0.55 });
+  }
+
+  /** Old-town: the old quarters' street (nipponStreet.ts): paving, lantern strings, the onsen street's hot stream. */
+  private oldQuarters(): void {
+    const n = this.n;
+    const road = this.road;
+    const full = { districtAt: (i: number) => n.districtAtI(i), density: (i: number) => n.densityAtI(i) };
+    drawStreet({
+      road,
+      b: this.b,
+      a: this.ctx.a,
+      e: this.ctx.e,
+      k: this.ctx.k,
+      plots: this.ctx.fabric.plots,
+      gb: this.gb,
+      win: this.win,
+      group: this.group,
+      night: this.night,
+      sh: { road, ...full, stage: !(road as unknown as { biomeAt?: unknown }).biomeAt },
+      half: (i) => this.half(i),
+      districtKind: (i) => n.districtAtI(i)?.kind ?? null,
+      density: full.density,
+      solid: (x, z, r, h) => this.solid(x, z, r, h),
+      solidBox: (cx, cz, rot, hw, hd, y1) => this.solidBox(cx, cz, rot, hw, hd, y1),
+      claim: (x, z, r) => this.claim(x, z, r),
+      puff: (x, y, z, s, h, r0, r1, alpha) => this.puff(x, y, z, s, h, r0, r1, alpha),
+    });
   }
 
   // ---------------------------------------------------------------- corner mirrors
