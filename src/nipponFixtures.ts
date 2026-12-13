@@ -116,10 +116,10 @@ export function gasLamp(k: Kit): void {
 }
 
 /** A big vermilion torii facing +z, `w` between the pillars and `h` tall, its parts scaled to its size. */
-export function bigTorii(k: Kit, w: number, h: number): void {
+export function bigTorii(k: Kit, w: number, h: number, paint?: number): void {
   const { gb } = k;
   const s = Math.max(1, w / 4.2);
-  const col = 0xd0361e;
+  const col = paint ?? 0xd0361e;
   const black = 0x1e1a18;
   gb.surf = SURF.TIMBER;
   for (const sx of [-1, 1]) {
@@ -361,6 +361,83 @@ export function drawFixture(k: Kit, p: Plot, q: PropPart): boolean {
       gb.surf = SURF.METAL;
       gb.box(0.5, 0.65, 0, 0.45, 1.3, 0.4, 0xd8d8d0);
       return true;
+    // japan-towns-2
+    case 'bwall': {
+      // A garden wall: grey block (some with a hedge on top), stone-faced, or rendered with a tile cap.
+      const alongX = q.w >= q.d;
+      const L = alongX ? q.w : q.d;
+      const sx = alongX ? L : 0.18;
+      const sz = alongX ? 0.18 : L;
+      const v = q.seed % 4;
+      const low = v === 1 ? 0.7 : q.h;
+      gb.surf = v === 2 ? SURF.DRYSTONE : v === 3 ? SURF.PLASTER : SURF.CONCRETE;
+      const col = v === 2 ? 0x7a766c : v === 3 ? 0xe0d8c4 : 0xb4b0a6;
+      gb.box(0, low / 2, 0, sx, low, sz, col);
+      if (v === 0 || v === 1) for (let y = 0.2; y < low; y += 0.2) gb.box(0, y, 0, sx + 0.01, 0.015, sz + 0.01, 0x8a867c);
+      gb.surf = v === 3 ? SURF.TILES : SURF.CONCRETE;
+      gb.box(0, low + 0.04, 0, sx + 0.06, 0.08, sz + 0.06, v === 3 ? 0x3e444c : 0xa8a49a);
+      if (v === 1) {
+        gb.surf = SURF.SHINGLE;
+        gb.box(0, low + 0.4, 0, sx, 0.65, sz + 0.25, k.b.groundKind === 'snow' ? 0xe8ecef : 0x3a5a2a);
+      }
+      return true;
+    }
+    case 'laundry': {
+      gb.surf = SURF.STEEL;
+      for (const s of [-1, 1]) {
+        gb.box((s * q.w) / 2, 0.9, 0, 0.05, 1.8, 0.05, 0x9aa0a4);
+        gb.box((s * q.w) / 2, 1.8, 0, 0.05, 0.05, 0.5, 0x9aa0a4);
+      }
+      for (const z of [-0.2, 0.2]) gb.box(0, 1.82, z, q.w, 0.03, 0.03, 0xc8ccd0);
+      gb.surf = SURF.PLASTER;
+      const cols = [0xe8d0d8, 0xc0d8e8, 0xe8e0b8, 0xffffff, 0x9ab8d8, 0xe8a8a0, 0x8ab88a];
+      for (let x = -q.w / 2 + 0.25; x < q.w / 2 - 0.3; x += 0.42) if (r() < 0.7) gb.box(x, 1.5, r() < 0.5 ? -0.2 : 0.2, 0.36, 0.55 + r() * 0.3, 0.03, cols[Math.floor(r() * cols.length)]);
+      return true;
+    }
+    case 'bin': {
+      const n = Math.max(2, Math.round(q.w / 0.62));
+      gb.surf = SURF.METAL;
+      for (let i = 0; i < n; i++) {
+        const x = -q.w / 2 + (i + 0.5) * (q.w / n);
+        gb.box(x, 0.5, 0, q.w / n - 0.06, 1.0, q.d, 0xd8dcd8);
+        gb.box(x, 0.85, q.d / 2 + 0.01, 0.22, 0.12, 0.02, [0x2a78d0, 0x3aa05a, 0xd83a30, 0xf0c030][i % 4]);
+      }
+      return true;
+    }
+    case 'atm': {
+      gb.surf = SURF.METAL;
+      gb.box(0, q.h / 2, 0, q.w, q.h, q.d, 0x4a5a6a);
+      k.win.surf = SURF.GLASS;
+      k.win.box(0, q.h - 0.3, q.d / 2 + 0.02, q.w - 0.1, 0.35, 0.03, k.night ? 0xffffff : 0xe8e8e0);
+      k.win.box(0, 1.2, q.d / 2 + 0.02, 0.5, 0.35, 0.03, k.night ? 0xa8d8ff : 0x3a5a7a);
+      return true;
+    }
+    case 'nobori': {
+      // Tall narrow flags on poles, spread along the span.
+      const n = Math.max(2, Math.min(6, q.seed > 0 && q.seed < 7 ? q.seed : Math.round(q.w / 1.4)));
+      const cols = [0xd83a30, 0x2a78d0, 0xf0c030, 0x3aa05a, 0xe86aa0, 0xf07a1e];
+      for (let i = 0; i < n; i++) {
+        const x = n === 1 ? 0 : -q.w / 2 + (i * q.w) / (n - 1);
+        gb.surf = SURF.STEEL;
+        gb.box(x, q.h / 2, 0, 0.04, q.h, 0.04, 0xc8ccd0);
+        gb.surf = SURF.PLASTER;
+        gb.box(x + 0.27, q.h - 1.05, 0, 0.5, 1.7, 0.02, cols[(i + (q.seed % 3)) % cols.length]);
+      }
+      return true;
+    }
+    case 'pylon': {
+      gb.surf = SURF.STEEL;
+      gb.box(0, q.h / 2 - 0.6, 0, 0.25, q.h - 1.2, 0.25, 0x9aa0a4);
+      k.win.surf = SURF.GLASS;
+      k.win.box(0, q.h - 0.6, 0, 1.4, 1.2, 0.3, k.night ? 0xffffff : 0xf0f0ec);
+      return true;
+    }
+    case 'otorii': {
+      // The great temple's single torii: pillar centres 0.72 h apart (nipponLayout.ts grandTemple).
+      const v = q.seed % 20;
+      bigTorii(k, q.h * 0.72, q.h, v < 12 ? undefined : v < 17 ? 0x7a5a3e : 0x4a4e48);
+      return true;
+    }
     default:
       return false;
   }
