@@ -20,7 +20,7 @@ const SEASON_SALT = 0x5a827999;
 const ENDLESS_SALT = 0x6ed9eba1;
 /** Old-town: which machi and onsen districts become old quarters (`quarters`), and the rare all-town pace. */
 const QUARTER_SALT = 0x4a7d1e93;
-const TOWN_PACE_SALT = 0x19c3b5e7;
+const TOWN_PACE_SALT = 0x5f03d746;
 /** The lands that may roll the all-town pace, and how often (a share of their seeds). */
 const TOWN_PACE: Partial<Record<string, number>> = { sakura: 0.08 };
 /** The districts of an all-town stage: old quarters and onsen streets, a little modern town and temples. */
