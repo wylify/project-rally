@@ -16,6 +16,9 @@
 
 import { streetLines } from './roadLines';
 import * as THREE from 'three';
+import { knockable, LooseList, looseProp, looseWire } from './looseProps';
+import { vendingMachine } from './nipponFixtures';
+import { drawCar, pickCar } from './parkedCars';
 import { SURF, surfaceAtlas } from './atlas';
 import type { Biome, Family } from './biomes';
 import type { End, Fabric, FabricRoad, Link, Plot, Pole, Street } from './fabric';
@@ -33,8 +36,6 @@ import type { Built, SetRoad, StretchCtx } from './setpieces';
 import { GB, paletteFor } from './structures';
 import { frontage } from './townFront';
 import {
-  CAR_L,
-  CAR_W,
   GATE_W,
   STOREY,
   crossedByRoad,
@@ -96,6 +97,8 @@ export interface Kit {
   surface?: RoadKind | null;
   /** The drapes of those other surfaces. */
   tars?: Map<RoadKind, Drape>;
+  /** What the car can knock over, drawn into the merged meshes (looseProps.ts). */
+  loose?: LooseList;
 }
 
 /** The road's tarmac look (as stageMesh/endlessMesh draw it) for the town's streets, by landscape. */
@@ -190,6 +193,8 @@ export interface TownHooks {
   prop(k: Kit, p: Plot, q: PropPart): void;
   fence(k: Kit, p: Plot, lay: PlotLayout): void;
   pole(k: Kit, pole: Pole): void;
+  /** A line's last pole's stay wire, drawn apart so it can go slack. */
+  stay?(k: Kit, pole: Pole): void;
   /** A connector; the kit's own drawers are in `LINKS`. */
   link(k: Kit, l: Link): void;
   street(k: Kit, s: Street): void;
@@ -1088,64 +1093,49 @@ function junction(k: Kit, s: Street, mouth: number, at: (t: number, off: number,
 /** Temporary closure across a side street: two trestles with red and white boards, cones, a tape. */
 function closure(k: Kit, c: V3, ux: number, uz: number, W: number): void {
   const { gb } = k;
-  gb.at(c[0], c[1] - 0.03, c[2], Math.atan2(ux, uz));
-  gb.surf = SURF.STEEL;
+  const yaw = Math.atan2(ux, uz);
+  const y = c[1] - 0.03;
   const half = W - 0.4;
-  for (const sgn of [-1, 0, 1]) {
-    gb.box(sgn * half, 0.5, -0.25, 0.08, 1.0, 0.08, 0x3a3c40);
-    gb.box(sgn * half, 0.5, 0.25, 0.08, 1.0, 0.08, 0x3a3c40);
+  // Boards on trestles, in short lengths, each knocked over on its own.
+  const n = Math.max(2, Math.round((2 * half) / 1.4));
+  const len = (2 * half) / n;
+  for (let j = 0; j < n; j++) {
+    const at = -half + (j + 0.5) * len;
+    const q = toWorld(c[0], c[2], yaw, at, 0);
+    knockable(k, 'barrier', q.x, y, q.z, yaw, () => {
+      gb.surf = SURF.STEEL;
+      for (const sx of [-1, 1]) for (const z of [-0.25, 0.25]) gb.box(sx * (len / 2 - 0.08), 0.5, z, 0.08, 1.0, 0.08, 0x3a3c40);
+      for (const h of [0.55, 0.95]) for (let i = 0; i < 2; i++) gb.box(((i - 0.5) * len) / 2, h, 0, len / 2, 0.22, 0.05, (i + j) % 2 ? 0xe8e8e8 : 0xd82a2a);
+      // The tape from the outer boards to the pavements.
+      for (const sgn of [-1, 1]) if (j === (sgn < 0 ? 0 : n - 1)) gb.box(sgn * (len / 2 + 0.9), 0.95, 0, 1.8, 0.05, 0.02, sgn > 0 ? 0xd82a2a : 0xe8e8e8);
+    });
   }
-  for (const y of [0.55, 0.95]) {
-    const n = 8;
-    for (let i = 0; i < n; i++) gb.box(-half + ((i + 0.5) * 2 * half) / n, y, 0, (2 * half) / n, 0.22, 0.05, i % 2 ? 0xe8e8e8 : 0xd82a2a);
-  }
-  // Cones in front of it, and a tape from the boards out to the pavements.
-  gb.surf = SURF.CONCRETE;
+  // Cones in front of it.
   for (const x of [-half * 0.6, 0, half * 0.6]) {
-    gb.box(x, 0.02, -1.2, 0.4, 0.04, 0.4, 0x2a2a2a);
-    gb.box(x, 0.3, -1.2, 0.22, 0.56, 0.22, 0xf06a1a);
-    gb.box(x, 0.36, -1.2, 0.24, 0.1, 0.24, 0xe8e8e8);
+    const q = toWorld(c[0], c[2], yaw, x, -1.2);
+    knockable(k, 'barrierCone', q.x, y, q.z, yaw, () => {
+      gb.surf = SURF.CONCRETE;
+      gb.box(0, 0.02, 0, 0.4, 0.04, 0.4, 0x2a2a2a);
+      gb.box(0, 0.3, 0, 0.22, 0.56, 0.22, 0xf06a1a);
+      gb.box(0, 0.36, 0, 0.24, 0.1, 0.24, 0xe8e8e8);
+    });
   }
-  for (const sgn of [-1, 1]) gb.box(sgn * (half + 0.9), 0.95, 0, 1.8, 0.05, 0.02, sgn > 0 ? 0xd82a2a : 0xe8e8e8);
 }
 
-// ------------------------------------------------------------------ instanced things
+// ------------------------------------------------------------------ small things
 
-const TINTS = [0xb03a32, 0x2f4f8a, 0xdedcd4, 0x24262a, 0xd2b640, 0x3a6a4c];
 const VEND = [0xd83a30, 0x2a6ac0, 0xe8e8e0, 0x3aa05a, 0xe8902a, 0x8a909a];
 
-function carGeometry(): THREE.BufferGeometry {
-  const g = new GB();
-  g.at(0, 0, 0, 0);
-  g.surf = SURF.METAL;
-  g.box(0, 0.55, 0, CAR_W, 0.6, CAR_L, 0xffffff);
-  g.box(0, 1.1, -0.2, CAR_W - 0.2, 0.55, CAR_L * 0.5, 0xf2f2f2);
-  g.surf = SURF.GLASS;
-  for (const s of [-1, 1]) g.box(s * (CAR_W / 2 - 0.08), 1.12, -0.2, 0.04, 0.4, CAR_L * 0.45, 0x1c242c);
-  g.box(0, 1.12, CAR_L * 0.05 + 0.1, CAR_W - 0.3, 0.4, 0.04, 0x1c242c);
-  g.surf = SURF.GRAIN;
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) g.box(sx * (CAR_W / 2 - 0.05), 0.3, sz * (CAR_L / 2 - 0.85), 0.24, 0.6, 0.6, 0x141414);
-  return g.geometry()!;
-}
-
-function thingGeometry(kind: 'bin' | 'crate' | 'vending'): THREE.BufferGeometry {
-  const g = new GB();
-  g.at(0, 0, 0, 0);
+/** A bin or a crate beside the road (grey to brown by `k`). */
+function smallThing(g: GB, kind: 'bin' | 'crate', k: number): void {
   if (kind === 'bin') {
     g.surf = SURF.METAL;
-    g.cylinder(0, 0, 0.36, 0, 0.95, 0xdddddd, 0, 0, 8);
-    g.box(0, 1.0, 0, 0.8, 0.08, 0.8, 0x5a5e62);
-  } else if (kind === 'crate') {
-    g.surf = SURF.TIMBER;
-    g.box(0, 0.45, 0, 1.0, 0.9, 1.0, 0xc8a070);
+    g.cylinder(0, 0, 0.36, 0, 0.95, mul(0xdddddd, k), 0, 0, 8);
+    g.box(0, 1.0, 0, 0.8, 0.08, 0.8, mul(0x5a5e62, k));
   } else {
-    g.surf = SURF.METAL;
-    g.box(0, 0.92, 0, 0.9, 1.84, 0.75, 0xe0e0e0);
-    g.surf = SURF.GLASS;
-    g.box(0, 1.2, 0.39, 0.7, 0.9, 0.04, 0xfff6c8);
-    g.box(0, 0.35, 0.39, 0.7, 0.14, 0.04, 0x30343a);
+    g.surf = SURF.TIMBER;
+    g.box(0, 0.45, 0, 1.0, 0.9, 1.0, mul(0xc8a070, k));
   }
-  return g.geometry()!;
 }
 
 // ------------------------------------------------------------------ materials
@@ -1155,29 +1145,6 @@ function material(key: string, make: () => THREE.Material): THREE.Material {
   let m = mats.get(key);
   if (!m) mats.set(key, (m = make()));
   return m;
-}
-
-const geos = new Map<string, THREE.BufferGeometry>();
-function geo(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
-  let g = geos.get(key);
-  if (!g) geos.set(key, (g = make()));
-  return g;
-}
-
-function instances(group: THREE.Group, g: THREE.BufferGeometry, mat: THREE.Material, list: { x: number; y: number; z: number; yaw: number; tint: THREE.Color }[]): void {
-  if (!list.length) return;
-  const mesh = new THREE.InstancedMesh(g, mat, list.length);
-  const m4 = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  const one = new THREE.Vector3(1, 1, 1);
-  list.forEach((it, i) => {
-    mesh.setMatrixAt(i, m4.compose(new THREE.Vector3(it.x, it.y, it.z), q.setFromAxisAngle(up, it.yaw), one));
-    mesh.setColorAt(i, it.tint);
-  });
-  mesh.userData.shared = true;
-  mesh.computeBoundingSphere();
-  group.add(mesh);
 }
 
 // ------------------------------------------------------------------ the stretch
@@ -1216,7 +1183,7 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
   const fam = b.family!;
   const t = tier();
   const H: TownHooks = { ...DEFAULT_HOOKS, ...hooks };
-  const k: Kit = { gb: new GB(), win: new GB(), metal: new GB(), b, fam, pal: paletteFor(b), night: !!b.night, road, ground: (x, z) => road.heightAt(x, z), rng: ctx.rng, halfNear: fabricHalf(f, road), plots: new Map(f.plots.map((p) => [p.id, p])), fabric: f, gates: [] };
+  const k: Kit = { gb: new GB(), win: new GB(), metal: new GB(), b, fam, pal: paletteFor(b), night: !!b.night, road, ground: (x, z) => road.heightAt(x, z), rng: ctx.rng, halfNear: fabricHalf(f, road), plots: new Map(f.plots.map((p) => [p.id, p])), fabric: f, gates: [], loose: new LooseList() };
   if ('normalAt' in road) {
     k.tar = new Drape(road as unknown as HeightSource, ROAD_LIFT + 0.01, [3, 2], 0.018);
     k.paint = new GB();
@@ -1245,49 +1212,53 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
     lay.buildings.forEach((bp) => H.building(k, p, bp, p.row === 0));
     // Props and fences only where the eye reaches them: no clutter behind the second row.
     if (p.row <= 1) {
-      for (const q of lay.props) H.prop(k, p, q);
+      for (const q of lay.props) looseProp(k, p, q, H.prop);
       H.fence(k, p, lay);
     }
   }
   // Town-layout-2: pavements and forecourts from the kerb to the plots, steps and ramps up to them.
   frontage(k, plots, lays);
   const poles = f.poles;
-  for (const pl of poles) H.pole(k, pl);
+  // The pole falls; its stay wire stays behind and goes slack with the other wires.
+  for (const pl of poles) {
+    knockable(k, 'utilityPole', pl.x, pl.y, pl.z, 0, () => H.pole(k, pl), true);
+    if (pl.stay && H.stay) looseWire(k, { pole: 0, x: pl.x, y: pl.y + 7.4, z: pl.z }, { x: pl.x + pl.stay.x * 3.6, y: pl.y, z: pl.z + pl.stay.z * 3.6 }, () => H.stay!(k, pl));
+  }
   for (const s of f.streets) H.street(k, s);
   const gone = (e: End) => e.plot !== undefined && (dead.has(e.plot) || (!drawn.has(e.plot) && f.plots.some((p) => p.id === e.plot)));
   for (const l of f.links) {
     if (gone(l.a) || gone(l.b)) continue;
-    H.link(k, l);
+    if (l.kind !== 'wires') H.link(k, l);
+    else looseWire(k, l.a, l.b, () => H.link(k, l));
   }
 
-  // Cars and street furniture, instanced.
+  // Parked cars and street furniture, in the merged meshes (no draw calls of their own).
   const placed: Placed[] = placeSlots({ ...f, plots }, fam, road).filter((s) => !dead.has(s.plot));
-  const cars: { x: number; y: number; z: number; yaw: number; tint: THREE.Color }[] = [];
-  const bins: typeof cars = [];
-  const crates: typeof cars = [];
-  const vends: typeof cars = [];
-  const tint = (n: number) => new THREE.Color(TINTS[n % TINTS.length]);
+  const car = (x: number, y: number, z: number, yaw: number) => {
+    k.gb.at(x, y, z, yaw);
+    k.win.at(x, y, z, yaw);
+    drawCar(k.gb, k.win, k.night, pickCar(x, z, fam));
+  };
   placed.forEach((s, i) => {
-    const it = { x: s.x, y: s.y, z: s.z, yaw: s.yaw, tint: tint(s.tint) };
-    if (s.thing === 'car') cars.push(it);
-    else if (s.thing === 'vending') vends.push({ ...it, tint: new THREE.Color(VEND[s.tint % VEND.length]) });
+    if (s.thing === 'car') car(s.x, s.y, s.z, s.yaw);
+    else if (s.thing === 'vending')
+      knockable(k, 'vending', s.x, s.y, s.z, s.yaw, () => vendingMachine(k, 0, 0, VEND[s.tint % VEND.length]));
     // The small loose things are the first to go on the lower graphics settings.
-    else if (t >= 1 || i % 2 === 0) (s.thing === 'bin' ? bins : crates).push({ ...it, tint: new THREE.Color().setScalar(0.7 + (s.tint % 3) * 0.15) });
+    else if (t >= 1 || i % 2 === 0) knockable(k, s.thing, s.x, s.y, s.z, s.yaw, () => smallThing(k.gb, s.thing as 'bin' | 'crate', 0.7 + (s.tint % 3) * 0.15));
   });
-  for (const p of plots) for (const c of lotCars(p, lays.get(p.id)!)) cars.push({ x: c.x, y: p.y + 0.03, z: c.z, yaw: c.yaw, tint: tint(c.tint) });
+  for (const p of plots) for (const c of lotCars(p, lays.get(p.id)!)) car(c.x, p.y + 0.03, c.z, c.yaw);
   const atlas = surfaceAtlas();
   const lit = material('lit', () => retroMaterial({ side: THREE.DoubleSide, atlas }));
-  instances(group, geo('car', carGeometry), lit, cars);
-  instances(group, geo('bin', () => thingGeometry('bin')), lit, bins);
-  instances(group, geo('crate', () => thingGeometry('crate')), lit, crates);
-  instances(group, geo('vend', () => thingGeometry('vending')), k.night ? material('glow', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: 1.4 })) : lit, vends);
 
   let tris = 0;
+  const meshes = new Map<GB, THREE.Mesh>();
   const add = (g: GB, mat: THREE.Material) => {
     const geometry = g.geometry();
     if (!geometry) return;
     tris += geometry.getAttribute('position').count / 3;
-    group.add(new THREE.Mesh(geometry, mat));
+    const mesh = new THREE.Mesh(geometry, mat);
+    meshes.set(g, mesh);
+    group.add(mesh);
   };
   add(k.gb, lit);
   if (k.tar && k.tar.idx.length) {
@@ -1302,6 +1273,7 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
   if (k.paint) add(k.paint, material('paint', () => onGround(retroMaterial({ side: THREE.DoubleSide, atlas }), 4)));
   add(k.win, material(k.night ? 'win-night' : 'win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: k.night ? 1.6 : 1.9 })));
   add(k.metal, material('metal', () => retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30, atlas })));
+  k.loose!.register(group, meshes, k.ground);
   group.userData.town = { plots: plots.length, dropped: dead.size, tris, draws: group.children.length } satisfies TownStats;
   return { group };
 }

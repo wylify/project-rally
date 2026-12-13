@@ -13,6 +13,8 @@ import type { Biome } from './biomes';
 import type { District } from './districts';
 import type { FabricRoad } from './fabric';
 import { clamp, stream } from './noise';
+import { knock } from './knock';
+import { LooseList } from './looseProps';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
 import { SetPieces } from './setpieces';
@@ -107,7 +109,9 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
     this.fuji.dispose();
   }
 
-  protected release(_s: NBuilt): void {}
+  protected release(s: NBuilt): void {
+    knock.forget(s.group);
+  }
 
   /** The sakura crowns of the built stretches within `r` m of (x, z). */
   crownsNear(x: number, z: number, r: number, out: Crown[]): void {
@@ -206,6 +210,7 @@ interface Run {
 class Scene {
   private gb = new GB();
   private win = new GB();
+  private loose = new LooseList();
   private cards: CardInst[] = [];
   readonly crowns: Crown[] = [];
   private swans: { x: number; y: number; z: number; yaw: number }[] = [];
@@ -672,9 +677,9 @@ class Scene {
     const put = (x: number, z: number, i: number, two: boolean) => {
       // Turned to meet the driver coming up to it.
       const seen = Math.max(0, i - 14);
-      cornerMirror(this.gb, x, road.heightAt(x, z), z, Math.atan2(road.xs[seen] - x, road.zs[seen] - z), two);
+      const yaw = Math.atan2(road.xs[seen] - x, road.zs[seen] - z);
+      this.loose.mark('mirror', x, road.heightAt(x, z), z, yaw, [this.gb], () => cornerMirror(this.gb, x, road.heightAt(x, z), z, yaw, two));
       this.claim(x, z, 0.8);
-      this.solid(x, z, 0.2, 3.3);
       this.n.markPlaced('mirror', x, z);
       mine.push(i);
     };
@@ -721,9 +726,8 @@ class Scene {
         const yaw = Math.atan2(road.xs[k] - p.x, road.zs[k] - p.z);
         const lx = Math.cos(yaw);
         const lz = -Math.sin(yaw);
-        chevron(this.gb, p.x, road.heightAt(p.x, p.z), p.z, yaw, lx * cx + lz * cz < 0);
+        this.loose.mark('chevron', p.x, road.heightAt(p.x, p.z), p.z, yaw, [this.gb], () => chevron(this.gb, p.x, road.heightAt(p.x, p.z), p.z, yaw, lx * cx + lz * cz < 0));
         this.claim(p.x, p.z, 0.8);
-        this.solid(p.x, p.z, 0.25, 1.4);
       }
       // (A mirror once stood here by chance: its draw is still taken. mirrors() places them now.)
       if (!(Math.abs(t) > 0.9)) this.r();
@@ -781,7 +785,7 @@ class Scene {
         // A bus stop with a vending machine, facing the road.
         const p = this.verge(i, side, [2.6, 2.0, 4], 1.8, 3, 2.8);
         if (!p) continue;
-        busStop(this.gb, this.win, p.x, road.heightAt(p.x, p.z), p.z, Math.atan2(road.xs[i] - p.x, road.zs[i] - p.z) + Math.PI, [0xd83a30, 0x2a6ac0, 0x3aa05a][Math.floor(this.r() * 3)], this.night);
+        busStop(this.gb, this.win, p.x, road.heightAt(p.x, p.z), p.z, Math.atan2(road.xs[i] - p.x, road.zs[i] - p.z) + Math.PI, [0xd83a30, 0x2a6ac0, 0x3aa05a][Math.floor(this.r() * 3)], this.night, this.loose);
         this.claim(p.x, p.z, 3.2);
         this.solid(p.x, p.z, 1.2, 2.6);
         mark('busstop', p.x, p.z);
@@ -816,12 +820,17 @@ class Scene {
     const atlas = surfaceAtlas();
     const lit = material('nippon-lit', () => retroMaterial({ side: THREE.DoubleSide, atlas }));
     const win = material(this.night ? 'nippon-win-night' : 'nippon-win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: this.night ? 1.6 : 1.9 }));
+    const meshes = new Map<GB, THREE.Mesh>();
     const add = (g: GB, m: THREE.Material) => {
       const geometry = g.geometry();
-      if (geometry) group.add(new THREE.Mesh(geometry, m));
+      if (!geometry) return;
+      const mesh = new THREE.Mesh(geometry, m);
+      meshes.set(g, mesh);
+      group.add(mesh);
     };
     add(this.gb, lit);
     add(this.win, win);
+    this.loose.register(group, meshes, (x, z) => this.road.heightAt(x, z));
     // Trees: one instanced draw for the stretch, however many kinds. LOW plants every other one, but all the garden's.
     const trees = settings.graphics !== 'low' ? this.cards : this.cards.filter((_, i) => i % 2 === 0);
     const all = trees.concat(this.gardenCards());

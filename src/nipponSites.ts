@@ -4,6 +4,8 @@
 // picnic mats, persimmon trees and a flight of shrine steps. Each draws into
 // a GB at world positions; nippon.ts decides where.
 
+import type { LooseList } from './looseProps';
+import { toWorld } from './townKit';
 import * as THREE from 'three';
 import { SURF } from './atlas';
 import { lantern } from './asianMesh';
@@ -192,7 +194,7 @@ export function swanBoat(): THREE.BufferGeometry {
 }
 
 /** A bus stop: a roofed shelter with a bench and a timetable pole, a vending machine beside it, facing +z. */
-export function busStop(gb: GB, win: GB, x: number, y: number, z: number, rot: number, vend: number, night: boolean): void {
+export function busStop(gb: GB, win: GB, x: number, y: number, z: number, rot: number, vend: number, night: boolean, loose?: LooseList): void {
   gb.at(x, y, z, rot);
   win.at(x, y, z, rot);
   gb.surf = SURF.STEEL;
@@ -203,11 +205,24 @@ export function busStop(gb: GB, win: GB, x: number, y: number, z: number, rot: n
   win.box(0, 1.4, -0.9, 2.9, 1.8, 0.04, night ? 0xfff0c0 : 0x607078);
   gb.surf = SURF.TIMBER;
   gb.box(0, 0.5, -0.65, 2.4, 0.1, 0.5, 0x8a6a48);
-  gb.surf = SURF.STEEL;
-  gb.cylinder(2.8, 0.2, 0.05, 0, 2.6, 0x6a7078, 0, 0, 6);
-  gb.surf = SURF.METAL;
-  gb.box(2.8, 2.5, 0.2, 0.7, 0.5, 0.08, 0xe8e8e0);
-  vending(gb, win, -2.7, 0, -0.1, 0, vend, night);
+  // The timetable pole and the machine can be knocked over; the shelter stands.
+  const sign = toWorld(x, z, rot, 2.8, 0.2);
+  const post = () => {
+    gb.at(x, y, z, rot);
+    gb.surf = SURF.STEEL;
+    gb.cylinder(2.8, 0.2, 0.05, 0, 2.6, 0x6a7078, 0, 0, 6);
+    gb.surf = SURF.METAL;
+    gb.box(2.8, 2.5, 0.2, 0.7, 0.5, 0.08, 0xe8e8e0);
+  };
+  const v = toWorld(x, z, rot, -2.7, -0.1);
+  const machine = () => vending(gb, win, v.x, y, v.z, rot, vend, night);
+  if (loose) {
+    loose.mark('signPole', sign.x, y, sign.z, rot, [gb], post);
+    loose.mark('vending', v.x, y, v.z, rot, [gb, win], machine);
+  } else {
+    post();
+    machine();
+  }
 }
 
 /** A scarecrow on a stake, in a straw hat and rags. */

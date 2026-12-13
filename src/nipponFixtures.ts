@@ -236,6 +236,11 @@ function guardRail(k: Kit, q: PropPart): void {
   gb.box(0, 0.45, 0, q.w, 0.06, 0.06, 0xe8e8e4);
 }
 
+/** Is the 'mailbox' of this seed the red post box (else a mail box on a stick)? */
+export function isPostBox(seed: number): boolean {
+  return stream(seed, FIX_SALT)() < 0.4;
+}
+
 /** Draws a Japanese prop. Returns false for a kind it does not know. */
 export function drawFixture(k: Kit, p: Plot, q: PropPart): boolean {
   const { gb, win, night } = k;
