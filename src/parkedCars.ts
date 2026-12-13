@@ -62,7 +62,7 @@ function shell(g: GB, y0: number, y1: number, za: number, zb: number, zc: number
 function cabin(g: GB, y0: number, y1: number, za: number, zb: number, zc: number, zd: number, w: number, paint: number, pillars: number[]): void {
   g.surf = SURF.GLASS;
   shell(g, y0, y1, za, zb, zc, zd, w, w - 0.07, GLASS);
-  g.surf = SURF.METAL;
+  g.surf = SURF.PLASTER;
   g.box(0, y1 + 0.045, (zc + zd) / 2, (w - 0.05) * 2, 0.11, zd - zc + 0.08, paint);
   const m = (y0 + y1) / 2;
   for (const s of [-1, 1]) {
@@ -94,7 +94,7 @@ function wheels(g: GB, half: number, zf: number, zr: number, r: number): void {
       g.box(x, r, z, 0.22, r * 2, r * 1.1, 0x141416);
       g.box(x, r, z, 0.215, r * 1.1, r * 2, 0x141416);
       g.box(x, r, z, 0.21, r * 1.6, r * 1.6, 0x18181a);
-      g.surf = SURF.METAL;
+      g.surf = SURF.PLASTER;
       g.box(x + sx * 0.115, r, z, 0.02, r, r, 0xb8bcc0);
     }
 }
@@ -102,7 +102,7 @@ function wheels(g: GB, half: number, zf: number, zr: number, r: number): void {
 /** Lamps, bumpers, plates and mirrors, common to all. `zf`/`zr`: the two ends. */
 function trim(g: GB, win: GB, night: boolean, half: number, zf: number, zr: number, ly: number, plate: number, mirrorZ: number, mirrorY: number): void {
   const n = night ? 1 : 0;
-  g.surf = SURF.METAL;
+  g.surf = SURF.PLASTER;
   g.box(0, 0.4, zf - 0.04, half * 2 + 0.04, 0.2, 0.14, BUMPER);
   g.box(0, 0.4, zr + 0.04, half * 2 + 0.04, 0.2, 0.14, BUMPER);
   for (const s of [-1, 1]) g.box(s * (half + 0.07), mirrorY, mirrorZ, 0.14, 0.14, 0.08, BUMPER);
@@ -125,7 +125,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
   const p = c.paint;
   const kei = c.model === 'keiWagon' || c.model === 'keiVan' || c.model === 'keiTruck';
   const plate = kei ? 0xe8c430 : c.model === 'taxi' || c.model === 'delivery' ? 0x2a6a4a : 0xf0f0ec;
-  g.surf = SURF.METAL;
+  g.surf = SURF.PLASTER;
   switch (c.model) {
     case 'keiWagon': {
       // Tall and boxy, a stub of a bonnet.
@@ -140,7 +140,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       // A one-box: the screen rises almost from the nose.
       shell(g, 0.32, 1.0, -1.75, 1.75, -1.75, 1.72, 0.74, 0.74, p);
       cabin(g, 1.02, 1.83, -1.74, 1.68, -1.71, 1.32, 0.73, p, [-1.05, -0.1, 0.75]);
-      g.surf = SURF.METAL;
+      g.surf = SURF.PLASTER;
       for (const s of [-1, 1]) g.box(s * 0.75, 0.82, -0.45, 0.02, 0.05, 1.4, 0x4a4c50); // the sliding door's rail
       wheels(g, 0.76, 1.25, -1.2, 0.29);
       trim(g, win, night, 0.74, 1.77, -1.77, 0.76, plate, 1.45, 1.12);
@@ -150,7 +150,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       // A flat cab over the front wheels, an open bed behind.
       shell(g, 0.34, 0.95, 0.45, 1.75, 0.45, 1.72, 0.74, 0.74, p);
       cabin(g, 0.97, 1.74, 0.5, 1.68, 0.52, 1.45, 0.73, p, [0.62]);
-      g.surf = SURF.METAL;
+      g.surf = SURF.PLASTER;
       g.box(0, 0.5, -0.7, 1.3, 0.14, 2.2, 0x3a3c40);
       g.box(0, 0.68, -0.68, 1.5, 0.1, 2.18, 0x8a8e92); // the bed
       for (const s of [-1, 1]) g.box(s * 0.73, 0.88, -0.68, 0.05, 0.32, 2.18, p);
@@ -183,7 +183,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       const half = 0.86;
       shell(g, 0.3, 0.98, -2.0, 2.0, -2.0, 1.92, half, half - 0.02, p);
       cabin(g, 1.0, 1.76, -1.98, 1.3, -1.86, 0.6, 0.83, p, [-1.2, -0.25, 0.55]);
-      g.surf = SURF.METAL;
+      g.surf = SURF.PLASTER;
       for (const s of [-1, 1]) {
         g.box(s * (half + 0.005), 0.86, -1.05, 0.015, 0.05, 1.5, 0x4a4c50);
         g.box(s * (half + 0.01), 0.82, -0.32, 0.02, 0.05, 0.18, 0xd0d4d8);
@@ -197,7 +197,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       // The cab, then a tall closed box.
       shell(g, 0.34, 1.05, 0.55, 2.0, 0.55, 1.95, half - 0.04, half - 0.06, p);
       cabin(g, 1.07, 1.8, 0.62, 1.92, 0.65, 1.6, 0.79, p, [1.05]);
-      g.surf = SURF.METAL;
+      g.surf = SURF.PLASTER;
       g.box(0, 0.48, -0.7, 1.4, 0.18, 2.5, 0x3a3c40);
       g.box(0, 1.34, -0.72, half * 2, 1.5, 2.5, p);
       g.surf = SURF.PLASTER;
@@ -214,7 +214,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       const half = 0.86;
       shell(g, 0.36, 0.98, -2.02, 2.0, -2.02, 1.95, half, half - 0.02, p);
       cabin(g, 1.0, 1.7, -0.35, 1.05, -0.3, 0.6, 0.82, p, [0.3]);
-      g.surf = SURF.METAL;
+      g.surf = SURF.PLASTER;
       for (const s of [-1, 1]) g.box(s * (half - 0.06), 1.1, -1.2, 0.08, 0.26, 1.62, p);
       g.box(0, 1.1, -1.98, half * 2 - 0.05, 0.26, 0.08, p);
       g.box(0, 0.995, -1.18, half * 2 - 0.2, 0.02, 1.56, 0x3a3c40);

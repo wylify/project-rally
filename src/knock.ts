@@ -43,6 +43,9 @@ export interface KindSpec {
   reset?: () => void;
   /** Damage: the speed of the dent it leaves, as a share of the car's (0.5). */
   dent?: number;
+  /** Snapped at the foot: it goes over ahead and out from the road, pivoting on
+   *  a narrow base (a tall pole, whose arms would otherwise prop it up). */
+  topple?: boolean;
   /** Struck, it booms like a hollow drum (era-2 traffic cones): 0..1 loudness at full speed. */
   boom?: number;
 }
@@ -549,6 +552,14 @@ export class Knockables {
     this.invInertia(b, vc.crossVectors(r, j), b.w);
     b.w.multiplyScalar(0.8).add(vd.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(2));
     clampLen(b.w, 18);
+    if (it.kind.topple) {
+      const dx = fx + fz * side;
+      const dz = fz - fx * side;
+      const l = Math.hypot(dx, dz) || 1;
+      b.w.set(dz / l, 0, -dx / l).multiplyScalar(1.1 + sp * 0.02);
+      b.half.x = Math.min(b.half.x, 0.2);
+      b.half.z = Math.min(b.half.z, 0.2);
+    }
     // The car loses the momentum it gave away.
     const loss = Math.min(0.5, (m / (M + m)) * 1.3);
     car.v.x -= car.v.x * loss;
