@@ -19,6 +19,7 @@
 import type { Plot } from './fabric';
 import { stream } from './noise';
 import type { BuildingPart, PlotLayout, PropKind, PropPart, Roof } from './townKit';
+import { isOld, layoutOld, type OldProp, type OldType } from './nipponOld';
 
 const JP_SALT = 0x6a7c3e15;
 /** Town-layout-4: which car parks are a konbini's lot, and which blocks have one on the ground floor (own streams). */
@@ -48,7 +49,8 @@ export type JpType =
   | 'belfry'
   | 'shrine'
   | 'house'
-  | 'carport';
+  | 'carport'
+  | OldType;
 
 /** What a small shop sells: its front (nipponHouses.ts). */
 export type ShopKind = 'plain' | 'ramen' | 'izakaya' | 'pharmacy' | 'bakery' | 'pachinko';
@@ -58,7 +60,8 @@ export type JpProp =
   | 'bays' | 'bollard' | 'vend' | 'pots' | 'bike' | 'bikes' | 'mailbox' | 'aboard' | 'lantern' | 'chochin' | 'rail' | 'torii' | 'pillar' | 'dobei'
   | 'path' | 'censer' | 'veg' | 'hokora' | 'yubatake' | 'paysign' | 'channel'
   // japan-towns-2: block walls, laundry poles, a konbini's bins, ATM box, flags and sign pylon, a temple's great torii.
-  | 'bwall' | 'laundry' | 'bin' | 'atm' | 'nobori' | 'pylon' | 'otorii';
+  | 'bwall' | 'laundry' | 'bin' | 'atm' | 'nobori' | 'pylon' | 'otorii'
+  | OldProp;
 
 const range = (r: () => number, a: number, b: number) => a + r() * (b - a);
 
@@ -784,6 +787,8 @@ function coinParking(c: Ctx): void {
 
 /** The layout of a plot of the Japanese family (see townKit.ts layoutPlot). */
 export function layoutJapan(p: Plot, out: PlotLayout): PlotLayout {
+  // Old-town: the old quarters' own layouts (nipponOld.ts).
+  if (isOld(p.district)) return layoutOld(p, out);
   const c: Ctx = { p, r: stream(p.seed, JP_SALT), r2: stream(p.seed, JP2_SALT), out };
   const onsen = p.district === 'onsen';
   const rural = p.district === 'terraces' || (p.density < 0.34 && p.district !== 'machi' && p.district !== 'onsen');

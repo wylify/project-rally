@@ -100,7 +100,7 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
     const key = `${p.side}:${p.row}`;
     (bySide.get(key) ?? bySide.set(key, []).get(key)!).push(p);
   }
-  const stone = (p: Plot) => p.district === 'onsen' || p.district === 'shrine' || p.district === 'castle';
+  const stone = (p: Plot) => p.district === 'onsen' || p.district === 'shrine' || p.district === 'castle' || p.district === 'oldtown' || p.district === 'matsuri' || p.district === 'onsenstreet';
   const behind = (p: Plot) => plots.find((q) => q.side === p.side && q.row === p.row + 1 && q.i === p.i);
   for (const list of bySide.values()) {
     list.sort((a, b) => a.i - b.i);

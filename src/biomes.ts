@@ -12,12 +12,15 @@ export type HouseStyle = 'nordic' | 'chalet' | 'adobe' | 'farm' | 'med' | 'stone
 /** Landscape families that share one set-piece module (era 2 on). */
 export type Family = 'industrial' | 'japan';
 /** How the fullness of a stage is laid out along it (districts.ts). */
-export type PaceShape = 'compact' | 'core' | 'pearls' | 'crescendo' | 'outskirts';
+/** `town`: (Sakura Valley, rare) nearly all of it old town and onsen streets, little nature. */
+export type PaceShape = 'compact' | 'core' | 'pearls' | 'crescendo' | 'outskirts' | 'town';
 /** Themed parts of a full landscape (districts.ts). */
 export type DistrictKind =
   | 'steelworks' | 'railyard' | 'warehouses' | 'tankfarm' | 'scrapyard' | 'gasstation' | 'estate'
   | 'quay' | 'containers' | 'fishmarket' | 'drydock'
-  | 'cedar' | 'avenue' | 'terraces' | 'machi' | 'shrine' | 'lake' | 'passtop' | 'onsen' | 'castle';
+  | 'cedar' | 'avenue' | 'terraces' | 'machi' | 'shrine' | 'lake' | 'passtop' | 'onsen' | 'castle'
+  // Old-town quarters (nipponOld.ts): machiya and kura lanes, quiet or in festival, and the onsen street round its hot stream.
+  | 'oldtown' | 'matsuri' | 'onsenstreet';
 /** Kinds of covered span over the road besides tunnels (built from WP1 on). */
 export type SpanKind = 'hall' | 'torii' | 'shed';
 export type Barrier = 'none' | 'fence' | 'wall' | 'armco' | 'mixed';

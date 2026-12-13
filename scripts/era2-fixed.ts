@@ -23,6 +23,7 @@ export const PICKS: [string, string, string, Season, number][] = [
   ['sakura-hanami', 'Hanami Dash', 'sakura', 'spring', 3036052],
   ['sakura-lanes', 'Lantern Lanes', 'sakura', 'autumn', 3015628],
   ['sakura-paddies', 'Paddy Terraces', 'sakura', 'summer', 3010152],
+  ['sakura-oldtown', 'Yukemuri Old Town', 'sakura', 'spring', 167],
 ];
 
 const r3 = (x: number, d = 1000) => Math.round(x * d) / d;

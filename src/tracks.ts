@@ -93,6 +93,7 @@ export const TRACKS: TrackSpec[] = [
   base({ id: 'sakura-hanami', name: 'Hanami Dash', biome: 'sakura', season: 'spring', seed: 3036052, length: 2597, twist: 0.098, elevation: 0.659, climb: 0, width: [2.796, 3.383], town: -1, farms: 0.428, bridges: 0, jumps: 0, puddles: 0.955, ditch: 0.206, pace: 'compact' }),
   base({ id: 'sakura-lanes', name: 'Lantern Lanes', biome: 'sakura', season: 'autumn', seed: 3015628, length: 3745, twist: 0.887, elevation: 0.444, climb: 0, width: [3.439, 4.03], town: -1, farms: 0.541, bridges: 0, jumps: 0, puddles: 0.747, ditch: 0.046, viaducts: 1, hilltop: true, pace: 'core' }),
   base({ id: 'sakura-paddies', name: 'Paddy Terraces', biome: 'sakura', season: 'summer', seed: 3010152, length: 4106, twist: 0.045, elevation: 0.769, climb: 0, width: [3.331, 3.997], town: -1, farms: 0.446, bridges: 1, jumps: 1, puddles: 0.402, ditch: 0.678, viaducts: 1, hilltop: true, pace: 'crescendo' }),
+  base({ id: 'sakura-oldtown', name: 'Yukemuri Old Town', biome: 'sakura', season: 'spring', seed: 167, length: 2802, twist: 0.138, elevation: 0.753, climb: 0, width: [2.781, 3.388], town: -1, farms: 0.242, bridges: 2, jumps: 1, puddles: 0.793, ditch: 0.476, pace: 'town' }),
 ];
 
 /** What each fixed stage is built to: twistiness, elevation and hairpin width
@@ -140,6 +141,7 @@ export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
   'sakura-hanami': [1, 3],
   'sakura-lanes': [5, 2],
   'sakura-paddies': [1, 3],
+  'sakura-oldtown': [1, 3],
 };
 
 /** The levels a spec gets when none are chosen: from the table for a fixed
@@ -312,7 +314,7 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
 }
 
 /** How full the road is, in a few words (era-2 stages). */
-const PACE_LABEL: Record<NonNullable<TrackSpec['pace']>, string> = { compact: 'PACKED', core: 'CITY CORE', pearls: 'STRING OF TOWNS', crescendo: 'BUILDS UP', outskirts: 'OUTSKIRTS' };
+const PACE_LABEL: Record<NonNullable<TrackSpec['pace']>, string> = { compact: 'PACKED', core: 'CITY CORE', pearls: 'STRING OF TOWNS', crescendo: 'BUILDS UP', outskirts: 'OUTSKIRTS', town: 'OLD TOWN' };
 
 /** One line describing a spec, e.g. "SPRING · 3.2 KM · T4 TWISTY · E3 HILLY · NARROW". */
 export function describeSpec(s: TrackSpec): string {

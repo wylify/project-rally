@@ -18,6 +18,13 @@ const CURVE_SALT = 0x28aed2a6;
 const DISTRICT_SALT = 0x3c4fcf09;
 const SEASON_SALT = 0x5a827999;
 const ENDLESS_SALT = 0x6ed9eba1;
+/** Old-town: which machi and onsen districts become old quarters (`quarters`), and the rare all-town pace. */
+const QUARTER_SALT = 0x4a7d1e93;
+const TOWN_PACE_SALT = 0x5f03d746;
+/** The lands that may roll the all-town pace, and how often (a share of their seeds). */
+const TOWN_PACE: Partial<Record<string, number>> = { sakura: 0.08 };
+/** The districts of an all-town stage: old quarters and onsen streets, a little modern town and temples. */
+const TOWN_DISTRICTS: Partial<Record<DistrictKind, number>> = { oldtown: 1.3, matsuri: 0.9, onsenstreet: 1.2, machi: 0.35, shrine: 0.45 };
 
 /** Density at or above this is a district's own ground; below it the fringe. */
 export const CORE = 0.65;
@@ -67,6 +74,10 @@ const ROAD: Record<DistrictKind, SectionKind> = {
   railyard: 'fast', quay: 'fast',
   tankfarm: 'flowing', avenue: 'flowing', lake: 'flowing', terraces: 'flowing',
   estate: 'machi', machi: 'machi', onsen: 'machi', castle: 'machi', shrine: 'machi',
+  oldtown: 'machi', matsuri: 'machi',
+  // The onsen street of an all-town stage climbs its valley: square turns and now and then a hairpin, so the
+  // road can go up one bank of the hot stream and come back down the other (nipponStream.ts).
+  onsenstreet: 'yard',
   passtop: 'technical', cedar: 'technical',
 };
 
@@ -75,7 +86,11 @@ const ROAD: Record<DistrictKind, SectionKind> = {
  *  fullness around a sample (a stage has one; an endless road one per block). */
 export function denseHook(at: (pos: number) => Fullness | null): (pos: number) => SectionKind | null {
   return (pos) => {
-    const d = districtAt(at(pos), pos);
+    const f = at(pos);
+    const d = districtAt(f, pos);
+    // (Old-town: an onsen street turned from an onsen keeps the onsen's road, so no road of an older
+    // seed changes; only all-town stages plan theirs to climb its valley with hairpins.)
+    if (d?.kind === 'onsenstreet' && f?.shape !== 'town') return 'machi';
     return d ? ROAD[d.kind] : null;
   };
 }
@@ -84,6 +99,9 @@ export function denseHook(at: (pos: number) => Fullness | null): (pos: number) =
 
 /** The pace shape a seed gives a stage in this landscape. */
 export function rollPace(seed: number, b: Biome): PaceShape {
+  // (Old-town: a roll of its own first, so every other seed keeps its shape.)
+  const t = TOWN_PACE[b.id];
+  if (t && stream(seed, TOWN_PACE_SALT)() < t) return 'town';
   return weighted(stream(seed, PACE_SALT), b.pace ?? { pearls: 1 }) ?? 'pearls';
 }
 
@@ -94,6 +112,7 @@ const LENGTH: Record<PaceShape, [number, number]> = {
   pearls: [3400, 4400],
   crescendo: [3000, 4200],
   outskirts: [3600, 4600],
+  town: [2600, 3600],
 };
 
 /** What an era-2 landscape adds to a seeded stage: its pace shape, the length
@@ -153,6 +172,17 @@ function curve(shape: PaceShape, seed: number, from: number, to: number): Float3
     case 'crescendo':
       ramp = [(0.15 + r() * 0.15) * n, (0.72 + r() * 0.12) * n];
       break;
+    case 'town': {
+      // Built up end to end; a square or a temple ground now and then where it thins a little.
+      base = 0.9;
+      const dips = Math.floor(r() * 3);
+      for (let k = 0; k < dips; k++) {
+        const c = (0.2 + 0.6 * r()) * n;
+        const w = 40 + r() * 60;
+        bumps.push({ a: c - w / 2, b: c + w / 2, edge: 40, h: -(0.1 + r() * 0.08) });
+      }
+      break;
+    }
     case 'outskirts': {
       base = 0.22;
       for (let j = 0; j < 2; j++) {
@@ -176,8 +206,9 @@ function curve(shape: PaceShape, seed: number, from: number, to: number): Float3
 }
 
 /** The districts on the peaks of a curve: one per run over CORE, long runs split. */
-function districts(b: Biome, seed: number, from: number, density: Float32Array): District[] {
-  const w = b.districts;
+function districts(b: Biome, seed: number, from: number, density: Float32Array, shape?: PaceShape): District[] {
+  const town = shape === 'town';
+  const w = town ? TOWN_DISTRICTS : b.districts;
   if (!w) return [];
   const r = stream(seed, DISTRICT_SALT);
   const out: District[] = [];
@@ -192,7 +223,7 @@ function districts(b: Biome, seed: number, from: number, density: Float32Array):
     while (j < density.length && density[j] >= CORE) j++;
     if (j - i >= 60) {
       // A run over ~1.2 km holds two or three districts.
-      const parts = Math.max(1, Math.min(3, Math.round((j - i) / 700)));
+      const parts = Math.max(1, Math.min(town ? 5 : 3, Math.round((j - i) / (town ? 650 : 700))));
       for (let k = 0; k < parts; k++) {
         const kind = weighted(r, w, last);
         if (!kind) break;
@@ -202,7 +233,26 @@ function districts(b: Biome, seed: number, from: number, density: Float32Array):
     }
     i = j;
   }
-  return out;
+  return town ? out : quarters(b, seed, out);
+}
+
+/**
+ * Old-town: some of a Japanese land's town districts become old quarters. A machi may be an
+ * old town of machiya and kura (quiet, or in festival: `matsuri`), an onsen its stream street.
+ * Its own stream, two draws a district, after every other roll: the district plan, its spans
+ * and every older land stay as they were. (The road is the same through an old town; an onsen
+ * street's is planned as a yard's, `ROAD`.)
+ */
+function quarters(b: Biome, seed: number, list: District[]): District[] {
+  if (b.family !== 'japan') return list;
+  const r = stream(seed, QUARTER_SALT);
+  for (const d of list) {
+    const x = r();
+    const y = r();
+    if (d.kind === 'machi' && x < 0.45) d.kind = y < 0.4 ? 'matsuri' : 'oldtown';
+    else if (d.kind === 'onsen' && x < 0.5) d.kind = 'onsenstreet';
+  }
+  return list;
 }
 
 /** The fullness of a seeded or fixed stage over its driven part [from, to). */
@@ -210,7 +260,7 @@ export function stageFullness(b: Biome, seed: number, shape: PaceShape | undefin
   if (!b.family) return null;
   const s = shape ?? rollPace(seed, b);
   const density = curve(s, seed, from, to);
-  return { shape: s, from, density, districts: districts(b, seed, from, density) };
+  return { shape: s, from, density, districts: districts(b, seed, from, density, s) };
 }
 
 // ------------------------------------------------------------------ endless roads
@@ -228,5 +278,5 @@ export function endlessFullness(b: Biome, seed: number, k: number): Fullness | n
   const shape = weighted(stream(bs, ENDLESS_SALT), open) ?? 'pearls';
   const from = k * ENDLESS_BLOCK;
   const density = curve(shape, bs, from, from + ENDLESS_BLOCK);
-  return { shape, from, density, districts: districts(b, bs, from, density) };
+  return { shape, from, density, districts: districts(b, bs, from, density, shape) };
 }
