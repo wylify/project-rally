@@ -828,7 +828,8 @@ export function noGrowth(st: Paved, x: number, z: number): boolean {
 /** Does this piece of the road's verge (two cross-sections of it) lie along a creek? Its walk is drawn there instead. */
 export function alongCreek(st: Paved, a: { x: number; z: number }[], b: { x: number; z: number }[]): boolean {
   const h = st.creekHost;
-  return !!h && a.some((v) => creekCovers(h, v.x, v.z, 0)) && b.some((v) => creekCovers(h, v.x, v.z, 0));
+  // (As far as the paving beyond the caps goes.)
+  return !!h && a.some((v) => creekCovers(h, v.x, v.z, S_CAP_VERGE)) && b.some((v) => creekCovers(h, v.x, v.z, S_CAP_VERGE));
 }
 
 /** Is anything of a creek near (x, z) (cheap test before `creekMeshY`)? */
