@@ -76,3 +76,12 @@ export function crowdStand(road: GroundRoad, i: number, side: number, hw: number
   }
   return best;
 }
+
+/** Is (x, z) within `margin` of a rectangular obstacle (a building or a parked car)? */
+export function inObstacleBox(o: { box?: { cx: number; cz: number; ux: number; uz: number; hw: number; hd: number } }, x: number, z: number, margin: number): boolean {
+  const b = o.box;
+  if (!b) return false;
+  const dx = x - b.cx;
+  const dz = z - b.cz;
+  return Math.abs(dx * b.ux + dz * b.uz) < b.hw + margin && Math.abs(dx * -b.uz + dz * b.ux) < b.hd + margin;
+}

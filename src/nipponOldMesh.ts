@@ -10,6 +10,8 @@ import { stream } from './noise';
 import type { Plot } from './fabric';
 import { gable, hisashi, koshi, mixc, mul, SNOW, walls } from './nipponHouses';
 import { gasLamp } from './nipponFixtures';
+import { blob } from './nipponMesh';
+import { toWorld } from './townKit';
 import { lanternsAt } from './nipponOld';
 import { settings } from './settings';
 import type { GB } from './structures';
@@ -430,35 +432,111 @@ function dashi(k: Kit, q: PropPart, r: () => number): void {
   if (rich()) for (let i = 0; i < 4; i++) person(gb, (i % 2 ? 0.5 : -0.5), d / 2 + 0.9 + i * 0.6, 0, r);
 }
 
-/** A weeping willow `h` tall at the frame's origin (by the canals and the hot stream). */
-export function willow(k: Pick<Kit, 'gb' | 'b'>, h: number, r: () => number): void {
+/** A square limb between two points of the frame (the posed builder places it). */
+function beam(gb: GB, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }, w: number, hex: number): void {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dz = b.z - a.z;
+  const l = Math.hypot(dx, dy, dz) || 1;
+  let sx = -dz;
+  let sz = dx;
+  const sl = Math.hypot(sx, sz);
+  if (sl < 0.05 * l) {
+    sx = 1;
+    sz = 0;
+  } else {
+    sx /= sl;
+    sz /= sl;
+  }
+  // The other side vector: the beam's direction crossed with s.
+  const ux = (dy * sz) / l;
+  const uy = (dz * sx - dx * sz) / l;
+  const uz = (-dy * sx) / l;
+  const h = w / 2;
+  const c = (p: { x: number; y: number; z: number }, i: number, j: number): [number, number, number] => [p.x + (sx * i + ux * j) * h, p.y + uy * j * h, p.z + (sz * i + uz * j) * h];
+  const q: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  for (let k = 0; k < 4; k++) {
+    const [i0, j0] = q[k];
+    const [i1, j1] = q[(k + 1) % 4];
+    gb.quad(c(a, i0, j0), c(a, i1, j1), c(b, i1, j1), c(b, i0, j0), hex, 0.88 + 0.12 * (k % 2));
+  }
+}
+
+/**
+ * A weeping willow `h` tall at the frame's origin (by the canals and the hot stream): a leaning,
+ * forked trunk, a rounded crown, and fine strands of every length hanging from it. `over(x, z)`
+ * (in the frame): is that spot over the road? Strands there stop above car height. Its rolls come
+ * from a stream of its own, so the caller's `r` loses no draw.
+ */
+export function willow(k: Pick<Kit, 'gb' | 'b'>, h: number, r: () => number, over?: (x: number, z: number) => boolean): void {
   const { gb } = k;
   const season = k.b.season;
   const bare = season === 'winter' || k.b.bareTrees === true;
-  const leaf = bare ? 0x6a5a40 : season === 'autumn' ? 0xb8a848 : season === 'spring' ? 0x9cc860 : 0x6a9a40;
+  const snow = bare && (season === 'winter' || k.b.groundKind === 'snow');
+  const leaf = season === 'autumn' ? 0xe0c456 : season === 'spring' ? 0x94b868 : 0x6a9a4e;
+  const own = stream(Math.floor(r() * 1e9), OLD_LOOK ^ 0x77);
+  const hi = rich();
+  const bark = 0x4a3c30;
+  // The trunk leans one way and splits low into two limbs, a twig or two off each.
+  const lean = (own() - 0.5) * 1.1;
+  const dir = own() * Math.PI * 2;
+  const lx = Math.cos(dir);
+  const lz = Math.sin(dir);
+  const at = (t: number, off: number): { x: number; y: number; z: number } => ({ x: lx * (lean * t + off), y: h * t, z: lz * (lean * t + off) });
   gb.surf = SURF.TIMBER;
-  const lean = (r() - 0.5) * 0.6;
-  gb.box(lean * 0.3, h * 0.3, 0, 0.32, h * 0.6, 0.32, 0x4a3a2a);
-  gb.box(lean * 0.8, h * 0.72, 0, 0.22, h * 0.3, 0.22, 0x4a3a2a);
-  // A crown of hanging strands: thin curtains from the top down nearly to the ground.
+  const fork = at(0.32, 0);
+  beam(gb, { x: 0, y: -0.2, z: 0 }, fork, 0.5, bark);
+  const limbs: { x: number; y: number; z: number }[] = [];
+  for (const s of [-1, 1]) {
+    const mid = at(0.55, s * 0.6);
+    const tip = at(0.8 + own() * 0.08, s * (1.3 + own() * 0.5));
+    beam(gb, fork, mid, 0.3, bark);
+    beam(gb, mid, tip, 0.2, bark);
+    limbs.push(mid, tip);
+    if (hi) beam(gb, mid, at(0.72, s * 1.9), 0.1, bark);
+  }
+  const crownC = at(0.74, 0);
+  const R = 0.36 * h;
+  if (snow) {
+    // A little snow along the upper side of the limbs.
+    gb.surf = SURF.PLASTER;
+    for (const q of limbs) gb.box(q.x, q.y + 0.1, q.z, 0.34, 0.07, 0.34, 0xf0f2f4);
+  }
+  if (!bare) {
+    // The crown: a few rounded clumps of leaf, the strands hang from their rim.
+    const n = hi ? 7 : 5;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + own() * 0.5;
+      const d = i === 0 ? 0 : R * (0.5 + own() * 0.25);
+      blob(gb, crownC.x + Math.cos(a) * d, crownC.y + (i === 0 ? 0.3 * R : -0.05 * R + own() * 0.2 * R), crownC.z + Math.sin(a) * d, R * (i === 0 ? 0.7 : 0.55), mul(leaf, 0.95 + own() * 0.2), mul(leaf, 0.92), 1.05, 6);
+    }
+  }
+  // Strands: thin ribbons that bend out and back, long and short, calm greens (bare: thin twigs).
   gb.surf = SURF.GRAIN;
-  const n = rich() ? 14 : 8;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + r() * 0.3;
-    const R = 1.1 + r() * 1.0;
-    const x = lean * 0.8 + Math.cos(a) * R;
-    const z = Math.sin(a) * R;
-    const top = h - r() * 0.6;
-    const len = (bare ? 0.55 : 0.75) * h + r() * 0.8;
-    const wd = bare ? 0.18 : 0.6;
+  const strands = hi ? 52 : 22;
+  for (let i = 0; i < strands; i++) {
+    const a = (i / strands) * Math.PI * 2 + own() * 0.6;
+    const rim = R * (0.6 + own() * 0.6);
+    const x = crownC.x + Math.cos(a) * rim;
+    const z = crownC.z + Math.sin(a) * rim;
+    const top = crownC.y - R * 0.35 - own() * R * 0.2 + (1 - rim / R) * R * 0.3;
+    let len = (bare ? 0.4 : 0.22) * h + own() * 0.36 * h;
+    // Over the road they hang no lower than above a car.
+    const floor = over?.(x, z) ? 2.9 : 0.35;
+    len = Math.min(len, top - floor);
+    if (len < 0.4) continue;
+    const wd = bare ? 0.025 : 0.11 + own() * 0.07;
     const tx = -Math.sin(a) * wd;
     const tz = Math.cos(a) * wd;
-    const col = mul(leaf, 0.85 + r() * 0.3);
-    gb.quad([x - tx, top, z - tz], [x + tx, top, z + tz], [x * 1.12 + tx * 0.6, top - len, z * 1.12 + tz * 0.6], [x * 1.12 - tx * 0.6, top - len, z * 1.12 - tz * 0.6], col);
+    const out = 0.12 + own() * 0.12;
+    const ox = Math.cos(a) * out;
+    const oz = Math.sin(a) * out;
+    const col = mul(bare ? 0x5a4a38 : leaf, 0.85 + own() * 0.3);
+    const tipCol = bare ? col : mixc(col, 0xa8b060, 0.3);
+    const m = len * 0.5;
+    gb.quad([x - tx, top, z - tz], [x + tx, top, z + tz], [x + ox + tx * 0.8, top - m, z + oz + tz * 0.8], [x + ox - tx * 0.8, top - m, z + oz - tz * 0.8], col);
+    gb.tri([x + ox - tx * 0.8, top - m, z + oz - tz * 0.8], [x + ox + tx * 0.8, top - m, z + oz + tz * 0.8], [x + ox * 0.4, top - len, z + oz * 0.4], tipCol);
   }
-  // The top of the crown.
-  gb.surf = SURF.GRAIN;
-  gb.box(lean * 0.8, h - 0.1, 0, 2.4, 0.5, 2.4, mul(leaf, 0.8));
 }
 
 /** Draws a prop of the old quarters. Returns false for a kind it does not know. */
@@ -487,7 +565,12 @@ export function drawOldProp(k: Kit, p: Plot, q: PropPart): boolean {
       return true;
     }
     case 'willow':
-      willow(k, q.h, r);
+      willow(k, q.h, r, (lx, lz) => {
+        const c = toWorld(p.x, p.z, p.rot, q.lx, q.lz);
+        const w = toWorld(c.x, c.z, p.rot, lx, lz);
+        const ni = k.road.nearestIndex(w.x, w.z);
+        return ni >= 0 && k.road.distanceToRoad(w.x, w.z) < k.road.halfAt(ni) + 0.8;
+      });
       return true;
     case 'bukewall': {
       const along = q.w >= q.d;
