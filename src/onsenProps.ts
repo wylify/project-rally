@@ -8,7 +8,7 @@ import type { Plot } from './fabric';
 import { mul } from './nipponHouses';
 import { stream } from './noise';
 import { evening, groundPool, pool } from './onsenGlow';
-import { deepSnow, SNOW_EDGE, SNOW_TOP } from './onsenHouses';
+import { deepSnow, paperLamp, SNOW_EDGE, SNOW_TOP } from './onsenHouses';
 import { settings } from './settings';
 import type { PropPart } from './townKit';
 import type { Kit } from './townKitMesh';
@@ -58,6 +58,100 @@ export function lampPost(k: Pick<Kit, 'gb' | 'win' | 'b'>, x: number, y: number,
   }
 }
 
+/** A low light on a creek's kerb: a small stone house with a glowing window (kept dim: it stands by the road). */
+export function kerbLight(k: Pick<Kit, 'gb' | 'win' | 'b'>, x: number, y: number, z: number): void {
+  const { gb, win } = k;
+  const on = evening(k.b) >= 0.3;
+  gb.surf = SURF.STONE;
+  gb.box(x, y + 0.07, z, 0.26, 0.14, 0.26, 0x8a847a);
+  win.surf = SURF.PLASTER;
+  const w = 0.1;
+  const P: [number, number][] = [[-w, -w], [w, -w], [w, w], [-w, w]];
+  for (let i = 0; i < 4; i++) {
+    const [ax, az] = P[i];
+    const [bx, bz] = P[(i + 1) % 4];
+    win.quad([x + ax, y + 0.14, z + az], [x + bx, y + 0.14, z + bz], [x + bx, y + 0.34, z + bz], [x + ax, y + 0.34, z + az], on ? 0xe8a050 : 0xb8b0a0);
+  }
+  gb.quad([x - 0.19, y + 0.35, z + 0.19], [x + 0.19, y + 0.35, z + 0.19], [x + 0.19, y + 0.35, z - 0.19], [x - 0.19, y + 0.35, z - 0.19], 0x7a746a);
+  if (deepSnow(k.b)) {
+    gb.surf = SURF.SNOW;
+    gb.box(x, y + 0.43, z, 0.34, 0.16, 0.34, SNOW_EDGE, SNOW_TOP);
+  }
+}
+
+export type WalkThing = 'bench' | 'barrels' | 'planter' | 'stall' | 'steambox';
+/** Length along the walk of each (m); none is deeper than 1.1. */
+export const WALK_LEN: Record<WalkThing, number> = { bench: 1.7, barrels: 1.8, planter: 1.2, stall: 2.6, steambox: 1.5 };
+
+/** Something on the outer edge of a far walk, in the builder's frame (local z toward the creek). */
+export function walkThing(k: Pick<Kit, 'gb' | 'win' | 'b'>, kind: WalkThing, r: () => number): void {
+  const { gb, win } = k;
+  const ev = evening(k.b);
+  const snow = deepSnow(k.b);
+  const cap = (x: number, y: number, z: number, w: number, d: number, h = 0.16) => {
+    if (!snow) return;
+    gb.surf = SURF.SNOW;
+    gb.box(x, y + h / 2, z, w, h, d, SNOW_EDGE, SNOW_TOP);
+  };
+  switch (kind) {
+    case 'bench':
+      gb.surf = SURF.BOARDS;
+      gb.box(0, 0.42, 0, 1.6, 0.08, 0.5, 0x6a4a30);
+      for (const s of [-1, 1]) gb.box(s * 0.65, 0.19, 0, 0.1, 0.38, 0.42, 0x3a2a20);
+      if (snow) cap(0, 0.46, 0, 1.62, 0.52, 0.2);
+      else {
+        gb.surf = SURF.PLASTER;
+        gb.box(0, 0.475, 0, 1.2, 0.03, 0.52, 0xb0302a);
+      }
+      break;
+    case 'barrels':
+      gb.surf = SURF.PLASTER;
+      for (let i = 0; i < 3; i++) gb.cylinder((i - 1) * 0.58, 0, 0.27, 0, 0.56, 0xe0d4b8, 0, 0, 7);
+      for (let i = 0; i < 2; i++) gb.cylinder((i - 0.5) * 0.58, 0, 0.27, 0.57, 1.12, 0xe8dcc0, 0, 0, 7);
+      for (let i = 0; i < 3; i++) gb.quad([(i - 1) * 0.58 - 0.15, 0.16, 0.28], [(i - 1) * 0.58 + 0.15, 0.16, 0.28], [(i - 1) * 0.58 + 0.15, 0.42, 0.28], [(i - 1) * 0.58 - 0.15, 0.42, 0.28], [0xb0302a, 0x1f3a6a, 0x2a2a30][Math.floor(r() * 3)]);
+      cap(0, 1.12, 0, 1.0, 0.5);
+      break;
+    case 'planter':
+      drawPlanter(k, 1.1, 0.45, r);
+      break;
+    case 'steambox':
+      drawSteamBox(k, 1.3, 0.6);
+      break;
+    case 'stall': {
+      // A shallow stall: counter with goods, a lit board behind, a striped awning toward the walk.
+      const w = 2.4;
+      const a = [0xa83428, 0x2a4a7a, 0x2f6a4a, 0xc88a3a][Math.floor(r() * 4)];
+      gb.surf = SURF.BOARDS;
+      gb.box(0, 0.42, 0.1, w, 0.84, 0.5, 0x7a5a3c);
+      gb.surf = SURF.PLASTER;
+      for (let i = 0; i < 5; i++) gb.box(-0.95 + i * 0.47, 0.9, 0.1, 0.36, 0.12 + r() * 0.1, 0.36, [0xe8c050, 0xc8402a, 0xe8e0d0, 0x5a8a4a, 0x8a5a3a][Math.floor(r() * 5)]);
+      win.surf = SURF.PLASTER;
+      win.quad([-w / 2, 0.95, -0.4], [w / 2, 0.95, -0.4], [w / 2, 1.95, -0.4], [-w / 2, 1.95, -0.4], ev >= 0.3 ? 0xd8923c : 0x5a4a38);
+      gb.surf = SURF.TIMBER;
+      for (const x of [-1, 1]) for (const z of [-0.42, 0.5]) gb.box((x * w) / 2, 1.05, z, 0.07, 2.1, 0.07, 0x4a3628);
+      gb.surf = SURF.PLASTER;
+      for (let i = 0; i < 5; i++) {
+        const x0 = -w / 2 - 0.1 + (i * (w + 0.2)) / 5;
+        const x1 = x0 + (w + 0.2) / 5;
+        gb.quad([x0, 2.0, 0.75], [x1, 2.0, 0.75], [x1, 2.4, -0.5], [x0, 2.4, -0.5], i % 2 ? 0xeee6d6 : a);
+        gb.quad([x0, 1.84, 0.75], [x1, 1.84, 0.75], [x1, 2.0, 0.75], [x0, 2.0, 0.75], i % 2 ? 0xeee6d6 : a, 0.9);
+      }
+      if (snow) {
+        gb.surf = SURF.SNOW;
+        gb.quad([-w / 2 - 0.12, 2.18, 0.72], [w / 2 + 0.12, 2.18, 0.72], [w / 2 + 0.12, 2.6, -0.5], [-w / 2 - 0.12, 2.6, -0.5], SNOW_TOP);
+        gb.quad([-w / 2 - 0.12, 1.98, 0.8], [w / 2 + 0.12, 1.98, 0.8], [w / 2 + 0.12, 2.18, 0.72], [-w / 2 - 0.12, 2.18, 0.72], SNOW_EDGE);
+      }
+      paperLamp(k, -w / 2 + 0.2, 1.6, 0.7, true);
+      paperLamp(k, w / 2 - 0.2, 1.6, 0.7, true);
+      if (ev >= 0.3) {
+        const c = gb.world([0, 0.1, 1.1]);
+        groundPool(c[0], c[1], c[2], 2.4, 0xff9c44, 0.4);
+      }
+      break;
+    }
+  }
+}
+
 /** Draws a prop of the onsen street. Returns false for a kind it leaves to the old quarters' own. */
 export function drawOnsenProp(k: Kit, p: Plot, q: PropPart): boolean {
   const { gb, win } = k;
@@ -89,32 +183,41 @@ export function drawOnsenProp(k: Kit, p: Plot, q: PropPart): boolean {
       }
       return true;
     }
-    case 'steambox': {
-      // A wooden box over the hot pipe, eggs and greens steaming in it, its lid ajar; pipes into the ground.
-      gb.surf = SURF.STONE;
-      gb.box(0, 0.2, 0, q.w + 0.2, 0.4, q.d + 0.15, 0x86817a);
-      gb.surf = SURF.BOARDS;
-      gb.box(0, 0.62, 0, q.w, 0.45, q.d, 0x8a6a48);
-      gb.quad([-q.w / 2, 0.9, q.d / 2], [q.w * 0.3, 0.9, q.d / 2], [q.w * 0.3, 1.12, -q.d / 2], [-q.w / 2, 1.12, -q.d / 2], 0xa08058);
-      gb.surf = SURF.METAL;
-      gb.box(q.w / 2 + 0.12, 0.5, 0, 0.09, 1.0, 0.09, 0x9a5a3a);
-      gb.box(q.w / 2 - 0.1, 0.98, 0, 0.5, 0.08, 0.08, 0x9a5a3a);
+    case 'steambox':
+      drawSteamBox(k, q.w, q.d);
       return true;
-    }
-    case 'planter': {
-      gb.surf = SURF.BOARDS;
-      gb.box(0, 0.2, 0, q.w, 0.4, q.d, 0x5a4230);
-      gb.surf = snow ? SURF.SNOW : SURF.GRAIN;
-      const leaf = k.b.season === 'autumn' ? 0x9a5a2a : k.b.season === 'winter' ? 0x3a5a3a : 0x4a7a36;
-      const n = rich() ? 3 : 1;
-      for (let i = 0; i < n; i++) {
-        const x = (i - (n - 1) / 2) * (q.w / n);
-        const s = 0.3 + r() * 0.22;
-        gb.box(x, 0.4 + s * 0.6, 0, s, s * 1.2, s * 0.9, mul(leaf, 0.85 + r() * 0.3), snow ? SNOW_TOP : leaf);
-      }
+    case 'planter':
+      drawPlanter(k, q.w, q.d, r);
       return true;
-    }
     default:
       return false;
+  }
+}
+
+/** A wooden box over the hot pipe, eggs and greens steaming in it, its lid ajar; pipes into the ground. */
+function drawSteamBox(k: Pick<Kit, 'gb'>, w: number, d: number): void {
+  const { gb } = k;
+  gb.surf = SURF.STONE;
+  gb.box(0, 0.2, 0, w + 0.2, 0.4, d + 0.15, 0x86817a);
+  gb.surf = SURF.BOARDS;
+  gb.box(0, 0.62, 0, w, 0.45, d, 0x8a6a48);
+  gb.quad([-w / 2, 0.9, d / 2], [w * 0.3, 0.9, d / 2], [w * 0.3, 1.12, -d / 2], [-w / 2, 1.12, -d / 2], 0xa08058);
+  gb.surf = SURF.METAL;
+  gb.box(w / 2 + 0.12, 0.5, 0, 0.09, 1.0, 0.09, 0x9a5a3a);
+  gb.box(w / 2 - 0.1, 0.98, 0, 0.5, 0.08, 0.08, 0x9a5a3a);
+}
+
+function drawPlanter(k: Pick<Kit, 'gb' | 'b'>, w: number, d: number, r: () => number): void {
+  const { gb } = k;
+  const snow = deepSnow(k.b);
+  gb.surf = SURF.BOARDS;
+  gb.box(0, 0.2, 0, w, 0.4, d, 0x5a4230);
+  gb.surf = snow ? SURF.SNOW : SURF.GRAIN;
+  const leaf = k.b.season === 'autumn' ? 0x9a5a2a : k.b.season === 'winter' ? 0x3a5a3a : 0x4a7a36;
+  const n = rich() ? 3 : 1;
+  for (let i = 0; i < n; i++) {
+    const x = (i - (n - 1) / 2) * (w / n);
+    const s = 0.3 + r() * 0.22;
+    gb.box(x, 0.4 + s * 0.6, 0, s, s * 1.2, s * 0.9, mul(leaf, 0.85 + r() * 0.3), snow ? SNOW_TOP : leaf);
   }
 }

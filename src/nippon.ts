@@ -663,6 +663,7 @@ class Scene {
       solid: (x, z, r, h) => this.solid(x, z, r, h),
       solidBox: (cx, cz, rot, hw, hd, y1) => this.solidBox(cx, cz, rot, hw, hd, y1),
       claim: (x, z, r) => this.claim(x, z, r),
+      free: (x, z, i, margin) => this.free(x, z, i, margin),
       puff: (x, y, z, s, h, r0, r1, alpha) => this.puff(x, y, z, s, h, r0, r1, alpha),
     });
   }

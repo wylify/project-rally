@@ -682,7 +682,7 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
           const pd = Math.min(dep, fit.depth);
           const pc = { x: (p0.x + p1.x) / 2 - (fx * pd) / 2, z: (p0.z + p1.z) / 2 - (fz * pd) / 2 };
           // (No flight of steps into a pole: there the pad lies a step over the street at most.)
-          if (fit.face > PAD_STEP && out.poles.some((q) => Math.abs((q.x - c.x) * fx + (q.z - c.z) * fz - dep / 2 - 1.2) < 1.8 && Math.abs((q.x - c.x) * ex + (q.z - c.z) * ez) < w / 2 + 0.6)) {
+          if (fit.face > PAD_STEP && out.poles.some((q) => Math.abs((q.x - c.x) * fx + (q.z - c.z) * fz - dep / 2 - 1.6) < 2.6 && Math.abs((q.x - c.x) * ex + (q.z - c.z) * ez) < w / 2 + 1.4)) {
             fit.y = Math.max(fit.street + PAD_STEP, lines[0].hi - 0.6);
             fit.face = fit.y - fit.street;
           }
