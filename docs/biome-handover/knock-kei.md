@@ -64,3 +64,30 @@ identical to 7060a9c's; tyre bench identical to 7060a9c's; crash bench and trail
 
 Not looked at in the browser: hitting a mirror, bus stop, bike rack or post box; endless mode; LOW graphics;
 the sound of the hits.
+
+## Round 2 (alpha6): rounder cars, real willows
+
+Shots: `v2-models.jpg` (all nine models), `v2-street-cars.jpg` (a car park by day), `v2-willows.jpg` (winter, autumn, summer, left to right).
+
+**Cars** (`src/parkedCars.ts`, rewritten). Bodies are lofted from side-profile stations with chamfered sills and
+shoulders, a sloped bonnet and screens, a tucked-in glasshouse with pillars and a cambered roof, rounded ends
+(three steps in), bumpers that wrap the corners, lamps set in the end face, dark arches with the tyres a little
+proud, mirrors and door seams. New model: a small square kei 4x4 (flared arches, spare on the tailgate).
+Triangles a car: about 250 before, now 590-690 on HIGH and 390-460 below (fewer stations, 6-sided tyres, no
+arches or seams). Still merged into the town builders, so no draw calls. Footprints and colliders are untouched.
+Adding the model changes which model some spots get (the weights moved), but the draws a spot takes are the same.
+`scripts/town-audit.ts 2`: 0 cars hit by anything solid.
+
+People inside parked cars (ironworks `seed:8019`): not reproduced in the audit any more (it does not count people),
+and the cause is not in code I own: spectators come from `crowdStand()` (roadside-2, `stage.ts`/`endless.ts`) and do
+not test the parked-car spots. A test against `placeSlots` cars there would fix it. Not verified.
+
+**Willows** (`willow()` in `src/nipponOldMesh.ts`, with a local `beam` helper because `highlandMesh.beam` takes world
+points). A leaning trunk that forks into two limbs, a crown of 5-7 rounded clumps, 22-52 drooping ribbon strands of
+every length (bending out and back, tips yellower). Calmer greens, yellow in autumn; in winter bare limbs, thin
+twigs and a little snow on the limbs. Strands over the road stop 2.9 m above it (a new optional 4th argument `over`
+that `drawOldProp` fills from `k.road`); the rolls come from a stream seeded by one draw of the caller's `r`. No
+alpha-cut leaf cards: that needs another material, so thin geometry stands in for them. About 400 triangles a tree.
+
+Unverified: willows in the real old town (shown on a test platform only: no old-town seed was driven), the winter
+snow (barely visible at that distance), LOW graphics in the browser.
