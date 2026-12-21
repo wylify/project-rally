@@ -999,7 +999,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const j = wj0 + lj;
         const g = j * nx + i;
         const l = lj * lnx + li;
-        height[l] = H[g];
+        height[l] = stage.meshY ? stage.meshY(stage.ox + i * CELL, stage.oz + j * CELL, H[g]) : H[g];
         dist[l] = stage.dist[g];
         cellLook(i, j, gNor, gCol, gMix, l);
       }
@@ -1392,7 +1392,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
             drape.tri(b2, d, cc);
           }
         }
-        if (lines && (stage.roadKindAt(r * step) ?? b.roadKind) === 'tarmac') lines.paint(drape, b, lineRows[r], lineRows[r + 1], deck ? 0.03 + 0.012 : undefined);
+        if (lines && (stage.roadKindAt(r * step) ?? b.roadKind) === 'tarmac' && !stage.pavedAt?.(r * step)) lines.paint(drape, b, lineRows[r], lineRows[r + 1], deck ? 0.03 + 0.012 : undefined);
       }
       const midI = ((r0 + r1) >> 1) * step;
       const mk = stage.roadKindAt(midI);

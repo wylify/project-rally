@@ -700,7 +700,7 @@ export class EndlessView {
         const idx = j * TV + i;
         const x = t.x0 + i * CELL;
         const z = t.z0 + j * CELL;
-        const y = t.height[idx];
+        const y = tr.meshY ? tr.meshY(x, z, t.height[idx]) : t.height[idx];
         const k = idx * 3;
         pos[k] = x;
         pos[k + 1] = y;
@@ -930,7 +930,7 @@ export class EndlessView {
         const into = rows[r] < cut ? drape : after;
         this.stripAt(into, verts.slice(r * C, (r + 1) * C), verts.slice((r + 1) * C, (r + 2) * C), rows[r], 'road');
         const bm = tr.biomeAt(rows[r]);
-        if (hasLines(bm) && bm.roadKind === 'tarmac' && this.drawRoadAt(rows[r]) && this.drawRoadAt(rows[r + 1])) lines.paint(into, bm, lineRow(r), lineRow(r + 1));
+        if (hasLines(bm) && bm.roadKind === 'tarmac' && !tr.pavedAt?.(rows[r]) && this.drawRoadAt(rows[r]) && this.drawRoadAt(rows[r + 1])) lines.paint(into, bm, lineRow(r), lineRow(r + 1));
       }
       if (after === drape) {
         if (drape.attr[0].length) group.add(new THREE.Mesh(drape.geometry(['color', 'uv']), kit.roadMat(midPal.sheen, mb.roadKind)));

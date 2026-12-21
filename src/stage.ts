@@ -27,7 +27,7 @@ import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import type { Fullness } from './districts';
-import { streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
+import { creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
@@ -937,11 +937,16 @@ export class Stage implements Track {
     // Old-town: an onsen street's hot stream (nipponStream.ts) keeps plots and streets off its banks.
     const sh: StreamHost = { road: this, districtAt: (i) => districtAt(full, i), density: (i) => densityAt(full, i), stage: true };
     const onsenSt = !!full?.districts.some((d) => d.kind === 'onsenstreet');
+    // (Its creek is planned whole first: everything laid next keeps off it.)
+    if (onsenSt) planCreeks(sh, this.startIndex - 40, this.finishIndex + 40);
     this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, {
       blocked: (x, z) => this.blockedByStructure(x, z) || this.yardBlocks(x, z) || (onsenSt && streamBlocks(sh, x, z)),
       footbridges: this.yards?.footbridges,
       setback: onsenSt ? (i, side) => streamSetback(sh, i, side) : undefined,
+      creek: onsenSt ? (x, z) => creekCovers(sh, x, z, 0.4) : undefined,
     });
+    // Old quarters: their road is paved in stone in whole runs (side streets and road lines follow it).
+    if (full?.districts.some((d) => d.kind === 'oldtown' || d.kind === 'matsuri' || d.kind === 'onsenstreet')) this.pavedAt = (i) => pavedAt(sh, i);
     // Town-layout-2: the side streets' own levels, and the ground under the streets, lots and
     // forecourts set to the surfaces drawn on it (townGround.ts), so the car drives on what it sees.
     if (this.biome.family) {
@@ -960,6 +965,14 @@ export class Stage implements Track {
         const j = (key % 2097152) - (1 << 20) - oj;
         if (i >= 0 && j >= 0 && i < this.nx && j < this.nz) this.height[j * this.nx + i] = y;
       }
+    }
+    // The creek: the car feels its sunken bed, the terrain mesh is drawn lowered round it, the
+    // forecourts behind it start at its far walk, and scenery keeps off it.
+    if (onsenSt && creekRuns(sh).length) {
+      this.creekHost = sh;
+      this.meshY = (x, z, y) => (creekNear(sh, x, z) ? creekMeshY(sh, x, z, y) : y);
+      this.creekFront = (x, z) => creekFront(sh, x, z);
+      for (const k of creekKeeps(sh)) this.fabricIndex.keep(k);
     }
     // Town-layout-4: the flights, gates and footbridge stairs keep their ground (rails, bales, chevrons
     // and scenery stay off it, the poles move along).
@@ -3396,6 +3409,10 @@ export class Stage implements Track {
   heightAt(x: number, z: number): number {
     let h = this.cellSample(this.height, x, z);
     if (Number.isNaN(h)) h = this.terrainRaw(x, z);
+    if (this.creekHost) {
+      const c = creekHeightAt(this.creekHost, x, z);
+      if (!Number.isNaN(c)) return c;
+    }
     if (this.bridges.length) {
       // The slab is drawn 0.45 m wider than the driving width (parapets stand on it).
       const d = this.deckAt(x, z, 0.45);
@@ -3409,9 +3426,22 @@ export class Stage implements Track {
 
   /** Height of the terrain only (under bridges too). */
   groundAt(x: number, z: number): number {
+    if (this.creekHost) {
+      const c = creekHeightAt(this.creekHost, x, z);
+      if (!Number.isNaN(c)) return c;
+    }
     const h = this.cellSample(this.height, x, z);
     return Number.isNaN(h) ? this.terrainRaw(x, z) : h;
   }
+
+  /** Old-town (nipponStream.ts): the onsen street's creek, when the stage has one. */
+  creekHost: StreamHost | null = null;
+  /** The terrain mesh's height at a vertex (lowered round a creek), when set. */
+  meshY?: (x: number, z: number, y: number) => number;
+  /** Is road sample i paved in stone (old quarters), when set. */
+  pavedAt?: (i: number) => boolean;
+  /** Behind a creek: where a plot's forecourt starts, out from the road's edge (townKit.ts `setbackAt`). */
+  creekFront?: (x: number, z: number) => number;
 
   /** Height the wheels feel: ground plus small surface bumps. */
   physicsHeightAt(x: number, z: number, bumpiness: number): number {
@@ -3496,6 +3526,10 @@ export class Stage implements Track {
     if (this.fords.length) {
       const depth = this.fordDepth(x, z);
       if (depth > 0) return { surface: FORD_WATER, onRoad, dist: d, depth };
+    }
+    if (this.creekHost) {
+      const w = creekWater(this.creekHost, x, z);
+      if (w) return { surface: FORD_WATER, onRoad: false, dist: d, depth: w.depth };
     }
     if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06) return { surface: SURF_WATER, onRoad, dist: d };
     const br = this.bridges.length ? this.bridgeOn(x, z) : null;

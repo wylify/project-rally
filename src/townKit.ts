@@ -262,7 +262,9 @@ export function toLocal(p: Plot, x: number, z: number): { lx: number; lz: number
 export function setbackAt(p: Plot, road: FabricRoad, lx: number): number {
   const f = toWorld(p.x, p.z, p.rot, lx, p.d / 2);
   const ni = road.nearestIndex(f.x, f.z);
-  return Math.max(0, road.distanceToRoad(f.x, f.z) - road.halfAt(ni < 0 ? p.i : ni));
+  // (Old-town: behind an onsen street's creek the forecourt starts at its far walk, nipponStream.ts.)
+  const creek = (road as { creekFront?(x: number, z: number): number }).creekFront?.(f.x, f.z) ?? 0;
+  return Math.max(0, road.distanceToRoad(f.x, f.z) - road.halfAt(ni < 0 ? p.i : ni) - creek);
 }
 
 /**

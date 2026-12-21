@@ -350,6 +350,8 @@ class Grid {
 export interface FabricOptions {
   /** Ground that must stay clear (tunnels, fords, bridges, landmarks...). */
   blocked?: (x: number, z: number) => boolean;
+  /** Old-town: on an onsen street's creek or its walks (nipponStream.ts): no parked car or street furniture there. */
+  creek?: (x: number, z: number) => boolean;
   /** Plots already laid nearby (the stretch before, on an endless road). */
   prior?: Plot[];
   /** First plot id (so ids stay unique along an endless road). */
@@ -601,6 +603,8 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
       const slot: Slot = { x: q.x, z: q.z, rot: p.rot + (r() < 0.5 ? 0 : Math.PI / 2), kind: set > 3.5 && p.kind !== 'garden' && r() < 0.5 ? 'car' : 'small', plot: p.id };
       const ni = o.footbridges?.length ? road.nearestIndex(q.x, q.z) : -1;
       if (ni >= 0 && inFootbridge(o.footbridges!, ni, road.distanceToRoad(q.x, q.z), road.halfAt(ni))) continue;
+      // (After its draws: lands without a creek roll the same numbers.)
+      if (o.creek?.(q.x, q.z)) continue;
       out.slots.push(slot);
     }
   }
