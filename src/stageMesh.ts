@@ -31,7 +31,7 @@ import { addLandmarks } from './landmarkMesh';
 import { addDecor } from './asianMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footing, paletteFor } from './structures';
 import { surfaceAtlas } from './atlas';
-import { mapleCards, roadSide, sakuraCards, sakuraShape, setTreeRoad, sugiCards, type SakuraKind } from './nipponTrees';
+import { mapleCards, roadSide, sakuraCards, sakuraShape, setTreeRoad, sugiCards, willowShape, type SakuraKind } from './nipponTrees';
 import { alongCreek, noGrowth } from './nipponStream';
 import { settings } from './settings';
 import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
@@ -332,6 +332,8 @@ export interface CardInst extends Inst {
   wind: number;
   /** A garden tree: a sakura that keeps the field shape and is not turned to the road. */
   free?: boolean;
+  /** A willow (nipponTrees.ts `willowShape`), bare branches with or without snow on them. */
+  willow?: { snow: boolean; road: boolean; bare: boolean };
 }
 
 /** Keeps each sakura shape's instances apart from the cards and each other. */
@@ -361,6 +363,7 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
       // Coarser cells for these, so three shapes don't mean three times the draw calls.
       k = (Math.floor(it.x / (cell * 2)) + 500) * 1000 + Math.floor(it.z / (cell * 2)) + 500 + SAKURA_KEY[kind];
     }
+    if (it.willow) k += it.willow.road ? 5e9 : 4e9;
     let g = groups.get(k);
     if (!g) groups.set(k, (g = []));
     g.push(i);
@@ -374,7 +377,9 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
   const out: THREE.InstancedMesh[] = [];
   for (const g of groups.values()) {
     const kind = kinds[g[0]] ?? null;
-    const geo = (kind ? sakuraShape(kind, settings.graphics !== 'high') : unitCard).clone();
+    const low = settings.graphics !== 'high';
+    const willow = list[g[0]].willow;
+    const geo = (willow ? willowShape(low, willow.snow, willow.road, willow.bare) : kind ? sakuraShape(kind, low) : unitCard).clone();
     const card = new Float32Array(g.length * 4);
     const dim = new Float32Array(g.length * 3);
     const mesh = new THREE.InstancedMesh(geo, mat, g.length);
@@ -382,7 +387,7 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
       const it = list[li];
       q.setFromAxisAngle(up, yaws[li] ?? it.rot);
       // Every other sakura is mirrored across its reach: two trees from one.
-      sc.set(it.s, it.s * (it.sy ?? 1), kind && (it.rot * 3.7) % 1 < 0.5 ? -it.s : it.s);
+      sc.set(it.s, it.s * (it.sy ?? 1), (kind || willow) && Math.abs(it.rot * 3.7) % 1 < 0.5 ? -it.s : it.s);
       p.set(it.x, it.y, it.z);
       mesh.setMatrixAt(i, m4.compose(p, q, sc));
       mesh.setColorAt(i, it.tint ?? c.setScalar(it.bright ?? 1));

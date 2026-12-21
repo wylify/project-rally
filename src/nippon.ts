@@ -37,7 +37,7 @@ import type { Plume } from './plume';
 import { inFootbridge } from './yards';
 import { evenGround, SIGN_GROUND, THING_GROUND, type GroundRule } from './roadside';
 import type { Crown, CrownSource } from './petals';
-import { gardenTrees, matsuCard } from './nipponTrees';
+import { gardenTrees, matsuCard, NIPPON_DIM, willowCard } from './nipponTrees';
 import { NIPPON_HOOKS, jizo, redBridges, seasonOf, stoneLantern } from './nipponMesh';
 import { boathouse, busStop, castle, chevron, cornerMirror, hokora, moss, persimmon, picnic, scarecrow, shrineSteps, swanBoat } from './nipponSites';
 
@@ -65,7 +65,7 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
   private headAcc = 0;
   private lastHead = NaN;
   private time = 0;
-  private cardSet: { mat: THREE.Material; rects: Map<Species, [number, number, number, number][]>; matsu: [number, number, number, number] } | null = null;
+  private cardSet: ReturnType<Nippon['cards']> | null = null;
   /** Stretches whose trees already stand in the road's collision grid. */
   private solidDone = new Set<number>();
   /** The road samples of each stretch's corner mirrors, by stretch number. */
@@ -146,7 +146,7 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
   // ------------------------------------------------------------------ what scenery needs of the module
 
   /** The cards of the tree kinds this module plants, packed once. */
-  cards(): { mat: THREE.Material; rects: Map<Species, [number, number, number, number][]>; matsu: [number, number, number, number] } {
+  cards(): { mat: THREE.Material; rects: Map<Species, [number, number, number, number][]>; matsu: [number, number, number, number]; willow: [number, number, number, number] } {
     if (this.cardSet) return this.cardSet;
     const b = this.b;
     const kinds: Species[] = ['sakura', 'sugi', 'leafy'];
@@ -159,12 +159,13 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
     }
     // (Last: the garden pine, which is no species of its own.)
     texs.push(matsuCard(b.seed + 28, b.trunkColor, b.groundKind === 'snow'));
+    texs.push(willowCard(b));
     const atlas = T.packCards(texs);
     for (const t of texs) t.dispose();
     const mat = retroMaterial({ map: atlas.tex, cards: true, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1 });
     const rects = new Map<Species, [number, number, number, number][]>();
     for (const [sp, idx] of at) rects.set(sp, idx.map((i) => atlas.rects[i]));
-    return (this.cardSet = { mat, rects, matsu: atlas.rects[atlas.rects.length - 1] });
+    return (this.cardSet = { mat, rects, matsu: atlas.rects[atlas.rects.length - 2], willow: atlas.rects[atlas.rects.length - 1] });
   }
 
   // Helpers the scene reads.
@@ -344,6 +345,10 @@ class Scene {
     return gardenTrees.splice(0).map((t) => {
       // A look of its own from where it stands.
       const hash = Math.abs(Math.sin(t.x * 12.9898 + t.z * 78.233) * 43758.5453) % 1;
+      if (t.kind === 'willow') {
+        const [w, h] = NIPPON_DIM.willow;
+        return { x: t.x, y: t.y - 0.05, z: t.z, rot: t.yaw ?? hash * 6.28, s: t.h / h, bright: 0.92 + hash * 0.16, card: set.willow, w, h, wind: 0.45, free: true, willow: { snow: this.b.groundKind === 'snow', road: t.over === true, bare: this.b.bareTrees === true || this.b.season === 'winter' } };
+      }
       const rects = set.rects.get(t.kind === 'sakura' ? 'sakura' : 'leafy')!;
       const card = t.kind === 'matsu' ? set.matsu : rects[Math.floor(hash * rects.length)];
       const [w, h] = t.kind === 'sakura' ? TREE_DIM.sakura : t.kind === 'maple' ? TREE_DIM.leafy : [5, 5];

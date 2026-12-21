@@ -58,7 +58,7 @@ function card(c: HTMLCanvasElement, boost = 1.14): THREE.Texture {
 }
 
 /** Sizes of the cards in metres (width, height): the card shader scales a unit shape to these. */
-export const NIPPON_DIM = { sakura: [9.6, 8.6] as [number, number], sugi: [3.6, 17] as [number, number] };
+export const NIPPON_DIM = { sakura: [9.6, 8.6] as [number, number], sugi: [3.6, 17] as [number, number], willow: [6.6, 7] as [number, number] };
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -603,6 +603,233 @@ export function matsuCard(seed: number, trunk: number, snow: boolean): THREE.Tex
   return card(c);
 }
 
+// ---------------------------------------------------------------------- willow
+
+/** The willow's sheet: the bark strip (snow at its foot), four curtains of hanging strands, four leafy sprays. */
+const WILLOW_SNOW = 238;
+const STRAND = { x: 52, w: 50, h: 198 };
+const SPRAY = { y: 202, h: 52 };
+
+/** `leaf` null: bare, only the fine hanging twigs. */
+export function willowSheet(seed: number, leaf: { light: number; mid: number; deep: number } | null, trunk: number, snow: boolean): THREE.Texture {
+  const [c, ctx] = makeCanvas(SHEET, SHEET);
+  const rnd = mulberry32(seed);
+  barkStrip(ctx, rnd, mix(trunk, 0x5a4c3c, 0.6), snow);
+  ctx.fillStyle = rgb(0.93, 0.95, 0.98);
+  ctx.fillRect(BARK.x, WILLOW_SNOW, BARK.w, SHEET - WILLOW_SNOW);
+  const twig = hex(leaf ? 0x6a6838 : mix(trunk, 0x4a4038, 0.75));
+  const cols = leaf ? [hex(leaf.light), hex(leaf.mid), hex(leaf.mid), hex(leaf.deep)] : [];
+  ctx.lineCap = 'round';
+  for (let k = 0; k < 4; k++) {
+    const x0 = STRAND.x + k * STRAND.w;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, 0, STRAND.w - 1, STRAND.h);
+    ctx.clip();
+    // Strands of every length, each from the very top of the card, where the branch is.
+    const n = leaf ? 8 : 4;
+    for (let i = 0; i < n; i++) {
+      const sx = x0 + 4 + ((i + 0.2 + rnd() * 0.6) * (STRAND.w - 9)) / n;
+      const len = STRAND.h * (leaf ? 0.45 + 0.53 * rnd() : 0.25 + 0.7 * rnd());
+      const bend = (rnd() - 0.5) * 7;
+      const X = (y: number) => sx + bend * Math.sin((y / STRAND.h) * 3) + (rnd() - 0.5) * 0.4;
+      ctx.strokeStyle = shade(twig, 0.8 + rnd() * 0.5);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      for (let y = 6; y <= len; y += 6) ctx.lineTo(X(y), y);
+      ctx.stroke();
+      if (!leaf) {
+        // Side twigs off it, a touch of rime.
+        for (let y = 14 + rnd() * 14; y < len - 8; y += 14 + rnd() * 16) {
+          const d = rnd() < 0.5 ? -1 : 1;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(X(y), y);
+          ctx.lineTo(X(y) + d * 3.5, y + 13);
+          ctx.stroke();
+        }
+        continue;
+      }
+      // Narrow leaves by turns left and right, hanging; lighter toward the tip.
+      for (let y = 2, j = 0; y < len; y += 3.4 + rnd() * 1.6, j++) {
+        const d = j % 2 ? 1 : -1;
+        const t = y / len;
+        ctx.strokeStyle = shade(cols[Math.min(3, Math.floor(rnd() * 3 + (1 - t) * 1.3))], 0.88 + rnd() * 0.24);
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        ctx.moveTo(X(y), y);
+        ctx.lineTo(X(y) + d * (2.4 + rnd() * 1.8) * (1.1 - t * 0.4), y + 6 + rnd() * 3);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    // A spray: shoots fanning up from the middle of its foot and bowing over.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, SPRAY.y, STRAND.w - 1, SPRAY.h);
+    ctx.clip();
+    for (let i = 0; i < (leaf ? 9 : 6); i++) {
+      const a = (i / (leaf ? 8 : 5) - 0.5) * 2;
+      const bx = x0 + STRAND.w / 2;
+      const by = SPRAY.y + SPRAY.h - 1;
+      const at = (t: number): [number, number] => [bx + a * 23 * Math.sqrt(t), by - 74 * t * (1 - 0.18 * Math.abs(a)) + 46 * t * t * (0.75 + Math.abs(a) * 0.5)];
+      ctx.strokeStyle = shade(twig, 0.8 + rnd() * 0.4);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      for (let t = 0.1; t <= 1; t += 0.1) ctx.lineTo(...at(t));
+      ctx.stroke();
+      if (leaf)
+        for (let t = 0.12; t <= 1; t += 0.06) {
+          const [x, y] = at(t);
+          for (const d of [-1, 1]) {
+            ctx.strokeStyle = shade(cols[Math.floor(rnd() * 3.4)], 0.9 + rnd() * 0.25);
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + d * (3 + rnd() * 2), y + 3 + rnd() * 4);
+            ctx.stroke();
+          }
+        }
+    }
+    ctx.restore();
+  }
+  return card(c, leaf ? 1.16 : 1.1);
+}
+
+/** Lowest a strand may hang on the side toward the road (+x), at scale 1 (m): over a car's roof. */
+const WILLOW_CLEAR = 3.4;
+
+/**
+ * A weeping willow at scale 1 (7 m): a leaning trunk that forks low, branches that arch up, out and
+ * over, and curtains of strands whose top edge IS the branch, so nothing hangs in the air. `road`: the
+ * strands on the +x side stay above a car. About 470 triangles (250 on low); `snow` lays some along the branches.
+ */
+export function willowShape(low: boolean, snow: boolean, road: boolean, bare: boolean): THREE.BufferGeometry {
+  const key = `willow${low ? ':low' : ''}${snow ? ':snow' : ''}${road ? ':road' : ''}${bare ? ':bare' : ''}`;
+  let g = shapes.get(key);
+  if (g) return g;
+  const [W, H] = NIPPON_DIM.willow;
+  const rnd = mulberry32(0x3e71);
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const vert = (p: V, n: V, px: number, py: number, k: number) => {
+    pos.push(p[0] / W, p[1] / H, p[2] / W);
+    nor.push(n[0], n[1], n[2]);
+    uv.push(px / SHEET, 1 - py / SHEET);
+    col.push(k, k, k);
+  };
+  const quad = (c: [V, number, number][], n: V, k: [number, number]) => {
+    const o = pos.length / 3;
+    c.forEach(([p, x, y], i) => vert(p, n, x, y, i < 2 ? k[0] : k[1]));
+    idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  };
+  const tube = (p: V[], r: number[], sides: number) => {
+    for (let s = 0; s + 1 < p.length; s++) {
+      const o = pos.length / 3;
+      for (const e of [0, 1]) {
+        const d = unit(sub(p[Math.min(p.length - 1, s + e + 1)], p[Math.max(0, s + e - 1)]));
+        const u = unit(cross(d, Math.abs(d[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0]));
+        const w = cross(u, d);
+        for (let k = 0; k <= sides; k++) {
+          const t = (k / sides) * Math.PI * 2;
+          const n = add(mul(u, Math.cos(t)), mul(w, Math.sin(t)));
+          vert(add(p[s + e], mul(n, r[s + e])), n, BARK.x + 3 + (k / sides) * (BARK.w - 6), 10 + ((s * 70) % 140) + e * 70, 1);
+        }
+      }
+      for (let k = 0; k < sides; k++) {
+        const a = o + k;
+        const b = a + sides + 1;
+        idx.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+    }
+  };
+  tube([[0, -0.2, 0], [0.06, 0.4, 0], [0.3, 1.3, 0.1], [0.12, 2.1, -0.05], [0.2, 2.7, 0]], [0.52, 0.33, 0.25, 0.27, 0.2], low ? 4 : 5);
+  const heart: V = [0.2, 3.6, 0];
+  let cell = 0;
+  const strands = (a: V, b: V, len: number, out: V, sway: number) => {
+    const x0 = STRAND.x + (cell++ % 4) * STRAND.w + 1;
+    const x1 = x0 + STRAND.w - 3;
+    const over = road && Math.max(a[0], b[0]) > 1.3;
+    const L = Math.min(len, Math.min(a[1], b[1]) - (over ? WILLOW_CLEAR + rnd() * 0.5 : 0.5));
+    if (L < 0.35) return;
+    // (The whole picture even on a short curtain: its strands end one by one, never on a line.)
+    const y1 = STRAND.h;
+    const drop = (p: V): V => [p[0] + out[0] * sway, p[1] - L, p[2] + out[2] * sway];
+    const n = unit(add(out, [0, 0.7, 0]));
+    const tone = 0.86 + rnd() * 0.24;
+    quad([[a, x0, 0], [b, x1, 0], [drop(b), x1, y1], [drop(a), x0, y1]], n, [tone, tone * 1.06]);
+  };
+  const N = low ? 6 : 9;
+  for (let i = 0; i < N; i++) {
+    const inner = !low && i % 3 === 2;
+    const a = (i / N) * Math.PI * 2 + (rnd() - 0.5) * 0.35;
+    const dir: V = [Math.cos(a), 0, Math.sin(a)];
+    const side: V = [-dir[2], 0, dir[0]];
+    const reach = inner ? 1.5 + rnd() * 0.4 : 2.5 + rnd() * 0.6;
+    const top = inner ? 6.4 + rnd() * 0.4 : 5.4 + rnd() * 0.7;
+    const curl = (rnd() - 0.5) * 0.7;
+    const at = (out: number, y: number, s: number): V => [0.2 + dir[0] * out + side[0] * s, y, dir[2] * out + side[2] * s];
+    // Up from the fork, over the top, and down at the tip.
+    const P: V[] = [at(0.02, 2.5, 0), at(reach * 0.3, 2.6 + (top - 2.6) * 0.68, curl * 0.4), at(reach * 0.62, top, curl), at(reach * 0.88, top - 0.35, curl * 1.4), at(reach * 1.08, top - 1.15, curl * 1.6)];
+    tube(P, bare ? [0.17, 0.13, 0.095, 0.065, 0.03] : [0.13, 0.1, 0.07, 0.045, 0.02], 3);
+    if (snow)
+      for (let s = 1; s + 1 < P.length; s++) {
+        const w = mul(side, 0.14);
+        const up: V = [0, 0.13, 0];
+        quad([[sub(add(P[s], up), w), 6, 244], [add(add(P[s], up), w), 40, 244], [add(add(P[s + 1], up), w), 40, 252], [sub(add(P[s + 1], up), w), 6, 252]], [0, 1, 0], [1, 1]);
+      }
+    // Curtains hung along the branch, and across it from its points.
+    for (let s = 1; s + 1 < P.length; s++) strands(P[s], P[s + 1], (inner ? 1.9 : 2.6) + rnd() * 1.5, side, (rnd() - 0.5) * 0.4);
+    for (let s = 2; s < P.length; s++) {
+      if ((low || bare) && s === 3) continue;
+      const w = 0.55 + rnd() * 0.2;
+      strands(sub(P[s], mul(side, w)), add(P[s], mul(side, w)), (inner ? 1.8 : 2.9) + rnd() * 1.3, dir, 0.12 + rnd() * 0.2);
+      // (A short twig carries it across.)
+      quad([[sub(P[s], mul(side, w)), 6, 20], [add(P[s], mul(side, w)), 40, 20], [add(add(P[s], mul(side, w)), [0, 0.05, 0]), 40, 24], [add(sub(P[s], mul(side, w)), [0, 0.05, 0]), 6, 24]], dir, [0.9, 0.9]);
+    }
+    // Sprays over the branch: the round, loose top of the crown.
+    for (const s of low || bare ? [2] : [1, 2, 3]) {
+      const c = P[s];
+      const ax = s % 2 ? unit(add(dir, side)) : side;
+      const w = 0.95 + rnd() * 0.35;
+      const h = 0.45 + rnd() * 0.3;
+      const x0 = STRAND.x + (cell++ % 4) * STRAND.w + 1;
+      const n = unit(sub(add(c, [0, 1, 0]), heart));
+      const base = add(c, [0, -0.12, 0]);
+      const tip = add(base, [dir[0] * 0.45, h, dir[2] * 0.45]);
+      quad([[sub(tip, mul(ax, w)), x0, SPRAY.y], [add(tip, mul(ax, w)), x0 + STRAND.w - 3, SPRAY.y], [add(base, mul(ax, w)), x0 + STRAND.w - 3, SPRAY.y + SPRAY.h - 1], [sub(base, mul(ax, w)), x0, SPRAY.y + SPRAY.h - 1]], n, [1.0, 0.92]);
+    }
+  }
+  g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  shapes.set(key, g);
+  return g;
+}
+
+/** The willow's sheet in the season the biome is dressed for. */
+export function willowCard(b: Biome): THREE.Texture {
+  const s = b.season ?? 'spring';
+  const snow = b.groundKind === 'snow';
+  const leaf =
+    b.bareTrees || s === 'winter'
+      ? null
+      : s === 'autumn'
+        ? { light: 0xd8c05c, mid: 0xb4963e, deep: 0x76682e }
+        : s === 'summer'
+          ? { light: 0x86a856, mid: 0x5c843e, deep: 0x365a2c }
+          : { light: 0xa2b86c, mid: 0x769850, deep: 0x4a7038 };
+  return willowSheet(b.seed + 29, leaf, b.trunkColor, snow);
+}
+
 // ---------------------------------------------------------------------- garden trees
 
 /** A small tree of a garden, temple court or farm yard: where the town's drawing
@@ -612,7 +839,11 @@ export interface GardenTree {
   y: number;
   z: number;
   h: number;
-  kind: 'sakura' | 'maple' | 'matsu';
+  kind: 'sakura' | 'maple' | 'matsu' | 'willow';
+  /** A willow: turned so its short side (+x) lies toward the road. */
+  yaw?: number;
+  /** ... and does reach over it. */
+  over?: boolean;
 }
 
 /** The stretch being built collects them here; the set piece draws them from its cards (nippon.ts). */

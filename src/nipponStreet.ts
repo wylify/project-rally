@@ -379,11 +379,7 @@ function creekRun(h: StreetHost, run: CreekRun): void {
       if (room > 1.6) {
         const p = at(a, s * (S_EDGE + Math.min(1.2, room - 0.6)), 0);
         const y0 = G(p[0], p[2]);
-        gb.at(p[0], y0, p[2], hk * 6.28);
-        let n = 0;
-        const rr = () => h32(P[k].i * 997 + n++ * 13);
-        willow({ gb, b: h.b }, 5.2 + rr() * 1.6, rr);
-        gb.at(0, 0, 0, 0);
+        willow(road, p[0], y0, p[2], 6.2 + 1.2 * h32(P[k].i * 997));
         h.solid(p[0], p[2], 0.3, 4);
       }
     }
