@@ -91,3 +91,5 @@ alpha-cut leaf cards: that needs another material, so thin geometry stands in fo
 
 Unverified: willows in the real old town (shown on a test platform only: no old-town seed was driven), the winter
 snow (barely visible at that distance), LOW graphics in the browser.
+
+Spectators no longer stand inside parked cars: the crowd check now tests the car's rectangle, not just its centre circle (`inObstacleBox` in roadside.ts, era-2 only; stage.ts and endless.ts).

@@ -22,7 +22,7 @@ import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span,
 import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { byShed, clearPoles, floorSets, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
-import { CROWD_GROUND, crowdStand, evenGround, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
+import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
 import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
@@ -1181,7 +1181,7 @@ export class Stage implements Track {
 
   /** A house, wall or ravine is here. */
   private blockedByStructure(x: number, z: number): boolean {
-    for (const o of this.obstaclesNear(x, z, this.tmpObs)) if ((o.kind === 'house' || o.kind === 'wall') && (o.x - x) ** 2 + (o.z - z) ** 2 < (o.r + 0.8) ** 2) return true;
+    for (const o of this.obstaclesNear(x, z, this.tmpObs)) if ((o.kind === 'house' || o.kind === 'wall') && ((o.x - x) ** 2 + (o.z - z) ** 2 < (o.r + 0.8) ** 2 || (!!this.biome.family && inObstacleBox(o, x, z, 0.8)))) return true;
     for (const br of this.bridges) if ((x - br.cx) ** 2 + (z - br.cz) ** 2 < (br.half + 6) ** 2) return true;
     if (this.wetAt(x, z, 1.5)) return true;
     return this.nearTunnel(x, z) || (this.fords.length > 0 && this.inFord(x, z));

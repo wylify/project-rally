@@ -26,7 +26,7 @@ import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness } from
 import { FabricIndex, layFabric } from './fabric';
 import { railJoins } from './railTrim';
 import { byShed, clearPoles, floorSets, gridKey, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
-import { CROWD_GROUND, crowdStand, evenGround, SIGN_GROUND, TAPE_GROUND } from './roadside';
+import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
@@ -2600,6 +2600,7 @@ export class EndlessTrack implements Track {
         if (this.waterLevel !== null && this.heightAt(x, z) < this.waterLevel + 0.3) continue;
         if (this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z))) continue;
         if (era2 && !evenGround(this, x, z, j, CROWD_GROUND)) continue;
+        if (era2 && this.obstaclesNear(x, z, this.tmpObs).some((o) => (o.kind === 'house' || o.kind === 'wall') && inObstacleBox(o, x, z, 0.8))) continue;
         const rot = Math.atan2(this.xs[j] - x, this.zs[j] - z) + (rng() - 0.5) * 0.8;
         piece.props.push({ kind: 'spectator', x, z, rot, seed: Math.floor(rng() * 1e6) });
         add({ x, z, r: 0.3, kind: 'person', scale: 1 });
