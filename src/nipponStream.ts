@@ -814,13 +814,15 @@ interface Paved {
   nearestIndex(x: number, z: number): number;
   distanceToRoad(x: number, z: number): number;
   halfAt(i: number): number;
+  fabricIndex: { covers(x: number, z: number, margin?: number): boolean };
 }
 /** On the creek, its walks or the pavement beside a stone street: nothing grows and no marker post stands here. */
 export function noGrowth(st: Paved, x: number, z: number): boolean {
   if (st.creekHost && creekCovers(st.creekHost, x, z, 0.3)) return true;
   if (!st.pavedAt) return false;
   const i = st.nearestIndex(x, z);
-  return i >= 0 && st.pavedAt(i) && st.distanceToRoad(x, z) < st.halfAt(i) + 2.2;
+  // (And the flared mouths of its side streets.)
+  return i >= 0 && st.pavedAt(i) && (st.distanceToRoad(x, z) < st.halfAt(i) + 2.2 || st.fabricIndex.covers(x, z, 2.5));
 }
 
 /** Does this piece of the road's verge (two cross-sections of it) lie along a creek? Its walk is drawn there instead. */

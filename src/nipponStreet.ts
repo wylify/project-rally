@@ -18,10 +18,10 @@
 // the creek's details come from hashes of their road samples, so stretches agree.
 
 import * as THREE from 'three';
-import { surfaceAtlas, SURF } from './atlas';
+import { surfaceAtlas, SURF, SURF_SIZE } from './atlas';
 import type { Biome } from './biomes';
 import type { FabricRoad, Plot } from './fabric';
-import { onGround, ROAD_LIFT } from './ground';
+import { Drape, onGround, ROAD_LIFT, type DV, type HeightSource } from './ground';
 import { stream } from './noise';
 import { chochin, willow } from './nipponOldMesh';
 import { lanternsAt } from './nipponOld';
@@ -73,63 +73,56 @@ export function drawStreet(h: StreetHost): void {
 
 const PAVE = 0x9e998e;
 const GRANITE = 0x6e6a64;
+const SETTS = 0x5e5a54;
+/** Widths of the granite line along the road's edges and of the band across it at a run's ends (m). */
+const KERB_LINE = 0.35;
+const BAND = 0.6;
 
 function paving(h: StreetHost): void {
   const { road } = h;
-  const g = new GB();
-  g.surf = SURF.STONE;
-  const lift = ROAD_LIFT + 0.008;
-  const P = (k: number, off: number, up = 0): V3 => {
-    const x = road.xs[k] - road.dzs[k] * off;
-    const z = road.zs[k] + road.dxs[k] * off;
-    return [x, road.heightAt(x, z) + lift + up, z];
+  // Draped as the road's own ribbon is, a little over it: one sheet of flagstones (the stone texture, laid
+  // by the map: no seams, no tiling per slab), a granite line along both edges, and a straight band of
+  // granite setts where the stone starts and stops. No piece lies over another.
+  const g = new Drape(road as unknown as HeightSource, ROAD_LIFT + 0.01, [3, 2, 1], 0.018);
+  const inv = 1 / SURF_SIZE[SURF.STONE];
+  const col = new THREE.Color();
+  // A point at a fraction of a sample, `off` out from the centre line.
+  const V = (kf: number, u: number, hex: number): DV => {
+    const k = Math.max(0, Math.min(road.xs.length - 2, Math.floor(kf)));
+    const t = kf - k;
+    const L = (v: ArrayLike<number>) => v[k] + (v[k + 1] - v[k]) * t;
+    const hw = h.half(k) + (h.half(k + 1) - h.half(k)) * t;
+    const e = hw + 0.1;
+    const off = Math.abs(u) > 1 ? Math.sign(u) * e : Math.abs(u) === 1 ? Math.sign(u) * (e - KERB_LINE) : u * hw;
+    const x = L(road.xs) - L(road.dzs) * off;
+    const z = L(road.zs) + L(road.dxs) * off;
+    col.setHex(hex);
+    return { x, z, a: [col.r, col.g, col.b, x * inv, z * inv, SURF.STONE] };
   };
-  // (At a fraction of a sample, the threshold's edges; u: -1..1 across the road.)
-  const Pf = (kf: number, u: number): V3 => {
-    const k0 = Math.max(0, Math.min(road.xs.length - 2, Math.floor(kf)));
-    const t = kf - k0;
-    const hw = h.half(k0) + (h.half(k0 + 1) - h.half(k0)) * t;
-    const cx = road.xs[k0] + (road.xs[k0 + 1] - road.xs[k0]) * t;
-    const cz = road.zs[k0] + (road.zs[k0 + 1] - road.zs[k0]) * t;
-    const x = cx - road.dzs[k0] * u * hw;
-    const z = cz + road.dxs[k0] * u * hw;
-    return [x, road.heightAt(x, z) + lift + 0.006, z];
+  const cols = [-2, -1, -0.5, 0, 0.5, 1, 2];
+  const row = (s0: number, s1: number, hex: number) => {
+    for (let c = 0; c + 1 < cols.length; c++) {
+      const hx = c === 0 || c === cols.length - 2 ? GRANITE : hex;
+      const p = V(s0, cols[c], hx);
+      const q = V(s0, cols[c + 1], hx);
+      const r = V(s1, cols[c], hx);
+      const t = V(s1, cols[c + 1], hx);
+      g.tri(p, q, r);
+      g.tri(q, t, r);
+    }
   };
-  let any = false;
-  const n = road.xs.length;
-  for (let i = Math.ceil(h.a / 2) * 2; i < h.e; i += 2) {
-    const j = Math.min(i + 2, n - 1);
-    if (j <= i) break;
-    const on = pavedAt(h.sh, i);
-    const hw = h.half(i);
-    const hw1 = h.half(j);
-    if (on) {
-      // One flat strip of flagstones (the stone texture, laid by the world: no seams, no tiling per slab),
-      // in four columns so it follows the road's camber.
-      const cols = [-1, -0.5, 0, 0.5, 1];
-      for (let c = 0; c + 1 < cols.length; c++) g.paveW(P(i, cols[c] * hw), P(i, cols[c + 1] * hw), P(j, cols[c + 1] * hw1), P(j, cols[c] * hw1), PAVE);
-      // A granite kerb line along both edges.
-      for (const s of [-1, 1]) {
-        const A = P(i, s * (hw - 0.02), 0.03);
-        const B = P(i, s * (hw - 0.32), 0.03);
-        const C = P(j, s * (hw1 - 0.32), 0.03);
-        const D = P(j, s * (hw1 - 0.02), 0.03);
-        g.paveW(A, B, C, D, GRANITE);
-      }
-      any = true;
-    }
-    // Where the stone starts or stops: a straight band of granite setts across the road, on the stone's side.
-    if (on !== pavedAt(h.sh, i - 2)) {
-      const s0 = on ? i : i - 0.6;
-      const s1 = on ? i + 0.6 : i;
-      const cols = [-1, -0.5, 0, 0.5, 1];
-      for (let c = 0; c + 1 < cols.length; c++) g.paveW(Pf(s0, cols[c]), Pf(s0, cols[c + 1]), Pf(s1, cols[c + 1]), Pf(s1, cols[c]), 0x5e5a54);
-      any = true;
-    }
+  const last = road.xs.length - 1;
+  for (let i = Math.ceil(h.a / 2) * 2; i < h.e && i + 2 <= last; i += 2) {
+    if (!pavedAt(h.sh, i)) continue;
+    g.level = road.ys[i] + 0.5;
+    const s0 = pavedAt(h.sh, i - 2) ? i : i + BAND;
+    const s1 = pavedAt(h.sh, i + 2) ? i + 2 : i + 2 - BAND;
+    if (s0 > i) row(i, s0, SETTS);
+    row(s0, s1, PAVE);
+    if (s1 < i + 2) row(s1, i + 2, SETTS);
   }
-  if (!any) return;
-  const geo = g.geometry();
-  if (!geo) return;
+  if (!g.idx.length) return;
+  const geo = g.geometry(['color', 'uv', 'aCell']);
   const wet = h.b.wet ?? 0;
   const key = `pave-${Math.round(wet * 10)}`;
   let m = mats.get(key);

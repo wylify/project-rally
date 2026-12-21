@@ -478,6 +478,8 @@ export interface SurfaceSample {
  *  (1 m apart). */
 export interface Track {
   readonly biome: Biome;
+  /** Old-town: the onsen street's creek, where there is one (nipponStream.ts). */
+  creekHost?: StreamHost | null;
   xs: number[];
   zs: number[];
   ys: number[];

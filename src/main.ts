@@ -7,6 +7,7 @@ import './migrate'; // then: moves progress saved under the old name
 import * as THREE from 'three';
 import GUI from 'lil-gui';
 import { BIOMES, Biome, ERA, ORIGINAL, newerBiome } from './biomes';
+import { creekWater } from './nipponStream';
 import { Stage } from './stage';
 import type { Obstacle, PaceNote, Track, TrackSpec } from './stage';
 import type { RailCrossing } from './yards';
@@ -3973,7 +3974,9 @@ function frame(now: number): void {
     // On its side or roof (also propped up on a bank or a rock), or stuck off the road.
     const flipped = tipped(car);
     tippedTimer = flipped ? tippedTimer + dt : 0;
-    const stuck = flipped || (state === 'running' && car.speed < 1 && offBy > 8);
+    // (Standing in an onsen street's creek counts too, close to the road as it is.)
+    const inCreek = !!stage.creekHost && !!creekWater(stage.creekHost, car.p.x, car.p.z);
+    const stuck = flipped || (state === 'running' && car.speed < 1 && (offBy > 8 || inCreek));
     stuckTimer = stuck ? stuckTimer + dt : 0;
     const farOff = trailRun ? offBy > trail.TRAIL_OUT_OF_BOUNDS - 30 : offTrackTimer > 0.8;
     // (Trail: a gate to go back for, or the finish waiting on gates.)
