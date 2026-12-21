@@ -37,6 +37,7 @@ import type { Plume } from './plume';
 import { inFootbridge } from './yards';
 import { evenGround, SIGN_GROUND, THING_GROUND, type GroundRule } from './roadside';
 import type { Crown, CrownSource } from './petals';
+import { glowMesh } from './onsenGlow';
 import { gardenTrees, matsuCard, NIPPON_DIM, willowCard } from './nipponTrees';
 import { NIPPON_HOOKS, jizo, redBridges, seasonOf, stoneLantern } from './nipponMesh';
 import { boathouse, busStop, castle, chevron, cornerMirror, hokora, moss, persimmon, picnic, scarecrow, shrineSteps, swanBoat } from './nipponSites';
@@ -135,6 +136,7 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
       },
     };
     gardenTrees.length = 0;
+    glowMesh(this.b); // (leaves none over from a stretch that was not drawn)
     const town = buildTown(ctx, this.road, hooks);
     const group = town?.group ?? new THREE.Group();
     const scene = new Scene(this, ctx, group);
@@ -881,6 +883,8 @@ class Scene {
       mesh.computeBoundingSphere();
       group.add(mesh);
     }
+    const glow = glowMesh(this.b);
+    if (glow) group.add(glow);
     const steam = plumeMesh(this.steam);
     if (steam) group.add(steam);
   }

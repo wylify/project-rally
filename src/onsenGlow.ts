@@ -1,0 +1,174 @@
+// Lamplight of the onsen street that is not a real light: warm pools on the
+// paving and the walls under lamps and porches, and the glow streaks of lamps
+// and lit windows mirrored in the creek and on wet stone. The houses and the
+// street (onsenHouses.ts, nipponStreet.ts) collect them while a stretch is
+// built; nippon.ts draws them as one additive mesh, one draw call per stretch.
+// Nothing here costs a light or a second look at the scene: every card is a
+// quad with a soft picture made in the shader.
+
+import * as THREE from 'three';
+import type { Biome } from './biomes';
+import { retroCommon, retroUniforms } from './retro';
+
+type V3 = [number, number, number];
+
+interface Card {
+  p: [V3, V3, V3, V3];
+  hex: number;
+  /** Strength at full evening, about 0..1. */
+  a: number;
+  /** 0: a round pool; 1: a streak standing in water or wet stone (wobbles, breaks up). */
+  kind: 0 | 1;
+}
+
+/** The stretch being built collects them here. */
+export const glowCards: Card[] = [];
+
+/** How far lamps are lit (weather.ts `evening`). */
+export function evening(b: Biome): number {
+  return b.night ? 1 : (b.evening ?? 0);
+}
+
+/** A pool of light lying on the ground round (x, y, z), `r` m wide each way. */
+export function groundPool(x: number, y: number, z: number, r: number, hex: number, a: number): void {
+  glowCards.push({ p: [[x - r, y, z + r], [x + r, y, z + r], [x + r, y, z - r], [x - r, y, z - r]], hex, a, kind: 0 });
+}
+
+/** A pool on any plane, by its corners in turn. */
+export function pool(p: [V3, V3, V3, V3], hex: number, a: number): void {
+  glowCards.push({ p, hex, a, kind: 0 });
+}
+
+/**
+ * The reflection of a light at (x, z), on a level surface at height y: a streak lying on it from under
+ * the light toward the camera. Which way that is only the shader knows, so the card is a point drawn
+ * out there: `len` long and `w` wide.
+ */
+export function streak(x: number, y: number, z: number, w: number, len: number, hex: number, a: number): void {
+  const p: V3 = [x, y, z];
+  glowCards.push({ p: [[-w, 0, len], [w, 1, len], [w, 1, len], [-w, 0, len]], hex, a, kind: 1 });
+  streakAt.push(p);
+}
+const streakAt: V3[] = [];
+
+const vertex = /* glsl */ `
+  attribute vec3 color;
+  attribute vec2 aAt;
+  attribute float aKind;
+  attribute vec3 aRoot;
+  attribute vec2 aSize;
+  varying vec3 vCol;
+  varying vec2 vAt;
+  varying float vKind;
+  varying vec3 vWorld;
+  uniform vec2 uSnapRes;
+  void main() {
+    vCol = color;
+    vAt = aAt;
+    vKind = aKind;
+    vec3 w = position;
+    if (aKind > 0.5) {
+      // Laid out on the surface from under the light toward the eye.
+      vec2 d = cameraPosition.xz - aRoot.xz;
+      float l = max(length(d), 0.01);
+      d /= l;
+      float t = aAt.y * 0.5 + 0.5;
+      float len = min(aSize.y, l * 0.55);
+      w = vec3(aRoot.x + d.x * len * t - d.y * aAt.x * aSize.x * (1.0 + t * 0.7), aRoot.y, aRoot.z + d.y * len * t + d.x * aAt.x * aSize.x * (1.0 + t * 0.7));
+    }
+    vWorld = w;
+    gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+  }
+`;
+const fragment = /* glsl */ `
+  uniform float uTime;
+  uniform float uPower;
+  varying vec3 vCol;
+  varying vec2 vAt;
+  varying float vKind;
+  varying vec3 vWorld;
+  void main() {
+    float a;
+    if (vKind > 0.5) {
+      float t = vAt.y * 0.5 + 0.5;
+      // Ripples bend the streak and break it into bars.
+      float x = vAt.x + 0.22 * sin(vWorld.x * 3.1 + vWorld.z * 2.3 + uTime * 1.7) + 0.13 * sin(vWorld.z * 7.3 - vWorld.x * 5.1 - uTime * 2.6);
+      float bars = 0.62 + 0.38 * sin((vWorld.x + vWorld.z) * 6.0 + uTime * 2.2 + sin(vWorld.x * 2.1 - uTime) * 1.5);
+      a = max(0.0, 1.0 - x * x * 1.6);
+      a *= a * smoothstep(0.0, 0.06, t) * pow(1.0 - t, 1.3) * bars * 1.7;
+    } else {
+      a = max(0.0, 1.0 - dot(vAt, vAt));
+      a *= a;
+    }
+    float dist = length(vWorld - cameraPosition);
+    a *= (1.0 - fogAmount(dist, vWorld.y)) * uPower;
+    gl_FragColor = vec4(vCol * a, 1.0);
+  }
+`;
+
+let mat: THREE.ShaderMaterial | null = null;
+const power = { value: 1 };
+
+/** Everything collected since the last call as one mesh, or null (also by day). */
+export function glowMesh(b: Biome): THREE.Mesh | null {
+  const cards = glowCards.splice(0);
+  const roots = streakAt.splice(0);
+  const ev = evening(b);
+  if (!cards.length || ev < 0.3) return null;
+  power.value = ev >= 1 ? 1 : ev * 0.7;
+  const n = cards.length;
+  const pos = new Float32Array(n * 12);
+  const col = new Float32Array(n * 12);
+  const at = new Float32Array(n * 8);
+  const kind = new Float32Array(n * 4);
+  const root = new Float32Array(n * 12);
+  const size = new Float32Array(n * 8);
+  const idx: number[] = [];
+  const c = new THREE.Color();
+  const Q = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  let s = 0;
+  cards.forEach((q, i) => {
+    c.setHex(q.hex).multiplyScalar(q.a);
+    const r = q.kind ? roots[s++] : null;
+    for (let k = 0; k < 4; k++) {
+      const o = i * 4 + k;
+      // (A streak's corners are only known in the shader: its root stands for them in the bounds.)
+      pos.set(r ?? q.p[k], o * 3);
+      col.set([c.r, c.g, c.b], o * 3);
+      at.set(Q[k], o * 2);
+      kind[o] = q.kind;
+      if (r) {
+        root.set(r, o * 3);
+        size.set([q.p[1][0], q.p[0][2]], o * 2);
+      }
+    }
+    idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('aAt', new THREE.BufferAttribute(at, 2));
+  g.setAttribute('aKind', new THREE.BufferAttribute(kind, 1));
+  g.setAttribute('aRoot', new THREE.BufferAttribute(root, 3));
+  g.setAttribute('aSize', new THREE.BufferAttribute(size, 2));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  g.boundingSphere!.radius += 8;
+  mat ??= new THREE.ShaderMaterial({
+    uniforms: { ...retroUniforms, uPower: power },
+    vertexShader: retroCommon + vertex,
+    fragmentShader: retroCommon + fragment,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -5,
+    polygonOffsetUnits: -20,
+  });
+  const mesh = new THREE.Mesh(g, mat);
+  // After the water and the road, before the steam.
+  mesh.renderOrder = 1;
+  mesh.userData.keepMaterial = true;
+  return mesh;
+}

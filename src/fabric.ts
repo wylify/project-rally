@@ -14,13 +14,14 @@
 // without a `family`.
 
 import type { Biome, DistrictKind, Family } from './biomes';
-import { CORE } from './districts';
+import { CORE, onsenLook, type OnsenLook } from './districts';
 import type { Fullness } from './districts';
 import { densityAt, districtAt } from './districts';
 import { FOOT_CLEAR, FOOT_DECK, FOOT_OFF, inFootbridge, type Footbridge } from './yards';
 import { clamp, lerp, smoothstep, stream } from './noise';
 
 const FABRIC_SALT = 0x0b1a5e77;
+const CLOSE_SALT = 0x4c7be213;
 
 /** What a plot is used for. */
 export type PlotKind = 'building' | 'compound' | 'yard' | 'parking' | 'garden' | 'field' | 'empty';
@@ -53,6 +54,10 @@ export interface Plot {
    *  PAD_STEP the plot gets steps (or a ramp) up from the street. */
   face?: number;
   street?: number;
+  /** Onsen streets: the street's character, and which ends of its front row house stand free
+   *  (1: the one further along the road, 2: the nearer one). */
+  look?: OnsenLook;
+  free?: number;
 }
 
 /** A pad front higher than this over its street gets steps or a ramp up to it. */
@@ -608,7 +613,121 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
       out.slots.push(slot);
     }
   }
+  if (fam === 'japan') closeRows();
   return out;
+
+  /**
+   * Onsen streets: their rows are closed. The plots above keep 1.2 m apart, so every other one of a
+   * street laid without gaps finds no room; here each hole left in the front row is filled from corner
+   * to corner with narrower houses (or a wall, where it is under 3 m). After everything else and with a
+   * stream of its own: no other draw, plot, pole or link moves.
+   */
+  function closeRows(): void {
+    const onsen = (i: number) => {
+      const d = districtAt(at(i), i);
+      return d?.kind === 'onsenstreet' && dens(i) >= CORE ? d : null;
+    };
+    const rr = stream((seed ^ Math.imul(from + 1, 0x27d4eb2d)) >>> 0, CLOSE_SALT);
+    const mine = (p: Plot) => p.row === 0 && p.district === 'onsenstreet';
+    const all = [...(o.prior ?? []).filter(mine), ...out.plots.filter(mine)];
+    if (!all.length) return;
+    // A plot's front corner at its further (e = 1) or nearer (-1) end along the road.
+    const corner = (p: Plot, e: number) => toWorld(p.x, p.z, p.rot, (-p.side * e * p.w) / 2, p.d / 2);
+    const added: Plot[] = [];
+    const place = (p0: { x: number; z: number }, p1: { x: number; z: number }, side: 1 | -1, ci: number): boolean => {
+      const len = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+      if (len < 1 || ci < from || ci >= to) return false;
+      const ex = (p1.x - p0.x) / len;
+      const ez = (p1.z - p0.z) / len;
+      const rot = Math.atan2(side * ez, -side * ex);
+      const fx = Math.sin(rot);
+      const fz = Math.cos(rot);
+      const deep = len < 3.2 ? 5 : 9 + rr() * 4;
+      const roll = rr();
+      const seed1 = Math.floor(rr() * 1e9);
+      for (const cut of [0.12, 0.7, 1.6, 2.6]) {
+        const w = len - cut;
+        if (w < 0.9) break;
+        for (const dep of deep > 8 ? [deep, 8, 6] : [deep]) {
+          const c = { x: (p0.x + p1.x) / 2 - (fx * dep) / 2, z: (p0.z + p1.z) / 2 - (fz * dep) / 2 };
+          const box: Box = { x: c.x, z: c.z, rot, hw: w / 2, hd: dep / 2 };
+          if (grid.hits(box, 0.02)) continue;
+          const nx = Math.max(1, Math.ceil(w / 4));
+          const nz = Math.ceil(dep / 4);
+          const lines: { lo: number; hi: number; sum: number }[] = [];
+          let gmin = Infinity;
+          let gmax = -Infinity;
+          let ok = true;
+          for (let e = 0; ok && e <= nz; e++) {
+            const ln = { lo: Infinity, hi: -Infinity, sum: 0 };
+            for (let a = 0; a <= nx; a++) {
+              const p = toWorld(c.x, c.z, rot, (a / nx - 0.5) * w, (0.5 - e / nz) * dep);
+              const ni = road.nearestIndex(p.x, p.z);
+              if (road.distanceToRoad(p.x, p.z) < Math.max(road.halfAt(ci), road.halfAt(ni < 0 ? ci : ni)) + 1.2 || wet(p.x, p.z) || o.blocked?.(p.x, p.z)) {
+                ok = false;
+                break;
+              }
+              const g = road.heightAt(p.x, p.z);
+              ln.lo = Math.min(ln.lo, g);
+              ln.hi = Math.max(ln.hi, g);
+              ln.sum += g;
+            }
+            lines.push(ln);
+            gmin = Math.min(gmin, ln.lo);
+            gmax = Math.max(gmax, ln.hi);
+          }
+          if (!ok || gmax - gmin > 7) continue;
+          const fit = fitPad(lines, nx + 1, dep, road.ys[ci], 'building');
+          if (!fit) continue;
+          const pd = Math.min(dep, fit.depth);
+          const pc = { x: (p0.x + p1.x) / 2 - (fx * pd) / 2, z: (p0.z + p1.z) / 2 - (fz * pd) / 2 };
+          // (No flight of steps into a pole: there the pad lies a step over the street at most.)
+          if (fit.face > PAD_STEP && out.poles.some((q) => Math.abs((q.x - c.x) * fx + (q.z - c.z) * fz - dep / 2 - 1.2) < 1.8 && Math.abs((q.x - c.x) * ex + (q.z - c.z) * ez) < w / 2 + 0.6)) {
+            fit.y = Math.max(fit.street + PAD_STEP, lines[0].hi - 0.6);
+            fit.face = fit.y - fit.street;
+          }
+          grid.add(box);
+          added.push({ id: id++, i: ci, side, row: 0, x: pc.x, z: pc.z, rot, w, d: pd, kind: 'building', storeys: 2 + Math.round(roll * 2), y: fit.y, drop: fit.y - Math.min(gmin, fit.y), district: 'onsenstreet', density: dens(ci), seed: seed1, face: fit.face, street: fit.street });
+          return true;
+        }
+      }
+      return false;
+    };
+    for (const side of [1, -1] as const) {
+      const rowPlots = all.filter((p) => p.side === side).sort((a, c) => a.i - c.i);
+      for (let k = 1; k < rowPlots.length; k++) {
+        const a = rowPlots[k - 1];
+        const c = rowPlots[k];
+        const s0 = a.i + a.w / 2;
+        const s1 = c.i - c.w / 2;
+        const gap = s1 - s0;
+        if (gap < 0.8 || !onsen(Math.round((s0 + s1) / 2))) continue;
+        const n = Math.max(1, Math.round(gap / (9 + rr() * 4)));
+        const pts = [corner(a, 1)];
+        for (let j = 1; j < n; j++) {
+          const i = Math.round(s0 + (gap * j) / n);
+          pts.push(sideAt(i, side, road.halfAt(i) + 1.3 + rr() * 0.5 + (o.setback?.(i, side) ?? 0)));
+        }
+        pts.push(corner(c, -1));
+        for (let j = 0; j < n; j++) place(pts[j], pts[j + 1], side, Math.round(s0 + (gap * (j + 0.5)) / n));
+      }
+    }
+    out.plots.push(...added);
+    // The street's character, and the ends of the row that stand free (their side walls are seen).
+    for (const p of out.plots) {
+      if (p.district !== 'onsenstreet') continue;
+      const d = onsen(p.i) ?? districtAt(at(p.i), p.i);
+      if (d) p.look = onsenLook(d);
+    }
+    const row0 = [...all, ...added];
+    for (const p of row0) {
+      p.free = 0;
+      for (const e of [1, -1]) {
+        const q = corner(p, e);
+        if (!row0.some((t) => t !== p && t.side === p.side && Math.abs(t.i - p.i) < 30 && Math.hypot(corner(t, -e).x - q.x, corner(t, -e).z - q.z) < 1.6)) p.free |= e > 0 ? 1 : 2;
+      }
+    }
+  }
 }
 
 // ------------------------------------------------------------------ looking things up

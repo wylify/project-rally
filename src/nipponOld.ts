@@ -12,12 +12,14 @@
 // - matsuri: the same street in festival: fronts stand back for a row of stalls
 //   under awnings, banners (nobori) on poles, people; a festival float (dashi)
 //   on the squares. The lantern strings over the street are the set piece's.
-// - onsenstreet: tall timber ryokan with balconies on every floor and gas lamps
-//   at their doors (Ginzan, Kusatsu), tea houses and shops between, steam fields
-//   on the empty lots. The hot stream in front is nipponStream.ts's.
+// - onsenstreet: rows of ryokan and small shops wall to wall, gas lamps at their
+//   doors, in one of three characters (`Plot.look`): grand (Ginzan), willow-lined
+//   (Kinosaki), a small rocky village (Yunomine); steam fields on the empty lots.
+//   The houses are onsenHouses.ts's, the hot stream in front nipponStream.ts's.
 //
 // Rolls come from `stream(p.seed, OLD_SALT)`: only these districts' plots come here.
 
+import type { OnsenLook } from './districts';
 import type { Plot } from './fabric';
 import { stream } from './noise';
 import type { BuildingPart, PlotLayout, PropKind, PropPart } from './townKit';
@@ -25,9 +27,9 @@ import type { BuildingPart, PlotLayout, PropKind, PropPart } from './townKit';
 const OLD_SALT = 0x0c1d7a55;
 
 /** Building types of the old quarters (BuildingPart.jp). */
-export type OldType = 'koshiya' | 'okura' | 'ochaya' | 'sakaya' | 'buke' | 'yamon' | 'yado';
+export type OldType = 'koshiya' | 'okura' | 'ochaya' | 'sakaya' | 'buke' | 'yamon' | 'yado' | 'mise';
 /** Props of the old quarters (PropPart.kind). */
-export type OldProp = 'andon' | 'bench' | 'willow' | 'bukewall' | 'yatai' | 'nobori' | 'crowd' | 'dashi' | 'gaslamp' | 'barrels';
+export type OldProp = 'andon' | 'bench' | 'willow' | 'bukewall' | 'yatai' | 'nobori' | 'crowd' | 'dashi' | 'gaslamp' | 'barrels' | 'screen' | 'steambox' | 'planter';
 
 export const OLD_DISTRICTS = ['oldtown', 'matsuri', 'onsenstreet'] as const;
 export function isOld(d: string | null): boolean {
@@ -49,7 +51,7 @@ interface Ctx {
   out: PlotLayout;
 }
 
-function bld(c: Ctx, jp: OldType | 'kura' | 'inn' | 'machiya', lx: number, lz: number, w: number, d: number, h: number, roof: BuildingPart['roof'] = 'gable'): BuildingPart {
+function bld(c: Ctx, jp: OldType | 'kura' | 'machiya', lx: number, lz: number, w: number, d: number, h: number, roof: BuildingPart['roof'] = 'gable'): BuildingPart {
   const b: BuildingPart = { lx, lz, w, d, h, roof, seed: Math.floor(c.r() * 1e9), jp };
   c.out.buildings.push(b);
   return b;
@@ -87,8 +89,6 @@ const UNITS: Record<string, Unit> = {
   ochaya: { w: [5, 7.5], d: [9, 12], h: [5.6, 6.3] },
   sakaya: { w: [7, 10], d: [10, 13], h: [6.2, 6.8] },
   machiya: { w: [4, 6], d: [8, 12], h: [5.6, 6.1] },
-  yado: { w: [8, 12], d: [10, 14], h: [9.6, 13.2] },
-  inn: { w: [7, 10], d: [9, 12], h: [6.4, 9.6] },
 };
 
 /** Units side by side across the plot, fronts at local z `front`; neighbours never share an eave height. */
@@ -243,21 +243,55 @@ function oldGarden(c: Ctx): void {
 
 // ------------------------------------------------------------------ the onsen street
 
+/** Ryokan (`yado`) and small shops (`mise`) of the three characters (districts.ts `onsenLook`): share, width, height. */
+const ONSEN_UNITS: Record<OnsenLook, { yado: { n: number; w: [number, number]; h: [number, number] }; mise: { n: number; w: [number, number]; h: [number, number] } }> = {
+  grand: { yado: { n: 7, w: [7, 13], h: [9.6, 13] }, mise: { n: 1.8, w: [3.8, 5.6], h: [6, 7.6] } },
+  willow: { yado: { n: 4, w: [6.5, 11], h: [6.4, 9.8] }, mise: { n: 2.6, w: [3.8, 6], h: [5.6, 6.8] } },
+  village: { yado: { n: 3, w: [6, 9.5], h: [5.5, 6.6] }, mise: { n: 2, w: [3.8, 5.6], h: [3.4, 5.8] } },
+};
+
 function onsenPlot(c: Ctx): void {
   const { p, r } = c;
-  const strip = range(r, 0.6, 1.2);
-  const front = p.d / 2 - strip;
-  const units = row(c, { yado: 4, inn: 1.2, ochaya: 1, sakaya: 0.5, koshiya: 0.6 }, front);
-  if (p.row !== 0) return;
+  const U = ONSEN_UNITS[p.look ?? 'grand'];
   const edge = p.d / 2;
-  for (const u of units) {
-    // A gas lamp at the door of a ryokan, now and then a bench.
-    if ((u.jp === 'yado' || u.jp === 'inn') && edge - (u.lz + u.d / 2) >= 0.45) {
-      const x = u.lx + (r() < 0.5 ? -1 : 1) * (u.w / 2 - 0.5);
-      prop(c, 'gaslamp', x, edge - 0.3, 0.3, 0.3, 3.8, true);
-    }
-    if (u.jp === 'ochaya' && r() < 0.6) prop(c, 'andon', u.lx + (r() - 0.5) * (u.w - 1), u.lz + u.d / 2 + 0.25, 0.4, 0.4, 1.1, false);
+  if (p.w < 3) {
+    // A slip of ground between two houses: a bamboo screen across it, lit from below.
+    prop(c, 'screen', 0, edge - 0.5, p.w - 0.1, 0.25, 2.3, true);
+    return;
   }
+  const front = edge - range(r, 0.55, 1.15);
+  const maxD = Math.min(14, front + edge - 0.3);
+  const x1 = p.w / 2 - 0.05;
+  let x = -x1;
+  let lastH = -9;
+  const units: BuildingPart[] = [];
+  while (x1 - x > 2.6) {
+    const left = x1 - x;
+    let kind: 'yado' | 'mise' = left >= U.yado.w[0] && r() * (U.yado.n + U.mise.n) < U.yado.n ? 'yado' : 'mise';
+    let w = range(r, ...U[kind].w);
+    if (left - w < 3.6) w = left;
+    if (w > U.mise.w[1] + 0.8) kind = 'yado';
+    let h = range(r, ...U[kind].h);
+    // Neighbours never share an eave.
+    if (Math.abs(h - lastH) < 0.6) h = lastH + (h < lastH ? -0.7 : 0.7);
+    lastH = h;
+    const d = Math.max(3, Math.min(maxD, range(r, 9, 14)));
+    units.push(bld(c, kind, x + w / 2, front - d / 2, w - 0.03, d, h));
+    x += w;
+  }
+  if (p.row !== 0) return;
+  const room = edge - front;
+  units.forEach((u, k) => {
+    const s = r() < 0.5 ? -1 : 1;
+    const side = u.lx + s * (u.w / 2 - 0.55);
+    const other = u.lx - s * (u.w / 2 - 1.1);
+    if (u.jp === 'yado' && room >= 0.55 && (k + p.id) % 2 === 0) prop(c, 'gaslamp', side, edge - 0.3, 0.3, 0.3, 3.8, true);
+    else if (r() < 0.55) prop(c, 'planter', side, front + 0.3, 0.8, 0.4, 0.9, false);
+    const x = r();
+    if (p.look === 'village' && x < 0.45) prop(c, 'steambox', other, front + 0.35, 1.3, 0.6, 0.95, false);
+    else if (x < 0.3) prop(c, 'barrels', other, front + 0.32, 1.8, 0.55, 1.0, false);
+    else if (x < 0.5) prop(c, 'andon', other, front + 0.25, 0.4, 0.4, 1.1, false);
+  });
 }
 
 function steamLot(c: Ctx): void {
@@ -277,7 +311,7 @@ export function layoutOld(p: Plot, out: PlotLayout): PlotLayout {
   const c: Ctx = { p, r: stream(p.seed, OLD_SALT), out };
   const festival = p.district === 'matsuri';
   if (p.district === 'onsenstreet') {
-    if (p.kind === 'building' || p.kind === 'compound') onsenPlot(c);
+    if (p.kind !== 'garden' && (p.kind !== 'empty' || p.w < 8 || p.d < 7)) onsenPlot(c);
     else if (p.w >= 8 && p.d >= 7) steamLot(c);
     else oldGarden(c);
     return out;

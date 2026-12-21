@@ -133,6 +133,7 @@ export function applyConditions(b: Biome, c: Conditions): Biome {
       o.ambient = 0x707aa0;
       o.groundAmb = 0x6a4e34;
       o.cloudColor = 0xffd4a8;
+      o.evening = 0.35;
       o.shadow = 1.25;
       o.fogFar = b.fogFar * 0.95;
       break;
@@ -145,6 +146,7 @@ export function applyConditions(b: Biome, c: Conditions): Biome {
       o.ambient = 0x5e5a7c;
       o.groundAmb = 0x4a3a30;
       o.cloudColor = 0xf6b88e;
+      o.evening = 0.7;
       o.shadow = 1.1;
       break;
     case 'night':
@@ -159,6 +161,7 @@ export function applyConditions(b: Biome, c: Conditions): Biome {
       o.fogFar = b.fogFar * 0.7;
       o.shadow = 0.35;
       o.night = true;
+      o.evening = 1;
       o.headlights = 1;
       break;
   }

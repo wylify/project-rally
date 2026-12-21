@@ -53,6 +53,11 @@ export class GB {
     return [this.ox + p[0] * this.ca + p[2] * this.sa, this.oy + p[1], this.oz - p[0] * this.sa + p[2] * this.ca];
   }
 
+  /** A point of the current frame, in the world. */
+  world(p: V3): V3 {
+    return this.w(p);
+  }
+
   /** Triangle in world space. */
   triW(a: V3, b: V3, c: V3, hex: number, k = 1): void {
     this.c.setHex(hex).multiplyScalar(k);
