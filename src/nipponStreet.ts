@@ -472,7 +472,7 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
   const cap = (lat: number, along: number, up = 0): V3 => {
     const p = at(f, lat, 0, along * dir);
     const near = road.nearestIndex(p[0], p[2]);
-    const onRoad = near >= 0 && road.distanceToRoad(p[0], p[2]) < road.halfAt(near) + 1.0;
+    const onRoad = near >= 0 && road.distanceToRoad(p[0], p[2]) < road.halfAt(near) + (kind === 'road' ? 1.0 : -0.1);
     return [p[0], G(p[0], p[2]) + (onRoad ? -0.06 : 0.07) + up, p[2]];
   };
   // The cap: paved as wide as the walks, out S_CAP beyond the face (it covers the ground the drawing lowers).
