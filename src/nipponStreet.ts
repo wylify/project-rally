@@ -25,7 +25,7 @@ import { onGround, ROAD_LIFT } from './ground';
 import { stream } from './noise';
 import { chochin, willow } from './nipponOldMesh';
 import { lanternsAt } from './nipponOld';
-import { creekRuns, pavedAt, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_OFF, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
+import { bridgeDeck, creekBridges, creekReach, creekRuns, h32, pavedAt, S_BRIDGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
 import { GB } from './structures';
@@ -58,13 +58,6 @@ export interface StreetHost {
 const OLD = new Set(['oldtown', 'matsuri', 'onsenstreet']);
 const rich = () => settings.graphics === 'high';
 const mats = new Map<string, THREE.Material>();
-const h32 = (n: number) => {
-  let x = Math.imul(n ^ 0x5bd1e995, 0x9e3779b1);
-  x ^= x >>> 15;
-  x = Math.imul(x, 0x85ebca6b);
-  return ((x ^ (x >>> 13)) >>> 0) / 4294967296;
-};
-
 /** Everything of the old quarters' street in samples [a, e) of the stretch. */
 export function drawStreet(h: StreetHost): void {
   const r = stream((h.k * 0x9e3779b1) ^ 0x51ed, STREET_SALT);
@@ -242,21 +235,6 @@ function creeks(h: StreetHost): void {
   }
 }
 
-/** Points where footbridges cross the run (by its own hash): k indices. */
-function bridgesOf(run: CreekRun): Set<number> {
-  const out = new Set<number>();
-  const P = run.pts;
-  let last = -1e9;
-  for (let k = 6; k < P.length - 7; k++) {
-    if (k - last < 16 || run.soft[k] || run.soft[k - 2] || run.soft[k + 2]) continue;
-    if (h32(P[k].i * 7 + k) < 0.11) {
-      out.add(k);
-      last = k;
-    }
-  }
-  return out;
-}
-
 function creekRun(h: StreetHost, run: CreekRun): void {
   const { gb, road } = h;
   const P = run.pts;
@@ -264,16 +242,16 @@ function creekRun(h: StreetHost, run: CreekRun): void {
   const W = S_WATER / 2;
   const owned = (k: number) => P[k].i >= h.a && P[k].i < h.e;
   const G = (x: number, z: number) => road.heightAt(x, z);
-  const bridges = bridgesOf(run);
-  const nearBridge = (k: number) => [...bridges].some((b) => Math.abs(b - k) <= 1);
+  const bridges = creekBridges(run);
+  const nearBridge = (k: number) => bridges.has(k - 1) || bridges.has(k) || bridges.has(k + 1);
   gb.at(0, 0, 0, 0);
   h.win.at(0, 0, 0, 0);
   // Which side of the centre line is the road's (along: the kerb there gives where soft)?
   const roadLat = run.side === 0 ? 0 : run.side > 0 ? -1 : 1;
   const walkOut = (k: number, s: number): number => {
     // How far out the walk on side s reaches from the centre line.
-    if (run.side === 0) return Math.max(S_EDGE + 0.6, P[k].room + 0.3);
-    return s === roadLat ? S_OFF + 0.05 : S_EDGE + S_FAR;
+    const r = creekReach(run, k)[s > 0 ? 0 : 1];
+    return run.side === 0 ? r + 0.3 : s === roadLat ? r + 0.05 : r;
   };
   for (let k = 0; k + 1 < P.length; k++) {
     if (!owned(k)) continue;
@@ -314,7 +292,7 @@ function creekRun(h: StreetHost, run: CreekRun): void {
       q(at(b, i0, b.y - 0.25), at(a, i0, a.y - 0.25), at(a, i0, a.y + up), at(b, i0, b.y + up), KERB, 0.85);
       q(at(a, o0, a.y + up), at(a, o0, a.y - 0.05), at(b, o0, b.y - 0.05), at(b, o0, b.y + up), KERB, 0.9);
       // Posts and chains on the kerb (none where it gives, none at a footbridge).
-      if (!soft && !nearBridge(k)) {
+      if (!soft && !bridges.has(k)) {
         const pl = s * (S_HALF + S_KERB / 2);
         const pa = at(a, pl, a.y + up);
         if (k % 2 === 0 || rich()) {
@@ -323,11 +301,11 @@ function creekRun(h: StreetHost, run: CreekRun): void {
           gb.box(0, 0.75, 0, 0.18, 0.06, 0.18, mul(POST, 0.9));
           gb.at(0, 0, 0, 0);
         }
-        // The chain to the next post: two sagging pieces (one on lower settings).
+        // The chain to the next post: two sagging pieces (one on lower settings); open at a footbridge.
         const pb = at(b, pl, b.y + up);
         const top = 0.62;
         const sag = 0.16;
-        const pieces = rich() ? 2 : 1;
+        const pieces = bridges.has(k + 1) ? 0 : rich() ? 2 : 1;
         for (let c = 0; c < pieces; c++) {
           const t0 = c / pieces;
           const t1 = (c + 1) / pieces;
@@ -356,8 +334,12 @@ function creekRun(h: StreetHost, run: CreekRun): void {
         const lb1 = s * (S_EDGE + ((fb - S_EDGE) * (c + 1)) / nW);
         q(at(a, la1, wy(a, la1)), at(b, lb1, wy(b, lb1)), at(b, lb0, wy(b, lb0)), at(a, la0, wy(a, la0)), WALK);
       }
-      // (Its back edge: a face down into the ground, so no slit shows where the ground beyond dips.)
-      if (s !== roadLat || run.side === 0) q(at(a, s * fa, wy(a, s * fa)), at(a, s * fa, wy(a, s * fa) - 0.6), at(b, s * fb, wy(b, s * fb) - 0.6), at(b, s * fb, wy(b, s * fb)), mul(WALK, 0.8), 0.85);
+      // Behind the far walk a strip of verge (the ground there may be drawn lowered), a stone edge before it.
+      if (run.side !== 0 && s !== roadLat) {
+        const vy = (f: Fr, lat: number) => wy(f, lat) - 0.02;
+        gb.surf = SURF.GRAIN;
+        q(at(a, s * (fa + S_VERGE), vy(a, s * (fa + S_VERGE))), at(b, s * (fb + S_VERGE), vy(b, s * (fb + S_VERGE))), at(b, s * fb, vy(b, s * fb)), at(a, s * fa, vy(a, s * fa)), h.b.groundColor2);
+      }
     }
     // Rocks along the water's edges and now and then in the stream; plants on the banks.
     const nr = rich() ? 2 : 1;
@@ -489,17 +471,26 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
     const onRoad = near >= 0 && road.distanceToRoad(p[0], p[2]) < road.halfAt(near) + 1.0;
     return [p[0], G(p[0], p[2]) + (onRoad ? -0.06 : 0.04) + up, p[2]];
   };
-  // The cap: paved, kerb to kerb and a little over, out S_CAP beyond the face (it covers the ground the drawing lowers).
-  const wide = S_EDGE + 0.6;
-  const steps = [0, 1, 2, 3, S_CAP];
+  // The cap: paved as wide as the walks, out S_CAP beyond the face (it covers the ground the drawing lowers).
+  const [left, right] = creekReach(run, k);
+  const nCol = Math.max(3, Math.ceil((left + right) / 2));
+  const steps = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + S_VERGE];
   for (let j = 0; j + 1 < steps.length; j++) {
-    const cols = [-wide, -wide / 3, wide / 3, wide];
-    for (let c = 0; c + 1 < cols.length; c++) {
-      const p0 = cap(cols[c], steps[j]);
-      const p1 = cap(cols[c + 1], steps[j]);
-      const p2 = cap(cols[c + 1], steps[j + 1]);
-      const p3 = cap(cols[c], steps[j + 1]);
-      flat(gb, p0, p1, p2, p3, j === 0 ? KERB : WALK);
+    // (Beyond the paving a strip of verge, as behind the far walk; not toward the road.)
+    const verge = j === steps.length - 2;
+    if (verge && kind === 'road') continue;
+    gb.surf = verge ? SURF.GRAIN : SURF.STONE;
+    for (let c = 0; c < nCol; c++) {
+      const l0 = -right + ((left + right) * c) / nCol;
+      const l1 = -right + ((left + right) * (c + 1)) / nCol;
+      flat(gb, cap(l0, steps[j]), cap(l1, steps[j]), cap(l1, steps[j + 1]), cap(l0, steps[j + 1]), verge ? h.b.groundColor2 : j === 0 ? KERB : WALK);
+    }
+    // The verge goes on behind it on the far side.
+    if (run.side !== 0) {
+      gb.surf = SURF.GRAIN;
+      const v0 = run.side > 0 ? left : -right;
+      const v1 = v0 + run.side * S_VERGE;
+      flat(gb, cap(v0, steps[j], -0.02), cap(v1, steps[j], -0.02), cap(v1, steps[j + 1], -0.02), cap(v0, steps[j + 1], -0.02), h.b.groundColor2);
     }
   }
   if (kind === 'culvert' || kind === 'road') {
@@ -593,21 +584,10 @@ function lamp(h: StreetHost, x: number, y: number, z: number): void {
 function bridge(h: StreetHost, run: CreekRun, k: number): void {
   const { gb, win, night, road } = h;
   const f = frame(run, k);
-  const kind = Math.floor(h32(run.pts[k].i * 19 + k) * 3);
-  const half = S_EDGE + 0.7;
+  const half = S_BRIDGE;
   const W = 1.8;
-  const G = (lat: number) => {
-    const p = at(f, lat, 0);
-    return road.heightAt(p[0], p[2]);
-  };
-  // Deck level: flush with the walk at both ends, arched over the water.
-  const ends = [G(-half), G(half)];
-  const rise = kind === 0 ? 0.6 : kind === 2 ? 0.32 : 0;
-  const lift = kind === 1 ? 0.22 : 0.05;
-  const yAt = (u: number) => {
-    const t = (u + half) / (2 * half);
-    return ends[0] + (ends[1] - ends[0]) * t + lift + rise * Math.sin(Math.PI * t);
-  };
+  // Deck level: flush with the walk at both ends, arched over the kerbs and the water.
+  const { kind, ends, yAt } = bridgeDeck(run, k, (x, z) => road.heightAt(x, z));
   const lac = h.b.season === 'winter' ? 0x8a2a1e : 0xb0301e;
   const wood = kind === 0 ? (h32(run.pts[k].i) < 0.5 ? lac : 0x6a4a30) : 0x7a5a3a;
   // The bridge's frame: local x across the creek, z along it.
@@ -657,6 +637,10 @@ function bridge(h: StreetHost, run: CreekRun, k: number): void {
     const yTop = yAt(su * S_HALF) - (kind === 1 ? 0.28 : 0.3);
     const yBot = f.y - S_BED - 0.1;
     gb.box(u, (yTop + yBot) / 2, 0, 0.6, yTop - yBot, W + 0.3, 0x8e887c);
+    // Its landing stone on the walk, down into the ground.
+    const q = at(f, su * (half - 0.15), 0);
+    const g = road.heightAt(q[0], q[2]);
+    gb.box(su * (half - 0.15), (yAt(su * half) - 0.02 + g - 0.15) / 2, 0, 0.36, yAt(su * half) - 0.02 - g + 0.15, W + 0.1, 0x9a948a);
     if (kind === 1) {
       // The step up onto the flat deck, on the walk.
       gb.box(su * (half + 0.25), ends[su < 0 ? 0 : 1] + 0.1, 0, 0.5, 0.2, W, 0x9a948a);

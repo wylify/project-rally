@@ -31,7 +31,7 @@ import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onS
 import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
 import type { Fullness } from './districts';
-import { creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, type StreamHost } from './nipponStream';
+import { FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, type StreamHost } from './nipponStream';
 import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
 import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, boxBlur, type RoadFeature } from './relief';
 import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm } from './levels';
@@ -341,6 +341,7 @@ export class EndlessTrack implements Track {
     const dug = creekRuns(sh).slice(before);
     if (dug.length) {
       floors.unshift(...streamFloors(sh, a, e));
+      floors.push(...streamFloors(sh, a, e, FLOOR_WIDE));
       // The car feels the sunken bed, the tiles are drawn lowered round it (they are redone below).
       this.creekHost = sh;
       this.meshY ??= (x, z, y) => (creekNear(sh, x, z) ? creekMeshY(sh, x, z, y) : y);

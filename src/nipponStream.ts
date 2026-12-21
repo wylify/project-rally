@@ -53,8 +53,11 @@ export const S_FLOOR_UP = 0.12;
 /** The paved slab over the culvert (or under the spring's rocks) beyond each end. */
 export const S_CAP = 4.0;
 
+/** The strip of verge drawn behind the far walk and the caps: it covers where the drawn ground is lowered. */
+export const S_VERGE = 2.0;
+
 const MIN_RUN = 40;
-const GAP = 10;
+const GAP = 20;
 const SPLIT = 250;
 const MARGIN = 16;
 
@@ -476,7 +479,8 @@ function hairpinRuns(h: StreamHost, pts: StreamPt[]): CreekRun[] {
 
 const CELL = 8;
 /** How far from a segment its queries reach (the far walk, the caps). */
-const REACH = S_EDGE + S_FAR + S_CAP + 2;
+const REACH = S_EDGE + S_FAR + S_CAP + 3.5;
+export const FLOOR_WIDE = 3;
 const cellKey = (i: number, j: number) => (i + 32768) * 65536 + (j + 32768);
 
 function addRun(c: Cache, run: CreekRun): void {
@@ -537,6 +541,16 @@ export function creekRuns(h: StreamHost): CreekRun[] {
   return cacheOf(h.road).all;
 }
 
+/** How far a run's walks reach across at point k: [to the left (+n), to the right], out to the road's edge or the far walk's back. */
+export function creekReach(run: CreekRun, k: number): [number, number] {
+  if (run.side === 0) {
+    const r = Math.max(S_EDGE, run.pts[k].room);
+    return [r, r];
+  }
+  // (n points to the road's left; the creek is on side `side` of the road, so the road lies at -side.)
+  return run.side > 0 ? [S_EDGE + S_FAR, S_OFF] : [S_OFF, S_EDGE + S_FAR];
+}
+
 /** Each segment near (x, z): its run, index, distance along it (t, from its first point) and across (lat, + to the left). */
 function near(c: Cache, x: number, z: number, fn: (s: Seg, t: number, lat: number) => void): void {
   const l = c.cells.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL)));
@@ -593,21 +607,8 @@ export function creekCovers(h: StreamHost, x: number, z: number, margin = 0): bo
     const lo = s.first ? -S_CAP - margin : -0.3;
     const hi = s.last ? s.len + S_CAP + margin : s.len + 0.3;
     if (t < lo || t > hi) return;
-    // The caps are as wide as the sunken part and its kerbs.
-    const cap = t < 0 || t > s.len;
-    const run = s.run;
-    let left: number;
-    let right: number;
-    if (cap) left = right = S_EDGE + 0.6;
-    else if (run.side === 0) left = right = Math.max(S_EDGE, run.pts[s.k].room);
-    else {
-      // Along: toward the road out to its edge, away from it to the far walk's back edge.
-      const toRoad = S_OFF;
-      const away = S_EDGE + S_FAR;
-      // (n points to the road's left; the creek is on side `side` of the road, so the road lies at -side.)
-      left = run.side > 0 ? away : toRoad;
-      right = run.side > 0 ? toRoad : away;
-    }
+    // (The caps are as wide as the walks.)
+    const [left, right] = creekReach(s.run, s.k);
     if (lat > -right - margin && lat < left + margin) hit = true;
   });
   return hit;
@@ -673,13 +674,9 @@ export function creekKeeps(h: StreamHost, runs: CreekRun[] = cacheOf(h.road).all
       if (len < 0.1) continue;
       const ux = (b.x - a.x) / len;
       const uz = (b.z - a.z) / len;
-      let left: number;
-      let right: number;
-      if (run.side === 0) left = right = Math.max(S_EDGE, Math.min(a.room, b.room));
-      else {
-        left = run.side > 0 ? S_EDGE + S_FAR : S_OFF - 0.3;
-        right = run.side > 0 ? S_OFF - 0.3 : S_EDGE + S_FAR;
-      }
+      const [l0, r0] = creekReach(run, k);
+      const left = l0 - 0.3;
+      const right = r0 - 0.3;
       const c = (left - right) / 2;
       out.push({ x: (a.x + b.x) / 2 - uz * c, z: (a.z + b.z) / 2 + ux * c, rot: Math.atan2(ux, uz), hw: (left + right) / 2, hd: len / 2 + 0.3 });
     }
@@ -688,14 +685,64 @@ export function creekKeeps(h: StreamHost, runs: CreekRun[] = cacheOf(h.road).all
       const q = P[k];
       const ux = run.nz[k];
       const uz = -run.nx[k];
-      out.push({ x: q.x + ux * dir * (S_CAP / 2), z: q.z + uz * dir * (S_CAP / 2), rot: Math.atan2(ux, uz), hw: S_EDGE + 0.6, hd: S_CAP / 2 + 0.3 });
+      const [left, right] = creekReach(run, k);
+      const c = (left - right) / 2;
+      out.push({ x: q.x + ux * dir * (S_CAP / 2) + run.nx[k] * c, z: q.z + uz * dir * (S_CAP / 2) + run.nz[k] * c, rot: Math.atan2(ux, uz), hw: (left + right) / 2 - 0.3, hd: S_CAP / 2 + 0.3 });
     }
   }
   return out;
 }
 
-/** Floors (townGround.ts) that set the ground of the creek's walks, caps and sunken part to the walks' level. */
-export function streamFloors(h: StreamHost, from: number, to: number): Floor[] {
+// ------------------------------------------------------------------ footbridges
+
+export const h32 = (n: number): number => {
+  let x = Math.imul(n ^ 0x5bd1e995, 0x9e3779b1);
+  x ^= x >>> 15;
+  x = Math.imul(x, 0x85ebca6b);
+  return ((x ^ (x >>> 13)) >>> 0) / 4294967296;
+};
+
+/** A footbridge's half length: from the centre line to where its deck lands on the walk. */
+export const S_BRIDGE = S_EDGE + 0.7;
+
+/** Points of the run with a footbridge: 32 m apart at least, clear of the ends and of the kerb that gives. */
+export function creekBridges(run: CreekRun): Set<number> {
+  const out = new Set<number>();
+  const P = run.pts;
+  let last = -1e9;
+  for (let k = 6; k < P.length - 7; k++) {
+    if (k - last < 16 || [-2, -1, 0, 1, 2].some((d) => run.soft[k + d])) continue;
+    if (h32(P[k].i * 7 + k) < 0.11) {
+      out.add(k);
+      last = k;
+    }
+  }
+  return out;
+}
+
+/** Kind (0 arched wood, 1 flat timber, 2 stone arch) and deck of the footbridge at point k: `yAt(u)`, u across. */
+export function bridgeDeck(run: CreekRun, k: number, ground: (x: number, z: number) => number): { kind: number; ends: [number, number]; yAt: (u: number) => number } {
+  const q = run.pts[k];
+  const kind = Math.floor(h32(q.i * 19 + k) * 3);
+  // (The ground falls a little toward the road's edge: the deck lands at the walk's level, on its landing stone.)
+  const G = (u: number) => Math.max(q.y - 0.02, ground(q.x + run.nx[k] * u, q.z + run.nz[k] * u));
+  const ends: [number, number] = [G(-S_BRIDGE), G(S_BRIDGE)];
+  const rise = kind === 0 ? 0.6 : kind === 2 ? 0.55 : 0;
+  const lift = kind === 1 ? 0.26 : 0.05;
+  return {
+    kind,
+    ends,
+    yAt: (u) => {
+      const t = (u + S_BRIDGE) / (2 * S_BRIDGE);
+      return ends[0] + (ends[1] - ends[0]) * t + lift + rise * Math.sin(Math.PI * t);
+    },
+  };
+}
+
+/** Floors (townGround.ts) that set the ground of the creek's walks, caps and sunken part to the walks' level,
+ *  and `grow` m round them: laid once tight (it wins over the forecourts) and once wide (`FLOOR_WIDE`: the grid
+ *  points round it, so the walks' and caps' edges lie level; the town's own floors win over that). */
+export function streamFloors(h: StreamHost, from: number, to: number, grow = 0.5): Floor[] {
   const c = cacheOf(h.road);
   const out: Floor[] = [];
   for (const run of c.all) {
@@ -703,26 +750,18 @@ export function streamFloors(h: StreamHost, from: number, to: number): Floor[] {
     if (!P.some((q) => q.i >= from && q.i < to)) continue;
     for (let s = 0; s < P.length - 1; s += 10) {
       const part = P.slice(s, Math.min(P.length, s + 11));
-      const box = boxAround(part, S_EDGE + S_FAR + S_CAP + 1);
+      const box = boxAround(part, S_EDGE + S_FAR + S_CAP + grow + 1);
       out.push({
         ...box,
         at(x: number, z: number): number {
           let y = NaN;
           near(c, x, z, (sg, t, lat) => {
             if (sg.run !== run || sg.k < s - 1 || sg.k > s + 10 || !Number.isNaN(y)) return;
-            const lo = sg.first ? -S_CAP - 0.5 : -0.3;
-            const hi = sg.last ? sg.len + S_CAP + 0.5 : sg.len + 0.3;
+            const lo = sg.first ? -S_CAP - grow : -0.3;
+            const hi = sg.last ? sg.len + S_CAP + grow : sg.len + 0.3;
             if (t < lo || t > hi) return;
-            const cap = t < 0 || t > sg.len;
-            let left: number;
-            let right: number;
-            if (cap) left = right = S_EDGE + 1.2;
-            else if (run.side === 0) left = right = run.pts[sg.k].room;
-            else {
-              left = run.side > 0 ? S_EDGE + S_FAR + 0.5 : S_OFF - 0.6;
-              right = run.side > 0 ? S_OFF - 0.6 : S_EDGE + S_FAR + 0.5;
-            }
-            if (lat <= -right || lat >= left) return;
+            const [left, right] = creekReach(run, sg.k);
+            if (lat <= -right - grow || lat >= left + grow) return;
             // Never into the road (the road keeps its own ground).
             const ni = h.road.nearestIndex(x, z);
             if (ni >= 0 && h.road.distanceToRoad(x, z) < h.road.halfAt(ni) + 0.6) return;
@@ -738,28 +777,31 @@ export function streamFloors(h: StreamHost, from: number, to: number): Floor[] {
 
 /**
  * The terrain mesh's height at a grid vertex near a creek: low enough that no triangle of the
- * 2.5 m grid (a vertex's triangles reach 3.54 m) rises through the banks or the water, else `y`.
+ * 2.5 m grid rises through the banks or the water, else `y`.
  * Only for drawing: the car and everything placed keep the grid's own heights.
  */
 export function creekMeshY(h: StreamHost, x: number, z: number, y: number): number {
   const c = cacheOf(h.road);
   if (!c.all.length) return y;
   let low = y;
-  for (const [r, n] of RING) {
-    for (let k = 0; k < n; k++) {
-      const a = (k / n) * Math.PI * 2;
-      const v = creekHeightAt(h, x + Math.cos(a) * r, z + Math.sin(a) * r);
-      if (v - 0.15 < low) low = v - 0.15;
-    }
+  for (const [dx, dz] of FAN) {
+    const v = creekHeightAt(h, x + dx, z + dz);
+    if (v - 0.12 < low) low = v - 0.12;
   }
   return low;
 }
-const RING: [number, number][] = [
-  [0, 1],
-  [1.2, 8],
-  [2.4, 12],
-  [3.6, 18],
-];
+/** Points over the six triangles round a vertex of the 2.5 m grid (diagonals from (i, j+1) to (i+1, j)). */
+const FAN: [number, number][] = (() => {
+  const out: [number, number][] = [[0, 0]];
+  const c = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
+  const N = 5;
+  for (let q = 0; q < 6; q++) {
+    const a = c[q];
+    const b = c[(q + 1) % 6];
+    for (let i = 1; i <= N; i++) for (let j = 0; j < i; j++) out.push([((a[0] * (i - j) + b[0] * j) / N) * 2.5, ((a[1] * (i - j) + b[1] * j) / N) * 2.5]);
+  }
+  return out;
+})();
 
 /** Is anything of a creek near (x, z) (cheap test before `creekMeshY`)? */
 export function creekNear(h: StreamHost, x: number, z: number): boolean {

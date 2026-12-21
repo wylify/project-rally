@@ -27,7 +27,7 @@ import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import type { Fullness } from './districts';
-import { creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
+import { FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
@@ -953,7 +953,10 @@ export class Stage implements Track {
       planStreets(this.fabric, this);
       const floors = townFloors(this.fabric, this, this.biome.family);
       // (The stream's banks first: they win over the forecourts.)
-      if (onsenSt) floors.unshift(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40));
+      if (onsenSt) {
+        floors.unshift(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40));
+        floors.push(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40, FLOOR_WIDE));
+      }
       const sets = floorSets(floors, CELL, (x, z) => {
         const i = this.nearestIndex(x, z);
         return (i >= 0 && this.distanceToRoad(x, z) < this.hw[i] + FLOOR_KEEP) || byShed(this.yards, this, x, z);
