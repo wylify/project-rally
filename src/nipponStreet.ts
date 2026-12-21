@@ -333,6 +333,8 @@ function creekRun(h: StreetHost, run: CreekRun): void {
         const lb1 = s * (S_EDGE + ((fb - S_EDGE) * (c + 1)) / nW);
         gb.paveW(at(a, la1, wy(a, la1)), at(b, lb1, wy(b, lb1)), at(b, lb0, wy(b, lb0)), at(a, la0, wy(a, la0)), WALK);
       }
+      // Its outer edge: a line of stones a little proud, down into the ground, so grass meets it cleanly.
+      if (s !== roadLat) edging(gb, at(a, s * (fa - 0.2), wy(a, s * (fa - 0.2))), at(b, s * (fb - 0.2), wy(b, s * (fb - 0.2))), at(a, s * fa, wy(a, s * fa)), at(b, s * fb, wy(b, s * fb)));
       // Behind the far walk a strip of verge (the ground there may be drawn lowered), a stone edge before it.
       if (run.side !== 0 && s !== roadLat) {
         const vy = (f: Fr, lat: number) => wy(f, lat) - 0.02;
@@ -422,6 +424,16 @@ const mul = (hex: number, k: number) => {
   return (r << 16) | (g << 8) | b;
 };
 
+/** A line of edging stones along a walk's outer edge: i0-i1 its inner line, o0-o1 its outer. */
+function edging(gb: GB, i0: V3, i1: V3, o0: V3, o1: V3): void {
+  const up = (p: V3, d: number): V3 => [p[0], p[1] + d, p[2]];
+  gb.surf = SURF.STONE;
+  gb.paveW(up(i0, 0.06), up(i1, 0.06), up(o1, 0.06), up(o0, 0.06), GRANITE);
+  // (The face outward; both ways round, whichever side it lies.)
+  gb.quadW(up(o0, 0.06), up(o1, 0.06), up(o1, -0.5), up(o0, -0.5), GRANITE, 0.85);
+  gb.quadW(up(o1, 0.06), up(o0, 0.06), up(o0, -0.5), up(o1, -0.5), GRANITE, 0.85);
+}
+
 /** A rough rock: a squashed eight-faced stone. */
 function rock(gb: GB, p: V3, s: number, hex: number, rot: number): void {
   gb.surf = SURF.DRYSTONE;
@@ -483,6 +495,11 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
       const l0 = -right + ((left + right) * c) / nCol;
       const l1 = -right + ((left + right) * (c + 1)) / nCol;
       gb.paveW(cap(l0, steps[j]), cap(l1, steps[j]), cap(l1, steps[j + 1]), cap(l0, steps[j + 1]), j === 0 ? KERB : WALK);
+    }
+    for (const v of run.side === 0 ? [-right, left] : [run.side > 0 ? left : -right]) {
+      if (kind === 'road' && steps[j] > 1.5) continue;
+      const w = v - Math.sign(v) * 0.2;
+      edging(gb, cap(w, steps[j]), cap(w, steps[j + 1]), cap(v, steps[j]), cap(v, steps[j + 1]));
     }
     // The verge goes on behind it on the far side.
     if (run.side !== 0) {

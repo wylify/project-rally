@@ -1110,15 +1110,26 @@ function junction(k: Kit, s: Street, mouth: number, at: (t: number, off: number,
 /** Old-town: how far a side street off a stone street stays stone (m), and its look. */
 const STONE_IN = 6;
 const STONE_UP = 0.012;
+const STONE_LIFT = 0.05;
 const STONE_PAVE = 0x9e998e;
 const STONE_BAND = 0x5e5a54;
 
 /** A level quad of the old quarters' flagstones (the world-laid stone texture), facing up. */
 function stoneQuad(k: Kit, a: V3, b: V3, c: V3, d: V3, hex: number): void {
-  const { gb } = k;
+  // (With the road paint: drawn over the road's verge, which is laid over the ground.)
+  const gb = k.paint ?? k.gb;
   gb.at(0, 0, 0, 0);
   gb.surf = SURF.STONE;
-  gb.paveW(a, b, c, d, hex);
+  // (In pieces of half a metre or so, each corner on the ground: it follows every fold of the grid.)
+  const nu = Math.max(1, Math.ceil(Math.max(Math.hypot(b[0] - a[0], b[2] - a[2]), Math.hypot(c[0] - d[0], c[2] - d[2])) / 0.6));
+  const nv = Math.max(1, Math.ceil(Math.max(Math.hypot(d[0] - a[0], d[2] - a[2]), Math.hypot(c[0] - b[0], c[2] - b[2])) / 0.6));
+  const at = (u: number, v: number): V3 => {
+    const w = [(1 - u) * (1 - v), u * (1 - v), u * v, (1 - u) * v];
+    const x = a[0] * w[0] + b[0] * w[1] + c[0] * w[2] + d[0] * w[3];
+    const z = a[2] * w[0] + b[2] * w[1] + c[2] * w[2] + d[2] * w[3];
+    return [x, k.road.heightAt(x, z) + STONE_LIFT, z];
+  };
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) gb.paveW(at(i / nu, j / nv), at((i + 1) / nu, j / nv), at((i + 1) / nu, (j + 1) / nv), at(i / nu, (j + 1) / nv), hex);
 }
 
 /** Temporary closure across a side street: two trestles with red and white boards, cones, a tape. */
