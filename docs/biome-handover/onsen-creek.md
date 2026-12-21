@@ -58,13 +58,26 @@ no shallow version was needed. Hairpin creeks are for stages only. Runs stay 16 
 
 `scripts/town-audit.ts [n] sakura touge` now ends with a creek section: things in the channel, ends without
 ground, footbridge ends off the walk, terrain through the bed, pits beside the walks, paving runs, and the same for
-endless roads. RESULTS_HERE
+endless roads. **0 faults** over 5 seeds per land, the three fixed stages with an
+onsen street, and 5 endless runs per land (5 of the 10 have a creek).
 
-Triangles at the hairpin of sakura-oldtown, same spots and same method: RESULTS_TRI
+Also run, all clean: tsc; era2-check 6 (0 fails); era2-fixed verify (all match); crash bench and trail fingerprint
+identical to the baselines; era-check identical to f72462d (bad 0, moved 0); fingerprint 120 against f72462d: 232 of
+235 rows identical.
+
+**Fixed stages that change:** `sakura-oldtown`, `sakura-hanami`, `touge-momiji`, the three with an onsen street. Only
+the last fingerprint column differs; their roads are the same. Seeded and endless Japan runs with an onsen street
+change the same way.
+
+In the browser (sakura-oldtown): driven at 15 m/s over the low kerb at sample 2078, the car landed on the bed, stayed
+upright and was put back on the road by the automatic reset; R does it at once.
+
+Triangles at the hairpin of sakura-oldtown, same spots and same method: 1.378 M at the worst (sample 310) against 1.392 M before;
+elsewhere round it within 3 % (up to 1.01 M against 0.98 M).
 
 ## Not done, not checked
 
-- Endless creeks are checked by the audit only; nobody has looked at one or driven into one.
+- Endless: looked at one creek (sakura, seed 4323, sample 6078); nobody has driven into one there.
 - Low graphics and phones: fewer posts, chains and rocks, but not looked at.
 - Autumn (touge) and winter were not looked at.
 - A side street whose mouth straddles the start of the stone street gets the look of its middle sample
