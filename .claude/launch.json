@@ -104,6 +104,23 @@
         "RALLY_HTTP": "1"
       },
       "port": 5191
+    },
+    {
+      "name": "knock-kei",
+      "runtimeExecutable": "deno",
+      "runtimeArgs": [
+        "run",
+        "-A",
+        "--cached-only",
+        "npm:vite",
+        "--port",
+        "5247",
+        "--strictPort"
+      ],
+      "env": {
+        "RALLY_HTTP": "1"
+      },
+      "port": 5247
     }
   ]
 }
