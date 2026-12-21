@@ -101,6 +101,19 @@ export class GB {
     this.triW(a, c, d, hex, k);
   }
 
+  /** A paved quad in the world, facing up whichever way round its corners came, its texture laid by
+   *  the map (x, z) whatever its slope: neighbours on a hill or a camber join without a break. */
+  paveW(a: V3, b: V3, c: V3, d: V3, hex: number, k = 1): void {
+    const n0 = this.uv.length;
+    if ((b[2] - a[2]) * (c[0] - b[0]) - (b[0] - a[0]) * (c[2] - b[2]) > 0) this.quadW(a, b, c, d, hex, k);
+    else this.quadW(d, c, b, a, hex, k);
+    const inv = 1 / SURF_SIZE[this.surf];
+    for (let u = n0, p = this.pos.length - ((this.uv.length - n0) / 2) * 3; u < this.uv.length; u += 2, p += 3) {
+      this.uv[u] = this.pos[p] * inv;
+      this.uv[u + 1] = this.pos[p + 2] * inv;
+    }
+  }
+
   /** Axis-aligned (in local space) box from its centre and size. */
   box(cx: number, cy: number, cz: number, w: number, h: number, d: number, hex: number, top = hex): void {
     const x0 = cx - w / 2,

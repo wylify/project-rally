@@ -107,15 +107,14 @@ function paving(h: StreetHost): void {
       // One flat strip of flagstones (the stone texture, laid by the world: no seams, no tiling per slab),
       // in four columns so it follows the road's camber.
       const cols = [-1, -0.5, 0, 0.5, 1];
-      for (let c = 0; c + 1 < cols.length; c++) g.quadW(P(i, cols[c] * hw), P(i, cols[c + 1] * hw), P(j, cols[c + 1] * hw1), P(j, cols[c] * hw1), PAVE);
+      for (let c = 0; c + 1 < cols.length; c++) g.paveW(P(i, cols[c] * hw), P(i, cols[c + 1] * hw), P(j, cols[c + 1] * hw1), P(j, cols[c] * hw1), PAVE);
       // A granite kerb line along both edges.
       for (const s of [-1, 1]) {
-        const A = P(i, s * (hw - 0.02), 0.004);
-        const B = P(i, s * (hw - 0.32), 0.004);
-        const C = P(j, s * (hw1 - 0.32), 0.004);
-        const D = P(j, s * (hw1 - 0.02), 0.004);
-        if (s > 0) g.quadW(A, B, C, D, GRANITE);
-        else g.quadW(B, A, D, C, GRANITE);
+        const A = P(i, s * (hw - 0.02), 0.03);
+        const B = P(i, s * (hw - 0.32), 0.03);
+        const C = P(j, s * (hw1 - 0.32), 0.03);
+        const D = P(j, s * (hw1 - 0.02), 0.03);
+        g.paveW(A, B, C, D, GRANITE);
       }
       any = true;
     }
@@ -124,7 +123,7 @@ function paving(h: StreetHost): void {
       const s0 = on ? i : i - 0.6;
       const s1 = on ? i + 0.6 : i;
       const cols = [-1, -0.5, 0, 0.5, 1];
-      for (let c = 0; c + 1 < cols.length; c++) flat(g, Pf(s0, cols[c]), Pf(s0, cols[c + 1]), Pf(s1, cols[c + 1]), Pf(s1, cols[c]), 0x5e5a54);
+      for (let c = 0; c + 1 < cols.length; c++) g.paveW(Pf(s0, cols[c]), Pf(s0, cols[c + 1]), Pf(s1, cols[c + 1]), Pf(s1, cols[c]), 0x5e5a54);
       any = true;
     }
   }
@@ -199,7 +198,7 @@ function lanternStrings(h: StreetHost, r: () => number): void {
 
 // ------------------------------------------------------------------ the hot creek
 
-const WATER = 0x5aa8a0;
+const WATER = 0x3a645c;
 const WATER_NIGHT = 0x2a5a58;
 const BANK = 0x7e786c;
 const BANK2 = 0x6a665c;
@@ -324,7 +323,7 @@ function creekRun(h: StreetHost, run: CreekRun): void {
       const fb = walkOut(k + 1, s);
       const wy = (f: Fr, lat: number) => {
         const p = at(f, lat, 0);
-        return G(p[0], p[2]) + 0.04;
+        return G(p[0], p[2]) + 0.07;
       };
       const nW = run.side !== 0 && s !== roadLat ? 2 : 1;
       for (let c = 0; c < nW; c++) {
@@ -332,7 +331,7 @@ function creekRun(h: StreetHost, run: CreekRun): void {
         const la1 = s * (S_EDGE + ((fa - S_EDGE) * (c + 1)) / nW);
         const lb0 = s * (S_EDGE + ((fb - S_EDGE) * c) / nW);
         const lb1 = s * (S_EDGE + ((fb - S_EDGE) * (c + 1)) / nW);
-        q(at(a, la1, wy(a, la1)), at(b, lb1, wy(b, lb1)), at(b, lb0, wy(b, lb0)), at(a, la0, wy(a, la0)), WALK);
+        gb.paveW(at(a, la1, wy(a, la1)), at(b, lb1, wy(b, lb1)), at(b, lb0, wy(b, lb0)), at(a, la0, wy(a, la0)), WALK);
       }
       // Behind the far walk a strip of verge (the ground there may be drawn lowered), a stone edge before it.
       if (run.side !== 0 && s !== roadLat) {
@@ -469,28 +468,28 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
     const p = at(f, lat, 0, along * dir);
     const near = road.nearestIndex(p[0], p[2]);
     const onRoad = near >= 0 && road.distanceToRoad(p[0], p[2]) < road.halfAt(near) + 1.0;
-    return [p[0], G(p[0], p[2]) + (onRoad ? -0.06 : 0.04) + up, p[2]];
+    return [p[0], G(p[0], p[2]) + (onRoad ? -0.06 : 0.07) + up, p[2]];
   };
   // The cap: paved as wide as the walks, out S_CAP beyond the face (it covers the ground the drawing lowers).
   const [left, right] = creekReach(run, k);
   const nCol = Math.max(3, Math.ceil((left + right) / 2));
   const steps = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + S_CAP_VERGE];
   for (let j = 0; j + 1 < steps.length; j++) {
-    // (Beyond the paving a strip of verge, as behind the far walk; not toward the road.)
+    // (Paved on beyond the cap too, over ground that may be drawn lowered; not under the road.)
     const verge = j === steps.length - 2;
     if (verge && kind === 'road') continue;
-    gb.surf = verge ? SURF.GRAIN : SURF.STONE;
+    gb.surf = SURF.STONE;
     for (let c = 0; c < nCol; c++) {
       const l0 = -right + ((left + right) * c) / nCol;
       const l1 = -right + ((left + right) * (c + 1)) / nCol;
-      flat(gb, cap(l0, steps[j]), cap(l1, steps[j]), cap(l1, steps[j + 1]), cap(l0, steps[j + 1]), verge ? h.b.groundColor2 : j === 0 ? KERB : WALK);
+      gb.paveW(cap(l0, steps[j]), cap(l1, steps[j]), cap(l1, steps[j + 1]), cap(l0, steps[j + 1]), j === 0 ? KERB : WALK);
     }
     // The verge goes on behind it on the far side.
     if (run.side !== 0) {
       gb.surf = SURF.GRAIN;
       const v0 = run.side > 0 ? left : -right;
       const v1 = v0 + run.side * S_VERGE;
-      flat(gb, cap(v0, steps[j], -0.02), cap(v1, steps[j], -0.02), cap(v1, steps[j + 1], -0.02), cap(v0, steps[j + 1], -0.02), h.b.groundColor2);
+      gb.paveW(cap(v0, steps[j], -0.02), cap(v1, steps[j], -0.02), cap(v1, steps[j + 1], -0.02), cap(v0, steps[j + 1], -0.02), h.b.groundColor2);
     }
   }
   if (kind === 'culvert' || kind === 'road') {
@@ -551,16 +550,6 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
   h.solidBox(c[0], c[2], Math.atan2(-f.nz, f.nx), S_EDGE, 0.25, top + 0.8);
   h.claim(c[0], c[2], S_EDGE + 0.5);
   if (kind === 'road') roadBridge(h, run, k);
-}
-
-/** A level quad, facing up whichever way round its corners came. */
-function flat(gb: GB, p0: V3, p1: V3, p2: V3, p3: V3, hex: number): void {
-  const ax = p1[0] - p0[0];
-  const az = p1[2] - p0[2];
-  const bx = p2[0] - p1[0];
-  const bz = p2[2] - p1[2];
-  if (az * bx - ax * bz > 0) gb.quadW(p0, p1, p2, p3, hex);
-  else gb.quadW(p3, p2, p1, p0, hex);
 }
 
 /** A gas lamp on a walk (Ginzan): iron post, glass head, glowing after dark. */

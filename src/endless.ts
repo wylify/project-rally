@@ -31,7 +31,7 @@ import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onS
 import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
 import type { Fullness } from './districts';
-import { FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, type StreamHost } from './nipponStream';
+import { noGrowth, FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, type StreamHost } from './nipponStream';
 import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
 import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, boxBlur, type RoadFeature } from './relief';
 import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm } from './levels';
@@ -2107,6 +2107,7 @@ export class EndlessTrack implements Track {
    *  (and era 2: plots and side streets, unless `fabric` is false). */
   clearSpot(x: number, z: number, fabric = true): boolean {
     if (fabric && this.fabricOn && this.fabricIndex.covers(x, z, 3)) return true;
+    if (fabric && noGrowth(this, x, z)) return true;
     if (this.nearTunnel(x, z) || (this.fords.length > 0 && this.inFord(x, z))) return true;
     if ((this.pads.length && padWeight(this.pads, this.base.seed, x, z) > 0) || (this.junctions.length && onJunctionOf(this.junctions, x, z, 2.5))) return true;
     if (this.skiRuns.length && this.pisteDist(x, z) < 34) {

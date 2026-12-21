@@ -39,6 +39,7 @@ import type { CardInst, Inst } from './stageMesh';
 import { retroMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
+import { alongCreek, noGrowth } from './nipponStream';
 import { mapleCards, sakuraCards, setTreeRoad, sugiCards } from './nipponTrees';
 import { BLOCK, Drape, RUT, blockStep, blockTriangles, onGround, strip, vergeSection } from './ground';
 import type { DV } from './ground';
@@ -965,7 +966,7 @@ export class EndlessView {
         for (let i = pc.a; i < pc.b; i += 2) {
           if ((i - pc.a) % 24 === 0) yield;
           const next = section(Math.min(pc.b, i + 2), side);
-          if (!tr.tunnelIdx(i) && (this.drawRoadAt(i) || this.drawRoadAt(Math.min(pc.b, i + 2)))) this.stripAt(drape, prev, next, i, 'verge');
+          if (!tr.tunnelIdx(i) && !alongCreek(tr, prev, next) && (this.drawRoadAt(i) || this.drawRoadAt(Math.min(pc.b, i + 2)))) this.stripAt(drape, prev, next, i, 'verge');
           prev = next;
         }
       }
@@ -989,6 +990,7 @@ export class EndlessView {
           if (tr.tunnelIdx(i, 4)) continue;
           const x = tr.xs[i] - tr.dzs[i] * side * (tr.halfAt(i) + 1.4);
           const z = tr.zs[i] + tr.dxs[i] * side * (tr.halfAt(i) + 1.4);
+          if (noGrowth(tr, x, z)) continue;
           list.push({ x, z, y: tr.heightAt(x, z), rot: 0, s: 1 });
         }
       if (list.length) {

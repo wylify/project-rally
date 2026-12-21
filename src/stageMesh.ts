@@ -32,6 +32,7 @@ import { addDecor } from './asianMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footing, paletteFor } from './structures';
 import { surfaceAtlas } from './atlas';
 import { mapleCards, roadSide, sakuraCards, sakuraShape, setTreeRoad, sugiCards, type SakuraKind } from './nipponTrees';
+import { alongCreek, noGrowth } from './nipponStream';
 import { settings } from './settings';
 import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
 import { buildJungleKit, footMatrices, jungleAsCards, type JungleKit } from './jungleTree';
@@ -661,6 +662,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   /** Inside a tunnel cutting, a stream or a landmark: nothing grows here. */
   const clearSpot = (x: number, z: number): boolean => {
     if (stage.fords.length && stage.inFord(x, z)) return true;
+    if (noGrowth(stage, x, z)) return true;
     if ((stage.pads.length && stage.padAt(x, z) > 0) || stage.onJunction(x, z, 2.5)) return true;
     if (stage.ski && stage.pisteDist(x, z) < stage.ski.half + 10) return true;
     if (stage.aqueducts.length && stage.underAqueduct(x, z, 3)) return true;
@@ -1452,7 +1454,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
           const next = vergeRow(r + 1, side);
           const i = r * step;
           drape.level = stage.ys[i] + 0.5;
-          if (!onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i)) strip(drape, prev, next);
+          if (!onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next)) strip(drape, prev, next);
           prev = next;
         }
         if (drape.idx.length) root.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), vergeMat));
@@ -1646,6 +1648,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const off = stage.hw[i] + 1.4;
         const x = stage.xs[i] - stage.dzs[i] * side * off;
         const z = stage.zs[i] + stage.dxs[i] * side * off;
+        if (noGrowth(stage, x, z)) continue;
         list.push({ x, z, y: stage.heightAt(x, z), rot: 0, s: 1 });
       }
     }

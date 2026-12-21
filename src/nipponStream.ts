@@ -808,6 +808,27 @@ const FAN: [number, number][] = (() => {
   return out;
 })();
 
+interface Paved {
+  creekHost: StreamHost | null;
+  pavedAt?: (i: number) => boolean;
+  nearestIndex(x: number, z: number): number;
+  distanceToRoad(x: number, z: number): number;
+  halfAt(i: number): number;
+}
+/** On the creek, its walks or the pavement beside a stone street: nothing grows and no marker post stands here. */
+export function noGrowth(st: Paved, x: number, z: number): boolean {
+  if (st.creekHost && creekCovers(st.creekHost, x, z, 0.3)) return true;
+  if (!st.pavedAt) return false;
+  const i = st.nearestIndex(x, z);
+  return i >= 0 && st.pavedAt(i) && st.distanceToRoad(x, z) < st.halfAt(i) + 2.2;
+}
+
+/** Does this piece of the road's verge (two cross-sections of it) lie along a creek? Its walk is drawn there instead. */
+export function alongCreek(st: Paved, a: { x: number; z: number }[], b: { x: number; z: number }[]): boolean {
+  const h = st.creekHost;
+  return !!h && a.some((v) => creekCovers(h, v.x, v.z, 0)) && b.some((v) => creekCovers(h, v.x, v.z, 0));
+}
+
 /** Is anything of a creek near (x, z) (cheap test before `creekMeshY`)? */
 export function creekNear(h: StreamHost, x: number, z: number): boolean {
   const c = cacheOf(h.road);

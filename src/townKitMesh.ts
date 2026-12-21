@@ -1118,9 +1118,7 @@ function stoneQuad(k: Kit, a: V3, b: V3, c: V3, d: V3, hex: number): void {
   const { gb } = k;
   gb.at(0, 0, 0, 0);
   gb.surf = SURF.STONE;
-  const up = (b[2] - a[2]) * (c[0] - b[0]) - (b[0] - a[0]) * (c[2] - b[2]) > 0;
-  if (up) gb.quadW(a, b, c, d, hex);
-  else gb.quadW(d, c, b, a, hex);
+  gb.paveW(a, b, c, d, hex);
 }
 
 /** Temporary closure across a side street: two trestles with red and white boards, cones, a tape. */
