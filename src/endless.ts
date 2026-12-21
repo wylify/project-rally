@@ -319,7 +319,8 @@ export class EndlessTrack implements Track {
     }
     // Old-town: an onsen street's hot stream (nipponStream.ts, along the road) keeps plots off its banks.
     const sh: StreamHost = { road: this, districtAt: (i) => districtAt(this.fullnessAt(i), i), density: (i) => densityAt(this.fullnessAt(i), i), stage: false };
-    const onsenSt = b.family === 'japan' && [a, (a + e) >> 1, e].some((i) => districtAt(this.fullnessAt(i), i)?.kind === 'onsenstreet');
+    let onsenSt = false;
+    if (b.family === 'japan') for (let i = a; i <= e && !onsenSt; i += 10) onsenSt = districtAt(this.fullnessAt(i), i)?.kind === 'onsenstreet';
     // (Its creek first, whole runs within these 250 m, from the ground as it is.)
     const before = creekRuns(sh).length;
     if (onsenSt) planCreeks(sh, a, e);
@@ -2598,6 +2599,8 @@ export class EndlessTrack implements Track {
     });
     const headingTo = (fx: number, fz: number, tx: number, tz: number) => Math.atan2(tx - fx, tz - fz);
     const clearOf = (x: number, z: number, min: number) => this.distanceToRoad(x, z) >= min;
+    // (Old-town: nothing on an onsen street's creek or its walks; tested after any draws.)
+    const onCreek = (x: number, z: number) => !!this.creekHost && creekCovers(this.creekHost, x, z, 0.4);
     const crowd = (i: number, side: number, count: number) => {
       const span = 9 + count * 0.5;
       let tapeOff = this.halfAt(i) + 5.5;
@@ -2614,7 +2617,7 @@ export class EndlessTrack implements Track {
         const j = clamp(Math.round(i + k), 0, n - 1);
         const x = this.xs[j] - this.dzs[j] * side * tapeOff;
         const z = this.zs[j] + this.dxs[j] * side * tapeOff;
-        if (this.distanceToRoad(x, z) < tapeOff - 0.8 || this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z)) || (era2 && !evenGround(this, x, z, j, TAPE_GROUND))) {
+        if (this.distanceToRoad(x, z) < tapeOff - 0.8 || this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z)) || (era2 && !evenGround(this, x, z, j, TAPE_GROUND)) || onCreek(x, z)) {
           prev = null;
           continue;
         }
@@ -2630,7 +2633,7 @@ export class EndlessTrack implements Track {
         if (this.distanceToRoad(x, z) < tapeOff + 0.8) continue;
         if (this.waterLevel !== null && this.heightAt(x, z) < this.waterLevel + 0.3) continue;
         if (this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z))) continue;
-        if (era2 && !evenGround(this, x, z, j, CROWD_GROUND)) continue;
+        if ((era2 && !evenGround(this, x, z, j, CROWD_GROUND)) || onCreek(x, z)) continue;
         const rot = Math.atan2(this.xs[j] - x, this.zs[j] - z) + (rng() - 0.5) * 0.8;
         piece.props.push({ kind: 'spectator', x, z, rot, seed: Math.floor(rng() * 1e6) });
         add({ x, z, r: 0.3, kind: 'person', scale: 1 });
@@ -2651,7 +2654,7 @@ export class EndlessTrack implements Track {
           for (const k of [-10, 0, 10]) {
             const i = clamp(mid + k, 0, n - 1);
             const pt = sideOf(i, outside, this.halfAt(i) + 2.4);
-            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.8)) continue;
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.8) || onCreek(pt.x, pt.z)) continue;
             if (this.biomeAt(i).family && !evenGround(this, pt.x, pt.z, i, SIGN_GROUND)) continue;
             const back = clamp(i - 28, 0, n - 1);
             piece.props.push({ kind: 'chevron', ...pt, rot: headingTo(pt.x, pt.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
@@ -2661,7 +2664,7 @@ export class EndlessTrack implements Track {
           for (let k = -12; k <= 12; k += 2.4) {
             const i = clamp(Math.round(mid + k), 0, n - 1);
             const pt = sideOf(i, outside, this.halfAt(i) + 1.5);
-            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.0)) continue;
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.0) || onCreek(pt.x, pt.z)) continue;
             piece.props.push({ kind: 'bale', ...pt, rot: Math.atan2(this.dxs[i], this.dzs[i]), seed: i });
             add({ ...pt, r: 0.6, kind: 'bale', scale: 1 });
           }
@@ -2684,7 +2687,7 @@ export class EndlessTrack implements Track {
         for (let i = START + 18; i < START + 70; i += 9)
           for (const side of [-1, 1]) {
             const pt = sideOf(i, side, this.halfAt(i) + 3.2);
-            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 2.5)) continue;
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 2.5) || onCreek(pt.x, pt.z)) continue;
             if (this.biomeAt(i).family && !evenGround(this, pt.x, pt.z, i, SIGN_GROUND)) continue;
             piece.props.push({ kind: 'board', ...pt, rot: Math.atan2(this.xs[i] - pt.x, this.zs[i] - pt.z), seed: i });
           }

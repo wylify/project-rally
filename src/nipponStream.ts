@@ -130,13 +130,12 @@ interface Cache {
   runs: Map<number, CreekRun | null>;
   all: CreekRun[];
   cells: Map<number, Seg[]>;
-  done: Set<number>;
   nextId: number;
 }
 const caches = new WeakMap<object, Cache>();
 function cacheOf(road: object): Cache {
   let c = caches.get(road);
-  if (!c) caches.set(road, (c = { plans: new Map(), ok: new Map(), runs: new Map(), all: [], cells: new Map(), done: new Set(), nextId: 0 }));
+  if (!c) caches.set(road, (c = { plans: new Map(), ok: new Map(), runs: new Map(), all: [], cells: new Map(), nextId: 0 }));
   return c;
 }
 
@@ -511,26 +510,8 @@ function addRun(c: Cache, run: CreekRun): void {
   }
 }
 
-/** Every run whose drawing or ground can reach (x, z) is planned (endless roads plan as they go). */
-function ensure(h: StreamHost, x: number, z: number): Cache {
-  const c = cacheOf(h.road);
-  const ni = h.road.nearestIndex(x, z);
-  if (ni < 0) return c;
-  const blk = Math.floor(ni / 20);
-  if (c.done.has(blk)) return c;
-  c.done.add(blk);
-  // (Only within the sample's own 250 m: a run never reaches across a mark, MARGIN > REACH.)
-  const w = Math.floor(ni / SPLIT);
-  const a = Math.max(w * SPLIT, blk * 20 - 24);
-  const e = Math.min((w + 1) * SPLIT, blk * 20 + 44);
-  for (let i = Math.ceil(a / 2) * 2; i < e; i += 2) {
-    streamPlanAt(h, i);
-    alongRunAt(h, i);
-  }
-  return c;
-}
-
-/** Plans every run over road samples [from, to) (stages: before anything is laid). */
+/** Plans every run over road samples [from, to): a stage's whole road, an endless road's stretch, before anything
+ *  is laid there. Nothing else plans: every query below only reads, so no creek opens without its ground. */
 export function planCreeks(h: StreamHost, from: number, to: number): CreekRun[] {
   const c = cacheOf(h.road);
   for (let i = Math.max(0, Math.ceil(from / 2) * 2); i < to; i += 2) {
@@ -603,7 +584,7 @@ export function creekWater(h: StreamHost, x: number, z: number): { y: number; de
 
 /** Is (x, z) on a creek's ground: the sunken part, its kerbs, walks and caps, grown by `margin`? */
 export function creekCovers(h: StreamHost, x: number, z: number, margin = 0): boolean {
-  const c = ensure(h, x, z);
+  const c = cacheOf(h.road);
   if (!c.all.length) return false;
   let hit = false;
   near(c, x, z, (s, t, lat) => {
@@ -620,7 +601,7 @@ export function creekCovers(h: StreamHost, x: number, z: number, margin = 0): bo
 
 /** Is (x, z) in the creek's channel itself (kerb to kerb, end faces to end faces), grown by `margin`? */
 export function inChannel(h: StreamHost, x: number, z: number, margin = 0): boolean {
-  const c = ensure(h, x, z);
+  const c = cacheOf(h.road);
   if (!c.all.length) return false;
   let hit = false;
   near(c, x, z, (s, t, lat) => {
@@ -641,7 +622,9 @@ export function streamSetback(h: StreamHost, i: number, side: number): number {
   const p = streamPlanAt(h, i);
   if (!p || p.side !== side) return 0;
   // Where the along creek runs, or within reach of it, the plots stand behind its far walk.
-  for (const k of [0, -6, 6, -12, 12]) if (alongRunAt(h, i + k)) return S_SETBACK;
+  // (Runs stay 16 m clear of the 250 m marks: never the next stretch's, not planned yet.)
+  const w = Math.floor(i / SPLIT);
+  for (const k of [0, -6, 6, -12, 12]) if (Math.floor((i + k) / SPLIT) === w && alongRunAt(h, i + k)) return S_SETBACK;
   return 0;
 }
 
@@ -650,7 +633,7 @@ export function streamSetback(h: StreamHost, i: number, side: number): number {
  * back edge), at a point in front of such a plot; 0 elsewhere (townKit.ts `setbackAt`).
  */
 export function creekFront(h: StreamHost, x: number, z: number): number {
-  const c = ensure(h, x, z);
+  const c = cacheOf(h.road);
   if (!c.all.length) return 0;
   let out = 0;
   near(c, x, z, (s, t, lat) => {

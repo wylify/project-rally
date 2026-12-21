@@ -211,7 +211,8 @@ void flightBox;
 // the terrain mesh round it, and where the stone street starts and stops
 import { bridgeDeck, creekBridges, creekCovers, creekProfile, creekReach, S_CAP_VERGE, S_VERGE, creekRuns, inChannel, pavedAt, S_BRIDGE, S_CAP, S_EDGE, S_FAR, S_HALF, S_KERB_UP, S_OFF, type StreamHost } from '../src/nipponStream.ts';
 import { densityAt, districtAt } from '../src/districts.ts';
-import type { TrackSpec } from '../src/stage.ts';
+import type { Obstacle, TrackSpec } from '../src/stage.ts';
+import { EndlessTrack } from '../src/endless.ts';
 const G25 = 2.5;
 const creekLands = lands.filter((b) => b.family === 'japan');
 if (creekLands.length) {
@@ -344,6 +345,52 @@ if (creekLands.length) {
     bad += sum;
     console.log(`${sum ? 'BAD ' : 'ok  '} ${sp.id.padEnd(26)} creek ${len} m in ${runs.length} runs (${runs.filter((r) => r.side === 0).length} hairpin), gives on ${soft} m, footbridges ${bridges}, stone ${stone} m | in channel ${c.things}  ends ${c.ends}  bridge ends ${c.bridges}  ground through ${c.poke}  pits ${c.pit}  paving ${c.paving}  | mouths at a threshold ${c.streets}`);
     for (const e of ex) console.log('      ', e);
+  }
+  // The endless road: the same creeks in its 250 m stretches, laid as the road is generated.
+  for (const b of creekLands) for (let seed = 1; seed <= n; seed++) {
+    const t = new EndlessTrack({ biome: applySeason(b, 'spring'), seed: 4320 + seed, time: 'noon', weather: 'clear', lengthKm: 14, sectorKm: 2, changing: false, biomeKm: 20, weatherRate: 1, levels: { twist: 2, hills: 2, hairpins: 'mixed' }, era: ERA } as never);
+    for (let i = 0; i < 900 && !t.complete; i++) t.advance(t.length, 6000, performance.now() + 1e6);
+    if (!t.creekHost) {
+      console.log(`--   endless ${b.id} ${4320 + seed}: no creek`);
+      continue;
+    }
+    const h = t.creekHost;
+    const c = { things: 0, ends: 0, poke: 0, bed: 0 };
+    let len = 0;
+    const seen: Obstacle[] = [];
+    const G = (x: number, z: number) => (t as unknown as { sample(k: string, x: number, z: number): number }).sample('height', x, z);
+    const runs = creekRuns(h);
+    for (const pc of t.pieces) for (const o of pc?.props ?? []) if (inChannel(h, o.x, o.z)) c.things++;
+    for (const f of t.fabrics.values()) for (const q of f.poles) if (inChannel(h, q.x, q.z, 0.15)) c.things++;
+    for (const p of t.fabricIndex.plots) for (let a = 0; a <= 4; a++) for (let e = 0; e <= 4; e++) {
+      const q = toWorld(p.x, p.z, p.rot, (a / 4 - 0.5) * p.w, (e / 4 - 0.5) * p.d);
+      if (inChannel(h, q.x, q.z)) { c.things++; a = e = 9; }
+    }
+    for (const run of runs) {
+      const P = run.pts;
+      len += (P.length - 1) * 2;
+      for (let k = 0; k < P.length; k++) {
+        seen.length = 0;
+        for (const o of t.obstaclesNear(P[k].x, P[k].z, seen)) if (inChannel(h, o.x, o.z)) c.things++;
+        // (Not the ends' own points, which lie on their faces.)
+        if (k > 0 && k + 1 < P.length && Math.abs(t.heightAt(P[k].x, P[k].z) - (P[k].y - 1.85)) > 0.15) c.bed++;
+        for (let lat = -S_HALF + 0.1; k + 1 < P.length && lat < S_HALF; lat += 0.4) {
+          const x = P[k].x + run.nx[k] * lat, z = P[k].z + run.nz[k] * lat;
+          const gx = x / G25, gz = z / G25, i = Math.floor(gx), j = Math.floor(gz), tx = gx - i, tz = gz - j;
+          const V = (a: number, e: number) => t.meshY!(a * G25, e * G25, G(a * G25, e * G25));
+          const A = V(i, j), B = V(i + 1, j), C = V(i, j + 1), D = V(i + 1, j + 1);
+          const m = tx + tz <= 1 ? A + (B - A) * tx + (C - A) * tz : D + (C - D) * (1 - tx) + (B - D) * (1 - tz);
+          if (m > P[k].y + Math.max(creekProfile(lat), -1.6) + 0.02) c.poke++;
+        }
+      }
+      for (const [k, dir] of [[0, -1], [P.length - 1, 1]] as const) {
+        const x = P[k].x + run.nz[k] * dir * 2, z = P[k].z - run.nx[k] * dir * 2;
+        if (inChannel(h, x, z) || (t.distanceToRoad(x, z) > t.halfAt(t.nearestIndex(x, z)) + 1.8 && Math.abs(t.heightAt(x, z) - (P[k].y + (P[k].y - P[k - dir].y))) > 0.35)) c.ends++;
+      }
+    }
+    const sum = c.things + c.ends + c.poke + c.bed;
+    bad += sum;
+    console.log(`${sum ? 'BAD ' : 'ok  '} endless ${b.id} ${4320 + seed}: creek ${len} m in ${runs.length} runs | in channel ${c.things}  ends ${c.ends}  ground through ${c.poke}  bed off ${c.bed}`);
   }
   void pavedAt;
   console.log(bad ? `creeks: ${bad} faults` : 'creeks: 0 faults');
