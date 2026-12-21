@@ -209,7 +209,7 @@ void flightBox;
 
 // ---- the onsen street's creek (nipponStream.ts): what lies in its channel, its ends, its footbridges,
 // the terrain mesh round it, and where the stone street starts and stops
-import { bridgeDeck, creekBridges, creekCovers, creekProfile, creekReach, S_VERGE, creekRuns, inChannel, pavedAt, S_BRIDGE, S_CAP, S_EDGE, S_FAR, S_HALF, S_KERB_UP, S_OFF, type StreamHost } from '../src/nipponStream.ts';
+import { bridgeDeck, creekBridges, creekCovers, creekProfile, creekReach, S_CAP_VERGE, S_VERGE, creekRuns, inChannel, pavedAt, S_BRIDGE, S_CAP, S_EDGE, S_FAR, S_HALF, S_KERB_UP, S_OFF, type StreamHost } from '../src/nipponStream.ts';
 import { densityAt, districtAt } from '../src/districts.ts';
 import type { TrackSpec } from '../src/stage.ts';
 const G25 = 2.5;
@@ -270,7 +270,10 @@ if (creekLands.length) {
     // Ground drawn well under where the car drives, with nothing of the creek's paving over it.
     const pit = (x: number, z: number) => {
       if (creekCovers(h, x, z, 0) || st.distanceToRoad(x, z) < st.halfAt(st.nearestIndex(x, z)) + 1) return;
-      if (st.heightAt(x, z) - mesh(x, z) > 0.25) c.pit++;
+      if (st.heightAt(x, z) - mesh(x, z) > 0.25) {
+        c.pit++;
+        if (ex.length < 6) ex.push(`pit ${(st.heightAt(x, z) - mesh(x, z)).toFixed(2)} at sample ${st.nearestIndex(x, z)}, ${(st.distanceToRoad(x, z) - st.halfAt(st.nearestIndex(x, z))).toFixed(1)} m off the road`);
+      }
     };
     for (const run of runs) {
       const P = run.pts;
@@ -283,7 +286,7 @@ if (creekLands.length) {
           const x = P[k].x + ux * s, z = P[k].z + uz * s;
           const ni = st.nearestIndex(x, z);
           const onRoad = st.distanceToRoad(x, z) < st.halfAt(ni) + 1.8;
-          if (inChannel(h, x, z) || (!onRoad && Math.abs(st.heightAt(x, z) - P[k].y) > 0.35)) {
+          if (inChannel(h, x, z) || (!onRoad && Math.abs(st.heightAt(x, z) - (P[k].y + (P[k].y - P[k - dir].y) * (s / 2))) > 0.35)) {
             c.ends++;
             if (ex.length < 6) ex.push(`end ${run.ends[dir < 0 ? 0 : 1]} at sample ${P[k].i}: ground ${(st.heightAt(x, z) - P[k].y).toFixed(2)} from the walk, ${s} m out`);
             break;
@@ -315,7 +318,7 @@ if (creekLands.length) {
         const [l, r] = creekReach(run, k);
         for (let t = 0; t <= 10; t++) {
           const lat = -r + ((l + r) * t) / 10;
-          if (run.ends[dir < 0 ? 0 : 1] !== 'road') pit(P[k].x + run.nx[k] * lat + ux * (S_CAP + S_VERGE + 0.1), P[k].z + run.nz[k] * lat + uz * (S_CAP + S_VERGE + 0.1));
+          if (run.ends[dir < 0 ? 0 : 1] !== 'road') pit(P[k].x + run.nx[k] * lat + ux * (S_CAP + S_CAP_VERGE + 0.1), P[k].z + run.nz[k] * lat + uz * (S_CAP + S_CAP_VERGE + 0.1));
         }
       }
     }

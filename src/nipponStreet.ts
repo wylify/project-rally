@@ -25,7 +25,7 @@ import { onGround, ROAD_LIFT } from './ground';
 import { stream } from './noise';
 import { chochin, willow } from './nipponOldMesh';
 import { lanternsAt } from './nipponOld';
-import { bridgeDeck, creekBridges, creekReach, creekRuns, h32, pavedAt, S_BRIDGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
+import { bridgeDeck, creekBridges, creekReach, creekRuns, h32, pavedAt, S_BRIDGE, S_CAP_VERGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
 import { GB } from './structures';
@@ -474,7 +474,7 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
   // The cap: paved as wide as the walks, out S_CAP beyond the face (it covers the ground the drawing lowers).
   const [left, right] = creekReach(run, k);
   const nCol = Math.max(3, Math.ceil((left + right) / 2));
-  const steps = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + S_VERGE];
+  const steps = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + S_CAP_VERGE];
   for (let j = 0; j + 1 < steps.length; j++) {
     // (Beyond the paving a strip of verge, as behind the far walk; not toward the road.)
     const verge = j === steps.length - 2;

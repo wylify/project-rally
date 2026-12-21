@@ -55,6 +55,8 @@ export const S_CAP = 4.0;
 
 /** The strip of verge drawn behind the far walk and the caps: it covers where the drawn ground is lowered. */
 export const S_VERGE = 2.0;
+/** The same beyond a cap (a lowered grid point there reaches 7 m from the face). */
+export const S_CAP_VERGE = 3.1;
 
 const MIN_RUN = 40;
 const GAP = 20;
@@ -311,7 +313,9 @@ function smoothY(pts: StreamPt[], r: number): StreamPt[] {
   return pts.map((q, k) => {
     let sum = 0;
     let n = 0;
-    for (let j = Math.max(0, k - r); j <= Math.min(pts.length - 1, k + r); j++) {
+    // (As far both ways, so a sloping street's ends keep their own level.)
+    const w = Math.min(r, k, pts.length - 1 - k);
+    for (let j = k - w; j <= k + w; j++) {
       sum += pts[j].y;
       n++;
     }
@@ -765,7 +769,8 @@ export function streamFloors(h: StreamHost, from: number, to: number, grow = 0.5
             // Never into the road (the road keeps its own ground).
             const ni = h.road.nearestIndex(x, z);
             if (ni >= 0 && h.road.distanceToRoad(x, z) < h.road.halfAt(ni) + 0.6) return;
-            y = sg.ya + (sg.yb - sg.ya) * Math.min(1, Math.max(0, t / sg.len));
+            // (The caps go on at the street's grade.)
+            y = sg.ya + ((sg.yb - sg.ya) * t) / sg.len;
           });
           return y;
         },
