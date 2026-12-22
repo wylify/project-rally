@@ -50,7 +50,7 @@ export interface BuildingPart {
   shop?: ShopKind;
 }
 
-export type PropKind = 'crate' | 'barrel' | 'container' | 'pile' | 'tank' | 'shrub' | 'tree' | 'rubble' | 'pallet' | 'wood' | 'pump' | 'sign' | 'crane' | 'wagon' | 'hull' | JpProp;
+export type PropKind = 'crate' | 'barrel' | 'container' | 'pile' | 'tank' | 'shrub' | 'tree' | 'rubble' | 'pallet' | 'wood' | 'pump' | 'sign' | 'crane' | 'wagon' | 'hull' | 'dock' | JpProp;
 
 /** The plot props the car knocks over (so they have no collider), by their kind in looseProps.ts. */
 export const LOOSE_PROPS: Partial<Record<PropKind, string>> = { vend: 'vending', bikes: 'bikeRack', bike: 'bike', rail: 'guardRail', paysign: 'paysign', aboard: 'aboard', pots: 'pots', pallet: 'pallet', mailbox: 'mailbox' };

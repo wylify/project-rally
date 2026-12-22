@@ -11,7 +11,8 @@ export type SiteKind =
 export type BuildingLook = 'brick' | 'steel' | 'concrete' | 'modern' | 'ruin';
 export type SiteRoof = 'gable' | 'monitor' | 'saw' | 'flat';
 
-/** An opening in a wall. `side`: 0 front (+z), 1 right (+x), 2 back, 3 left; `at`: along that wall from its middle. */
+/** An opening in a wall. `side`: 0 front (+z), 1 right (+x), 2 back, 3 left; `at`: along that wall from its middle,
+ *  towards +x on front and back and towards +z on the two sides. */
 export interface SiteDoor {
   side: 0 | 1 | 2 | 3;
   at: number;
@@ -35,7 +36,7 @@ export interface SiteDeck {
   rails: number;
 }
 
-/** A rectangle inside kept free for the road, in the building's own frame, up to `top` over its floor. */
+/** A way inside kept free for the road, in the building's own frame: from the road up to `top` over the building's ground floor (also where the road runs on a gallery). */
 export interface SiteLane {
   pts: { x: number; z: number; y: number; half: number }[];
   top: number;
@@ -63,5 +64,12 @@ export interface SiteBuilding {
   decks: SiteDeck[];
   /** The road's way through. Null: only seen from outside. */
   lane: SiteLane | null;
+  /** All the road's ways through, where it comes through more than once (the first is `lane`). */
+  lanes?: SiteLane[];
+  /** Other ways the road takes close by, in the building's own frame: annexes, chimneys and trees keep off them.
+   *  (Straight ahead of a road door, 22 m are kept clear without being asked.) */
+  clear?: SiteLane[];
+  /** Nothing leans on it or stands around it: only the building itself. */
+  plain?: boolean;
   seed: number;
 }

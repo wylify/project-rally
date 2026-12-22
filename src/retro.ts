@@ -145,7 +145,15 @@ const vertex = /* glsl */ `
   varying vec3 vNormal;
   varying vec3 vWorld;
   varying vec3 vUvw;
+  #ifdef SITE
+    // Factory halls (siteKit.ts): the light worked out for this corner when it stands indoors, x under 0 outdoors.
+    attribute vec3 aLight;
+    varying vec3 vLight;
+  #endif
   void main() {
+    #ifdef SITE
+      vLight = aLight;
+    #endif
     #ifdef ATLAS
       vCell = aCell;
     #endif
@@ -295,6 +303,13 @@ const fragment = /* glsl */ `
     uniform vec2 uCityNight; // how lit it is, share of the windows with a light on
     float chash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
   #endif
+  #ifdef SITE
+    // Factory tiles (siteArt.ts): uMap2 holds [light behind it, glass, keeps its own colour] per texel;
+    // every repeat of a window tile is one window with a light of its own.
+    uniform vec2 uSiteNight; // how lit it is, share of the windows with a light on
+    varying vec3 vLight;
+    float shash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  #endif
   #if defined(ROAD_EDGE) || defined(TERRAIN) || defined(MUD)
     float rhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float rnoise(vec2 p) {
@@ -328,6 +343,10 @@ const fragment = /* glsl */ `
     #ifdef CITY
       vec3 cityGlow = vec3(0.0);
       float cityGlass = 0.0;
+    #endif
+    #ifdef SITE
+      vec3 siteGlow = vec3(0.0);
+      float siteGlass = 0.0;
     #endif
     #ifdef RETRO
       // Whole painted faces: gentler than a reflector, so the paint still reads.
@@ -363,6 +382,20 @@ const fragment = /* glsl */ `
           cityGlow = lamp * (gm.r * lit * uCityNight.x * (0.55 + 0.6 * h1));
           cityGlass = gm.g;
           base *= 1.0 + gm.r * (h2 - 0.45) * 0.9 * (1.0 - blur);
+        #endif
+        #ifdef SITE
+          vec3 sm = textureGrad(uMap2, auv, dFdx(uv) * k, dFdy(uv) * k).rgb;
+          base = mix(base, at, sm.b);
+          siteGlass = sm.g;
+          if (sm.r > 0.01) {
+            vec2 win = floor(uv);
+            float h1 = shash(win + cell * 3.7);
+            float h2 = shash(win.yx + cell * 1.3 + 5.1);
+            // Too small to tell apart, they blend into an even glow instead of flickering.
+            float blur = smoothstep(0.3, 1.0, max(fwidth(uv.x), fwidth(uv.y)));
+            float lit = mix(step(h1, uSiteNight.y), uSiteNight.y, blur);
+            siteGlow = (h2 < 0.75 ? vec3(1.0, 0.76, 0.42) : vec3(0.84, 0.96, 0.98)) * (sm.r * lit * uSiteNight.x * (0.55 + 0.5 * h1));
+          }
         #endif
       }
     #endif
@@ -460,6 +493,9 @@ const fragment = /* glsl */ `
         vec3 c = base;
       #else
         vec3 light = hemi + uSunColor * diff;
+        #ifdef SITE
+          if (vLight.x > -0.5) light = vLight;
+        #endif
         if (uHead > 0.0) {
           vec3 Lh = uHeadPos - vWorld;
           float dh = length(Lh);
@@ -549,6 +585,15 @@ const fragment = /* glsl */ `
       }
       c += cityGlow;
     #endif
+    #ifdef SITE
+      if (vLight.x > -0.5) {
+        // Seen from inside, glass shows the sky behind it, dimmed by its dirt.
+        c = mix(c, skyColor(normalize(vec3(V.x, max(V.y, 0.02), V.z))) * (0.5 + base.g * 1.3), min(1.0, siteGlass * 1.7));
+      } else {
+        if (siteGlass > 0.01) c = mix(c, skyColor(reflect(V, N)) * 0.95, siteGlass * (0.2 + 0.8 * pow(1.0 - max(dot(-V, N), 0.0), 3.0)));
+        c += siteGlow;
+      }
+    #endif
     #ifdef SELF
       c = mix(c, base, uSelf);
       vec2 onScreen = gl_FragCoord.xy / uSnapRes;
@@ -598,6 +643,9 @@ export interface RetroOptions {
   atlas?: THREE.Texture;
   /** With `atlas`: the megacity's facade tiles; this holds their lit windows and glass (cityArt.ts). Look: `cityNight`. */
   city?: THREE.Texture;
+  /** Factory buildings (siteKit.ts): geometry carries `aLight`; with `atlas` or `map`, `glow` is the tiles' light map
+   *  (siteArt.ts) and `night` how brightly windows are lit and what share of them. */
+  site?: { glow: THREE.Texture | null; night: { value: THREE.Vector2 } };
   /** Gives off its own colour, 0..1 of it (signs and shop windows at night), lit like anything else for the rest. */
   self?: { value: number };
   /** With `self`: how much of its light it loses at the top of the picture from the middle to the right,
@@ -654,6 +702,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
     defines.ATLAS_SPAN = ATLAS_SPAN.toFixed(6);
   }
   if (opts.city) defines.CITY = '';
+  if (opts.site) defines.SITE = '';
   if (opts.self) defines.SELF = '';
   if (opts.street) defines.STREET = '';
   if (opts.side === THREE.DoubleSide) defines.DOUBLE_SIDED = '';
@@ -662,7 +711,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
     uniforms: {
       ...retroUniforms,
       uMap: { value: opts.atlas ?? (opts.terrain ? opts.map : (opts.map ?? null)) },
-      uMap2: { value: opts.terrain?.map2 ?? opts.city ?? null },
+      uMap2: { value: opts.terrain?.map2 ?? opts.city ?? opts.site?.glow ?? null },
       uMap3: { value: opts.terrain?.map3 ?? null },
       uMap4: { value: opts.kinds?.snow ?? null },
       uMap5: { value: opts.kinds?.sand ?? null },
@@ -677,6 +726,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
       ...(opts.grime ? { uGrime: { value: opts.grime } } : {}),
       ...(opts.mud ? mudUniforms : {}),
       ...(opts.city ? { uCityNight: cityNight } : {}),
+      ...(opts.site ? { uSiteNight: opts.site.night } : {}),
       ...(opts.self ? { uSelf: opts.self, uSelfTop: { value: opts.selfTop ?? 0 } } : {}),
       ...(opts.street ? { uStreet: streetGlow } : {}),
     },
