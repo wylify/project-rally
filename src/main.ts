@@ -4148,14 +4148,15 @@ function autoReset(dt: number, offBy: number): void {
  * being spoken, and the next corner's call not due for a moment. While there is
  * no gap it waits; past the street's start it is dropped.
  */
-function callOnsen(next: PaceNote | undefined): void {
+function callOnsen(): void {
   if (!stage || trailRun || state !== 'running') return;
   const ahead = endless ? endless.track.notesIn(progress + 1, progress + Math.max(90, car.speed * 5) + 1) : stage.notes;
   const reach = Math.max(90, car.speed * 5);
   const note = ahead.find((x) => x.kind === 'onsen' && x.index > progress && x.index - progress < reach);
   if (!note || lastOnsen === note.index) return;
-  // (A corner's call goes out ~3 s before it: leave the voice free until then.)
-  if (next && next.index !== lastCalled && next.index - progress < Math.max(45, car.speed * 3) + car.speed * 1.5) return;
+  // (A call goes out ~3 s before its corner: leave the voice free until then.)
+  const next = (endless ? endless.track.notesIn(progress + 1, progress + 200) : stage.notes).find((x) => x.kind !== 'onsen' && x.index > progress && x.index !== lastCalled);
+  if (next && next.index - progress < Math.max(45, car.speed * 3) + car.speed * 1.5) return;
   if ('speechSynthesis' in window && speechSynthesis.speaking) return;
   lastOnsen = note.index;
   onsenShown = performance.now() + 2500;
@@ -4244,15 +4245,16 @@ function updateHud(dt: number): void {
   } else drift.classList.add('hidden');
   // Next pace note within ~150 m.
   const note = upcomingNote();
-  callOnsen(note);
-  // (On screen too, unless a corner's own call is due.)
-  if (performance.now() < onsenShown && (!note || note.index - progress > Math.max(45, car.speed * 3))) showNote(`<span class="arrow">!</span><span>${KIND_CALL.onsen}</span>`);
+  callOnsen();
+  // (On screen beside whatever call is showing, never in its place.)
+  const onsenTag = performance.now() < onsenShown ? KIND_CALL.onsen : '';
+  if (!note && onsenTag) showNote(`<span class="arrow">!</span><span>${onsenTag}</span>`);
   else if (note && state !== 'finished') {
     const dist = Math.max(0, note.index - progress);
     // Shown in 5 m steps: fewer redraws, and easier to read.
     const shown = Math.round(dist / 5) * 5;
     const arrow = note.kind ? (note.kind === 'jump' || note.kind === 'crest' ? '▲' : '!') : note.dir < 0 ? '◀' : '▶';
-    showNote(`<span class="arrow">${arrow}</span><span>${noteText(note)}</span><span class="dist">${dist > 5 ? shown + 'm' : ''}</span>`);
+    showNote(`<span class="arrow">${arrow}</span><span>${noteText(note)}</span><span class="dist">${dist > 5 ? shown + 'm' : ''}</span>${onsenTag ? `<span class="dist">· ${onsenTag}</span>` : ''}`);
     // Call it ~3 s ahead.
     const callDist = Math.max(45, car.speed * 3);
     if (state === 'running' && dist < callDist && lastCalled !== note.index) {
