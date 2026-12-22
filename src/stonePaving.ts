@@ -6,7 +6,7 @@
 
 import type { FabricIndex, FabricRoad, Plot } from './fabric';
 import { alley, backLane, drapeQuad, paved } from './lanePieces';
-import { capPieces, creekRuns, creekWalkY, type StreamHost } from './nipponStream';
+import { capPieces, creekReach, creekRuns, S_EDGE, creekWalkY, type StreamHost } from './nipponStream';
 import { hasFront, frontY, setbackAt, toLocal } from './townKit';
 import { forecourtColumns, forecourtPieces, reach } from './townFront';
 
@@ -14,7 +14,7 @@ const CELL = 2.5;
 /** How far the ground stays under the paving (m). */
 const CLEAR = 0.07;
 /** How far past the paving's edges the ground is kept under it (m): `FineGround` looks at points only. */
-const EDGE = 0.45;
+const EDGE = 0.3;
 /** The pavement beside a stone street where no forecourt or creek walk meets it: its width, and its level over the road (m). */
 export const PAVEMENT = 1.7;
 export const PAVEMENT_UP = 0.06;
@@ -70,7 +70,7 @@ export function pavingAt(road: PavedRoad, x: number, z: number, fronts = true): 
 
 /**
  * The ground drawn round a stone street. Where paving or a creek lies over the terrain, its 2.5 m cells are
- * drawn as 4 x 4 small ones, each lowered only as far as what lies over it needs: the ground beside the paving
+ * drawn as 4 x 4 small ones, each point lowered only as far as what lies over it needs: the ground beside the paving
  * keeps its own height up to a step from the edge. Cells under paving all over stay two triangles, lowered.
  */
 export const FINE = 4;
@@ -80,6 +80,9 @@ const HALF = FINE * SEE;
 const STEP = CELL / HALF;
 /** How far the ground stays under the creek's bed and banks (m): these are steep, and looked at only at points. */
 const BED_CLEAR = 0.25;
+
+/** Half the way along each edge that meets in a point of the small cells. */
+const EDGES = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]] as const;
 
 type V3 = [number, number, number];
 const pointKey = (a: number, b: number): number => (a + (1 << 24)) * 67108864 + (b + (1 << 24));
@@ -96,10 +99,11 @@ export class FineGround {
   private bases = new Map<number, number>();
   /** The lowest of those pieces over each half-step point, and the plots and creek ends whose pieces are in. */
   private fronts = new Map<number, number>();
-  private laid = new Set<number>();
+  private laid = new Set<number | Plot>();
 
-  /** `grid`: a grid point's height as drawn (NaN: none there). `creek`: the creeks' level (NaN: none there). */
-  constructor(private road: PavedRoad, private grid: (x: number, z: number) => number, private creek: (x: number, z: number) => number) {}
+  /** `grid`: a grid point's height as drawn (NaN: none there). `creek`: the creeks' level (NaN: none there).
+   *  `drawnWith`: the plots drawn in one go with this one (lanes run between these). */
+  constructor(private road: PavedRoad, private grid: (x: number, z: number) => number, private creek: (x: number, z: number) => number, private drawnWith: (p: Plot) => Plot[]) {}
 
   /** More has been laid: look again. */
   forget(): void {
@@ -116,7 +120,20 @@ export class FineGround {
       this.piece(a, c, d);
     };
     if (this.road.creekHost)
-      for (const run of creekRuns(this.road.creekHost))
+      for (const run of creekRuns(this.road.creekHost)) {
+        // The walks along it, piece by piece.
+        for (let k = 0; k + 1 < run.pts.length; k++) {
+          const q = run.pts[k];
+          if ((q.x - x) ** 2 + (q.z - z) ** 2 > 14 * 14) continue;
+          const id = 1e6 * (run.id + 1) + k;
+          if (this.laid.has(id)) continue;
+          this.laid.add(id);
+          const P = (m: number, side: 0 | 1, out: boolean): V3 => {
+            const lat = (side ? -1 : 1) * (out ? creekReach(run, m)[side] + 0.1 : S_EDGE);
+            return [run.pts[m].x + run.nx[m] * lat, run.pts[m].y + 0.03, run.pts[m].z + run.nz[m] * lat];
+          };
+          for (const side of [0, 1] as const) quad(P(k, side, false), P(k + 1, side, false), P(k + 1, side, true), P(k, side, true));
+        }
         for (const dir of [-1, 1] as const) {
           const k = dir < 0 ? 0 : run.pts.length - 1;
           const q = run.pts[k];
@@ -125,31 +142,26 @@ export class FineGround {
           this.laid.add(id);
           capPieces(this.road as unknown as StreamHost['road'], run, k, dir, quad);
         }
+      }
     const near = this.road.fabricIndex.plotsNear(x, z, 13);
-    let all: Plot[] | null = null;
     for (const p of near) {
-      if (this.laid.has(p.id)) continue;
-      this.laid.add(p.id);
-      all ??= this.road.fabricIndex.plotsNear(x, z, 60);
+      if (this.laid.has(p)) continue;
+      this.laid.add(p);
+      const with_ = this.drawnWith(p);
       if (hasFront(p)) {
-        const [l, r] = reach(p, all.filter(hasFront));
+        const [l, r] = reach(p, with_.filter(hasFront));
         forecourtPieces(forecourtColumns(p, this.road, -p.w / 2 - l, p.w / 2 + r), quad);
       }
       if (!paved(p)) continue;
       const ground = (gx: number, gz: number) => this.road.heightAt(gx, gz);
-      // (Its neighbours either way along the row.)
-      let prev: Plot | null = null;
-      let next: Plot | null = null;
-      for (const q of all) {
-        if (q === p || q.side !== p.side || q.row !== p.row || !paved(q)) continue;
-        if (q.i <= p.i && (!prev || q.i > prev.i)) prev = q;
-        if (q.i > p.i && (!next || q.i < next.i)) next = q;
-      }
-      for (const [A, B] of [[prev, p], [p, next]]) {
-        const l = A && B ? alley(all, this.road, A, B) : null;
+      // (Its neighbours either way along the row, among those its lanes are drawn with.)
+      const row = with_.filter((q) => q.side === p.side && q.row === p.row && paved(q)).sort((u, v) => u.i - v.i);
+      const at = row.indexOf(p);
+      for (const k of [at, at + 1]) {
+        const l = at >= 0 && k > 0 && k < row.length ? alley(with_, this.road, row[k - 1], row[k]) : null;
         if (l) drapeQuad(l.corners, ground, 0.07, quad);
       }
-      const b = backLane(all, p);
+      const b = backLane(with_, p);
       if (b) drapeQuad(b.corners, ground, 0.07, quad);
     }
   }
@@ -239,27 +251,18 @@ export class FineGround {
     if (ni < 0 || !byStone(this.road, ni) || this.road.distanceToRoad(mx, mz) > this.road.halfAt(ni) + 20) return null;
     if (this.overs.size > 300000) this.forget();
     this.lay(mx, mz);
-    // The small cells of this one and one ring round it (two triangles each).
-    const W = FINE + 2;
-    const lo = new Float32Array(W * W);
-    const hi = new Float32Array(W * W);
-    let most = 0;
+    const at = (a: number, b: number) => this.over(i * HALF + a, j * HALF + b);
+    // Under paving all over, and a little beyond (what lies over a point reaches EDGE past the paving itself)?
     let all = true;
-    for (let q = 0; q < W; q++)
-      for (let p = 0; p < W; p++) {
-        let l = 0;
-        let h = 0;
-        const inside = p > 0 && q > 0 && p <= FINE && q <= FINE;
-        for (let b = 0; b <= SEE; b++)
-          for (let a = 0; a <= SEE; a++) {
-            const o = this.over(i * HALF + (p - 1) * SEE + a, j * HALF + (q - 1) * SEE + b);
-            if (inside && o === -Infinity) all = false;
-            if (a + b <= SEE && o > l) l = o;
-            if (a + b >= SEE && o > h) h = o;
-          }
-        lo[q * W + p] = l;
-        hi[q * W + p] = h;
-        if (inside) most = Math.max(most, l, h);
+    let most = 0;
+    for (let b = -SEE; b <= HALF + SEE && all; b++)
+      for (let a = -SEE; a <= HALF + SEE; a++) {
+        const o = at(a, b);
+        if (o === -Infinity) {
+          all = false;
+          break;
+        }
+        if (a >= 0 && b >= 0 && a <= HALF && b <= HALF && o > most) most = o;
       }
     if (all) return { ys: new Float32Array([this.corner(i, j) - most, this.corner(i + 1, j) - most, this.corner(i, j + 1) - most, this.corner(i + 1, j + 1) - most]), whole: true };
     const N = FINE + 1;
@@ -267,11 +270,20 @@ export class FineGround {
     let any = false;
     for (let q = 0; q < N; q++)
       for (let p = 0; p < N; p++) {
-        // (The six small triangles that meet here: diagonals from (p, q + 1) to (p + 1, q).)
-        const k = (q + 1) * W + p + 1;
-        const d = Math.max(lo[k], lo[k - 1], hi[k - 1], lo[k - W], hi[k - W], hi[k - W - 1]);
+        // Each point as low as it needs itself; then as the middles of the six edges that meet in it need
+        // (diagonals from (p, q + 1) to (p + 1, q)). Both ends of an edge see the same, whichever cell they are drawn in.
+        const x = p * SEE;
+        const z = q * SEE;
+        const own = Math.max(0, at(x, z));
+        let more = 0;
+        for (const [da, db] of EDGES) {
+          const m = at(x + da, z + db);
+          if (m <= 0) continue;
+          more = Math.max(more, m - (own + Math.max(0, at(x + 2 * da, z + 2 * db))) / 2);
+        }
+        const d = own + more;
         if (d > 0) any = true;
-        ys[q * N + p] = this.base(i * HALF + p * SEE, j * HALF + q * SEE) - d;
+        ys[q * N + p] = this.base(i * HALF + x, j * HALF + z) - d;
       }
     return any ? { ys, whole: false } : null;
   }

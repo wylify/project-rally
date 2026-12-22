@@ -1,7 +1,7 @@
 // The drawn ground beside stone streets, on stages and endless roads alike (stone-ground.ts, town-audit.ts):
 // ground over the paving, and ground drawn well under where the car drives with nothing drawn over it.
 import './_headless.ts';
-import { boxesMeet, townLog } from '../src/townKit.ts';
+import { boxesMeet, toLocal, townLog } from '../src/townKit.ts';
 import { Nippon } from '../src/nippon.ts';
 import { GB } from '../src/structures.ts';
 import { SURF } from '../src/atlas.ts';
@@ -84,6 +84,7 @@ export function builtOver(t: Road_, biome: Road_, seed: number, a: number, b: nu
 export function groundFaults(t: Road_, groups: Iterable<Group_>, a: number, b: number): { stone: number; slivers: string[]; pits: string[] } {
   const mesh = drawnOf(t);
   const slivers: string[] = [], pits: string[] = [];
+  const found: { x: number; y: number; z: number; down: boolean; text: string }[] = [];
   const cover = new Map<number, number[]>();
   const ck = (i: number, j: number) => (i + 1e5) * 1e6 + j + 1e5;
   const out = (x: number, z: number, i: number) => t.distanceToRoad(x, z) - t.halfAt(i);
@@ -96,11 +97,11 @@ export function groundFaults(t: Road_, groups: Iterable<Group_>, a: number, b: n
     for (let q = 0; q + 2 < n; q += 3) {
       const [A, B, C] = [0, 1, 2].map((k) => (ix ? ix[q + k] : q + k) * 3);
       const ux = P[B] - P[A], uy = P[B + 1] - P[A + 1], uz = P[B + 2] - P[A + 2], vx = P[C] - P[A], vy = P[C + 1] - P[A + 1], vz = P[C + 2] - P[A + 2];
-      const ny = uz * vx - ux * vz, l = Math.hypot(uy * vz - uz * vy, ny, ux * vy - uy * vx);
+      const ny = Math.abs(uz * vx - ux * vz), l = Math.hypot(uy * vz - uz * vy, ny, ux * vy - uy * vx);
       if (l < 1e-4 || ny / l < 0.4) continue;
       const cx = (P[A] + P[B] + P[C]) / 3, cz = (P[A + 2] + P[B + 2] + P[C + 2]) / 3;
       const i = t.nearestIndex(cx, cz);
-      if (i < a || i >= b || !t.pavedAt?.(i) || t.distanceToRoad(cx, cz) > t.halfAt(i) + 26) continue;
+      if (i < a - 40 || i >= b + 40 || t.distanceToRoad(cx, cz) > t.halfAt(i) + 26) continue;
       // What it covers, seen from above.
       const x0 = Math.min(P[A], P[B], P[C]), x1 = Math.max(P[A], P[B], P[C]), z0 = Math.min(P[A + 2], P[B + 2], P[C + 2]), z1 = Math.max(P[A + 2], P[B + 2], P[C + 2]);
       for (let gi = Math.ceil(x0 / R - 0.15); gi <= x1 / R + 0.15; gi++) for (let gj = Math.ceil(z0 / R - 0.15); gj <= z1 / R + 0.15; gj++) {
@@ -112,20 +113,24 @@ export function groundFaults(t: Road_, groups: Iterable<Group_>, a: number, b: n
         if (!h) cover.set(k, (h = []));
         h.push(P[A + 1] + s * uy + r * vy);
       }
+      if (i < a || i >= b || !t.pavedAt?.(i)) continue;
       if (!cell || !PAVED.has(cell.array[A / 3]) || l < 0.3 || ny / l < 0.95 || t.distanceToRoad(cx, cz) > t.halfAt(i) + 9) continue;
       // (Under a flight of steps: each step's upper ones cover it.)
       if (townLog.things.some((o) => o.kind === 'flight' && boxesMeet(o.box, { x: cx, z: cz, rot: 0, hw: 0.05, hd: 0.05 }))) continue;
+      const down = uz * vx - ux * vz < 0, cy = (P[A + 1] + P[B + 1] + P[C + 1]) / 3;
       let most = 0;
       for (const [p, s, r] of [[1 / 3, 1 / 3, 1 / 3], [0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8], [0.45, 0.45, 0.1], [0.45, 0.1, 0.45], [0.1, 0.45, 0.45]]) {
         const x = P[A] * p + P[B] * s + P[C] * r, y = P[A + 1] * p + P[B + 1] * s + P[C + 1] * r, z = P[A + 2] * p + P[B + 2] * s + P[C + 2] * r;
         most = Math.max(most, mesh(x, z) - y);
       }
-      // (A slab under a house on a plot behind the front row.)
-      if (t.fabricIndex.plotsNear(cx, cz, 0).some((q: { row: number }) => q.row > 0)) continue;
+      // (A slab under a house: on a plot behind the front row, or well inside a front one.)
+      if (t.fabricIndex.plotsNear(cx, cz, 0).some((q: Road_) => q.row > 0 || (q.kind === 'building' && Math.abs(toLocal(q, cx, cz).lz) < q.d / 2 - 1.5))) continue;
       if (l / 2 < 1.6 && most < 0.1 && Number.isNaN(pavingAt(t, cx, cz))) continue;
-      if (most > 0.02 && most < 1) slivers.push(`over ${most.toFixed(2)} @${i} out ${out(cx, cz, i).toFixed(1)} surf ${cell.array[A / 3]} area ${(l / 2).toFixed(1)} plan ${(pavingAt(t, cx, cz) - (P[A + 1] + P[B + 1] + P[C + 1]) / 3).toFixed(2)} (${cx.toFixed(1)},${cz.toFixed(1)}) ${tags.get(tagKey(cx, cz)) ?? ''}`);
+      if (most > 0.02 && most < 1) found.push({ x: cx, y: cy, z: cz, down, text: `over ${most.toFixed(2)} @${i} out ${out(cx, cz, i).toFixed(1)} surf ${cell.array[A / 3]} area ${(l / 2).toFixed(1)} plan ${(pavingAt(t, cx, cz) - (P[A + 1] + P[B + 1] + P[C + 1]) / 3).toFixed(2)} (${cx.toFixed(1)},${cz.toFixed(1)}) ${tags.get(tagKey(cx, cz)) ?? ''}` });
     }
   });
+  // (The underside of a box: its top lies over it.)
+  for (const f of found) if (!f.down || ![-1, 0, 1].some((p) => [-1, 0, 1].some((q) => cover.get(ck(Math.round(f.x / R) + p, Math.round(f.z / R) + q))?.some((h) => h > f.y + 0.03 && h < f.y + 1.2)))) slivers.push(f.text);
   // Dips: one per place.
   const seen = new Set<number>();
   for (let i = a; i < b; i += 1) {

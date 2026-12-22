@@ -24,7 +24,7 @@ import { FabricIndex, layFabric } from './fabric';
 import { byShed, clearPoles, floorSets, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
 import { kitColliders } from './townKit';
-import type { Fabric } from './fabric';
+import type { Fabric, Plot } from './fabric';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import type { Fullness } from './districts';
 import { onsenTowns, FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
@@ -1796,6 +1796,13 @@ export class Stage implements Track {
         return gi < 0 || gj < 0 || gi >= this.nx || gj >= this.nz ? NaN : this.stoneMesh(px, pz, this.height[gj * this.nx + gi]);
       },
       (x, z) => (this.creekHost && creekNear(this.creekHost, x, z) ? creekHeightAt(this.creekHost, x, z) : NaN),
+      // (Drawn in stretches of 250 m, setpieces.ts.)
+      (p) => {
+        const top = Math.floor((this.finishIndex + 59) / 250);
+        const low = Math.floor(Math.max(0, this.startIndex - 60) / 250);
+        const k = (q: Plot) => Math.max(low, Math.min(top, Math.floor(q.i / 250)));
+        return this.fabric?.plots.filter((q) => k(q) === k(p)) ?? [];
+      },
     );
   }
 

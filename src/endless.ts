@@ -345,6 +345,10 @@ export class EndlessTrack implements Track {
         this,
         (px, pz) => this.stoneMesh(px, pz, this.sample('height', px, pz)),
         (x, z) => (this.creekHost && creekNear(sh, x, z) ? creekHeightAt(sh, x, z) : NaN),
+        (p) => {
+          for (const fab of this.fabrics.values()) if (fab.plots.includes(p)) return fab.plots;
+          return [];
+        },
       );
       this.pavedAt = (i) => pavedAt(sh, i);
       // An onsen street in winter is warmed and swept: wet and cold, but never icy.

@@ -45,13 +45,13 @@ export function backLane(plots: Plot[], A: Plot): { corners: Corners; gap: numbe
   return { corners: [c(-hw, -A.d / 2), c(hw, -A.d / 2), c(hw, -A.d / 2 - gap), c(-hw, -A.d / 2 - gap)], gap };
 }
 
-/** A quad of ground (four world corners, in order round it) laid over the land, cut into ~2 m cells. */
+/** A quad of ground (four world corners, in order round it) laid over the land, cut into ~2 m cells, finer where the land bends more than those can follow. */
 export function drapeQuad(c: Corners, ground: (x: number, z: number) => number, lift: number, each: (a: V3, b: V3, c: V3, d: V3) => void): void {
   const [a, b, cc, d] = c;
   const lenU = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(cc[0] - d[0], cc[1] - d[1]));
   const lenV = Math.max(Math.hypot(d[0] - a[0], d[1] - a[1]), Math.hypot(cc[0] - b[0], cc[1] - b[1]));
-  const nu = Math.max(1, Math.ceil(lenU / 2));
-  const nv = Math.max(1, Math.ceil(lenV / 2));
+  let nu = Math.max(1, Math.ceil(lenU / 2));
+  let nv = Math.max(1, Math.ceil(lenV / 2));
   const P = (u: number, v: number): V3 => {
     const x0 = a[0] + (b[0] - a[0]) * u;
     const z0 = a[1] + (b[1] - a[1]) * u;
@@ -61,5 +61,20 @@ export function drapeQuad(c: Corners, ground: (x: number, z: number) => number, 
     const z = z0 + (z1 - z0) * v;
     return [x, ground(x, z) + lift, z];
   };
+  for (let cut = 0; cut < 2; cut++) {
+    // How far the cells' flat halves leave the land, at the middles of their edges.
+    let off = 0;
+    for (let i = 0; i <= nu; i++)
+      for (let j = 0; j <= nv; j++) {
+        const y = P(i / nu, j / nv)[1];
+        for (const [du, dv] of [[1, 0], [0, 1], [1, 1]]) {
+          if (i + du > nu || j + dv > nv) continue;
+          off = Math.max(off, Math.abs(P((i + du / 2) / nu, (j + dv / 2) / nv)[1] - (y + P((i + du) / nu, (j + dv) / nv)[1]) / 2));
+        }
+      }
+    if (off < 0.12) break;
+    nu *= 2;
+    nv *= 2;
+  }
   for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) each(P(i / nu, j / nv), P(i / nu, (j + 1) / nv), P((i + 1) / nu, (j + 1) / nv), P((i + 1) / nu, j / nv));
 }
