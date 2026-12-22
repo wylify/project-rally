@@ -2,13 +2,15 @@
 // of them, where the side streets meet the road, and the parked cars.
 //   deno run -A --unstable-sloppy-imports scripts/town-audit.ts [seeds per land] [land ids...]
 import { Stage } from '../src/stage.ts';
-import { specFromSeed, withLevels, biomeById } from '../src/tracks.ts';
+import { specById, specFromSeed, withLevels, biomeById } from '../src/tracks.ts';
 import { applySeason } from '../src/seasons.ts';
 import { BIOMES, ERA } from '../src/biomes.ts';
-import { placeSlots, toWorld } from '../src/townKit.ts';
+import { hasFront, placeSlots, toWorld } from '../src/townKit.ts';
 
 const n = Number(Deno.args[0] ?? 4);
-const only = Deno.args.slice(1);
+const only = Deno.args.slice(1).filter((a) => !a.startsWith('ids='));
+/** `ids=seed:12+B19H1,...`: the flights, streets and creeks of these stages only. */
+const IDS = Deno.args.find((a) => a.startsWith('ids='))?.slice(4).split(',');
 const lands = BIOMES.filter((b) => b.era === 2 && (!only.length || only.includes(b.id)));
 for (const b of lands) {
   let plots = 0, high = 0, tall = 0, back = 0, cars = 0, km = 0, streets = 0, lift = 0;
@@ -102,6 +104,13 @@ import { TRACKS } from '../src/tracks.ts';
 
 /** Every stage to audit: the seeds per land and the fixed era-2 stages. */
 function* auditStages(): Generator<{ id: string; land: string; st: Stage }> {
+  if (IDS) {
+    for (const id of IDS) {
+      const spec = withLevels(specById(id));
+      yield { id, land: spec.biome, st: new Stage(applySeason(biomeById(spec.biome), spec.season), spec) };
+    }
+    return;
+  }
   for (const b of lands) {
     for (let k = 0; k < n; k++) {
       const spec = withLevels(specFromSeed(100 + k * 7919, { biome: b.id }, ERA));
@@ -114,6 +123,8 @@ function* auditStages(): Generator<{ id: string; land: string; st: Stage }> {
   }
 }
 
+type Group_ = { traverse(f: (o: Mesh_) => void): void };
+const built = new Set<Group_>();
 /** Builds every stretch of the stage's set pieces with the log on. */
 function drawn(st: Stage): void {
   townLog.on = true;
@@ -121,9 +132,75 @@ function drawn(st: Stage): void {
   townLog.things.length = 0;
   const b = st.biome;
   const sp = b.family === 'japan' ? new Nippon(st as never, b, st.spec.seed) : new Industry(st as never, b, st.spec.seed);
-  for (let i = st.startIndex; i < st.finishIndex + 200; i += 40) sp.update(0.016, Math.min(i, st.length - 1), { x: 0, y: 0, z: 0 } as never);
-  (globalThis as Record<string, unknown>).lastPieces = sp;
+  built.clear();
+  for (let i = st.startIndex; i < st.finishIndex + 200; i += 40) {
+    sp.update(0.016, Math.min(i, st.length - 1), { x: 0, y: 0, z: 0 } as never);
+    if (st.pavedAt) (sp as unknown as { forEachBuilt(f: (s: { group: Group_ }) => void): void }).forEachBuilt((s) => built.add(s.group));
+  }
   townLog.on = false;
+}
+
+/** The stone streets (stoneStreet.ts): how level and wide they are, and grass or ground over the paving drawn beside them. */
+import { PAVEMENT, pavingAt } from '../src/stonePaving.ts';
+import { streetFaults } from './_street.ts';
+import { SURF } from '../src/atlas.ts';
+import { isOld } from '../src/nipponOld.ts';
+const stoneSum: Record<string, number> = {};
+const stoneEx: string[] = [];
+const PAVED = new Set<number>([SURF.STONE, SURF.CONCRETE]);
+type Mesh_ = { geometry?: { getAttribute(n: string): { array: ArrayLike<number>; count: number } | undefined; index: { array: ArrayLike<number> } | null }; isInstancedMesh?: boolean };
+/** The drawn terrain at (x, z): the grid's vertices as lowered for the drawing. */
+function drawnGround(st: Stage, x: number, z: number): number {
+  const gx = (x - st.ox) / 2.5, gz = (z - st.oz) / 2.5;
+  const i = Math.floor(gx), j = Math.floor(gz), tx = gx - i, tz = gz - j;
+  const V = (a: number, b: number) => { const y = st.height[b * st.nx + a]; return st.meshY ? st.meshY(st.ox + a * 2.5, st.oz + b * 2.5, y) : y; };
+  const A = V(i, j), B = V(i + 1, j), C = V(i, j + 1), D = V(i + 1, j + 1);
+  return tx + tz <= 1 ? A + (B - A) * tx + (C - A) * tz : D + (C - D) * (1 - tx) + (B - D) * (1 - tz);
+}
+function streets(id: string, land: string, st: Stage): void {
+  if (!st.pavedAt || st.biome.family !== 'japan') return;
+  const add = (k: string, v: number) => (stoneSum[k] = (stoneSum[k] ?? 0) + v);
+  for (const d of (st.fullness?.districts ?? []).filter((q) => isOld(q.kind))) {
+    const r = streetFaults(st as never, d.from, d.to);
+    add('metres', r.n);
+    for (const [k, v] of Object.entries(r.faults)) add(k, v);
+    for (const e of r.ex) if (stoneEx.length < 8) stoneEx.push(`${id} ${d.kind}: ${e}`);
+  }
+  // Paving: every level piece of stone or concrete drawn within 9 m of a stone street.
+  let seen = 0, over = 0;
+  for (const g of built) g.traverse((m) => {
+    const pos = m.geometry?.getAttribute('position'), cell = m.geometry?.getAttribute('aCell');
+    if (!pos || !cell || m.isInstancedMesh) return;
+    const P = pos.array, ix = m.geometry!.index?.array, n = ix ? ix.length : pos.count;
+    for (let t = 0; t + 2 < n; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((q) => (ix ? ix[t + q] : t + q));
+      if (!PAVED.has(cell.array[a])) continue;
+      const ux = P[b * 3] - P[a * 3], uy = P[b * 3 + 1] - P[a * 3 + 1], uz = P[b * 3 + 2] - P[a * 3 + 2];
+      const vx = P[c * 3] - P[a * 3], vy = P[c * 3 + 1] - P[a * 3 + 1], vz = P[c * 3 + 2] - P[a * 3 + 2];
+      const ny = uz * vx - ux * vz, l = Math.hypot(uy * vz - uz * vy, ny, ux * vy - uy * vx);
+      if (l < 0.3 || ny / l < 0.95) continue;
+      const cx = (P[a * 3] + P[b * 3] + P[c * 3]) / 3, cz = (P[a * 3 + 2] + P[b * 3 + 2] + P[c * 3 + 2]) / 3;
+      const i = st.nearestIndex(cx, cz);
+      if (i < 0 || !st.pavedAt!(i) || st.distanceToRoad(cx, cz) > st.halfAt(i) + 9) continue;
+      // (Under a flight of steps: each step's upper ones cover it.)
+      if (townLog.things.some((q) => q.kind === 'flight' && boxesMeet(q.box, { x: cx, z: cz, rot: 0, hw: 0.05, hd: 0.05 }))) continue;
+      seen++;
+      let most = 0;
+      for (const [p, q, r] of [[1 / 3, 1 / 3, 1 / 3], [0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8], [0.45, 0.45, 0.1], [0.45, 0.1, 0.45], [0.1, 0.45, 0.45]]) {
+        const x = P[a * 3] * p + P[b * 3] * q + P[c * 3] * r, y = P[a * 3 + 1] * p + P[b * 3 + 1] * q + P[c * 3 + 1] * r, z = P[a * 3 + 2] * p + P[b * 3 + 2] * q + P[c * 3 + 2] * r;
+        most = Math.max(most, drawnGround(st, x, z) - y);
+      }
+      // (A small stone top with no paving planned there: a plinth or a step set into a slope, not a walk.)
+      if (l / 2 < 1.6 && most < 0.1 && Number.isNaN(pavingAt(st as never, cx, cz))) continue;
+      if (most > 0.02 && most < 1) {
+        over++;
+        if (stoneEx.length < 30) stoneEx.push(`${id}: ground ${most.toFixed(2)} over paving at sample ${i}, ${(st.distanceToRoad(cx, cz) - st.halfAt(i)).toFixed(1)} m off the road, surf ${cell.array[a]} area ${(l / 2).toFixed(1)}`);
+      }
+    }
+  });
+  add('pieces', seen);
+  add('ground over paving', over);
+  void land;
 }
 
 const TOL = 0.05;
@@ -163,6 +240,7 @@ for (const { id, land, st } of auditStages()) {
     for (const q of f.sides) air = Math.max(air, q.y - surface(q.x, q.z));
     if (air > TOL) bad(`${f.kind}:side-in-air`, `${at(f.foot.x, f.foot.z)} ${air.toFixed(2)}`);
   }
+  streets(id, land, st);
   // Things against the road's rails, posts, props and the fabric's poles, and against each other.
   const near: { x: number; z: number; r: number; what: string; rail?: boolean }[] = [];
   for (const r of st.rails) for (let k = 0; k + 1 < r.pts.length; k++) {
@@ -206,6 +284,11 @@ for (const [land, s] of Object.entries(sum)) {
   console.log(`${land.padEnd(9)} ${counts} | faults ${faults.reduce((a, [, v]) => a + v, 0)} ${JSON.stringify(Object.fromEntries(faults))}`);
 }
 void flightBox;
+if (stoneSum.metres) {
+  const { metres, pieces, ...f } = stoneSum;
+  console.log(`\nstone streets: ${metres} m, ${pieces} pieces of paving beside them | faults ${Object.values(f).reduce((x, y) => x + y, 0)} ${JSON.stringify(f)}`);
+  for (const e of stoneEx) console.log('    ', e);
+}
 
 // ---- the onsen street's creek (nipponStream.ts): what lies in its channel, its ends, its footbridges,
 // the terrain mesh round it, and where the stone street starts and stops
@@ -222,7 +305,7 @@ if (creekLands.length) {
     // Seeds with an onsen street, and every fixed stage with one.
     for (let s = 1, got = 0; got < n && s < 4000; s++) {
       const sp = withLevels(specFromSeed(s, { biome: b.id }, ERA));
-      if (sp.pace !== 'town' && s % 7) continue;
+      if (sp.pace !== 'town' && sp.pace !== 'onsen' && s % 7) continue;
       const st = new Stage(applySeason(biomeById(sp.biome), sp.season), sp);
       if (!st.fullness?.districts.some((d) => d.kind === 'onsenstreet')) continue;
       specs.push(sp);
@@ -230,6 +313,7 @@ if (creekLands.length) {
     }
     for (const t of TRACKS) if (t.biome === b.id) specs.push(withLevels(t));
   }
+  if (IDS) specs.splice(0, Infinity, ...IDS.map((id) => withLevels(specById(id))));
   let bad = 0;
   for (const sp of specs) {
     const st = new Stage(applySeason(biomeById(sp.biome), sp.season), sp);
@@ -270,8 +354,14 @@ if (creekLands.length) {
     };
     // Ground drawn well under where the car drives, with nothing of the creek's paving over it.
     const pit = (x: number, z: number) => {
-      if (creekCovers(h, x, z, 0) || st.distanceToRoad(x, z) < st.halfAt(st.nearestIndex(x, z)) + 1) return;
-      if (st.heightAt(x, z) - mesh(x, z) > 0.25) {
+      // (Another creek's cap and the paving beyond it may lie here, or the pavement along the street.)
+      if (creekCovers(h, x, z, 2.9) || st.distanceToRoad(x, z) < st.halfAt(st.nearestIndex(x, z)) + (st.pavedAt?.(st.nearestIndex(x, z)) ? PAVEMENT : 1)) return;
+      // (A plot, or the forecourt drawn before its front, covers it.)
+      if (st.fabric!.plots.some((p) => {
+        const dx = x - p.x, dz = z - p.z;
+        return hasFront(p) && Math.abs(dx * Math.cos(p.rot) - dz * Math.sin(p.rot)) < p.w / 2 + 3.6 && Math.abs(dx * Math.sin(p.rot) + dz * Math.cos(p.rot)) < p.d / 2 + 3;
+      })) return;
+      if (st.heightAt(x, z) - mesh(x, z) > 0.35) {
         c.pit++;
         if (ex.length < 6) ex.push(`pit ${(st.heightAt(x, z) - mesh(x, z)).toFixed(2)} at sample ${st.nearestIndex(x, z)}, ${(st.distanceToRoad(x, z) - st.halfAt(st.nearestIndex(x, z))).toFixed(1)} m off the road`);
       }

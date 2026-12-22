@@ -12,7 +12,7 @@
 import { BIOMES, ORIGINAL, newerBiome } from './biomes';
 import { familySpec, stageFullness } from './districts';
 import { buildSpec, decodeBuild } from './builder';
-import type { Biome, Season } from './biomes';
+import type { Biome, PaceShape, Season } from './biomes';
 import type { RoadKind } from './features';
 import { HAIRPIN_LABEL, HILL_LEVELS, TWIST_LEVELS, decodeLevels, encodeLevels, hillLabel, twistLabel } from './levels';
 import type { HairpinStyle, Level, Levels } from './levels';
@@ -94,6 +94,8 @@ export const TRACKS: TrackSpec[] = [
   base({ id: 'sakura-lanes', name: 'Lantern Lanes', biome: 'sakura', season: 'autumn', seed: 3015628, length: 3745, twist: 0.887, elevation: 0.444, climb: 0, width: [3.439, 4.03], town: -1, farms: 0.541, bridges: 0, jumps: 0, puddles: 0.747, ditch: 0.046, viaducts: 1, hilltop: true, pace: 'core' }),
   base({ id: 'sakura-paddies', name: 'Paddy Terraces', biome: 'sakura', season: 'summer', seed: 3010152, length: 4106, twist: 0.045, elevation: 0.769, climb: 0, width: [3.331, 3.997], town: -1, farms: 0.446, bridges: 1, jumps: 1, puddles: 0.402, ditch: 0.678, viaducts: 1, hilltop: true, pace: 'crescendo' }),
   base({ id: 'sakura-oldtown', name: 'Yukemuri Old Town', biome: 'sakura', season: 'spring', seed: 167, length: 2802, twist: 0.138, elevation: 0.753, climb: 0, width: [2.781, 3.388], town: -1, farms: 0.242, bridges: 2, jumps: 1, puddles: 0.793, ditch: 0.476, pace: 'town' }),
+  base({ id: 'sakura-yukiakari', name: 'Yukiakari Onsen', biome: 'sakura', season: 'winter', seed: 59, length: 2870, twist: 0.841, elevation: 0.593, climb: 75, width: [3.428, 3.911], town: -1, farms: 0.221, bridges: 0, jumps: 0, puddles: 0.502, ditch: 0.35, pace: 'onsen', time: 'night', weather: 'clear' }),
+  base({ id: 'touge-kohaku', name: 'Kohaku Valley', biome: 'touge', season: 'autumn', seed: 3042, length: 3272, twist: 0.341, elevation: 0.813, climb: 68, width: [3.472, 3.845], town: -1, farms: 0.144, bridges: 0, jumps: 1, puddles: 0.681, ditch: 0.886, pace: 'onsen', time: 'sunset', weather: 'clear' }),
 ];
 
 /** What each fixed stage is built to: twistiness, elevation and hairpin width
@@ -142,6 +144,8 @@ export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
   'sakura-lanes': [5, 2],
   'sakura-paddies': [1, 3],
   'sakura-oldtown': [1, 3],
+  'sakura-yukiakari': [5, 3],
+  'touge-kohaku': [2, 3],
 };
 
 /** The levels a spec gets when none are chosen: from the table for a fixed
@@ -215,7 +219,7 @@ function setPieces(seed: number, b: Biome, elevation: number, coastal: boolean):
  *  rest of the stage stays as close to the seed's own as the land allows.
  *  `era`: the landscapes the seed may roll (0: the original ones, as seeds
  *  always have; newer ones take over a share of seeds, see `newerBiome`). */
-export function specFromSeed(seed: number, force: { biome?: string; season?: Season } = {}, era = 0): TrackSpec {
+export function specFromSeed(seed: number, force: { biome?: string; season?: Season; pace?: PaceShape } = {}, era = 0): TrackSpec {
   seed = seed >>> 0;
   const r = mulberry32(seed ^ 0x5bd1e995);
   // Beaches and ultra hills are rolled separately, so that most seeds keep
@@ -290,7 +294,7 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
   if (!spec.coast?.until && spec.length > 2700 && mulberry32(seed ^ 0x3c6ef372)() < 0.25) spec.crossings = 1;
   // Era-2 landscapes: a pace shape, its length, and their own season odds.
   if (b.family) {
-    const f = familySpec(seed, b, force.season);
+    const f = familySpec(seed, b, force.season, force.pace);
     spec.pace = f.pace;
     spec.length = f.length;
     // Its districts are its towns: no separate village street.
@@ -298,13 +302,19 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
     // Japan's roads are sealed all the way: no gravel sections (rolled above, then dropped).
     if (b.family === 'japan') delete spec.surfaces;
     if (f.season) spec.season = f.season;
+    // (No ski run down through an onsen valley's town, and the road does not cross over itself in it.)
+    if (f.pace === 'onsen') {
+      delete spec.ski;
+      delete spec.crossings;
+    }
     // A harbour: quays and low ground at the water, no cliffs.
     if (spec.coast) spec.coast = { ...spec.coast, cliffs: Math.min(spec.coast.cliffs, 0.08) };
     // Touge: a ladder of hairpins up to the pass top, where there is one.
-    const top = stageFullness(b, seed, f.pace, 80, 80 + f.length)?.districts.find((d) => d.kind === 'passtop' && d.to - d.from >= 300);
+    // (An onsen valley has its own hairpins, in the town.)
+    const top = f.pace === 'onsen' ? undefined : stageFullness(b, seed, f.pace, 80, 80 + f.length)?.districts.find((d) => d.kind === 'passtop' && d.to - d.from >= 300);
     // (It climbs up to the pass top, and the layout wants room after it.)
     // Without one, a touge still climbs a ladder somewhere in its middle.
-    const at = top ? Math.min(top.from - 80 - 250, f.length - 1050) : b.id === 'touge' && f.length >= 2600 ? Math.round(f.length * (0.25 + stream(seed, 0x7a11e5)() * 0.2)) : -1;
+    const at = top ? Math.min(top.from - 80 - 250, f.length - 1050) : b.id === 'touge' && f.pace !== 'onsen' && f.length >= 2600 ? Math.round(f.length * (0.25 + stream(seed, 0x7a11e5)() * 0.2)) : -1;
     if (at >= 150) {
       spec.switchbacks = at / f.length;
       spec.ladder = true;
@@ -314,7 +324,7 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
 }
 
 /** How full the road is, in a few words (era-2 stages). */
-const PACE_LABEL: Record<NonNullable<TrackSpec['pace']>, string> = { compact: 'PACKED', core: 'CITY CORE', pearls: 'STRING OF TOWNS', crescendo: 'BUILDS UP', outskirts: 'OUTSKIRTS', town: 'OLD TOWN' };
+const PACE_LABEL: Record<NonNullable<TrackSpec['pace']>, string> = { compact: 'PACKED', core: 'CITY CORE', pearls: 'STRING OF TOWNS', crescendo: 'BUILDS UP', outskirts: 'OUTSKIRTS', town: 'OLD TOWN', onsen: 'ONSEN VALLEY' };
 
 /** One line describing a spec, e.g. "SPRING · 3.2 KM · T4 TWISTY · E3 HILLY · NARROW". */
 export function describeSpec(s: TrackSpec): string {
@@ -468,6 +478,8 @@ export function referenceTime(st: Stage): number {
     vmax[i] = Math.min(47, k > 1e-4 ? Math.sqrt(lat / k) : 47);
     // Narrow bits and jumps are taken a little slower.
     if (st.hw[i] < 3) vmax[i] *= 0.95;
+    // (A stone street's pinch: 3 m between walls.)
+    if (st.hw[i] < 2 && st.pavedAt?.(i)) vmax[i] = Math.min(vmax[i], 30);
   }
   for (const j of st.jumpAt) for (let i = j - 20; i < j + 10; i++) if (i >= 0 && i < n) vmax[i] = Math.min(vmax[i], 31);
   for (const f of st.fords) for (let i = f.i - 12; i < f.i + 12; i++) if (i >= 0 && i < n) vmax[i] = Math.min(vmax[i], 22);

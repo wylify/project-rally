@@ -15,7 +15,7 @@ import { CHAMPIONSHIPS, RIVALS, STAGE_LEVELS, TRACKS, biomeById, describeSpec, r
 import { HAIRPIN_LABEL, HAIRPIN_STYLES, HILL_LEVELS, LEVELS, TWIST_LEVELS, decodeLevels, encodeLevels, hillLabel, rangeLabel, rateRoad, twistLabel } from './levels';
 import type { Level } from './levels';
 import type { Championship } from './tracks';
-import { SEASONS, SEASON_LABEL, applySeason, nativeSeason } from './seasons';
+import { SEASONS, SEASON_LABEL, applySeason, nativeSeason, snowedIn } from './seasons';
 import type { Season } from './biomes';
 import { afterPaint, isBusy, whileBusy } from './busy';
 import { buildSky, buildStageScene, TerrainStream } from './stageMesh';
@@ -684,7 +684,8 @@ const smoothstep = (a: number, b: number, x: number) => {
 
 /** The biome of a spec, dressed for its season. */
 function seasoned(spec: TrackSpec): Biome {
-  return applySeason(biomeById(spec.biome), spec.season);
+  const b = applySeason(biomeById(spec.biome), spec.season);
+  return spec.pace === 'onsen' ? snowedIn(b) : b;
 }
 
 /** The conditions a stage run will have (rolling any RANDOM menu choices). */
@@ -3366,7 +3367,7 @@ function goBack(): void {
 
 // ------------------------------------------------------------------ co-driver
 const SEV = ['', '1', '2', '3', '4', '5', '6'];
-const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS', ford: 'WATER SPLASH', tunnel: 'TUNNEL', hall: 'INTO HALL', rails: 'OVER RAILS', ramp: 'RAMP', torii: 'THROUGH TORII', shed: 'ROCK SHED', gate: 'THROUGH GATE', canyon: 'CONTAINER CANYON', quay: 'QUAY, FLAT OUT', ski: 'SKI CROSSING, CAUTION', tarmac: 'ONTO TARMAC', gravel: 'ONTO GRAVEL', sand: 'ONTO SAND' };
+const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS', ford: 'WATER SPLASH', tunnel: 'TUNNEL', hall: 'INTO HALL', rails: 'OVER RAILS', ramp: 'RAMP', torii: 'THROUGH TORII', shed: 'ROCK SHED', gate: 'THROUGH GATE', canyon: 'CONTAINER CANYON', quay: 'QUAY, FLAT OUT', onsen: 'ONSEN TOWN', ski: 'SKI CROSSING, CAUTION', tarmac: 'ONTO TARMAC', gravel: 'ONTO GRAVEL', sand: 'ONTO SAND' };
 function noteText(n: PaceNote): string {
   if (n.kind) return n.extra ?? KIND_CALL[n.kind];
   const side = n.dir < 0 ? 'LEFT' : 'RIGHT';

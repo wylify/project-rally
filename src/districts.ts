@@ -23,6 +23,12 @@ const QUARTER_SALT = 0x4a7d1e93;
 const TOWN_PACE_SALT = 0x5f03d746;
 /** The lands that may roll the all-town pace, and how often (a share of their seeds). */
 const TOWN_PACE: Partial<Record<string, number>> = { sakura: 0.08 };
+/** The onsen valley: the lands that may roll it, and how often. A stream of its own, before every other roll
+ *  (its salt chosen so that no older fixed stage's seed rolls it: scripts/era2-fixed.ts). */
+const VALLEY_SALT = 0x2e50c595;
+const VALLEY_PACE: Partial<Record<string, number>> = { sakura: 0.08, touge: 0.08 };
+/** Its street is an onsen street; a longer one passes a temple ground or a festival square halfway. */
+const VALLEY_MIDDLE: Partial<Record<DistrictKind, number>> = { matsuri: 1, shrine: 0.8, oldtown: 0.7 };
 /** The districts of an all-town stage: old quarters and onsen streets, a little modern town and temples. */
 const TOWN_DISTRICTS: Partial<Record<DistrictKind, number>> = { oldtown: 1.3, matsuri: 0.9, onsenstreet: 1.2, machi: 0.35, shrine: 0.45 };
 
@@ -90,7 +96,7 @@ export function denseHook(at: (pos: number) => Fullness | null): (pos: number) =
     const d = districtAt(f, pos);
     // (Old-town: an onsen street turned from an onsen keeps the onsen's road, so no road of an older
     // seed changes; only all-town stages plan theirs to climb its valley with hairpins.)
-    if (d?.kind === 'onsenstreet' && f?.shape !== 'town') return 'machi';
+    if (d?.kind === 'onsenstreet' && f?.shape !== 'town' && f?.shape !== 'onsen') return 'machi';
     return d ? ROAD[d.kind] : null;
   };
 }
@@ -100,6 +106,8 @@ export function denseHook(at: (pos: number) => Fullness | null): (pos: number) =
 /** The pace shape a seed gives a stage in this landscape. */
 export function rollPace(seed: number, b: Biome): PaceShape {
   // (Old-town: a roll of its own first, so every other seed keeps its shape.)
+  const v = VALLEY_PACE[b.id];
+  if (v && stream(seed, VALLEY_SALT)() < v) return 'onsen';
   const t = TOWN_PACE[b.id];
   if (t && stream(seed, TOWN_PACE_SALT)() < t) return 'town';
   return weighted(stream(seed, PACE_SALT), b.pace ?? { pearls: 1 }) ?? 'pearls';
@@ -113,12 +121,13 @@ const LENGTH: Record<PaceShape, [number, number]> = {
   crescendo: [3000, 4200],
   outskirts: [3600, 4600],
   town: [2600, 3600],
+  onsen: [2600, 3400],
 };
 
 /** What an era-2 landscape adds to a seeded stage: its pace shape, the length
  *  that comes with it, and a season (blossom lands: spring twice as likely). */
-export function familySpec(seed: number, b: Biome, forceSeason?: Season): { pace: PaceShape; length: number; season?: Season } {
-  const pace = rollPace(seed, b);
+export function familySpec(seed: number, b: Biome, forceSeason?: Season, forcePace?: PaceShape): { pace: PaceShape; length: number; season?: Season } {
+  const pace = forcePace ?? rollPace(seed, b);
   const r = stream(seed, PACE_SALT ^ 0x1f);
   const [lo, hi] = LENGTH[pace];
   const out: { pace: PaceShape; length: number; season?: Season } = { pace, length: Math.round(lo + r() * (hi - lo)) };
@@ -183,6 +192,14 @@ function curve(shape: PaceShape, seed: number, from: number, to: number): Float3
       }
       break;
     }
+    case 'onsen': {
+      // Up a wooded valley, the long street of the hot spring town, and out through the woods again.
+      base = 0.06;
+      const a = (0.16 + r() * 0.07) * n;
+      const e = (0.82 + r() * 0.06) * n;
+      bumps.push({ a, b: e, edge: 90, h: 0.93 });
+      break;
+    }
     case 'outskirts': {
       base = 0.22;
       for (let j = 0; j < 2; j++) {
@@ -221,6 +238,11 @@ function districts(b: Biome, seed: number, from: number, density: Float32Array, 
     }
     let j = i;
     while (j < density.length && density[j] >= CORE) j++;
+    if (shape === 'onsen') {
+      if (j - i >= 60) out.push(...valleyTown(r, from + i, from + j));
+      i = j;
+      continue;
+    }
     if (j - i >= 60) {
       // A run over ~1.2 km holds two or three districts.
       const parts = Math.max(1, Math.min(town ? 5 : 3, Math.round((j - i) / (town ? 650 : 700))));
@@ -233,7 +255,18 @@ function districts(b: Biome, seed: number, from: number, density: Float32Array, 
     }
     i = j;
   }
-  return town ? out : quarters(b, seed, out);
+  return town || shape === 'onsen' ? out : quarters(b, seed, out);
+}
+
+/** The town of an onsen valley over [a, e): its street, with another quarter between two lengths of a long one. */
+function valleyTown(r: () => number, a: number, e: number): District[] {
+  const mid = weighted(r, VALLEY_MIDDLE);
+  const at = 0.42 + r() * 0.16;
+  const len = 170 + r() * 90;
+  if (e - a < 900 || !mid) return [{ kind: 'onsenstreet', from: a, to: e }];
+  const p = Math.round(a + (e - a) * at - len / 2);
+  const q = Math.round(p + len);
+  return [{ kind: 'onsenstreet', from: a, to: p }, { kind: mid, from: p, to: q }, { kind: 'onsenstreet', from: q, to: e }];
 }
 
 /**

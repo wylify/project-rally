@@ -24,7 +24,12 @@ export const PICKS: [string, string, string, Season, number][] = [
   ['sakura-lanes', 'Lantern Lanes', 'sakura', 'autumn', 3015628],
   ['sakura-paddies', 'Paddy Terraces', 'sakura', 'summer', 3010152],
   ['sakura-oldtown', 'Yukemuri Old Town', 'sakura', 'spring', 167],
+  ['sakura-yukiakari', 'Yukiakari Onsen', 'sakura', 'winter', 59],
+  ['touge-kohaku', 'Kohaku Valley', 'touge', 'autumn', 3042],
 ];
+
+/** Stages always driven at one time of day. */
+const HOURS: Record<string, [string, string]> = { 'sakura-yukiakari': ['night', 'clear'], 'touge-kohaku': ['sunset', 'clear'] };
 
 const r3 = (x: number, d = 1000) => Math.round(x * d) / d;
 const round = (v: unknown, d = 1000): unknown => (typeof v === 'number' ? r3(v, d) : Array.isArray(v) ? v.map((x) => round(x, d)) : v);
@@ -45,7 +50,7 @@ function line(p: (typeof PICKS)[number]): string {
   const body = Object.entries(o)
     .map(([k, v]) => `${k}: ${k === 'pace' ? `'${v}'` : JSON.stringify(v).replace(/"/g, "'").replace(/'(\w+)':/g, '$1:').replace(/,/g, ', ').replace(/\[(-?[\d.]+), /g, '[$1, ')}`)
     .join(', ');
-  return `  base({ id: '${p[0]}', name: '${p[1]}', biome: '${p[2]}', season: '${p[3]}', seed: ${p[4]}, ${body} }),`;
+  return `  base({ id: '${p[0]}', name: '${p[1]}', biome: '${p[2]}', season: '${p[3]}', seed: ${p[4]}, ${body}${HOURS[p[0]] ? `, time: '${HOURS[p[0]][0]}', weather: '${HOURS[p[0]][1]}'` : ''} }),`;
 }
 
 function hash(st: Stage): string {

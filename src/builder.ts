@@ -11,9 +11,9 @@
 // own" as it can, and its code stays short.
 
 import { BIOMES, ERA } from './biomes';
-import type { Season } from './biomes';
+import type { PaceShape, Season } from './biomes';
 import type { RoadKind } from './features';
-import { clamp, mulberry32 } from './noise';
+import { clamp, mulberry32, stream } from './noise';
 import { SEASONS, SEASON_LABEL } from './seasons';
 import type { TrackSpec } from './stage';
 // (A cycle: tracks.ts builds custom stages with buildSpec. Only called later.)
@@ -59,6 +59,12 @@ const levelOf = (x: number, cuts: number[]) => cuts.filter((c) => x >= c).length
 const CLIMB: Record<number, number> = { 0: 0, 1: 30, 2: -30, 3: 70, 4: -70 };
 const WIDTHS: Record<number, [number, number]> = { 1: [2.7, 3.1], 2: [3.15, 3.7], 3: [3.7, 4.3] };
 const SURFACES: Record<number, RoadKind[] | null> = { 0: null, 1: ['gravel'], 2: ['tarmac'], 3: ['sand'], 4: ['gravel', 'tarmac', 'gravel'], 5: ['tarmac', 'gravel', 'tarmac'] };
+
+/** The onsen valley's letter (H for hot spring). */
+const ONSEN_CODE = 'H';
+const ONSEN_SALT = 0x3f84d5b5;
+/** The landscapes that can have one. */
+const ONSEN_LANDS = ['sakura', 'touge'];
 
 export const PARAMS: Param[] = [
   // ---- where
@@ -174,10 +180,10 @@ export const PARAMS: Param[] = [
       if (roll[1] < p * 0.8) s.tunnels = 1;
       if (roll[2] < p * 0.7 && !s.arches) s.arches = 1;
       if (roll[3] < p) s.viaducts = 1;
-      if (roll[4] < p * 0.8 && s.length >= 2800 && !s.coast?.until) s.crossings = 1;
+      if (roll[4] < p * 0.8 && s.length >= 2800 && !s.coast?.until && s.pace !== 'onsen') s.crossings = 1;
       if (roll[5] < p * 0.6) s.aqueducts = 1;
       if (roll[6] < p) s.hilltop = true;
-      if (roll[7] < p && snowy && s.elevation > 0.3) s.ski = 1;
+      if (roll[7] < p && snowy && s.pace !== 'onsen' && s.elevation > 0.3) s.ski = 1;
     },
     show: () => 'NORMAL',
   },
@@ -208,7 +214,7 @@ export const PARAMS: Param[] = [
   {
     code: 'X', label: 'CROSSOVER', group: 'SET PIECES', hint: 'the road loops back over itself on a bridge (2.8 km or longer)',
     options: onOff,
-    apply: (s, v) => (v && s.length >= 2800 && !s.coast?.until ? (s.crossings = 1) : delete s.crossings),
+    apply: (s, v) => (v && s.length >= 2800 && !s.coast?.until && s.pace !== 'onsen' ? (s.crossings = 1) : delete s.crossings),
     show: (s) => yesNo(!!s.crossings),
   },
   {
@@ -228,6 +234,13 @@ export const PARAMS: Param[] = [
     options: onOff,
     apply: (s, v) => (v ? (s.ski = 1) : delete s.ski),
     show: (s) => yesNo(!!s.ski),
+  },
+  // ---- Japan. (New choices go last: the order of the others in a code stays as it is.)
+  {
+    code: ONSEN_CODE, label: 'ONSEN VALLEY', group: 'JAPAN', hint: 'a hot spring town in a wooded valley: narrow stone streets with a stream down the middle (Japanese landscapes)',
+    options: onOff,
+    apply: () => {}, // the seed is rolled with it (see buildSpec)
+    show: (s) => yesNo(s.pace === 'onsen'),
   },
 ];
 
@@ -274,11 +287,19 @@ export function decodeBuild(code: string): Build {
 
 /** The stage of a seed with a build's choices made. */
 export function buildSpec(seed: number, b: Build): TrackSpec {
-  const force: { biome?: string; season?: Season } = {};
+  const force: { biome?: string; season?: Season; pace?: PaceShape } = {};
   if (b.B !== undefined) force.biome = BIOMES[b.B]?.id;
+  if (b[ONSEN_CODE] !== undefined) {
+    // An onsen valley without a landscape chosen: the seed's own if it can have one, else one that can.
+    const land = force.biome ?? fromSeed(seed, {}, b[ERA_CODE] ?? 0).biome;
+    if (b[ONSEN_CODE] === 1) {
+      if (!force.biome && !ONSEN_LANDS.includes(land)) force.biome = ONSEN_LANDS[seed % ONSEN_LANDS.length];
+      if (ONSEN_LANDS.includes(force.biome ?? land)) force.pace = 'onsen';
+    } else if (ONSEN_LANDS.includes(land) && fromSeed(seed, { biome: force.biome }, b[ERA_CODE] ?? 0).pace === 'onsen') force.pace = 'pearls';
+  }
   if (b.S !== undefined) force.season = SEASONS[b.S];
   const s = fromSeed(seed, force, b[ERA_CODE] ?? 0);
-  for (const c of ORDER) if (b[c] !== undefined && c !== 'B' && c !== 'S') byCode.get(c)!.apply(s, b[c]);
+  for (const c of ORDER) if (b[c] !== undefined && c !== 'B' && c !== 'S' && c !== ONSEN_CODE) byCode.get(c)!.apply(s, b[c]);
   const code = encodeBuild(b);
   if (code) s.id = `seed:${s.seed}+${code}`;
   if (encodeBuild(choicesOf(b))) s.name = `${s.name} · custom`;
@@ -317,7 +338,7 @@ export function findSeed(b: Build, tries = 2500, rand: () => number = Math.rando
   const wanted = ORDER.filter((c) => b[c] !== undefined);
   if (!wanted.length) return Math.floor(rand() * 1e6);
   const era = b[ERA_CODE] ?? 0;
-  const weight = (c: string) => (c === 'B' || c === 'S' ? 4 : 1);
+  const weight = (c: string) => (c === 'B' || c === 'S' || c === ONSEN_CODE ? 4 : 1);
   let best = 0;
   let bestScore = -1;
   for (let k = 0; k < tries; k++) {
@@ -326,7 +347,7 @@ export function findSeed(b: Build, tries = 2500, rand: () => number = Math.rando
     let score = 0;
     // Does the seed's own stage already have it? (Making the choice changes nothing.)
     for (const c of wanted) {
-      if (c === 'B' ? own.biome === BIOMES[b.B]?.id : c === 'S' ? own.season === SEASONS[b.S] : sameStage(withChoice(own, c, b[c]), own)) score += weight(c);
+      if (c === 'B' ? own.biome === BIOMES[b.B]?.id : c === 'S' ? own.season === SEASONS[b.S] : c === ONSEN_CODE ? (own.pace === 'onsen') === (b[c] === 1) : sameStage(withChoice(own, c, b[c]), own)) score += weight(c);
     }
     if (score > bestScore) {
       bestScore = score;
@@ -357,6 +378,11 @@ export function randomBuild(seed: number): Build {
   const r = mulberry32(seed ^ 0x1b873593);
   const out: Build = {};
   for (const p of PARAMS) {
+    // (Its own roll: the other choices of a surprise stay as they were.)
+    if (p.code === ONSEN_CODE) {
+      if (out.B !== undefined && ONSEN_LANDS.includes(BIOMES[out.B].id) && stream(seed, ONSEN_SALT)() < 0.3) out[ONSEN_CODE] = 1;
+      continue;
+    }
     if (r() < (p.code === 'L' ? 0.6 : 0.3)) out[p.code] = p.options[Math.floor(r() * p.options.length)].v;
   }
   return out;

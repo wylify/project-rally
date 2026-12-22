@@ -13,7 +13,7 @@ export type HouseStyle = 'nordic' | 'chalet' | 'adobe' | 'farm' | 'med' | 'stone
 export type Family = 'industrial' | 'japan';
 /** How the fullness of a stage is laid out along it (districts.ts). */
 /** `town`: (Sakura Valley, rare) nearly all of it old town and onsen streets, little nature. */
-export type PaceShape = 'compact' | 'core' | 'pearls' | 'crescendo' | 'outskirts' | 'town';
+export type PaceShape = 'compact' | 'core' | 'pearls' | 'crescendo' | 'outskirts' | 'town' | 'onsen';
 /** Themed parts of a full landscape (districts.ts). */
 export type DistrictKind =
   | 'steelworks' | 'railyard' | 'warehouses' | 'tankfarm' | 'scrapyard' | 'gasstation' | 'estate'

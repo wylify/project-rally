@@ -182,6 +182,25 @@ function lightSnow(o: Biome, b: Biome): void {
   }
 }
 
+/** An onsen valley in winter lies under deep snow, unlike the rest of the blossom lands: the look only (its
+ *  roads and verges drive as `lightSnow` left them, and the town's street is cleared: nipponStreet.ts). */
+export function snowedIn(b: Biome): Biome {
+  if (b.groundKind !== 'snow') return b;
+  return {
+    ...b,
+    groundColor: 0xd8e0ea,
+    groundColor2: 0xc6d0dc,
+    groundColor3: 0xeaeff5,
+    fieldColor: 0xe2e8ee,
+    fieldColor2: 0xccd2d8,
+    grassColor: 0x9a8a62, // dry stalks poking out
+    grass: b.grass * 0.35,
+    groundAmb: 0x9aa4b4,
+    snowLine: -10000,
+    snowCaps: true,
+  };
+}
+
 function alpine(o: Biome, s: Season): Biome {
   const b = { ...o };
   if (s === 'winter') {

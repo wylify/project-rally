@@ -28,10 +28,10 @@ Branch `claude/old-town-132b43`, from biomes/wp0 f72462d (0.28.0-alpha6). Not pu
 
 ## Cross-section (`CREEK_SECTION` in `nipponStream.ts`)
 
-From the road's edge outward, in metres: walk 1.4, kerb 0.35, bank 1.0, water 2.6, bank 1.0, kerb 0.35, far walk 4.0.
-Plots stand 10.7 from the road's edge (`S_SETBACK`), right behind the far walk. The far walk is 4 m wide because
-it hides ground that is drawn lowered, so **shallow plots or stalls may stand on its outer 2 m**, but nothing may
-dig there. Water is 1.6 below the walks, the bed 1.85. At a hairpin the creek runs down the middle between the legs.
+From the road's edge outward, in metres (narrowed in round 3, see `onsen-valley.md`): walk 1.0, kerb 0.3, bank 0.85,
+water 2.1, bank 0.85, kerb 0.3, far walk 2.3. Plots stand 7.7 from the road's edge (`S_SETBACK`), right behind the far
+walk. Nothing may dig in the far walk: it hides ground that is drawn lowered. Water is 1.6 below the walks, the bed 1.85.
+At a hairpin the creek runs down the middle between the legs, with walks no wider than beside a street.
 
 Queries for later work, all in `nipponStream.ts`:
 - `creekCovers(host, x, z, margin)`: on the creek, its walks or the paved caps at its ends. Ask this before placing anything.

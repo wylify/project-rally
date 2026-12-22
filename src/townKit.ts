@@ -277,7 +277,9 @@ export function frontY(p: Plot, road: FabricRoad, x: number, z: number): number 
   const set = Math.max(0.05, setbackAt(p, road, lx));
   const e = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + set - 0.2);
   const hE = road.heightAt(e.x, e.z) + KERB;
-  const hI = Math.min(Math.max(p.y + 0.03, hE - 0.3), hE + 0.35);
+  // (On a stone street the forecourts are shallow: no steeper than a gentle pavement.)
+  const most = (road as { pavedAt?(i: number): boolean }).pavedAt?.(p.i) ? Math.min(0.35, set * 0.22) : 0.35;
+  const hI = Math.min(Math.max(p.y + 0.03, hE - Math.min(0.3, most)), hE + most);
   const u = Math.min(1, Math.max(0, 1 - (lz - p.d / 2) / set));
   return Math.max(hE + (hI - hE) * u, road.heightAt(x, z) + 0.05);
 }

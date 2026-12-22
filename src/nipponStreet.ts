@@ -34,6 +34,8 @@ import { kerbLight, lampPost, WALK_LEN, walkThing, type WalkThing } from './onse
 import { retroMaterial } from './retro';
 import { settings } from './settings';
 import { GB } from './structures';
+import { hasFront, toLocal } from './townKit';
+import { PAVEMENT, PAVEMENT_UP } from './stonePaving';
 
 const STREET_SALT = 0x3ad1e6f7;
 
@@ -84,6 +86,7 @@ export function drawStreet(h: StreetHost): void {
   for (let i = h.a; i < h.e; i += 4) if (OLD.has(h.districtKind(i) ?? '') && h.density(i) >= 0.55) any = true;
   if (!any && !creekRuns(h.sh).some((run) => run.pts.some((q) => q.i >= h.a && q.i < h.e))) return;
   paving(h);
+  pavement(h);
   lanternStrings(h, r);
   creeks(h);
   onsenStreet(h);
@@ -150,6 +153,44 @@ function paving(h: StreetHost): void {
   let m = mats.get(key);
   if (!m) mats.set(key, (m = onGround(retroMaterial({ atlas: surfaceAtlas(), side: THREE.DoubleSide, reflect: Math.max(0.04, wet * 0.5), spec: 0.15 + wet * 1.2, gloss: 40 }), 2.5)));
   h.group.add(new THREE.Mesh(geo, m));
+}
+
+/** Is p on the forecourt of a front plot (between its front and the road, or the creek's walk)? */
+function fronted(h: StreetHost, p: V3): boolean {
+  return h.plots.some((q) => {
+    if (!hasFront(q) || (q.x - p[0]) ** 2 + (q.z - p[2]) ** 2 > 900) return false;
+    const { lx, lz } = toLocal(q, p[0], p[2]);
+    return Math.abs(lx) < q.w / 2 && Math.abs(lz) < q.d / 2 + 3;
+  });
+}
+
+/** A strip of pavement with a stone edge along both sides of the stone, wherever nothing else meets the road there. */
+function pavement(h: StreetHost): void {
+  const { road, gb } = h;
+  const met = (i: number, side: number): boolean => {
+    const off = h.half(i) + 0.8;
+    const x = road.xs[i] - road.dzs[i] * side * off;
+    const z = road.zs[i] + road.dxs[i] * side * off;
+    if (creekCovers(h.sh, x, z, 0.2)) return true;
+    return fronted(h, [x, 0, z]);
+  };
+  const snow = deepSnow(h.b);
+  const V = (i: number, side: number, out: number): V3 => {
+    const off = h.half(i) + out;
+    const x = road.xs[i] - road.dzs[i] * side * off;
+    const z = road.zs[i] + road.dxs[i] * side * off;
+    return [x, road.ys[i] + PAVEMENT_UP, z];
+  };
+  gb.at(0, 0, 0, 0);
+  for (const side of [-1, 1]) {
+    for (let i = Math.ceil(h.a / 2) * 2; i < h.e && i + 2 < road.xs.length; i += 2) {
+      if (!pavedAt(h.sh, i) || (met(i, side) && met(i + 2, side))) continue;
+      const cols = [0, 0.3, 1, PAVEMENT];
+      gb.surf = SURF.STONE;
+      for (let c = 0; c < 3; c++) gb.paveW(V(i, side, cols[c]), V(i + 2, side, cols[c]), V(i + 2, side, cols[c + 1]), V(i, side, cols[c + 1]), c === 0 ? KERB : snow ? mul(WALK, 0.7) : WALK);
+      edging(gb, V(i, side, PAVEMENT - 0.2), V(i + 2, side, PAVEMENT - 0.2), V(i, side, PAVEMENT), V(i + 2, side, PAVEMENT));
+    }
+  }
 }
 
 // ------------------------------------------------------------------ lanterns over the street
@@ -377,7 +418,8 @@ function creekRun(h: StreetHost, run: CreekRun): void {
         const p = at(f, lat, 0);
         return G(p[0], p[2]) + 0.07;
       };
-      const nW = run.side !== 0 && s !== roadLat ? 2 : 1;
+      // (In pieces of a metre and a half at most: the ground under a wide one falls to the road.)
+      const nW = Math.max(run.side !== 0 && s !== roadLat ? 2 : 1, Math.ceil((Math.max(fa, fb) - S_EDGE) / 1.5));
       for (let c = 0; c < nW; c++) {
         const la0 = s * (S_EDGE + ((fa - S_EDGE) * c) / nW);
         const la1 = s * (S_EDGE + ((fa - S_EDGE) * (c + 1)) / nW);
@@ -388,7 +430,8 @@ function creekRun(h: StreetHost, run: CreekRun): void {
       // Its outer edge: a line of stones a little proud, down into the ground, so grass meets it cleanly.
       if (s !== roadLat) edging(gb, at(a, s * (fa - 0.2), wy(a, s * (fa - 0.2))), at(b, s * (fb - 0.2), wy(b, s * (fb - 0.2))), at(a, s * fa, wy(a, s * fa)), at(b, s * fb, wy(b, s * fb)));
       // Behind the far walk a strip of verge (the ground there may be drawn lowered), a stone edge before it.
-      if (run.side !== 0 && s !== roadLat) {
+      // (Not before a house: its forecourt meets the walk, and grass laid over that shows through.)
+      if (run.side !== 0 && s !== roadLat && !(fronted(h, at(a, s * (fa + 0.5), 0)) && fronted(h, at(b, s * (fb + 0.5), 0)))) {
         const vy = (f: Fr, lat: number) => wy(f, lat) - 0.02;
         gb.surf = SURF.GRAIN;
         q(at(a, s * (fa + S_VERGE), vy(a, s * (fa + S_VERGE))), at(b, s * (fb + S_VERGE), vy(b, s * (fb + S_VERGE))), at(b, s * fb, vy(b, s * fb)), at(a, s * fa, vy(a, s * fa)), h.b.groundColor2);
@@ -449,7 +492,7 @@ function creekRun(h: StreetHost, run: CreekRun): void {
       const s = run.side === 0 ? (Math.floor(idx / every) % 2 ? -1 : 1) : -roadLat;
       const room = run.side === 0 ? P[k].room - S_EDGE : S_FAR;
       if (room > 1.6) {
-        const p = at(a, s * (S_EDGE + Math.min(1.2, room - 0.6)), 0);
+        const p = at(a, s * (S_EDGE + Math.min(0.6, room - 0.6)), 0);
         const y0 = G(p[0], p[2]);
         willow(road, p[0], y0, p[2], 6.2 + 1.2 * h32(P[k].i * 997));
         h.solid(p[0], p[2], 0.3, 4);
@@ -563,15 +606,15 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
     const p = at(f, lat, 0, along * dir);
     const near = road.nearestIndex(p[0], p[2]);
     const onRoad = near >= 0 && road.distanceToRoad(p[0], p[2]) < road.halfAt(near) + (kind === 'road' ? 1.0 : -0.1);
-    return [p[0], G(p[0], p[2]) + (onRoad ? -0.06 : 0.07) + up, p[2]];
+    return [p[0], G(p[0], p[2]) + (onRoad ? -0.06 : along > S_CAP ? 0.11 : 0.07) + up, p[2]];
   };
   // The cap: paved as wide as the walks, out S_CAP beyond the face (it covers the ground the drawing lowers).
   const [left, right] = creekReach(run, k);
-  const nCol = Math.max(3, Math.ceil((left + right) / 2));
-  const steps = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + S_CAP_VERGE];
+  const nCol = Math.max(3, Math.ceil((left + right) / 1.3));
+  const steps = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + 1, S_CAP + 2, S_CAP + S_CAP_VERGE];
   for (let j = 0; j + 1 < steps.length; j++) {
     // (Paved on beyond the cap too, over ground that may be drawn lowered; not under the road.)
-    const verge = j === steps.length - 2;
+    const verge = steps[j] >= S_CAP;
     if (verge && kind === 'road') continue;
     gb.surf = SURF.STONE;
     for (let c = 0; c < nCol; c++) {
@@ -585,7 +628,7 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
       edging(gb, cap(w, steps[j]), cap(w, steps[j + 1]), cap(v, steps[j]), cap(v, steps[j + 1]));
     }
     // The verge goes on behind it on the far side.
-    if (run.side !== 0) {
+    if (run.side !== 0 && !fronted(h, cap(((run.side > 0 ? left : -right) + run.side * 0.5), (steps[j] + steps[j + 1]) / 2))) {
       gb.surf = SURF.GRAIN;
       const v0 = run.side > 0 ? left : -right;
       const v1 = v0 + run.side * S_VERGE;
@@ -807,7 +850,7 @@ function strollers(h: StreetHost): void {
       if (run.side === 0 || k % 2 !== 0 || h32(s + 5) > n * 0.8) continue;
       if ([-2, -1, 0, 1, 2].some((d) => bridges.has(k + d))) continue;
       // (Between the willows on the kerb and the benches on the outer edge.)
-      const p = at(a, (run.side > 0 ? 1 : -1) * (S_EDGE + 2.15 + 0.35 * (h32(s + 6) - 0.5)), 0, 0.5);
+      const p = at(a, (run.side > 0 ? 1 : -1) * (S_EDGE + S_FAR / 2 + 0.35 * (h32(s + 6) - 0.5)), 0, 0.5);
       if (!level(p[0], p[2]) || !clear(p[0], p[2]) || inChannel(h.sh, p[0], p[2], 0.4) || steps(h, p[0], p[2], 0.5)) continue;
       guests(gb, h.b, p[0], p[2], along + (h32(s + 7) < 0.5 ? Math.PI : 0) + (h32(s + 8) - 0.5) * 0.4, (x, z) => G(x, z) + 0.08, s);
     }
