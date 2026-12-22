@@ -27,7 +27,9 @@ const PRECACHE = ['./', './index.html', './manifest.webmanifest', './icons/icon-
 const EXTRA = '__EXTRA_ASSETS__'.split(',').filter((u) => u.startsWith('./'));
 
 // Fetch past the HTTP cache, so a new build never precaches stale files.
-const fresh = (url) => new Request(url, { cache: 'reload' });
+// Files under ./assets/ are the exception: their names carry a hash of their
+// content, so a copy the page has just downloaded is the right one.
+const fresh = (url) => new Request(url, { cache: url.startsWith('./assets/') ? 'default' : 'reload' });
 
 // Also caches the hashed build files the page references (./assets/...),
 // so the game works offline right after the first visit.
