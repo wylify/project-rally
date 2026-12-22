@@ -22,6 +22,7 @@ import { clamp, lerp, smoothstep, stream } from './noise';
 
 const FABRIC_SALT = 0x0b1a5e77;
 const CLOSE_SALT = 0x4c7be213;
+const CLOSE_OLD_SALT = 0x1d93f6a7;
 
 /** What a plot is used for. */
 export type PlotKind = 'building' | 'compound' | 'yard' | 'parking' | 'garden' | 'field' | 'empty';
@@ -54,7 +55,7 @@ export interface Plot {
    *  PAD_STEP the plot gets steps (or a ramp) up from the street. */
   face?: number;
   street?: number;
-  /** Local x of a pole standing before the front, where the plot has steps (onsen streets). */
+  /** Local x of a pole standing before the front, where the plot has steps (old quarters). */
   pole?: number;
   /** Onsen streets: the street's character, and which ends of its front row house stand free
    *  (1: the one further along the road, 2: the nearer one). */
@@ -64,6 +65,8 @@ export interface Plot {
 
 /** A pad front higher than this over its street gets steps or a ramp up to it. */
 export const PAD_STEP = 0.45;
+/** Districts whose front rows are closed (`closeRows`). */
+const OLD_ROWS = new Set<string>(['oldtown', 'matsuri', 'onsenstreet']);
 /** How much higher than the street in front a pad may stand without one (m). */
 const PAD_LIFT = 1.2;
 /** How far the ground may rise above a pad inside it, before the plot is cut back (m). */
@@ -615,9 +618,12 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
       out.slots.push(slot);
     }
   }
-  if (fam === 'japan') closeRows();
+  if (fam === 'japan') {
+    closeRows(['onsenstreet'], CLOSE_SALT);
+    closeRows(['oldtown', 'matsuri'], CLOSE_OLD_SALT);
+  }
   for (const p of out.plots) {
-    if (p.district !== 'onsenstreet' || p.row !== 0 || (p.face ?? 0) <= PAD_STEP) continue;
+    if (!OLD_ROWS.has(p.district ?? '') || p.row !== 0 || (p.face ?? 0) <= PAD_STEP) continue;
     for (const q of out.poles) {
       const lx = (q.x - p.x) * Math.cos(p.rot) - (q.z - p.z) * Math.sin(p.rot);
       const lz = (q.x - p.x) * Math.sin(p.rot) + (q.z - p.z) * Math.cos(p.rot);
@@ -627,18 +633,18 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
   return out;
 
   /**
-   * Onsen streets: their rows are closed. The plots above keep 1.2 m apart, so every other one of a
+   * Old quarters: their rows are closed (each of `kinds`, on the stream `salt`). The plots above keep 1.2 m apart, so every other one of a
    * street laid without gaps finds no room; here each hole left in the front row is filled from corner
-   * to corner with narrower houses (or a wall, where it is under 3 m). After everything else and with a
+   * to corner with narrower houses (or a wall, where it is too narrow for one). After everything else and with a
    * stream of its own: no other draw, plot, pole or link moves.
    */
-  function closeRows(): void {
-    const onsen = (i: number) => {
+  function closeRows(kinds: DistrictKind[], salt: number): void {
+    const quarter = (i: number) => {
       const d = districtAt(at(i), i);
-      return d?.kind === 'onsenstreet' && dens(i) >= CORE ? d : null;
+      return d && kinds.includes(d.kind) && dens(i) >= CORE ? d : null;
     };
-    const rr = stream((seed ^ Math.imul(from + 1, 0x27d4eb2d)) >>> 0, CLOSE_SALT);
-    const mine = (p: Plot) => p.row === 0 && p.district === 'onsenstreet';
+    const rr = stream((seed ^ Math.imul(from + 1, 0x27d4eb2d)) >>> 0, salt);
+    const mine = (p: Plot) => p.row === 0 && kinds.includes(p.district as DistrictKind);
     const all = [...(o.prior ?? []).filter(mine), ...out.plots.filter(mine)];
     if (!all.length) return;
     // A plot's front corner at its further (e = 1) or nearer (-1) end along the road.
@@ -652,13 +658,16 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
       const rot = Math.atan2(side * ez, -side * ex);
       const fx = Math.sin(rot);
       const fz = Math.cos(rot);
-      const deep = len < 3.2 ? 5 : 9 + rr() * 4;
+      const kind = quarter(ci)?.kind ?? kinds[0];
+      // (A festival's fronts stand back behind their stalls: a plot too shallow for both stays open.)
+      const least = kind === 'onsenstreet' || len < 3.6 ? 0 : kind === 'matsuri' ? 9.4 : 6;
+      const deep = len < 3.2 ? 5 : (kind === 'matsuri' ? 10.5 : 9) + rr() * 4;
       const roll = rr();
       const seed1 = Math.floor(rr() * 1e9);
       for (const cut of [0.12, 0.7, 1.6, 2.6]) {
         const w = len - cut;
         if (w < 0.9) break;
-        for (const dep of deep > 8 ? [deep, 8, 6] : [deep]) {
+        for (const dep of deep > 8 ? [deep, 9.5, 8, 6].filter((x) => (kind === 'onsenstreet' ? x !== 9.5 : x >= least && x <= deep)) : [deep]) {
           const c = { x: (p0.x + p1.x) / 2 - (fx * dep) / 2, z: (p0.z + p1.z) / 2 - (fz * dep) / 2 };
           const box: Box = { x: c.x, z: c.z, rot, hw: w / 2, hd: dep / 2 };
           if (grid.hits(box, 0.02)) continue;
@@ -690,6 +699,7 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
           const fit = fitPad(lines, nx + 1, dep, road.ys[ci], 'building');
           if (!fit) continue;
           const pd = Math.min(dep, fit.depth);
+          if (pd < least) continue;
           const pc = { x: (p0.x + p1.x) / 2 - (fx * pd) / 2, z: (p0.z + p1.z) / 2 - (fz * pd) / 2 };
           // (No flight of steps into a pole: there the pad lies a step over the street at most.)
           if (fit.face > PAD_STEP && out.poles.some((q) => Math.abs((q.x - c.x) * fx + (q.z - c.z) * fz - dep / 2 - 1.6) < 2.6 && Math.abs((q.x - c.x) * ex + (q.z - c.z) * ez) < w / 2 + 1.4)) {
@@ -698,7 +708,7 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
             if (fit.face > PAD_STEP + 0.05) continue;
           }
           grid.add(box);
-          added.push({ id: id++, i: ci, side, row: 0, x: pc.x, z: pc.z, rot, w, d: pd, kind: 'building', storeys: 2 + Math.round(roll * 2), y: fit.y, drop: fit.y - Math.min(gmin, fit.y), district: 'onsenstreet', density: dens(ci), seed: seed1, face: fit.face, street: fit.street });
+          added.push({ id: id++, i: ci, side, row: 0, x: pc.x, z: pc.z, rot, w, d: pd, kind: 'building', storeys: kind === 'onsenstreet' ? 2 + Math.round(roll * 2) : 2, y: fit.y, drop: fit.y - Math.min(gmin, fit.y), district: kind, density: dens(ci), seed: seed1, face: fit.face, street: fit.street });
           return true;
         }
       }
@@ -712,7 +722,7 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
         const s0 = a.i + a.w / 2;
         const s1 = c.i - c.w / 2;
         const gap = s1 - s0;
-        if (gap < 0.8 || !onsen(Math.round((s0 + s1) / 2))) continue;
+        if (gap < 0.8 || !quarter(Math.round((s0 + s1) / 2))) continue;
         const n = Math.max(1, Math.round(gap / (9 + rr() * 4)));
         const pts = [corner(a, 1)];
         for (let j = 1; j < n; j++) {
@@ -724,10 +734,11 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
       }
     }
     out.plots.push(...added);
+    if (kinds[0] !== 'onsenstreet') return;
     // The street's character, and the ends of the row that stand free (their side walls are seen).
     for (const p of out.plots) {
       if (p.district !== 'onsenstreet') continue;
-      const d = onsen(p.i) ?? districtAt(at(p.i), p.i);
+      const d = quarter(p.i) ?? districtAt(at(p.i), p.i);
       if (d) p.look = onsenLook(d);
     }
     const row0 = [...all, ...added];

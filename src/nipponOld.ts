@@ -127,6 +127,11 @@ function row(c: Ctx, weights: Record<string, number>, front: number): BuildingPa
 
 function merchantPlot(c: Ctx, festival: boolean): void {
   const { p, r } = c;
+  if (p.w < 3.4) {
+    // A slip of ground between two houses: an earthen wall across it, in line with the fronts.
+    prop(c, 'bukewall', 0, p.d / 2 - (festival ? 3.6 : 0.6), p.w - 0.1, 0.6, 2.2, true);
+    return;
+  }
   // In festival the fronts stand back for the stalls and the crowd.
   const strip = festival ? range(r, 3.2, 3.8) : range(r, 0.15, 0.5);
   const front = p.d / 2 - strip;

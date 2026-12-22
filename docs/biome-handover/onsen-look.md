@@ -52,6 +52,18 @@ On LOW at night: 883k, 462 calls.
 Share of the street's length with a house front, before to after: Sakura stages 27-53 % to 56-88 %; touge-momiji
 12 % to 24-38 %. The holes left are the inside of hairpins and steep ground. touge-momiji still looks thin.
 
+## Old town and festival streets (same fix, added after the wave)
+
+Their rows had the same holes: plots are laid 0-1 m apart, the fabric wants 1.2 m, so every second one was dropped.
+`closeRows` now also runs for `oldtown` and `matsuri`, on its own stream (`CLOSE_OLD_SALT`), after the onsen streets,
+whose plots stay the same. Slips under 3.4 m get an earthen wall. A festival plot needs 9.4 m of depth (its
+fronts stand back behind the stalls); where the ground has less it stays open. Steps keep clear of poles here too.
+
+House fronts, share of the street's length, in seven old town and festival streets (five stages): 20-51 % before, 50-80 % after.
+Triangles (HIGH, noon), before to after: sakura-oldtown 2300 522k to 539k, 2600 622k to 702k; `seed:13+B19` 2250
+839k to 891k, 2550 585k to 663k. Draw calls within 3. All checks below were run again and pass; in `fingerprint 120`
+only sakura-oldtown changed, in the scenery column.
+
 ## Checks
 
 tsc clean. `era2-check 6` fails 0, `era2-fixed verify` all match, `crash-bench` and `trail-fingerprint` identical
@@ -70,8 +82,6 @@ differ in the last column only (scenery), their roads are the same. No console e
 
 ## For later
 
-- `oldtown` and `matsuri` have the same cause of holes: plots are laid 0-1 m apart, the fabric wants 1.2 m, so every
-  second one is dropped. Not touched here.
 - `referenceTime` does not know that the winter onsen street is free of ice (it never counted ice anyway).
 - A pool of light can end in a hard line where it dips under a raised walk.
 
