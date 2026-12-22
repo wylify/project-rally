@@ -1,22 +1,24 @@
 # People step aside, onsen sounds, "ONSEN TOWN"
 
-Branch `claude/knock-kei-06c159` (on `biomes/onsen-wave1`). Not pushed or merged.
+Branch `claude/knock-kei-06c159` (on `biomes/wp0` 86c624f). Not pushed or merged.
 
 ## What the player gets
 
-- Spectators (every stage, endless) and onsen guests see the car coming, get off its path (away from the road,
-  else along the wall or tape), and walk back after it has gone. Some guests stroll. Looks only.
-- Onsen street: running water near the creek, wooden sandals near guests, a rare deep temple bell. In Japan (and the
-  other east-Asian lands) the hall by the road now tolls that temple bell instead of the church bell.
-- "ONSEN TOWN" for a pace note of kind `onsen`: voice and a tag beside the current call. It waits for a gap before
-  the next uncalled corner and is dropped if none comes.
+- Nobody hops or vanishes: 5 m/s at most, with a run-up and a pull-up.
+- Onsen guests take cover early (about 3 s before the car could be there): in through the front of the house behind
+  them, or across a footbridge to the far side. They come back a moment after it has gone. Guests already across the
+  creek from the road stay put. A guest with neither is not placed (none so far on the three streets tried).
+  They go in through whatever part of the front is nearest, not necessarily the door.
+- Spectators step off the line the car is taking, never toward the road.
+- Some guests stroll. Looks only: no colliders, no change to the car or stages.
+- Onsen street: creek water, wooden sandals, a rare temple bell (which replaces the church bell in east-Asian lands).
+- "ONSEN TOWN" for a pace note of kind `onsen`: voice and a tag beside the current call, only into a gap.
 
 ## Where
 
-`peopleAside.ts` (logic, no three.js), `peopleDraw.ts` (instances / vertex runs), `onsenPeople.ts` `Guests` (one mesh
-per stretch, +1 draw call each), hooks in `stageMesh.ts`, `endlessMesh.ts`, `knock.ts` (forget / clear / reset),
-`main.ts` (update, `callOnsen`), `sound/trackside.ts`, `stage.ts` (only `'onsen'` added to the note kind: keep one on
-merge), `scripts/people-sim.ts`.
+`peopleAside.ts` (logic, no three.js; `refuge`, `coming`, `plan`), `peopleDraw.ts`, `onsenPeople.ts` `Guests`,
+`nipponStreet.ts` `strollers`, hooks in `stageMesh.ts`, `endlessMesh.ts`, `knock.ts`, `main.ts`,
+`sound/trackside.ts`, `scripts/people-sim.ts` (one stage per run, about 30 s; run stages side by side).
 
 ## Sound levels (of the effects volume, at full nearness)
 
@@ -26,21 +28,28 @@ them yet.
 
 ## Checks
 
-`people-sim` (sakura-oldtown, sakura-hanami, forest-autumn; 30/80/150 km/h, on the road, edges, verges, weaving,
-straight into people, creeping and reversing): 0 frames with anyone overlapping the car. Its guests are stand-ins laid
-along the paved street, not the mesh's own. On an onsen street, a car hugging the edge or leaving the road still moves
-some people in one frame (a visible hop), about 2 per run along an edge, far more when weaving through the house fronts;
-with nowhere to go at all they are hidden until it has passed (rare).
+`people-sim` drives the street's real guests and the stage's spectators: 30/80/150 km/h at 30 and 60 fps, centre,
+edges, on the walks, weaving, straight at people, creeping and reversing. The car keeps out of houses and the creek.
+
+| Stage | Frames overlapping | Fastest | Single-frame moves | Hides |
+|---|---|---|---|---|
+| sakura-oldtown | 0 | 5.0 m/s | 0 | 0 |
+| sakura-yukiakari | 8 (2 runs) | 5.0 m/s | 0 | 0 |
+| touge-kohaku | 0 | 5.0 m/s | 0 | 0 |
+| forest-autumn | 1 (1 run) | 4.4 m/s | 0 | 0 |
+
+The 9 frames left are all spectators on open ground, with the simulated car driving through the crowd. Guests: 0.
 
 tsc clean, era2-check 6 fails 0, era2-fixed verify all match, crash-bench and trail-fingerprint identical, era-check
-bad 0 moved 0, town-audit 2 faults 0, creek faults 0.
+bad 0 moved 0, town-audit 2 faults 0 except one creek pit (seed:28, sample 2828, 0.44 m), which biomes/wp0 has too.
 
-In the browser (no game errors): Yukemuri Old Town, Autumn Woods (crowd behind tape), endless Sakura (spectators).
+In the browser at 59 fps, no errors: Yukemuri Old Town at noon, Yukiakari on a snowy winter night.
 
 ## Not verified
 
-- The sounds by ear; the voice (speech was stubbed in the test, with a temporary note).
-- Frame rate and phones. Guests in endless mode (the endless road tried had none). Trail mode. Night, rain, winter.
-- A creek footbridge guest with a car at the bridge.
+- The sounds by ear; the voice.
+- Phones.
+- A guest seen going in at a house front up close (watched only from the road, in passing).
+- Endless guests, trail mode, the footbridge guests in the game.
 - The spectators' old colliders stay where they stood: a car driving into a crowd still hits something where the
-  person was, as before (physics was to stay as it was).
+  person was, as before.
