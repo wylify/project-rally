@@ -94,7 +94,6 @@ export function* drawStreet(h: StreetHost): Generator<void, void, void> {
   creeks(h);
   yield;
   onsenStreet(h);
-  yield;
   strollers(h);
 }
 
