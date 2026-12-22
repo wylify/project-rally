@@ -44,6 +44,8 @@ import { MudField, mudLandOf, mudSurface, mudWetness, placeMud } from './mud';
 import type { MudLand, MudRoad, MudSpots } from './mud';
 import type { Aqueduct, EndProp, Junction, Pad, SkiRun } from './stage';
 import type { Hilltop } from './vistaMesh';
+import { isOld } from './nipponOld';
+import { levelStone, stoneGround, stoneMeshY, stoneWeights, stoneWidths } from './stoneStreet';
 import { easeFromStart, easeToGantry, forestEdgeAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { Obstacle, PaceNote, Prop, Rail, SurfaceSample, Track } from './stage';
 import { TIMES, applyConditions, conditionsFor, randomWeather } from './weather';
@@ -337,6 +339,10 @@ export class EndlessTrack implements Track {
       creek: onsenSt ? (x, z) => creekCovers(sh, x, z, 0.4) : undefined,
     });
     if (b.family === 'japan' && !this.pavedAt) {
+      this.meshY = (x, z, y) => {
+        const s = this.stoneMesh(x, z, y);
+        return this.creekHost && creekNear(sh, x, z) ? creekMeshY(sh, x, z, s) : s;
+      };
       this.pavedAt = (i) => pavedAt(sh, i);
       // An onsen street in winter is warmed and swept: wet and cold, but never icy.
       this.warmAt = (i) => this.biomeAt(i).groundKind === 'snow' && sh.districtAt(i)?.kind === 'onsenstreet' && pavedAt(sh, i);
@@ -351,7 +357,6 @@ export class EndlessTrack implements Track {
       floors.push(...streamFloors(sh, a, e, FLOOR_WIDE));
       // The car feels the sunken bed, the tiles are drawn lowered round it (they are redone below).
       this.creekHost = sh;
-      this.meshY ??= (x, z, y) => (creekNear(sh, x, z) ? creekMeshY(sh, x, z, y) : y);
       this.creekFront ??= (x, z) => creekFront(sh, x, z);
       for (const q of creekKeeps(sh, dug)) this.fabricIndex.keep(q);
     }
@@ -1380,9 +1385,16 @@ export class EndlessTrack implements Track {
     // The road keeps above the water before it is smoothed and held to its grade.
     const water = this.waterLevel;
     ys = ratedProfile(water === null ? ys : ys.map((y) => Math.max(y, water + 2.8)), rated, gradeEase(this.base.roadKind));
+    // Old quarters: a stone street runs level (stoneStreet.ts); what the plan put there goes.
+    const K = this.stoneIn(w0, w1);
+    if (K) {
+      const on = (i: number) => (K[clamp(i - w0, 0, len - 1)] ?? 0) > 0;
+      for (const nt of this.notesIn(w0 - 60, w1)) if (nt.crest && (on(nt.index) || on(nt.index - 20))) nt.crest = false;
+      if (this.notesIn(w0 - 60, w1).some((nt) => (nt.kind === 'jump' || nt.kind === 'crest') && on(nt.index + 12))) this.notes = this.notes.filter((nt) => nt.index < w0 - 60 || nt.index >= w1 || !((nt.kind === 'jump' || nt.kind === 'crest') && (on(nt.index + 12) || (nt.kind === 'jump' && on(nt.index + 40)))));
+    }
     // Blind crests into the corners the plan marked.
     crestsBeforeCorners(ys, this.notes, HILL_LEVELS[rated].elevation, this.base.seed, (i) => i < START + 60, w0);
-    const shapes: RoadFeature[] = rhythm(ys, rated, this.base.seed, (p, q) => p > START + 170 && !this.notesIn(p - 120, q + 30).some((n) => n.index + n.length > p - 15 && unseen(n)) && !this.switchbacks.some((sw) => p < sw.b + 40 && q > sw.a - 40), w0);
+    const shapes: RoadFeature[] = rhythm(ys, rated, this.base.seed, (p, q) => p > START + 170 && !(K && [p, (p + q) >> 1, q].some((i) => K[clamp(i - w0, 0, len - 1)] > 0)) && !this.notesIn(p - 120, q + 30).some((n) => n.index + n.length > p - 15 && unseen(n)) && !this.switchbacks.some((sw) => p < sw.b + 40 && q > sw.a - 40), w0);
     ys = softenCrests(ys, rated, gradeEase(this.base.roadKind));
     // Era 2: through a built-up part the road runs flatter, so its plots sit level beside it (as on stages).
     if (this.fabricOn) {
@@ -1395,6 +1407,7 @@ export class EndlessTrack implements Track {
         ys[k] = lerp(ys[k], sm[k], (this.biomeAt(i).family === 'industrial' ? 0.8 : 0.45) * smoothstep(0.4, 0.9, d));
       }
     }
+    if (K) ys = levelStone(ys, K);
     // Jumps the layout asked for: a kicker steepening to the lip, then the ground falls away.
     for (const nt of this.notesIn(w0 - 60, w1)) {
       if (nt.kind !== 'jump' || !nt.planned) continue;
@@ -1425,7 +1438,45 @@ export class EndlessTrack implements Track {
     this.final = f1;
     for (const f of shapes) if (f.at >= f0 && f.at < f1) this.addCall({ index: f.at - 40, dir: 1, severity: 0, length: 20, kind: 'crest', extra: f.call });
     this.computeBank(f0, f1);
+    if (K) this.layStone(f0, f1, K.subarray(f0 - w0, f1 - w0));
     if (f0 === 0) this.planStart();
+  }
+
+  /** Street weight of samples [a, b), or null with no stone street in or near them. */
+  private stoneIn(a: number, b: number): Float32Array | null {
+    if (!this.fabricOn) return null;
+    let old = false;
+    for (let i = a - 40; !old && i < b + 40; i += 20) old = i >= 0 && isOld(districtAt(this.fullnessAt(i), i)?.kind ?? null);
+    return old ? stoneWeights((i) => this.stoneAt(i), a, b) : null;
+  }
+  private readonly stoneSh = { road: this, districtAt: (i: number) => (i < 0 ? null : districtAt(this.fullnessAt(i), i)), density: (i: number) => (i < 0 ? 0 : densityAt(this.fullnessAt(i), i)) };
+  private stoneAt(i: number): boolean {
+    return i >= 0 && this.biomeAt(i).family === 'japan' && pavedAt(this.stoneSh, i);
+  }
+  /** Samples whose road is a stone street's: weight (no ditch beside it). */
+  private stoneK = new Map<number, number>();
+
+  /** The stone street's own width and level cross-section over the samples just settled [f0, f1). */
+  private layStone(f0: number, f1: number, K: Float32Array): void {
+    const gate = (i: number) => {
+      const k = Math.max(0, Math.round((i - START) / this.sectorLen));
+      return Math.abs(i - (START + k * this.sectorLen)) < 90 || Math.abs(i - this.finishIndex) < 90;
+    };
+    const bored = (i: number) => this.tunnels.some((t) => i > t.a - 60 && i < t.b + 60);
+    const w = stoneWidths(this, f0, f1, this.base.seed, (i) => this.stoneAt(i), (i) => gate(i) || bored(i));
+    for (let i = f0; i < f1; i++) {
+      const k = K[i - f0];
+      if (!k) continue;
+      this.stoneK.set(i, k);
+      this.bank[i] *= 1 - k;
+      if (bored(i)) continue;
+      let half = w.half[i - f0];
+      const g = Math.max(0, Math.round((i - START) / this.sectorLen));
+      if (g > 0) half = easeToGantry(half, i, START + g * this.sectorLen);
+      half = easeFromStart(easeToGantry(half, i, this.finishIndex), i, START);
+      this.widths[i] = lerp(this.halfAt(i), half, k);
+    }
+    for (const p of w.pinches) this.addCall({ index: p - 24, dir: 1, severity: 0, length: 30, kind: 'narrows' });
   }
 
   /** Hook (trail mode): reshapes the road profile `ys` of a window starting at
@@ -2279,7 +2330,7 @@ export class EndlessTrack implements Track {
         if (this.coast) w = Math.max(w, smoothstep(26, 10, this.coast.inland(x, z)) * smoothstep(hw + 3, hw + 12, d));
         const tunnel = this.tunnels.length > 0 && this.tunnelIdx(nn, 20);
         const ro = this.runout(nn);
-        const ditch = flatten || tunnel || ro > 0 ? 0 : -0.55 * Math.exp(-(((d - (hw + 2.6)) / 1.3) ** 2));
+        const ditch = flatten || tunnel || ro > 0 ? 0 : -0.55 * (this.stoneK.size ? 1 - (this.stoneK.get(nn) ?? 0) : 1) * Math.exp(-(((d - (hw + 2.6)) / 1.3) ** 2));
         let h = lerp(ry, raw, w);
         const ov = this.openVergeAt(nn);
         if (ov > 0) {
@@ -2377,7 +2428,17 @@ export class EndlessTrack implements Track {
       if (!Number.isNaN(c)) return c;
     }
     const h = this.sample('height', x, z);
-    return Number.isNaN(h) ? this.country(x, z) : h;
+    if (Number.isNaN(h)) return this.country(x, z);
+    if (!this.stoneK.size) return h;
+    const i = this.nearestIndex(x, z);
+    const k = i < 0 ? 0 : (this.stoneK.get(i) ?? 0);
+    return k > 0 ? stoneGround(this, i, k, x, z, h) : h;
+  }
+
+  private stoneMesh(x: number, z: number, y: number): number {
+    const i = this.stoneK.size ? this.nearestIndex(x, z) : -1;
+    const k = i < 0 ? 0 : (this.stoneK.get(i) ?? 0);
+    return k > 0 ? stoneMeshY(this, i, k, x, z, y) : y;
   }
 
   physicsHeightAt(x: number, z: number, bumpiness: number): number {

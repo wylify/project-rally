@@ -34,6 +34,7 @@ import { kerbLight, lampPost, WALK_LEN, walkThing, type WalkThing } from './onse
 import { retroMaterial } from './retro';
 import { settings } from './settings';
 import { GB } from './structures';
+import { hasFront, toLocal } from './townKit';
 
 const STREET_SALT = 0x3ad1e6f7;
 
@@ -84,6 +85,7 @@ export function drawStreet(h: StreetHost): void {
   for (let i = h.a; i < h.e; i += 4) if (OLD.has(h.districtKind(i) ?? '') && h.density(i) >= 0.55) any = true;
   if (!any && !creekRuns(h.sh).some((run) => run.pts.some((q) => q.i >= h.a && q.i < h.e))) return;
   paving(h);
+  pavement(h);
   lanternStrings(h, r);
   creeks(h);
   onsenStreet(h);
@@ -150,6 +152,43 @@ function paving(h: StreetHost): void {
   let m = mats.get(key);
   if (!m) mats.set(key, (m = onGround(retroMaterial({ atlas: surfaceAtlas(), side: THREE.DoubleSide, reflect: Math.max(0.04, wet * 0.5), spec: 0.15 + wet * 1.2, gloss: 40 }), 2.5)));
   h.group.add(new THREE.Mesh(geo, m));
+}
+
+/** Width of the pavement beside a stone street where no forecourt or creek walk meets it (m). */
+const PAVEMENT = 1.7;
+
+/** A strip of pavement with a stone edge along both sides of the stone, wherever nothing else meets the road there. */
+function pavement(h: StreetHost): void {
+  const { road, gb } = h;
+  const fronts = h.plots.filter(hasFront);
+  const met = (i: number, side: number): boolean => {
+    const off = h.half(i) + 0.8;
+    const x = road.xs[i] - road.dzs[i] * side * off;
+    const z = road.zs[i] + road.dxs[i] * side * off;
+    if (creekCovers(h.sh, x, z, 0.2)) return true;
+    return fronts.some((p) => {
+      if ((p.x - x) ** 2 + (p.z - z) ** 2 > 900) return false;
+      const { lx, lz } = toLocal(p, x, z);
+      return Math.abs(lx) < p.w / 2 && lz > 0 && lz < p.d / 2 + 4;
+    });
+  };
+  const snow = deepSnow(h.b);
+  const V = (i: number, side: number, out: number): V3 => {
+    const off = h.half(i) + out;
+    const x = road.xs[i] - road.dzs[i] * side * off;
+    const z = road.zs[i] + road.dxs[i] * side * off;
+    return [x, road.heightAt(x, z) + 0.035, z];
+  };
+  gb.at(0, 0, 0, 0);
+  for (const side of [-1, 1]) {
+    for (let i = Math.ceil(h.a / 2) * 2; i < h.e && i + 2 < road.xs.length; i += 2) {
+      if (!pavedAt(h.sh, i) || (met(i, side) && met(i + 2, side))) continue;
+      const cols = [0, 0.3, 1, PAVEMENT];
+      gb.surf = SURF.STONE;
+      for (let c = 0; c < 3; c++) gb.paveW(V(i, side, cols[c]), V(i + 2, side, cols[c]), V(i + 2, side, cols[c + 1]), V(i, side, cols[c + 1]), c === 0 ? KERB : snow ? mul(WALK, 0.7) : WALK);
+      edging(gb, V(i, side, PAVEMENT - 0.2), V(i + 2, side, PAVEMENT - 0.2), V(i, side, PAVEMENT), V(i + 2, side, PAVEMENT));
+    }
+  }
 }
 
 // ------------------------------------------------------------------ lanterns over the street

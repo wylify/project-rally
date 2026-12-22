@@ -28,6 +28,8 @@ import type { Fabric } from './fabric';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import type { Fullness } from './districts';
 import { FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
+import { isOld } from './nipponOld';
+import { levelStone, stoneGround, stoneMeshY, stoneWeights, stoneWidths } from './stoneStreet';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
@@ -741,6 +743,7 @@ export class Stage implements Track {
     this.checkpoints = [0.25, 0.5, 0.75].map((f) => Math.round(this.startIndex + span * f));
     this.computeWidths();
     this.pickFeatures();
+    this.clearStone();
     if (this.fullness) this.pickYards();
     this.pave();
     // A seaside village on a low coast gets a cove to sit in.
@@ -752,6 +755,7 @@ export class Stage implements Track {
     if (spec.climb) this.ramp = this.climbRamp();
     this.computeRoadHeights();
     if (this.fullness) this.easeDense(this.fullness);
+    this.levelStoneRoad();
     this.pickFords();
     this.evenTunnels();
     this.ys = capGrade(this.ys, levels.hills, gradeEase(this.biome.roadKind));
@@ -858,6 +862,16 @@ export class Stage implements Track {
     for (let i = 0; i < this.ys.length; i++) this.ys[i] = lerp(this.ys[i], smooth[i], most * smoothstep(0.4, 0.9, densityAt(f, i)));
   }
 
+  /** Old quarters: a stone street climbs evenly (not where the road crosses itself: the legs keep their gap). */
+  private levelStoneRoad(): void {
+    const K = this.stone;
+    if (!K) return;
+    this.ys = levelStone(this.ys, K.map((k, i) => {
+      for (const c of this.crossings) k *= smoothstep(150, 230, Math.min(Math.abs(i - c.a), Math.abs(i - c.b)));
+      return k;
+    }));
+  }
+
   /** Era 2: halls, drift pads, rail crossings and raised yards, picked once the
    *  widths and the older features are known; widens the road for them. */
   private pickYards(): void {
@@ -947,6 +961,7 @@ export class Stage implements Track {
       setback: onsenSt ? (i, side) => streamSetback(sh, i, side) : undefined,
       creek: onsenSt ? (x, z) => creekCovers(sh, x, z, 0.4) : undefined,
     });
+    if (this.stone) this.meshY = (x, z, y) => this.stoneMesh(x, z, y);
     // Old quarters: their road is paved in stone in whole runs (side streets and road lines follow it).
     if (full?.districts.some((d) => d.kind === 'oldtown' || d.kind === 'matsuri' || d.kind === 'onsenstreet')) this.pavedAt = (i) => pavedAt(sh, i);
     // An onsen street in winter is warmed and swept: wet and cold, but never icy.
@@ -977,7 +992,7 @@ export class Stage implements Track {
     // forecourts behind it start at its far walk, and scenery keeps off it.
     if (onsenSt && creekRuns(sh).length) {
       this.creekHost = sh;
-      this.meshY = (x, z, y) => (creekNear(sh, x, z) ? creekMeshY(sh, x, z, y) : y);
+      this.meshY = (x, z, y) => (creekNear(sh, x, z) ? creekMeshY(sh, x, z, this.stoneMesh(x, z, y)) : this.stoneMesh(x, z, y));
       this.creekFront = (x, z) => creekFront(sh, x, z);
       for (const k of creekKeeps(sh)) this.fabricIndex.keep(k);
     }
@@ -1733,6 +1748,54 @@ export class Stage implements Track {
       const dk = smoothstep(-0.25, 0.45, fbm(i / 140, 7.1, seed + 53, 2));
       this.ditchD[i] = s.ditch * (0.15 + dk * 1.15);
     }
+    this.layStone();
+  }
+
+  /** Old quarters: how much of a stone street each sample is (stoneStreet.ts); null without one. */
+  private stone: Float32Array | null = null;
+  private stonePinches: number[] = [];
+
+  /** The stone streets' own width, no ditches, no broken road. */
+  private layStone(): void {
+    const full = this.fullness;
+    if (!full?.districts.some((d) => isOld(d.kind))) return;
+    const sh = { road: this, districtAt: (i: number) => districtAt(full, i), density: (i: number) => densityAt(full, i) };
+    const paved = (i: number) => i >= 0 && i < this.length && pavedAt(sh, i);
+    const K = (this.stone = stoneWeights(paved, 0, this.length));
+    if (!K) return;
+    const gates = [this.startIndex, this.finishIndex, ...this.checkpoints];
+    const w = stoneWidths(this, 0, this.length, this.spec.seed, paved, (i) => gates.some((g) => Math.abs(g - i) < 90));
+    this.stonePinches = w.pinches;
+    for (let i = 0; i < this.length; i++) {
+      if (!K[i]) continue;
+      let half = w.half[i];
+      for (const mark of [this.finishIndex, ...this.checkpoints]) half = easeToGantry(half, i, mark);
+      this.hw[i] = lerp(this.hw[i], easeFromStart(half, i, this.startIndex), K[i]);
+      this.rough[i] *= 1 - K[i];
+      this.ditchD[i] *= 1 - K[i];
+    }
+  }
+
+  private stoneMesh(x: number, z: number, y: number): number {
+    const i = this.stone ? this.nearestIndex(x, z) : -1;
+    return i >= 0 && this.stone![i] > 0 ? stoneMeshY(this, i, this.stone![i], x, z, y) : y;
+  }
+
+  /** On (or close by) a stone street: no jump, crest or splash there. */
+  private onStone(i: number): boolean {
+    return !!this.stone && (this.stone[clamp(Math.round(i), 0, this.length - 1)] ?? 0) > 0;
+  }
+
+  /** The features the planner put in a stone street go: its road runs level. Road bridges get their room. */
+  private clearStone(): void {
+    if (!this.stone) return;
+    this.notes = this.notes.filter((n) => !((n.kind === 'crest' || n.kind === 'jump') && this.onStone(n.index + 12)));
+    for (const n of this.notes) if (n.crest && (this.onStone(n.index) || this.onStone(n.index - 20))) n.crest = false;
+    this.jumpAt = this.jumpAt.filter((j) => !this.onStone(j) && !this.onStone(j + 26));
+    for (const b of this.bridgeAt) {
+      for (let k = Math.max(0, b - 34); k <= Math.min(this.length - 1, b + 34); k++) this.hw[k] = lerp(this.hw[k], Math.max(this.hw[k], 2.9), this.stone[k] * smoothstep(34, 14, Math.abs(k - b)));
+      this.stonePinches = this.stonePinches.filter((p) => Math.abs(p - b) > 60);
+    }
   }
 
   // ---------------------------------------------------------------- features
@@ -1933,7 +1996,7 @@ export class Stage implements Track {
     // A strict look first; then, if the stage has no such place, a looser one.
     for (const loose of [0, 1, 2]) {
       for (let i = lo; i <= hi; i += 7) {
-        if (!free(i - 110, i + 110) || !this.straightAround(i, 30, 30, 0.009)) continue;
+        if (!free(i - 110, i + 110) || !this.straightAround(i, 30, 30, 0.009) || this.onStone(i)) continue;
         let min = Infinity;
         for (let k = i - 45; k <= i + 45; k += 3) min = Math.min(min, this.ys[k]);
         if (this.ys[i] > min + [0.45, 1.4, 4][loose]) continue;
@@ -2577,9 +2640,12 @@ export class Stage implements Track {
 
   /** Calls where the road narrows a lot. */
   private callNarrows(): void {
+    // (A stone street is narrow all along: only its pinches are called.)
+    for (const p of this.stonePinches) this.notes.push({ index: p - 24, dir: 1, severity: 0, length: 30, kind: 'narrows' });
     let armed = false; // only after a stretch that was clearly wider
     for (let i = this.startIndex + 60; i < this.finishIndex - 100; i += 5) {
-      if (this.hw[i] > 3.55) armed = true;
+      if (this.onStone(i)) armed = false;
+      else if (this.hw[i] > 3.55) armed = true;
       else if (armed && this.hw[i] < 2.85) {
         armed = false;
         const busy = this.inTownIdx(i) || this.bridgeAt.some((b) => Math.abs(b - i) < 60) || this.jumpAt.some((j) => Math.abs(j - i) < 50);
@@ -2736,7 +2802,7 @@ export class Stage implements Track {
     let shapes: RoadFeature[] = [];
     {
       const busy = (p: number, q: number) =>
-        this.jumpAt.some((j) => j > p - 60 && j < q + 60) || this.tunnels.some((t) => t.a < q + 60 && t.b > p - 60) || this.crossings.some((c) => [c.a, c.b].some((k) => k > p - 180 && k < q + 180)) || [p, (p + q) >> 1, q].some((i) => this.inTownIdx(i));
+        this.jumpAt.some((j) => j > p - 60 && j < q + 60) || this.tunnels.some((t) => t.a < q + 60 && t.b > p - 60) || this.crossings.some((c) => [c.a, c.b].some((k) => k > p - 180 && k < q + 180)) || [p, (p + q) >> 1, q].some((i) => this.inTownIdx(i) || this.onStone(i));
       shapes = rhythm(ys, rated.hills, this.spec.seed, (p, q) => this.openRoad(p, q) && !busy(p, q));
       ys = softenCrests(ys, rated.hills, gradeEase(this.biome.roadKind));
     }
@@ -2828,6 +2894,7 @@ export class Stage implements Track {
       for (const br of this.bridges) k = Math.min(k, smoothstep(br.half + 8, br.half + 30, Math.abs(i - br.i)));
       for (const c of this.crossings) k = Math.min(k, smoothstep(60, 110, Math.min(Math.abs(i - c.a), Math.abs(i - c.b))));
       for (const f of this.fords) k = Math.min(k, smoothstep(20, 50, Math.abs(i - f.i)));
+      if (this.stone) k *= 1 - this.stone[i];
       this.bank[i] *= k;
     }
   }
@@ -2840,7 +2907,7 @@ export class Stage implements Track {
     for (let i = this.startIndex + 90; i < this.finishIndex - 80; i += 4) {
       const r = rise(i);
       if (r < 1.3 || r < rise(i - 4) || r < rise(i + 4) || i - last < 180) continue;
-      if (this.inTownIdx(i) || this.jumpAt.some((j) => Math.abs(j - i) < 60)) continue;
+      if (this.inTownIdx(i) || this.onStone(i) || this.jumpAt.some((j) => Math.abs(j - i) < 60)) continue;
       // Already called with the corner beyond it.
       if (this.notes.some((nt) => (nt.crest && nt.index - i > -10 && nt.index - i < 50) || ((nt.bump || nt.kind === 'crest') && Math.abs(nt.index - i) < 120))) continue;
       last = i;
@@ -3185,7 +3252,7 @@ export class Stage implements Track {
           let side = -dd * Math.exp(-(((d - (hw + 1.6 + dw)) / dw) ** 2));
           // Winter: snow ploughed into banks along the road edges (not where
           // they would spill onto a bridge deck).
-          const banks = this.bridges.some((br) => Math.abs(br.i - n) < br.half + 6) ? 0 : snow;
+          const banks = this.bridges.some((br) => Math.abs(br.i - n) < br.half + 6) ? 0 : snow * (this.stone ? 1 - this.stone[n] : 1);
           if (banks > 0) side = Math.max(side * (1 - banks), 0) + banks * (0.75 + 0.35 * (fbm(n / 40, 2.2, this.spec.seed, 2) * 0.5 + 0.5)) * Math.exp(-(((d - (hw + 2.1)) / 1.35) ** 2));
           let ground = lerp(ry, t, w);
           ground = openVerge(ground, ry, d, hw, this.levels.hills, this.spec.seed, n, ex * this.dzs[n] - ez * this.dxs[n] >= 0 ? 1 : -1, STAMP_RADIUS, sk);
@@ -3419,6 +3486,10 @@ export class Stage implements Track {
     if (this.creekHost) {
       const c = creekHeightAt(this.creekHost, x, z);
       if (!Number.isNaN(c)) return c;
+    }
+    if (this.stone) {
+      const i = this.nearestIndex(x, z);
+      if (i >= 0 && this.stone[i] > 0) h = stoneGround(this, i, this.stone[i], x, z, h);
     }
     if (this.bridges.length) {
       // The slab is drawn 0.45 m wider than the driving width (parapets stand on it).

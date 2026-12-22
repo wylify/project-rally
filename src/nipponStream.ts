@@ -810,6 +810,15 @@ export function noGrowth(st: Paved, x: number, z: number): boolean {
 
 /** Does this piece of the road's verge (two cross-sections of it) lie along a creek? Its walk is drawn there instead. */
 export function alongCreek(st: Paved, a: { x: number; z: number }[], b: { x: number; z: number }[]): boolean {
+  // (Nor along any stone street: the pavement, the forecourts and the walks meet the road there. A band of
+  // grass over them showed through: it is drawn in front of the ground it lies on.)
+  if (st.pavedAt) {
+    const on = (v: { x: number; z: number }) => {
+      const i = st.nearestIndex(v.x, v.z);
+      return i >= 0 && st.pavedAt!(i);
+    };
+    if (on(a[1]) && on(b[1])) return true;
+  }
   const h = st.creekHost;
   // (As far as the paving beyond the caps goes.)
   return !!h && a.some((v) => creekCovers(h, v.x, v.z, S_CAP_VERGE)) && b.some((v) => creekCovers(h, v.x, v.z, S_CAP_VERGE));
