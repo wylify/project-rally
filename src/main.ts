@@ -338,7 +338,6 @@ function useVehicle(buggy: boolean): void {
   ghostMesh = buggy ? buggyGhost() : rallyGhost;
   scene.add(ghostMesh.root);
   inBuggy = buggy;
-  damage.rearEngine = buggy;
   // Wider tyres, wider prints.
   mudFx.width = buggy ? 0.3 : 0.22;
   tireMarks.width = buggy ? 0.34 : 0.24;
@@ -2400,6 +2399,7 @@ const DAMAGE_LABEL: Record<DamageMode, string> = { full: 'ON (looks and handling
 function takeHits(): void {
   damage.tick(DT);
   if (!car.hits.length) return;
+  damage.engineAt = inBuggy ? 'rear' : (carSpec.engine ?? 'front');
   if (settings.damage !== 'off' && (state === 'running' || state === 'finished')) damage.apply(car.hits);
   car.hits.length = 0;
 }
@@ -2438,8 +2438,7 @@ function showDamage(dt: number): void {
   debris.update(dt, stage);
   // A hurt engine smokes.
   if (damage.engine > 0.55 && Math.random() < dt * 30 * damage.engine) {
-    // (The bug's is in the back, over its bare flat four.)
-    smokeAt.set(0, inBuggy ? 0.2 : 0.35, inBuggy ? -1.8 : 1.6).applyQuaternion(renderQ).add(renderP);
+    smokeAt.copy(carMesh.smokeVent).applyQuaternion(renderQ).add(renderP);
     smoke.emit(smokeAt, car.v, 0.4);
   }
   smoke.update(dt);

@@ -40,6 +40,8 @@ export type LiveryStyle = 'ribbons' | 'shards' | 'swoosh' | 'split' | 'slash' | 
 export type WingStyle = 'tall' | 'focus' | 'hatch' | 'ducktail' | 'giant' | 'double' | 'none';
 export type RimStyle = 'rally' | 'six' | 'five' | 'steel' | 'mesh' | 'ten' | 'twinFive';
 
+export type EnginePlace = 'front' | 'mid' | 'rear';
+
 /** Lamps and openings are polygons, so each car gets its own face. */
 export interface Face {
   /** Headlamp outline in front view (left-hand lamp, x > 0): [x, y]. */
@@ -64,6 +66,8 @@ export interface CarSpec {
   blurb: string;
   /** No front driveline under the floor. */
   rearDrive?: boolean;
+  /** Where the engine sits (front if unset): what knocks hurt it, and where it smokes from. */
+  engine?: EnginePlace;
   number: number;
   driver: string;
   codriver: string;
@@ -432,6 +436,7 @@ const DESIGNS: CarSpec[] = [
     id: 'harmattan',
     name: 'HARMATTAN RS',
     blurb: 'rear-engined rally-raid coupe · AWD',
+    engine: 'rear',
     number: 11,
     driver: 'N. BERGER',
     codriver: 'I. SAADI',
@@ -552,6 +557,7 @@ const SPARE_DESIGNS: CarSpec[] = [
     id: 'furia',
     name: 'FURIA GR-X',
     blurb: '80s mid-engine monster · AWD',
+    engine: 'mid',
     number: 1,
     driver: 'S. BIANCHI',
     codriver: 'G. FERRI',

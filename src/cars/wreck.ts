@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { smoothNormals } from './geom';
+import { INNER } from './model';
 import type { CarModel, PartName } from './model';
 import type { Breakable, Damage, Dent, PartState } from '../damage';
 
@@ -24,7 +25,7 @@ interface Base {
 }
 
 /** Meshes that bend. The crew and cage stay put. */
-const SOFT: PartName[] = ['shell', 'bonnet', 'bumperF', 'bumperR', 'fitF', 'fitR', 'wing', 'trim', 'under', 'lensF', 'lensR', 'flaps', 'windscreen', 'rearGlass', 'glassL', 'glassR', 'mirrorL', 'mirrorR', 'headL', 'headR', 'tailL', 'tailR'];
+const SOFT: PartName[] = ['shell', 'bonnet', 'bumperF', 'bumperR', 'innerF', 'innerR', 'innerB', 'fitF', 'fitR', 'wing', 'trim', 'under', 'lensF', 'lensR', 'flaps', 'windscreen', 'rearGlass', 'glassL', 'glassR', 'mirrorL', 'mirrorR', 'headL', 'headR', 'tailL', 'tailR'];
 const BREAKABLE: Breakable[] = ['bumperF', 'bumperR', 'bonnet', 'wing', 'mirrorL', 'mirrorR', 'flaps', 'windscreen', 'rearGlass', 'glassL', 'glassR'];
 const GLASS = new Set<Breakable>(['windscreen', 'rearGlass', 'glassL', 'glassR']);
 
@@ -126,6 +127,8 @@ export class Wreck {
         fit.visible = next < 2;
         this.hang(p, fit, this.base.get(p === 'bumperF' ? 'fitF' : 'fitR')!, next);
       }
+      const inner = p === 'bumperF' ? this.car.parts.innerF : p === 'bumperR' ? this.car.parts.innerR : p === 'bonnet' ? this.car.parts.innerB : undefined;
+      if (inner) inner.visible = next === 2;
       const glass = GLASS.has(p);
       if (next === 2) {
         loose.push({ mesh: glass ? null : mesh, at: mesh.position.clone(), glass });
@@ -172,6 +175,7 @@ export class Wreck {
       g.getAttribute('normal').needsUpdate = true;
       g.computeBoundingSphere();
     }
+    for (const name of INNER) if (this.car.parts[name]) this.car.parts[name]!.visible = false;
     this.state.clear();
     this.dentKey = '';
     this.lampKey = '';

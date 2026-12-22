@@ -56,14 +56,18 @@ export function buildUnderside(m: Mesher, spec: CarSpec, ext: Extents): void {
   // A stripe of team colour across the leading lip.
   m.box(0.72, 0.007, 0.07, 0, sumpY - 0.003, nose - 0.4, spec.colors.second);
 
-  // Gearbox, its guard, and the propshaft back to the rear differential.
+  const rearEngined = spec.engine === 'rear';
   const boxZ = sumpBack - 0.2;
+  if (rearEngined) rearDriveline(m, ext);
+  else {
+  // Gearbox, its guard, and the propshaft back to the rear differential.
   m.prism([[sumpBack + 0.02, FLOOR], [sumpBack - 0.04, FLOOR - 0.065], [boxZ - 0.18, FLOOR - 0.045], [boxZ - 0.24, FLOOR]], -0.14, 0.14, ALLOY_DARK);
   for (let k = 0; k < 4; k++) m.box(0.29, 0.012, 0.018, 0, FLOOR - 0.062 + k * 0.004, sumpBack - 0.09 - k * 0.07, STEEL);
   const shaftA = boxZ - 0.22;
   const shaftB = rear + 0.15;
   m.tube(v(0, FLOOR - 0.025, shaftA), v(0, FLOOR - 0.025, shaftB), 0.032, STEEL, 8);
   for (const z of [shaftA - 0.04, (shaftA + shaftB) / 2, shaftB + 0.04]) drum(m, 0.05, 0.05, 0, FLOOR - 0.025, z, BLACK);
+  }
 
   // Differentials, finned and drained.
   for (const wz of spec.rearDrive ? [rear] : WHEEL_Z) {
@@ -91,6 +95,9 @@ export function buildUnderside(m: Mesher, spec: CarSpec, ext: Extents): void {
   // Brake and fuel lines clipped along one side.
   for (const [x, hex] of [[0.4, 0xc8ccd4], [0.44, 0xb0722c]]) m.tube(v(x, FLOOR - 0.012, front - 0.25), v(x, FLOOR - 0.012, rear + 0.25), 0.007, hex, 4);
 
+  // The rear-engined car has its exhaust, tank and tail guard elsewhere.
+  if (rearEngined) return;
+
   // Exhaust: down from the engine, through a silencer, up to the tailpipe.
   const pipeY = FLOOR - 0.035;
   const run: [number, number, number][] = [
@@ -113,6 +120,54 @@ export function buildUnderside(m: Mesher, spec: CarSpec, ext: Extents): void {
 
   // Rear skid plate sweeping up under the back bumper.
   plate(m, [[rear - 0.27, FLOOR - 0.012], [rear - 0.4, FLOOR - 0.03], [tail + 0.1, FLOOR + 0.025]], 0.27, 0.016, ALLOY);
+}
+
+/** Where a rear engine's crankcase sits along the car, behind the rear axle. */
+const BOXER_Z = WHEEL_Z[1] - 0.42;
+
+/**
+ * A flat six hung out behind the rear axle, its gearbox ahead of it, the shaft
+ * forward to the front differential. (The fuel tank sits in the nose, above
+ * the sump guard, so it never shows.)
+ */
+function rearDriveline(m: Mesher, ext: Extents): void {
+  const [front, rear] = WHEEL_Z;
+  const tail = ext.zMin;
+  const z = BOXER_Z;
+
+  // Gearbox between the seats and the axle, ribbed, and the shaft to the front.
+  m.prism([[rear + 0.55, FLOOR], [rear + 0.4, FLOOR - 0.06], [rear - 0.14, FLOOR - 0.075], [rear - 0.14, FLOOR]], -0.14, 0.14, ALLOY_DARK);
+  for (let k = 0; k < 4; k++) m.box(0.29, 0.012, 0.018, 0, FLOOR - 0.072 + k * 0.003, rear + 0.14 + k * 0.08, STEEL);
+  m.tube(v(0, FLOOR - 0.025, front - 0.12), v(0, FLOOR - 0.025, rear + 0.52), 0.032, STEEL, 8);
+  for (const at of [front - 0.14, rear + 0.54]) drum(m, 0.05, 0.05, 0, FLOOR - 0.025, at, BLACK);
+
+  // Crankcase, then three finned barrels and a ribbed rocker cover each side.
+  m.box(0.26, 0.1, 0.48, 0, FLOOR - 0.045, z, ALLOY);
+  m.box(0.03, 0.012, 0.48, 0, FLOOR - 0.1, z, STEEL);
+  for (const s of [1, -1]) {
+    for (const dz of [-0.16, 0, 0.16]) {
+      const barrel = (x: number, r: number, len: number, hex: number) => m.add(new THREE.CylinderGeometry(r, r, len, 10).rotateZ(Math.PI / 2).translate(x * s, FLOOR - 0.045, z + dz), hex);
+      barrel(0.215, 0.05, 0.17, STEEL);
+      for (let k = 0; k < 3; k++) barrel(0.165 + k * 0.05, 0.068, 0.014, ALLOY_DARK);
+    }
+    m.box(0.1, 0.095, 0.5, 0.35 * s, FLOOR - 0.045, z, ALLOY);
+    for (const dz of [-0.16, 0, 0.16]) m.box(0.07, 0.012, 0.022, 0.35 * s, FLOOR - 0.098, z + dz, BLACK);
+    for (const dz of [-0.23, 0.23]) bolt(m, 0.35 * s, FLOOR - 0.097, z + dz);
+    // Headers from each head back into the silencer.
+    for (const dz of [-0.16, 0, 0.16]) m.tube(v(0.33 * s, FLOOR - 0.09, z + dz), v((0.33 - (dz + 0.16) * 0.25) * s, FLOOR - 0.075, tail + 0.24), 0.022, PIPE, 6);
+  }
+  // Oil drain, and the pulley and belt on the back of the case.
+  bolt(m, 0, FLOOR - 0.11, z);
+  m.add(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 12).rotateX(Math.PI / 2).translate(0, FLOOR - 0.045, z - 0.26), BLACK);
+
+  // Silencer across the tail, out to the tailpipe on the right.
+  m.add(new THREE.CylinderGeometry(0.075, 0.075, 0.74, 12).rotateZ(Math.PI / 2).translate(0, FLOOR - 0.03, tail + 0.24), ALLOY_DARK);
+  for (const x of [-0.24, 0.24]) m.add(new THREE.CylinderGeometry(0.08, 0.08, 0.025, 12).rotateZ(Math.PI / 2).translate(x, FLOOR - 0.03, tail + 0.24), BLACK);
+  m.tube(v(-0.36, FLOOR - 0.03, tail + 0.24), v(-0.4, -0.31, tail + 0.12), 0.038, PIPE, 8);
+
+  // Two bars under the engine in place of a full plate, so it shows.
+  for (const x of [-0.29, 0.29]) m.tube(v(x, FLOOR - 0.125, rear - 0.14), v(x, FLOOR - 0.11, tail + 0.36), 0.018, BLACK, 6);
+  m.tube(v(-0.29, FLOOR - 0.11, tail + 0.36), v(0.29, FLOOR - 0.11, tail + 0.36), 0.018, BLACK, 6);
 }
 
 /**
@@ -238,13 +293,33 @@ export function flatUndersideTexture(spec: CarSpec, ext: Extents): THREE.CanvasT
   for (const x of [-0.41, -0.18, 0.18, 0.41]) for (const z of [nose - 0.37 + 0.1, sumpBack + 0.18]) oval(x, z, 0.018, 0.018, ALLOY_DARK);
   rect(0, nose - 0.3, 0.72, 0.07, spec.colors.second);
   // Gearbox and propshaft, differentials.
-  rect(0, (sumpBack + boxZ - 0.24) / 2, 0.28, sumpBack - boxZ + 0.24, ALLOY_DARK);
-  line(0, boxZ - 0.22, 0, rear + 0.15, 0.064, STEEL);
+  const rearEngined = spec.engine === 'rear';
+  if (rearEngined) {
+    rect(0, rear + 0.2, 0.28, 0.69, ALLOY_DARK);
+    line(0, front - 0.12, 0, rear + 0.52, 0.064, STEEL);
+  } else {
+    rect(0, (sumpBack + boxZ - 0.24) / 2, 0.28, sumpBack - boxZ + 0.24, ALLOY_DARK);
+    line(0, boxZ - 0.22, 0, rear + 0.15, 0.064, STEEL);
+  }
   for (const wz of spec.rearDrive ? [rear] : WHEEL_Z) oval(0, wz, 0.15, 0.14, wz === rear ? STEEL : ALLOY_DARK);
   // Steering rack.
   line(-0.5, front + 0.13, 0.5, front + 0.13, 0.044, ALLOY);
   // Exhaust and silencer.
   g.lineCap = 'round';
+  if (rearEngined) {
+    // Crankcase, barrels and rocker covers, and the silencer across the tail.
+    rect(0, BOXER_Z, 0.26, 0.48, ALLOY);
+    for (const s of [1, -1]) {
+      for (const dz of [-0.16, 0, 0.16]) {
+        rect(0.215 * s, BOXER_Z + dz, 0.17, 0.13, STEEL);
+        line(0.33 * s, BOXER_Z + dz, (0.33 - (dz + 0.16) * 0.25) * s, tail + 0.14, 0.044, PIPE);
+      }
+      rect(0.35 * s, BOXER_Z, 0.1, 0.5, ALLOY);
+    }
+    rect(0, tail + 0.14, 0.74, 0.15, ALLOY_DARK);
+    for (const wz of WHEEL_Z) for (const s of [1, -1]) line(0.2 * s, wz, 0.56 * s, wz, 0.05, 0x6a707c);
+    return underTexture(c);
+  }
   line(-0.12, sumpBack + 0.1, -0.27, sumpBack - 0.18, 0.076, PIPE);
   line(-0.27, sumpBack - 0.18, -0.31, -0.1, 0.076, PIPE);
   line(-0.31, -0.1, -0.4, -0.42, 0.076, PIPE);
@@ -256,7 +331,10 @@ export function flatUndersideTexture(spec: CarSpec, ext: Extents): THREE.CanvasT
   rect(0, (rear - 0.27 + tail) / 2, 0.54, rear - 0.27 - tail, ALLOY);
   // Wheel corners: the arms and struts in shadow.
   for (const wz of WHEEL_Z) for (const s of [1, -1]) line(0.2 * s, wz, 0.56 * s, wz, 0.05, 0x6a707c);
+  return underTexture(c);
+}
 
+function underTexture(c: HTMLCanvasElement): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.NoColorSpace;
   t.anisotropy = 4;

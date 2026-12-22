@@ -103,6 +103,8 @@ export class BuggyModel implements VehicleModel {
   private numberTiles: NumberTiles;
   /** The tip of the right-hand stinger, in body space. */
   readonly exhaust = new THREE.Vector3(-STINGER.x, STINGER.y, STINGER.z);
+  /** Over the bare flat four. */
+  readonly smokeVent = new THREE.Vector3(0, 0.2, -1.8);
   body = new THREE.Group();
   wheels: THREE.Group[] = [];
   root = new THREE.Group();

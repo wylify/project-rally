@@ -136,6 +136,8 @@ Crashes dent and scuff the bodywork, crack and smash glass, kill lamps and tear 
 wing. The effects on driving are deliberately mild: a front hit costs some power (and smokes), a knock by a
 front wheel pulls the steering, bent suspension loses a little grip, losing the wing loses rear stability.
 Damage is repaired when a stage or run (re)starts; resetting to the road keeps it.
+Which knocks reach the engine, and where it smokes from, follows where it sits (`engine` in the car's spec):
+under the bonnet in most cars, in the tail in the HARMATTAN RS (and the trail buggy), so a rear hit is what hurts it.
 **Settings → DAMAGE** chooses looks and handling, looks only, or off. The thresholds are in `src/damage.ts`.
 
 **Auto reset** (Settings, on by default) puts the car back on the road when it is far off it,

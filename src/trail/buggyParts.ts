@@ -532,7 +532,14 @@ function rearCage(m: PaintMesher, seg: number): void {
 /** The bare air-cooled flat four, its gearbox and exhaust stingers, and the floor. */
 function underside(m: PaintMesher, low: boolean): void {
   const n = low ? 6 : 10;
-  m.box(1.16, 0.04, 1.5, 0, -0.3, 0.04, Slot.CageLight);
+  // Back to where the tail's floor starts, and out to the sills.
+  m.box(1.24, 0.04, 1.73, 0, -0.3, -0.075, Slot.CageLight);
+  // A belly pan under the nose, following its bottom edge.
+  for (let i = 0; i < NOSE.length - 1; i++) {
+    const a = NOSE[i];
+    const b = NOSE[i + 1];
+    m.quad([v(a.wb, a.yb, a.z), v(-a.wb, a.yb, a.z), v(b.wb, b.yb, b.z), v(-b.wb, b.yb, b.z)], null, v(0, 1, (a.z + b.z) / 2), Slot.CageLight);
+  }
   // The front axle's two tubes, bare across the nose.
   cross(m, Slot.CageLight, 0.055, low ? 4 : 7, 0.4, -0.23, 1.45);
   cross(m, Slot.CageLight, 0.05, low ? 4 : 7, 0.4, 0.0, 1.5);

@@ -34,6 +34,10 @@ export type PartName =
   | 'bonnet'
   | 'bumperF'
   | 'bumperR'
+  // What shows once a bumper or the bonnet is gone (hidden until then).
+  | 'innerF'
+  | 'innerR'
+  | 'innerB'
   /** Things mounted on a bumper, which leave with it. */
   | 'fitF'
   | 'fitR'
@@ -55,6 +59,9 @@ export type PartName =
   | 'headR'
   | 'tailL'
   | 'tailR';
+
+/** Parts that only show once the one over them has come off. */
+export const INNER = ['innerF', 'innerR', 'innerB'] as const;
 
 /** Atlas pixel → texture coordinate. */
 const uvPx = (x: number, y: number): UV => [x / ATLAS_W, 1 - y / ATLAS_H];
@@ -240,11 +247,67 @@ function buildRearWings(c: Ctx, zs: number[]): void {
   }
 }
 
+/** The colours behind a lost bumper, and of the bay under a lost bonnet. */
+const BEHIND = 0x17181c;
+const BAY = 0x222329;
+/** How deep those sit behind the panel that covered them. */
+const BEHIND_DEPTH = 0.13;
+const BAY_DEPTH = 0.12;
+
+/**
+ * A bumper point pushed back into the body: not at all along the bumper's top
+ * edge and where it meets the flank, so what is left stays closed to the shell.
+ */
+function recess(c: Ctx, q: V, front: boolean): V {
+  const { spec, ext } = c;
+  const under = smooth(((front ? spec.bumperF : spec.bumperR) - q.y) / 0.07);
+  const end = front ? ext.zMax - q.z : q.z - ext.zMin;
+  const deep = under * smooth((0.55 - end) / 0.14);
+  // Only the last stretch moves along the car; the flanks move inwards.
+  const along = BEHIND_DEPTH * deep * smooth((0.2 - end) / 0.2);
+  return v(q.x * (1 - 0.12 * deep), q.y, q.z + (front ? -along : along));
+}
+
+/** The dark skin left behind a bumper: the same quad, set back. */
+function behind(c: Ctx, front: boolean, p: [V, V, V, V], inside: V): void {
+  c.get(front ? 'innerF' : 'innerR').quad(p.map((q) => recess(c, q, front)) as [V, V, V, V], null, inside, BEHIND);
+}
+
+/**
+ * What lies in the bay under the bonnet, so it reads as open: the engine in
+ * most cars, a fuel cell in the nose of those with the engine further back.
+ * All of it stays below where the bonnet was.
+ */
+function fillBay(c: Ctx, from: number, to: number): void {
+  const m = c.get('innerB');
+  const z = from + (to - from) * 0.5;
+  const len = (to - from) * 0.5;
+  const y = section(c.spec, z).deck + 0.012 - BAY_DEPTH;
+  if (c.spec.engine) {
+    m.box(0.46, 0.07, len * 0.7, 0, y + 0.035, z, 0x9a9ea8);
+    for (const x of [-0.13, 0.13]) m.box(0.03, 0.012, len * 0.7, x, y + 0.074, z, 0x101013);
+    m.add(new THREE.CylinderGeometry(0.055, 0.055, 0.025, 10).translate(0, y + 0.08, z + len * 0.18), 0x101013);
+  } else {
+    m.box(0.4, 0.06, len, 0, y + 0.03, z, 0x70747e);
+    m.box(0.22, 0.03, len * 0.85, 0, y + 0.072, z, c.spec.colors.second);
+    for (const s of [1, -1]) {
+      // Intake pipe and a suspension turret each side.
+      m.tube(v(0.11 * s, y + 0.06, z + len * 0.3), v(0.33 * s, y + 0.04, z + len * 0.55), 0.028, 0xc8ccd4, 6);
+      m.add(new THREE.CylinderGeometry(0.075, 0.09, 0.05, 10).translate(0.46 * s, y + 0.025, from + 0.14), 0x8a8f99);
+    }
+  }
+  // Strut brace across the back of the bay.
+  m.tube(v(-0.46, y + 0.065, from + 0.14), v(0.46, y + 0.065, from + 0.14), 0.018, 0xd8dce4, 6);
+}
+
 function buildBody(c: Ctx): void {
   const { spec, ext } = c;
   const zs = stations(spec, ext);
   const rings = zs.map((z) => ring(spec, ext, z));
   const [cab0, cab1] = cabinRange(spec);
+  // Where the bonnet starts and ends.
+  const lidded = zs.filter((z, i) => i < zs.length - 1 && (z + zs[i + 1]) / 2 > cab1 && (z + zs[i + 1]) / 2 < ext.zMax - 0.1);
+  const bay = [lidded[0], zs[zs.indexOf(lidded[lidded.length - 1]) + 1]];
 
   for (let i = 0; i < zs.length - 1; i++) {
     const za = zs[i];
@@ -274,6 +337,12 @@ function buildBody(c: Ctx): void {
           const uv = back < 0.045 ? (p.map((q) => uvPx(...c.to.rear(q.x, q.y - 0.02))) as [UV, UV, UV, UV]) : null;
           c.get(part).quad(p, uv, v(0, -1, zm), uv ? undefined : 0x101116);
         } else painted(c, c.get(part), p, k >= 8 ? v(0, -1, zm) : inside);
+        if (part === 'bumperF' || part === 'bumperR') behind(c, part === 'bumperF', p, inside);
+        else if (part === 'bonnet') {
+          // A shallow bay: sunk inside the bonnet's edges, level with them all round.
+          const sunk = (q: V, at: number, z: number) => (at > 9 && z > bay[0] && z < bay[1] ? v(q.x, q.y - BAY_DEPTH, q.z) : q);
+          c.get('innerB').quad([sunk(p[0], k, za), sunk(p[1], k + 1, za), sunk(p[2], k, zb), sunk(p[3], k + 1, zb)], null, v(0, -1, zm), BAY);
+        }
       }
   }
 
@@ -289,6 +358,8 @@ function buildBody(c: Ctx): void {
         c.get('shell').quad(p, null, v(p[0].x, p[0].y, cab0 - 1), spec.colors.body);
       }
   }
+
+  fillBay(c, bay[0], bay[1]);
 
   // Nose and tail: horizontal strips across each end section.
   for (const [i, dz] of [
@@ -313,6 +384,10 @@ function buildBody(c: Ctx): void {
         const p: [V, V, V, V] = [v(R[k][0] * u0, R[k][1], z + bow(u0)), v(R[k + 1][0] * u0, R[k + 1][1], z + bow(u0)), v(R[k][0] * u1, R[k][1], z + bow(u1)), v(R[k + 1][0] * u1, R[k + 1][1], z + bow(u1))];
         const region: Region = front ? 'front' : 'rear';
         c.get(part).quad(p, p.map((q) => uvPx(...c.to[region](q.x, q.y))) as [UV, UV, UV, UV], inside);
+        if (part === 'shell') continue;
+        behind(c, front, p, inside);
+        // And the floor of the recess, out to the lip that stays.
+        if (k === 3) c.get(front ? 'innerF' : 'innerR').quad([p[0], p[2], recess(c, p[0], front), recess(c, p[2], front)], null, v(0, 2, z - dz), BEHIND);
       }
     }
     // Close the bottom of the end.
@@ -320,10 +395,9 @@ function buildBody(c: Ctx): void {
   }
 
   // Crash bars behind the bumpers, seen once those are torn off.
-  for (const [z, top] of [[ext.zMax - 0.24, spec.bumperF], [ext.zMin + 0.24, spec.bumperR]]) {
-    const w = section(spec, z).hw * 1.5;
-    c.get('shell').box(w, 0.09, 0.07, 0, Math.min(top - 0.09, -0.12), z, 0x5a5d64);
-    c.get('shell').box(w * 0.92, 0.2, 0.03, 0, Math.min(top - 0.13, -0.17), z + (z > 0 ? -0.07 : 0.07), 0x101012);
+  for (const [z, top, front] of [[ext.zMax - 0.09, spec.bumperF, true], [ext.zMin + 0.09, spec.bumperR, false]] as const) {
+    const w = section(spec, z).hw * 1.4;
+    c.get(front ? 'innerF' : 'innerR').box(w, 0.09, 0.07, 0, Math.min(top - 0.09, -0.12), z, 0x5a5d64);
   }
 
   if (spec.haunch) buildRearWings(c, zs);
@@ -1151,6 +1225,8 @@ export class CarModel {
   readonly spec: CarSpec;
   /** The tip of the tailpipe, in body space. */
   readonly exhaust = new THREE.Vector3();
+  /** Where a hurt engine smokes from, in body space. */
+  readonly smokeVent = new THREE.Vector3();
   body = new THREE.Group();
   wheels: THREE.Group[] = [];
   root = new THREE.Group();
@@ -1187,6 +1263,9 @@ export class CarModel {
     this.spec = spec;
     const ext = extentsOf(spec);
     this.exhaust.set(-0.4, -0.31, ext.zMin - 0.1);
+    // Out from under the bonnet, the vents behind the seats, or the tail's grille.
+    const smokeZ = spec.engine === 'rear' ? ext.zMin + 0.3 : spec.engine === 'mid' ? -0.95 : 1.6;
+    this.smokeVent.set(0, spec.engine ? section(spec, smokeZ).deck + 0.05 : 0.35, smokeZ);
     // Matte paint: lit by sun and sky, no environment reflection, a faint broad sheen.
     this.number = spec.number;
     this.paint = carTexture(spec, ext);
@@ -1219,6 +1298,7 @@ export class CarModel {
     buildBody(ctx);
     buildGreenhouse(ctx, glass);
     for (const [name, m] of meshers) attach(name, m, mat, 0.6);
+    for (const name of INNER) if (this.parts[name]) this.parts[name]!.visible = false;
     const panelled = new Map(meshers);
     for (const [name, m] of glassers) {
       attach(name, m, glassMat, 0.6);
@@ -1304,6 +1384,7 @@ export class CarModel {
     const lift = spec.lift ?? 0;
     for (const part of this.body.children) part.position.y += lift;
     this.exhaust.y += lift;
+    if (spec.engine) this.smokeVent.y += lift;
     this.root.add(this.body);
 
     // Wheels: one geometry, turned round for the right-hand side.

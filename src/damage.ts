@@ -4,6 +4,7 @@
 //
 // Positions are car local: +x left, +y up, +z forward.
 
+import type { EnginePlace } from './cars/specs';
 import type { Obstacle } from './stage';
 
 export type DamageMode = 'full' | 'visual' | 'off';
@@ -77,6 +78,12 @@ const HARDNESS: Record<Hit['kind'], number> = {
 
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const COOLDOWN = 0.18;
+/** How much of a knock to the nose, the tail or the flanks beside it reaches the engine. */
+const ENGINE_REACH: Record<EnginePlace, { front: number; rear: number; side: number }> = {
+  front: { front: 0.7, rear: 0, side: 0 },
+  mid: { front: 0.12, rear: 0.35, side: 0.55 },
+  rear: { front: 0.12, rear: 0.7, side: 0.35 },
+};
 
 export class Damage {
   front = 0;
@@ -85,9 +92,8 @@ export class Damage {
   right = 0;
   roof = 0;
   engine = 0;
-  /** The engine sits in the back (the trail bug): rear knocks hurt it, front
-   *  ones barely. */
-  rearEngine = false;
+  /** Where the car being driven carries it. */
+  engineAt: EnginePlace = 'front';
   /** -1 pulls left .. 1 pulls right. */
   steering = 0;
   susp: [number, number, number, number] = [0, 0, 0, 0];
@@ -153,7 +159,7 @@ export class Damage {
       else this.rear = clamp01(this.rear + add * 0.5);
     } else if (h.z > 1.1 && h.nz < -0.4) {
       this.front = clamp01(this.front + add);
-      this.engine = clamp01(this.engine + amount * (this.rearEngine ? 0.12 : 0.7));
+      this.engine = clamp01(this.engine + amount * ENGINE_REACH[this.engineAt].front);
       if (amount > 0.1) {
         if (h.x > -0.25) this.headL = true;
         if (h.x < 0.25) this.headR = true;
@@ -162,7 +168,7 @@ export class Damage {
       if (amount > 0.4 && h.x < -0.4) this.mirrorR = true;
     } else if (h.z < -1.1 && h.nz > 0.4) {
       this.rear = clamp01(this.rear + add);
-      if (this.rearEngine) this.engine = clamp01(this.engine + amount * 0.7);
+      this.engine = clamp01(this.engine + amount * ENGINE_REACH[this.engineAt].rear);
       if (amount > 0.12) {
         if (h.x > -0.25) this.tailL = true;
         if (h.x < 0.25) this.tailR = true;
@@ -175,8 +181,10 @@ export class Damage {
       if (amount > 0.1 && h.z > -0.3) this.mirrorR = true;
     }
 
-    // A side-on knock into the engine bay reaches a rear engine too.
-    if (this.rearEngine && !onRoof && h.kind !== 'ground' && h.z < -1.1 && h.nz <= 0.4) this.engine = clamp01(this.engine + amount * 0.35);
+    // A side-on knock into the engine bay: behind the seats for a mid engine,
+    // out by the tail for a rear one.
+    const inBay = this.engineAt === 'mid' ? h.z < 0 && h.z > -1.4 : h.z < -1.1 && h.nz <= 0.4;
+    if (inBay && Math.abs(h.nx) > 0.5 && !onRoof && h.kind !== 'ground') this.engine = clamp01(this.engine + amount * ENGINE_REACH[this.engineAt].side);
 
     // A knock near a wheel bends its suspension; near the front it also knocks
     // the tracking out, so the car pulls towards the side that was hit.
