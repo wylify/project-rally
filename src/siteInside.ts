@@ -259,7 +259,11 @@ export function drawLamps(q: Pen): void {
     sk.light = light;
     sk.set(ST.STEEL, 0x3a4044);
     const top = roofY(p, p.across === 'x' ? x : z);
-    sk.beam([x, y + 0.28, z], [x, top + 0.05, z], 0.04);
+    if (p.b.look === 'ruin') {
+      // On a pole of its own: there may be no roof to hang it from.
+      sk.beam([x, 0, z], [x, y + 0.28, z], 0.09);
+      sk.box(x, 0.1, z, 0.9, 0.2, 0.9);
+    } else sk.beam([x, y + 0.28, z], [x, top + 0.05, z], 0.04);
     sk.set(ST.STEEL, 0x4a6a5e);
     sk.tube([x, y - 0.05, z], [x, y + 0.3, z], 0.46, 0.1, 8);
     if (env.night || env.dull) sk.glow = env.night ? WARM : [1.5, 1.38, 1.4];

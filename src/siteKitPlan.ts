@@ -710,7 +710,7 @@ function insideItems(p: SitePlan, r: Rng): void {
         if (!torn && !inLanes(b, x, z, y - 0.6, y + 1, 0.6)) p.lamps.push([x, y, z]);
       }
   } else
-    // Nobody lights a ruin, but the rally hangs work lamps by its road, left and right in turn.
+    // Nobody lights a ruin, but the rally sets up work lamps on poles by its road, left and right in turn.
     for (const l of lanesOf(b)) {
       let gone = 5;
       let side = 1;
@@ -723,7 +723,7 @@ function insideItems(p: SitePlan, r: Rng): void {
           const [x, z] = [a.x + (c.x - a.x) * t + ((c.z - a.z) / L) * o, a.z + (c.z - a.z) * t - ((c.x - a.x) / L) * o];
           const y = a.y + (c.y - a.y) * t + 4.9;
           side = -side;
-          if (Math.abs(x) < b.w / 2 - 0.8 && Math.abs(z) < b.d / 2 - 0.8 && y < b.h - 0.5) p.lamps.push([x, y, z]);
+          if (Math.abs(x) < b.w / 2 - 0.8 && Math.abs(z) < b.d / 2 - 0.8 && y < b.h - 0.5 && !inLanes(b, x, z, 0, y, 0.4)) p.lamps.push([x, y, z]);
         }
         gone -= L;
       }
