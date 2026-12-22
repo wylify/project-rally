@@ -949,6 +949,8 @@ export class Stage implements Track {
     });
     // Old quarters: their road is paved in stone in whole runs (side streets and road lines follow it).
     if (full?.districts.some((d) => d.kind === 'oldtown' || d.kind === 'matsuri' || d.kind === 'onsenstreet')) this.pavedAt = (i) => pavedAt(sh, i);
+    // An onsen street in winter is warmed and swept: wet and cold, but never icy.
+    if (onsenSt && this.biome.groundKind === 'snow') this.warmAt = (i) => districtAt(full, i)?.kind === 'onsenstreet' && pavedAt(sh, i);
     // Town-layout-2: the side streets' own levels, and the ground under the streets, lots and
     // forecourts set to the surfaces drawn on it (townGround.ts), so the car drives on what it sees.
     if (this.biome.family) {
@@ -3445,6 +3447,8 @@ export class Stage implements Track {
   meshY?: (x: number, z: number, y: number) => number;
   /** Is road sample i paved in stone (old quarters), when set. */
   pavedAt?: (i: number) => boolean;
+  /** Is the road at sample i kept free of ice (a winter onsen street)? */
+  warmAt?: (i: number) => boolean;
   /** Behind a creek: where a plot's forecourt starts, out from the road's edge (townKit.ts `setbackAt`). */
   creekFront?: (x: number, z: number) => number;
 
@@ -3739,6 +3743,10 @@ export class Stage implements Track {
 
   /** Icy patch on the road here? (only when it freezes) */
   iceAt(x: number, z: number): boolean {
+    if (this.warmAt) {
+      const i = this.nearestIndex(x, z);
+      if (i >= 0 && this.warmAt(i)) return false;
+    }
     return iceAtFor(this.biome.seed, this.biome.ice?.amount ?? 0, x, z);
   }
 

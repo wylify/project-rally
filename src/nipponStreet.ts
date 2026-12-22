@@ -25,10 +25,11 @@ import { Drape, onGround, ROAD_LIFT, type DV, type HeightSource } from './ground
 import { stream } from './noise';
 import { chochin, willow } from './nipponOldMesh';
 import { lanternsAt } from './nipponOld';
-import { bridgeDeck, creekBridges, creekReach, creekRuns, h32, pavedAt, S_BRIDGE, S_CAP_VERGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
+import { bridgeDeck, creekBridges, creekReach, creekCovers, creekRuns, inChannel, h32, pavedAt, S_BRIDGE, S_CAP_VERGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
 import { onsenLook, type OnsenLook } from './districts';
 import { evening, groundPool, streak } from './onsenGlow';
 import { deepSnow, SNOW_EDGE, SNOW_TOP } from './onsenHouses';
+import { crowd, guests } from './onsenPeople';
 import { kerbLight, lampPost, WALK_LEN, walkThing, type WalkThing } from './onsenProps';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
@@ -86,6 +87,7 @@ export function drawStreet(h: StreetHost): void {
   lanternStrings(h, r);
   creeks(h);
   onsenStreet(h);
+  strollers(h);
 }
 
 // ------------------------------------------------------------------ paving
@@ -136,7 +138,7 @@ function paving(h: StreetHost): void {
     g.level = road.ys[i] + 0.5;
     const s0 = pavedAt(h.sh, i - 2) ? i : i + BAND;
     const s1 = pavedAt(h.sh, i + 2) ? i + 2 : i + 2 - BAND;
-    const dark = deepSnow(h.b) && lookAt(h, i) ? 0.62 : 1;
+    const dark = deepSnow(h.b) && lookAt(h, i) ? 0.52 : 1;
     if (s0 > i) row(i, s0, mul(SETTS, dark));
     row(s0, s1, mul(PAVE, dark));
     if (s1 < i + 2) row(s1, i + 2, SETTS);
@@ -316,7 +318,7 @@ function creekRun(h: StreetHost, run: CreekRun): void {
         const mid = s * (S_HALF + S_KERB / 2);
         q(at(a, ii, a.y + up + t * 0.5), at(b, ii, b.y + up + t1 * 0.5), at(b, mid, b.y + up + t1), at(a, mid, a.y + up + t), SNOW_TOP);
         q(at(a, mid, a.y + up + t), at(b, mid, b.y + up + t1), at(b, oo, b.y + up + 0.02), at(a, oo, a.y + up + 0.02), SNOW_TOP, 0.95);
-        q(at(a, ii, a.y + up + t * 0.5), at(a, ii + s * 0.06, a.y - 0.1), at(b, ii + s * 0.06, b.y - 0.1), at(b, ii, b.y + up + t1 * 0.5), SNOW_EDGE, 0.9);
+        q(at(a, ii, a.y + up + t * 0.5), at(a, ii - s * 0.05, a.y - 0.1), at(b, ii - s * 0.05, b.y - 0.1), at(b, ii, b.y + up + t1 * 0.5), SNOW_EDGE, 0.9);
         const la = 0.35 + 0.4 * h32(P[k].i * 23 + s * 5);
         const lb = 0.35 + 0.4 * h32(P[k + 1].i * 23 + s * 5);
         const bk = (f: Frame_, l: number, lift: number): V3 => at(f, s * (S_HALF - S_BANK * 0.55 * l - 0.09 * lift), f.y - S_DROP * 0.55 * l + 0.09 * lift);
@@ -771,6 +773,65 @@ function onsenStreet(h: StreetHost): void {
   }
 }
 
+/** Guests in yukata (onsenPeople.ts): on the far walk, on the footbridges, before the inns. */
+function strollers(h: StreetHost): void {
+  const { road, gb } = h;
+  const n = crowd(h.b);
+  const G = (x: number, z: number) => road.heightAt(x, z);
+  const level = (x: number, z: number): boolean => {
+    const y = G(x, z);
+    for (const [dx, dz] of [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]]) if (Math.abs(G(x + dx, z + dz) - y) > 0.14) return false;
+    return true;
+  };
+  const clear = (x: number, z: number): boolean => {
+    const i = road.nearestIndex(x, z);
+    return i < 0 || road.distanceToRoad(x, z) > h.half(i) + 1.0;
+  };
+  for (const run of creekRuns(h.sh)) {
+    const P = run.pts;
+    const bridges = creekBridges(run);
+    for (let k = 1; k < P.length - 1; k++) {
+      if (P[k].i < h.a || P[k].i >= h.e || !lookAt(h, P[k].i)) continue;
+      const a = frame(run, k);
+      const s = P[k].i * 977 + run.id * 31 + k;
+      const along = Math.atan2(a.ux, a.uz);
+      if (bridges.has(k) && h32(s) < n) {
+        // Standing at the rail over the water, or crossing.
+        const d = bridgeDeck(run, k, G);
+        const cross = h32(s + 1) < 0.5;
+        const u = (h32(s + 2) - 0.5) * 1.8;
+        const p = at(a, u, 0);
+        const yaw = cross ? Math.atan2(a.nx, a.nz) + (h32(s + 3) < 0.5 ? Math.PI : 0) : along + (h32(s + 3) < 0.5 ? Math.PI : 0);
+        guests(gb, h.b, p[0], p[2], yaw, (x, z) => d.yAt((x - P[k].x) * run.nx[k] + (z - P[k].z) * run.nz[k]) + 0.03, s);
+      }
+      if (run.side === 0 || k % 2 !== 0 || h32(s + 5) > n * 0.8) continue;
+      if ([-2, -1, 0, 1, 2].some((d) => bridges.has(k + d))) continue;
+      // (Between the willows on the kerb and the benches on the outer edge.)
+      const p = at(a, (run.side > 0 ? 1 : -1) * (S_EDGE + 2.15 + 0.35 * (h32(s + 6) - 0.5)), 0, 0.5);
+      if (!level(p[0], p[2]) || !clear(p[0], p[2]) || inChannel(h.sh, p[0], p[2], 0.4) || steps(h, p[0], p[2], 0.5)) continue;
+      guests(gb, h.b, p[0], p[2], along + (h32(s + 7) < 0.5 ? Math.PI : 0) + (h32(s + 8) - 0.5) * 0.4, (x, z) => G(x, z) + 0.08, s);
+    }
+  }
+  for (const p of h.plots) {
+    if (p.row !== 0 || p.district !== 'onsenstreet' || p.w < 5 || (p.face ?? 0) > 0.45) continue;
+    if (onCreek(h, p)) continue;
+    const c = Math.cos(p.rot);
+    const s = Math.sin(p.rot);
+    const lz = p.d / 2 + 0.75;
+    // (In winter the ends of the front belong to the snow heaps.)
+    const m = p.w > 9 ? 2 : 1;
+    for (let j = 0; j < m; j++) {
+      const t = p.seed + j * 101;
+      if (h32(t + 41) > n) continue;
+      const lx = ((j + 0.5) / m - 0.5 + (h32(t + 42) - 0.5) * 0.3) * p.w * (m > 1 ? 0.4 : 0.35);
+      const x = p.x + lx * c + lz * s;
+      const z = p.z - lx * s + lz * c;
+      if (!level(x, z) || !clear(x, z) || creekCovers(h.sh, x, z, 0.4)) continue;
+      guests(gb, h.b, x, z, p.rot + (h32(t + 43) < 0.5 ? 1 : -1) * (Math.PI / 2 + (h32(t + 44) - 0.5) * 0.7), (a, b) => G(a, b) + 0.05, t);
+    }
+  }
+}
+
 /** Does a creek run in front of this plot? */
 function onCreek(h: StreetHost, p: Plot): boolean {
   const x = p.x + Math.sin(p.rot) * (p.d / 2 + 5);
@@ -865,9 +926,9 @@ function bridge(h: StreetHost, run: CreekRun, k: number): void {
         if (deepSnow(h.b)) {
           gb.surf = SURF.SNOW;
           const z = (sz * (W - 0.1)) / 2;
-          for (const [z0, z1, h0, h1] of [[z - 0.09, z, 0.9, 1.04], [z, z + 0.09, 1.04, 0.9]]) gb.quad([u0, y0 + h1, z1], [u1, y1 + h1, z1], [u1, y1 + h0, z0], [u0, y0 + h0, z0], SNOW_TOP);
-          gb.quad([u0, y0 + 0.02, z - sz * 0.02], [u1, y1 + 0.02, z - sz * 0.02], [u1, y1 + 0.12, z - sz * 0.05], [u0, y0 + 0.12, z - sz * 0.05], SNOW_EDGE);
-          gb.quad([u0, y0 + 0.12, z - sz * 0.05], [u1, y1 + 0.12, z - sz * 0.05], [u1, y1 + 0.03, z - sz * 0.35], [u0, y0 + 0.03, z - sz * 0.35], SNOW_TOP);
+          for (const [z0, z1, h0, h1] of [[z - 0.09, z, 0.9, 1.04], [z, z + 0.09, 1.04, 0.9]]) gb.quadW([u0, y0 + h1, z1], [u1, y1 + h1, z1], [u1, y1 + h0, z0], [u0, y0 + h0, z0], SNOW_TOP);
+          gb.quadW([u0, y0 + 0.02, z - sz * 0.02], [u1, y1 + 0.02, z - sz * 0.02], [u1, y1 + 0.12, z - sz * 0.05], [u0, y0 + 0.12, z - sz * 0.05], SNOW_EDGE);
+          gb.quadW([u0, y0 + 0.12, z - sz * 0.05], [u1, y1 + 0.12, z - sz * 0.05], [u1, y1 + 0.03, z - sz * 0.35], [u0, y0 + 0.03, z - sz * 0.35], SNOW_TOP);
           gb.surf = SURF.TIMBER;
         }
         if (j % 2 === 0) gb.box(u0, y0 + 0.45, (sz * (W - 0.1)) / 2, 0.09, 0.9, 0.09, wood);

@@ -36,7 +36,7 @@ type Face = (u: number, y: number, o: number) => V3;
 
 const pick = <T>(r: () => number, a: readonly T[]): T => a[Math.floor(r() * a.length)];
 const range = (r: () => number, a: number, b: number) => a + r() * (b - a);
-/** The full detail; MEDIUM and LOW leave out balusters, muntins, glyphs and icicles. */
+/** The full detail; LOW and ULTRA LOW leave out most balusters and slats, crossbars, glyphs and icicles. */
 const rich = () => settings.graphics === 'high';
 
 const WOOD = [0x4a3224, 0x3c2a20, 0x563a28, 0x33251d, 0x6a4830];

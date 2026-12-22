@@ -334,7 +334,11 @@ export class EndlessTrack implements Track {
       setback: onsenSt ? (i, side) => streamSetback(sh, i, side) : undefined,
       creek: onsenSt ? (x, z) => creekCovers(sh, x, z, 0.4) : undefined,
     });
-    if (b.family === 'japan' && !this.pavedAt) this.pavedAt = (i) => pavedAt(sh, i);
+    if (b.family === 'japan' && !this.pavedAt) {
+      this.pavedAt = (i) => pavedAt(sh, i);
+      // An onsen street in winter is warmed and swept: wet and cold, but never icy.
+      this.warmAt = (i) => this.biomeAt(i).groundKind === 'snow' && sh.districtAt(i)?.kind === 'onsenstreet' && pavedAt(sh, i);
+    }
     // Town-layout-2: the side streets' own levels, and the ground under the streets, lots and
     // forecourts set to the surfaces drawn on it (townGround.ts); the tiles under them redone.
     planStreets(f, this);
@@ -2361,6 +2365,8 @@ export class EndlessTrack implements Track {
   creekHost: StreamHost | null = null;
   meshY?: (x: number, z: number, y: number) => number;
   pavedAt?: (i: number) => boolean;
+  /** Is the road at sample i kept free of ice (a winter onsen street)? */
+  warmAt?: (i: number) => boolean;
   creekFront?: (x: number, z: number) => number;
 
   heightAt(x: number, z: number): number {
@@ -2466,7 +2472,7 @@ export class EndlessTrack implements Track {
       if (padWeight(this.pads, this.base.seed, x, z) > 0.5) return { surface: this.gravel, onRoad: true, dist: d };
     }
     if (onRoad && this.yards.spills.length && onSpill(this.yards.spills, x, z)) return { surface: oilSurface(s.road), onRoad, dist: d };
-    if (onRoad && s.ice > 0 && iceAtFor(this.base.seed, s.ice, x, z)) {
+    if (onRoad && s.ice > 0 && iceAtFor(this.base.seed, s.ice, x, z) && !(idx >= 0 && this.warmAt?.(idx))) {
       const ice = this.iceSurface();
       if (ice) return { surface: ice, onRoad, dist: d };
     }
@@ -2475,7 +2481,7 @@ export class EndlessTrack implements Track {
   protected lastIdx = 0;
 
   iceAt(i: number, x: number, z: number): boolean {
-    return iceAtFor(this.base.seed, this.surfacesAt(i).ice, x, z);
+    return iceAtFor(this.base.seed, this.surfacesAt(i).ice, x, z) && !this.warmAt?.(i);
   }
 
   /** How wooded the land is here; `i` is the nearest road sample if known
