@@ -12,7 +12,7 @@
 
 import * as THREE from 'three';
 import type { Vehicle } from './vehicle';
-import type { Track as Stage } from './stage';
+import type { Obstacle, Track as Stage } from './stage';
 import { clamp, lerp, smoothstep } from './noise';
 import { TUNNEL_VAULT } from './features';
 import type { Fabric, Link } from './fabric';
@@ -73,6 +73,14 @@ const LEAD_MIN = 16;
 /** Under a tree canopy: down by this much (m) and closer by this share. */
 const CANOPY_DROP = 1.0;
 const CANOPY_CLOSER = 0.14;
+/** Buildings between the car and the camera (era 2's narrow streets): it comes in
+ *  ahead of them, WALL_SOFT (m) clear, and never nearer than WALL_HARD. */
+const WALL_SOFT = 1.1;
+const WALL_HARD = 0.35;
+const TUCK_IN = 9;
+const TUCK_OUT = 2.6;
+/** Pulled right in, it stands this much higher (m), so the car stays in view. */
+const TUCK_RISE = 1.3;
 /** Beyond a portal the roof limit rises this much per metre, for this far. */
 const ROOF_SLOPE = 0.45;
 const ROOF_RAMP = 30;
@@ -112,6 +120,36 @@ class Held {
     } else if ((this.t -= dt) <= 0) this.x = v;
     return this.x;
   }
+}
+
+/** How far along the way (0..1) from (x0, z0) to (x1, z1) a building's footprint, grown by `margin`, starts. */
+function boxEnters(b: NonNullable<Obstacle['box']>, x0: number, z0: number, x1: number, z1: number, margin: number): number {
+  const ax = x0 - b.cx;
+  const az = z0 - b.cz;
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const u0 = ax * b.ux + az * b.uz;
+  const v0 = -ax * b.uz + az * b.ux;
+  const du = dx * b.ux + dz * b.uz;
+  const dv = -dx * b.uz + dz * b.ux;
+  // (A car right beside a wall is inside the margin already: less of it then.)
+  const m = Math.min(margin, Math.max(Math.abs(u0) - b.hw, Math.abs(v0) - b.hd, 0) * 0.8);
+  let lo = 0;
+  let hi = 1;
+  for (let k = 0; k < 2; k++) {
+    const p = k ? v0 : u0;
+    const d = k ? dv : du;
+    const h = (k ? b.hd : b.hw) + m;
+    if (Math.abs(d) < 1e-6) {
+      if (Math.abs(p) >= h) return 1;
+      continue;
+    }
+    const t0 = (-h - p) / d;
+    const t1 = (h - p) / d;
+    lo = Math.max(lo, Math.min(t0, t1));
+    hi = Math.min(hi, Math.max(t0, t1));
+  }
+  return lo < hi ? lo : 1;
 }
 
 /** The smaller of the two, rounded off where they cross. */
@@ -229,6 +267,9 @@ export class ChaseCamera {
   /** 0..1: how much the camera keeps between posts and walls (eased like the tunnel rules). */
   private gateS = new Spring();
   private gateH = new Held();
+  /** 0..1: how far a building behind the car pulls the camera in. */
+  private tuckS = new Spring();
+  private near: Obstacle[] = [];
   private look = new THREE.Vector3();
   private upS = new THREE.Vector3(0, 1, 0);
   private tmp = new THREE.Vector3();
@@ -483,8 +524,22 @@ export class ChaseCamera {
         }
         roof = this.roofOver(stage, sCam, sCar, cp.y + 0.45);
       }
+      // Never inside a building: in towards the car instead, and a little up.
+      let tucked = 0;
+      if (stage.biome.family) {
+        const top = this.height + this.rise;
+        const soft = 1 - this.clearWay(stage, cp, px, pz, top, WALL_SOFT);
+        const hard = 1 - this.clearWay(stage, cp, px, pz, top, WALL_HARD);
+        if (snap) this.tuckS.snap(soft);
+        tucked = clamp(this.tuckS.to(soft, dt, TUCK_IN, TUCK_OUT), 0, 1);
+        if (hard > tucked) this.tuckS.snap((tucked = hard));
+        if (tucked > 0.001) {
+          px = lerp(px, cp.x, tucked);
+          pz = lerp(pz, cp.z, tucked);
+        }
+      }
       // (The roof limit is the backstop: the camera is already down by now.)
-      const y = Math.max(this.height + this.rise, floor);
+      const y = Math.max(this.height + this.rise + TUCK_RISE * tucked, floor);
       cam.position.set(px, Number.isFinite(roof) ? softMin(y, Math.max(roof, this.height + 0.5)) : y, pz);
 
       // Facing: along the chase direction, from wherever the camera stands.
@@ -534,6 +589,18 @@ export class ChaseCamera {
       cam.near = near;
       cam.updateProjectionMatrix();
     }
+  }
+
+  /** How much of the way from the car to (x, z) at height y is clear of buildings (0..1). */
+  private clearWay(stage: Stage, cp: THREE.Vector3, x: number, z: number, y: number, margin: number): number {
+    let t = 1;
+    for (let k = 0; k < 2; k++)
+      for (const o of k ? stage.obstaclesNear(x, z, this.near) : stage.obstaclesNear(cp.x, cp.z, this.near)) {
+        if (!o.box || o.kind !== 'house') continue;
+        if (o.y1 !== undefined ? o.y1 < y - 0.3 : o.h !== undefined && o.h < 2) continue;
+        t = Math.min(t, boxEnters(o.box, cp.x, cp.z, x, z, margin));
+      }
+    return t;
   }
 
   /** Puts an orbited camera back behind the car, the short way round. */
