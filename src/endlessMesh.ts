@@ -7,6 +7,7 @@
 // so streaming only creates vertex buffers (no shader compiles mid-run).
 // Work is done in small jobs within a per-frame time budget.
 
+import { addStacks, blockGeometry, tireGeometry } from './cornerStacks';
 import { snowedIn } from './seasons';
 import { FineMesh } from './stonePaving';
 import { hasLines, RoadLines, type LineRow } from './roadLines';
@@ -176,6 +177,8 @@ class Kit {
   boardGeo: THREE.BufferGeometry;
   boardMat: THREE.ShaderMaterial;
   baleGeo: THREE.BufferGeometry;
+  tireGeo: THREE.BufferGeometry;
+  blockGeo: THREE.BufferGeometry;
   baleMat: THREE.ShaderMaterial;
   personRest: THREE.BufferGeometry;
   personDown: THREE.BufferGeometry;
@@ -234,6 +237,8 @@ class Kit {
     );
     this.boardGeo = s(colorGeo(new THREE.PlaneGeometry(2.4, 0.6).translate(0, 1.55 / 1.6 + 0.4, 0.07), 0xffffff));
     this.boardMat = s(retroMaterial({ map: s(T.bannerTexture('PROJECT RALLY', '#1f3c8a', '#f2c21a')), texGain: 1, side: THREE.DoubleSide }));
+    this.tireGeo = s(tireGeometry());
+    this.blockGeo = s(blockGeometry());
     this.baleGeo = s(colorGeo(new THREE.CylinderGeometry(0.62, 0.62, 1.25, 10).rotateX(Math.PI / 2).translate(0, 0.6, 0), 0xd8c07a));
     this.baleMat = s(retroMaterial({ map: s(T.strawTexture(b.seed + 60)), texGain: 1.6 }));
     const legs = colorGeo(new THREE.BoxGeometry(0.36, 0.82, 0.22).translate(0, 0.41, 0), 0x2a3040);
@@ -1166,6 +1171,7 @@ export class EndlessView {
       }
       const bales = props.filter((p) => p.kind === 'bale').map((p) => ({ x: p.x, z: p.z, y: gy(p.x, p.z) - 0.05, rot: p.rot, s: 1, bright: 0.85 + (p.seed % 7) * 0.04 }));
       if (bales.length) instanced(group, kit.baleGeo, kit.baleMat, bales, 1e6);
+      addStacks(group, props, gy, 1e6, { tires: kit.tireGeo, block: kit.blockGeo, mat: kit.plainMat });
       const people = props.filter((p) => p.kind === 'spectator');
       if (people.length) {
         const jackets = [0xc8202a, 0x1f4aa0, 0xf2c21a, 0x2e8a4a, 0xe8e4da, 0x222222, 0xe86a1a, 0x7a3a9a];

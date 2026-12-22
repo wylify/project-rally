@@ -112,8 +112,6 @@ export interface SmokeSource {
 export interface Fx {
   /** Unlit and steadily bright at night (tubes, flames): flickers as a whole. */
   glow: GB;
-  /** Translucent light shafts. */
-  shafts: GB;
   smoke: SmokeSource[];
   cones: { x: number; y: number; z: number }[];
   /** Parts of cranes that turn on their mast (WP5): drawn about the mast axis at (x, y, z), turned by `rot`, swung by `amp` rad. */
@@ -132,7 +130,7 @@ export interface Swing {
   gb: GB;
 }
 
-export const newFx = (): Fx => ({ glow: new GB(), shafts: new GB(), smoke: [], cones: [], swing: [] });
+export const newFx = (): Fx => ({ glow: new GB(), smoke: [], cones: [], swing: [] });
 
 // ------------------------------------------------------------------ materials (shared, never disposed)
 
@@ -145,8 +143,6 @@ export function sharedMat(key: string, make: () => THREE.ShaderMaterial): THREE.
 
 /** Flickering things: tubes, flames, furnace glow. Its `uTexGain` is animated by `flicker()`. */
 export const glowMaterial = () => sharedMat('glow', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas: surfaceAtlas(), texGain: 1.6 }));
-/** Light shafts: unlit, see-through. */
-export const shaftMaterial = () => sharedMat('shaft', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas: surfaceAtlas(), texGain: 1.7, opacity: 0.16 }));
 
 /** Moves the flicker of every glowing thing on (called once a frame). */
 export function flicker(time: number): void {

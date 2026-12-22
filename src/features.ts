@@ -7,7 +7,10 @@ import type { Biome, SpanKind, Surface } from './biomes';
 import { clamp, fbm, lerp, mulberry32, smoothstep } from './noise';
 
 /** Surfaces a road can change to along the way. */
-export type RoadKind = 'tarmac' | 'gravel' | 'sand';
+export type RoadKind = 'tarmac' | 'gravel' | 'sand' | 'concrete' | 'cobbles';
+
+/** Sealed all over: no ruts, no loose edge, no mud lying in it. */
+export const sealed = (k: string): boolean => k === 'tarmac' || k === 'concrete' || k === 'cobbles';
 
 /** A change of surface: from this fraction of the stage on, the road is `kind`. */
 export type SurfaceChange = [number, RoadKind];
@@ -16,12 +19,16 @@ export const ROAD_LOOK: Record<RoadKind, { color: number; color2: number; textur
   tarmac: { color: 0x5a5a5e, color2: 0x48484c, texture: 'tarmac' },
   gravel: { color: 0x9a7f5c, color2: 0x7d6446, texture: 'gravel' },
   sand: { color: 0xd6ba86, color2: 0xc2a470, texture: 'hardpack' },
+  concrete: { color: 0x8e8b83, color2: 0x7b7971, texture: 'tarmac' },
+  cobbles: { color: 0x6a5f58, color2: 0x524a46, texture: 'tarmac' },
 };
 
 const NOMINAL: Record<RoadKind, Surface> = {
   tarmac: { name: 'tarmac', grip: 1.02, rolling: 0.012, slipPeak: 0.14, falloff: 0.78, bumpiness: 0.008 },
   gravel: { name: 'gravel', grip: 0.82, rolling: 0.019, slipPeak: 0.18, falloff: 0.84, bumpiness: 0.025 },
   sand: { name: 'sand road', grip: 0.72, rolling: 0.036, slipPeak: 0.2, falloff: 0.86, bumpiness: 0.03 },
+  concrete: { name: 'concrete', grip: 0.98, rolling: 0.012, slipPeak: 0.14, falloff: 0.78, bumpiness: 0.008 },
+  cobbles: { name: 'cobbles', grip: 0.9, rolling: 0.016, slipPeak: 0.16, falloff: 0.8, bumpiness: 0.02 },
 };
 
 /** The driving surface of `kind`, as wet or slippery as the dressed biome's own road. */

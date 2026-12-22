@@ -1,9 +1,8 @@
 // Life in the era-2 landscapes (WP5): pigeons in towns and halls and gulls on
 // the Docklands quay, sitting about until the car comes close and then lifting
-// off; a freight train on a railway line some way off the road; and sparks from
-// a machine that is still running in a steelworks hall at night. Cosmetic: none
-// of it collides, and the train never comes near the road. Everything is a few
-// instanced meshes or one Points object; every roll is a `stream` of its own
+// off; and sparks from a machine that is still running in a steelworks hall at
+// night. Cosmetic: none of it collides. Everything is a few instanced meshes or
+// one Points object; every roll is a `stream` of its own
 // (`SALT`), so older lands keep their draws. docs/biome-handover/wp5-life.md.
 
 import * as THREE from 'three';
@@ -18,7 +17,6 @@ import { GB } from './structures';
 import { HALL_ROOF, HALL_WALL } from './yards';
 
 const SALT = 0x2c9f41d7;
-const TRAIN_SALT = 0x61b8e3a5;
 const SPARK_SALT = 0x4d17c92b;
 
 /** Birds at most (pigeons and gulls together); fewer on the low graphics settings. */
@@ -57,22 +55,6 @@ interface Flock {
   birds: Bird[];
 }
 
-interface Rail {
-  mesh: THREE.Mesh;
-  w0: number;
-  w1: number;
-  side: number;
-  off: number;
-}
-
-interface TrainRun {
-  head: number;
-  dir: 1 | -1;
-  speed: number;
-  t: number;
-  units: number;
-}
-
 export class Era2Life {
   readonly root = new THREE.Group();
   private mat = retroMaterial({ side: THREE.DoubleSide });
@@ -85,14 +67,6 @@ export class Era2Life {
   private t = 0;
   private last = new THREE.Vector3(NaN, 0, 0);
   private speed = 0;
-  // Train.
-  private rail: Rail | null = null;
-  private trainWait = 14;
-  private run: TrainRun | null = null;
-  private loco: THREE.Mesh;
-  private wagons: THREE.InstancedMesh;
-  private trainRng: () => number;
-  private railMat = retroMaterial({ side: THREE.DoubleSide });
   // Sparks.
   private sparks: THREE.Points | null = null;
   private sparkMat: THREE.ShaderMaterial | null = null;
@@ -129,14 +103,6 @@ export class Era2Life {
     this.body = mk(this.bodyGeo);
     this.wingL = mk(wing);
     this.wingR = mk(wing);
-    this.trainRng = stream(seed >>> 0, TRAIN_SALT);
-    this.loco = new THREE.Mesh(locoGeometry(), this.railMat);
-    this.loco.visible = false;
-    this.loco.frustumCulled = false;
-    this.wagons = new THREE.InstancedMesh(wagonGeometry(), this.railMat, 16);
-    this.wagons.count = 0;
-    this.wagons.frustumCulled = false;
-    this.root.add(this.loco, this.wagons);
   }
 
   private biomeAt(i: number): Biome {
@@ -154,11 +120,9 @@ export class Era2Life {
     this.manageFlocks(i, car);
     this.stepBirds(dt, car);
     if (b.family === 'industrial') {
-      this.stepTrain(dt, i, b);
       if (b.night) this.stepSparks(dt, i, cam);
       else this.hideSparks();
     } else {
-      this.hideTrain();
       this.hideSparks();
     }
   }
@@ -324,149 +288,6 @@ export class Era2Life {
     }
   }
 
-  // ---------------------------------------------------------------- the railway
-
-  /** A point of the line beside the road at fractional sample u. */
-  private railAt(u: number, out: THREE.Vector3): void {
-    const r = this.road;
-    const R = this.rail!;
-    const i = clamp(Math.floor(u), 0, r.length - 2);
-    const f = clamp(u - i, 0, 1);
-    const x0 = r.xs[i] - r.dzs[i] * R.side * R.off;
-    const z0 = r.zs[i] + r.dxs[i] * R.side * R.off;
-    const x1 = r.xs[i + 1] - r.dzs[i + 1] * R.side * R.off;
-    const z1 = r.zs[i + 1] + r.dxs[i + 1] * R.side * R.off;
-    const x = x0 + (x1 - x0) * f;
-    const z = z0 + (z1 - z0) * f;
-    const wl = r.waterLevel;
-    out.set(x, Math.max(r.heightAt(x, z), wl === null ? -Infinity : wl + 0.5) + 0.14, z);
-  }
-
-  /** The track along road samples [w0, w1): ballast, two rails and sleepers, on whichever side and distance is smoothest. */
-  private buildRail(w0: number): void {
-    const r = this.road;
-    const w1 = Math.min(r.length - 2, w0 + 800);
-    const rng = stream(((this.seed ^ (w0 * 31)) >>> 0), TRAIN_SALT ^ 0x55);
-    let best = { side: 1, off: 110, cost: Infinity };
-    for (const side of [-1, 1])
-      for (const off of [88, 104, 124, 150]) {
-        let cost = rng() * 4;
-        let prev = NaN;
-        const wl = r.waterLevel;
-        for (let i = w0; i < w1; i += 20) {
-          const x = r.xs[i] - r.dzs[i] * side * off;
-          const z = r.zs[i] + r.dxs[i] * side * off;
-          const h = r.heightAt(x, z);
-          if (!Number.isNaN(prev)) cost += Math.abs(h - prev);
-          if (wl !== null && h < wl + 0.5) cost += 12;
-          prev = h;
-        }
-        if (cost < best.cost) best = { side, off, cost };
-      }
-    this.rail?.mesh.removeFromParent();
-    this.rail?.mesh.geometry.dispose();
-    const gb = new GB();
-    gb.at(0, 0, 0, 0);
-    const v = new THREE.Vector3();
-    const R = (this.rail = { mesh: null as unknown as THREE.Mesh, w0, w1, side: best.side, off: best.off });
-    const P: THREE.Vector3[] = [];
-    for (let u = w0; u <= w1; u += 2) {
-      this.railAt(u, v);
-      P.push(v.clone());
-    }
-    const hw = 1.7;
-    for (let k = 0; k + 1 < P.length; k++) {
-      const a = P[k];
-      const b2 = P[k + 1];
-      const tx = b2.x - a.x;
-      const tz = b2.z - a.z;
-      const l = Math.hypot(tx, tz) || 1;
-      const nx = -tz / l;
-      const nz = tx / l;
-      const at = (p: THREE.Vector3, o: number, dy = 0): [number, number, number] => [p.x + nx * o, p.y + dy, p.z + nz * o];
-      gb.quad(at(a, -hw, -0.08), at(b2, -hw, -0.08), at(b2, hw, -0.08), at(a, hw, -0.08), 0x6f675c);
-      // A sleeper across every other segment; the rails along every one.
-      if (k % 2 === 0) gb.quad(at(a, -1.1, 0.03), at(a, 1.1, 0.03), [a.x + tx * 0.25 + nx * 1.1, a.y + 0.03, a.z + tz * 0.25 + nz * 1.1], [a.x + tx * 0.25 - nx * 1.1, a.y + 0.03, a.z + tz * 0.25 - nz * 1.1], 0x3c3228);
-      for (const o of [-0.72, 0.72]) gb.quad(at(a, o - 0.06, 0.1), at(b2, o - 0.06, 0.1), at(b2, o + 0.06, 0.1), at(a, o + 0.06, 0.1), 0x8a8e94);
-    }
-    const geo = gb.geometry();
-    if (!geo) return;
-    R.mesh = new THREE.Mesh(geo, this.railMat);
-    R.mesh.frustumCulled = false;
-    this.root.add(R.mesh);
-  }
-
-  private stepTrain(dt: number, i: number, b: Biome): void {
-    void b;
-    const r = this.road;
-    // The line is rebuilt when the car leaves the stretch it was laid for.
-    if (!this.rail || i < this.rail.w0 + 120 || i > this.rail.w1 - 260) {
-      if (!this.run) this.buildRail(Math.max(0, Math.floor((i - 300) / 400) * 400));
-      if (this.rail && (i < this.rail.w0 - 40 || i > this.rail.w1)) this.buildRail(Math.max(0, Math.floor((i - 300) / 400) * 400));
-    }
-    if (!this.run) {
-      this.trainWait -= dt;
-      if (this.trainWait > 0 || !this.rail?.mesh) return;
-      const rng = this.trainRng;
-      const dir: 1 | -1 = rng() < 0.5 ? 1 : -1;
-      const head = clamp(i + (dir > 0 ? -170 : 330), this.rail.w0 + 20, this.rail.w1 - 20);
-      this.run = { head, dir, speed: 13 + rng() * 6, t: 0, units: 9 + Math.floor(rng() * 7) };
-      this.trainWait = 60 + rng() * 60;
-    }
-    const run = this.run;
-    if (!run || !this.rail) return;
-    run.t += dt;
-    run.head += run.dir * run.speed * dt;
-    const R = this.rail;
-    const tail = run.head - run.dir * (run.units + 1) * 14.2;
-    // Over once the whole train is past the end of the line, or far from the car.
-    if ((run.dir > 0 && tail > R.w1 - 8) || (run.dir < 0 && tail < R.w0 + 8) || Math.abs(run.head - i) > 520 || run.t > 80) {
-      this.hideTrain();
-      this.run = null;
-      return;
-    }
-    void r;
-    const a = new THREE.Vector3();
-    const c = new THREE.Vector3();
-    const place = (u: number, len: number): { p: THREE.Vector3; yaw: number; pitch: number } => {
-      this.railAt(u - run.dir * len * 0.5, a);
-      this.railAt(u + run.dir * len * 0.5, c);
-      const dx = c.x - a.x;
-      const dz = c.z - a.z;
-      return { p: a.clone().add(c).multiplyScalar(0.5), yaw: Math.atan2(dx, dz), pitch: -Math.atan2(c.y - a.y, Math.hypot(dx, dz)) };
-    };
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const e = new THREE.Euler(0, 0, 0, 'YXZ');
-    const one = new THREE.Vector3(1, 1, 1);
-    const L = place(run.head - run.dir * 8, 15);
-    e.set(L.pitch, L.yaw, 0);
-    q.setFromEuler(e);
-    this.loco.position.copy(L.p);
-    this.loco.quaternion.copy(q);
-    this.loco.visible = true;
-    const cols = [0x7a3a2a, 0x3a5a46, 0x6a6a70, 0x8a6a2a, 0x2a4a6a, 0x5a2a2a];
-    const col = new THREE.Color();
-    for (let k = 0; k < run.units; k++) {
-      const u = run.head - run.dir * (16.5 + k * 14.2 + 7);
-      const W = place(u, 12.5);
-      e.set(W.pitch, W.yaw, 0);
-      q.setFromEuler(e);
-      m.compose(W.p, q, one);
-      this.wagons.setMatrixAt(k, m);
-      this.wagons.setColorAt(k, col.setHex(cols[(k * 5 + Math.floor(R.w0 / 400)) % cols.length]));
-    }
-    this.wagons.count = run.units;
-    this.wagons.instanceMatrix.needsUpdate = true;
-    if (this.wagons.instanceColor) this.wagons.instanceColor.needsUpdate = true;
-  }
-
-  private hideTrain(): void {
-    this.loco.visible = false;
-    this.wagons.count = 0;
-    if (this.run) this.run = null;
-  }
-
   // ---------------------------------------------------------------- sparks
 
   private ensureSparks(): void {
@@ -609,30 +430,8 @@ export class Era2Life {
     this.bodyGeo.dispose();
     this.wingGeo.dispose();
     this.mat.dispose();
-    this.railMat.dispose();
     this.sparkMat?.dispose();
     this.machineGeo?.dispose();
     void HALL_WALL;
   }
-}
-
-function locoGeometry(): THREE.BufferGeometry {
-  const gb = new GB();
-  gb.at(0, 0, 0, 0);
-  gb.box(0, 0.55, 0, 3.0, 0.7, 15, 0x2a2c30);
-  gb.box(0, 2.1, -1.5, 3.1, 2.4, 11, 0xc4582a);
-  gb.box(0, 2.9, 4.4, 3.0, 3.4, 3.6, 0xc4582a);
-  gb.box(0, 4.0, 4.4, 3.1, 0.25, 3.8, 0x2a2c30);
-  gb.box(0, 2.9, 6.25, 2.2, 1.2, 0.1, 0x20262e);
-  gb.box(0, 3.55, -6.2, 1.2, 0.7, 1.4, 0x2a2c30);
-  return gb.geometry()!;
-}
-
-function wagonGeometry(): THREE.BufferGeometry {
-  const gb = new GB();
-  gb.at(0, 0, 0, 0);
-  gb.box(0, 0.5, 0, 2.8, 0.5, 12.5, 0x2a2c30);
-  gb.box(0, 2.1, 0, 3.0, 2.8, 12.2, 0xffffff);
-  gb.box(0, 3.65, 0, 2.7, 0.3, 12.2, 0xb0b0b0);
-  return gb.geometry()!;
 }

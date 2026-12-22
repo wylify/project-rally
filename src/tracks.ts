@@ -85,10 +85,10 @@ export const TRACKS: TrackSpec[] = [
   // Era 2 (0.28 industrial, 0.29 Japan): picked from seeds by scripts/era2-pick.ts, written by scripts/era2-fixed.ts.
   base({ id: 'ironworks-sprint', name: 'Slag Sprint', biome: 'ironworks', season: 'autumn', seed: 1744, length: 2539, twist: 0.12, elevation: 1, climb: -7, width: [2.65, 3.132], town: -1, farms: 0.031, bridges: 0, jumps: 1, puddles: 0.521, ditch: 0.573, pace: 'compact', crossings: 1 }),
   base({ id: 'ironworks-foundry', name: 'Foundry Crossing', biome: 'ironworks', season: 'winter', seed: 1411, length: 3657, twist: 0.794, elevation: 0.241, climb: 0, width: [3.482, 3.888], town: -1, farms: 0.023, bridges: 0, jumps: 2, puddles: 0.338, ditch: 0.613, fords: 1, pace: 'core' }),
-  base({ id: 'ironworks-belt', name: 'Rust Belt Run', biome: 'ironworks', season: 'summer', seed: 10920, length: 4352, twist: 0.515, elevation: 0.582, climb: -124, width: [3.13, 3.512], town: -1, farms: 0.025, bridges: 1, jumps: 2, puddles: 0.641, ditch: 0.015, surfaces: [[0, 'tarmac'], [0.309724, 'gravel'], [0.661818, 'tarmac']], pace: 'pearls' }),
-  base({ id: 'docks-dash', name: 'Dockyard Dash', biome: 'docks', season: 'summer', seed: 1023836, length: 2617, twist: 0.568, elevation: 0.11, climb: 0, width: [3.073, 3.464], town: -1, farms: 0.014, bridges: 1, jumps: 0, puddles: 0.908, ditch: 0.302, coast: { side: 1, cliffs: 0.08 }, surfaces: [[0, 'tarmac'], [0.382029, 'gravel'], [0.770351, 'tarmac']], fords: 1, pace: 'compact' }),
-  base({ id: 'docks-harbor', name: 'Harborside Crossing', biome: 'docks', season: 'autumn', seed: 1015807, length: 3809, twist: 0.64, elevation: 0.333, climb: 43, width: [2.773, 3.002], town: -1, farms: 0.012, bridges: 0, jumps: 2, puddles: 0.436, ditch: 0.86, coast: { side: -1, cliffs: 0.08 }, surfaces: [[0, 'tarmac'], [0.332319, 'gravel'], [0.709957, 'tarmac']], pace: 'core' }),
-  base({ id: 'docks-quay', name: 'Quayside Finale', biome: 'docks', season: 'spring', seed: 1000230, length: 4130, twist: 0.329, elevation: 0.31, climb: 45, width: [2.984, 3.451], town: -1, farms: 0.018, bridges: 1, jumps: 0, puddles: 0.339, ditch: 0.221, coast: { side: 1, cliffs: 0.08 }, surfaces: [[0, 'tarmac'], [0.424981, 'gravel'], [0.73769, 'tarmac']], pace: 'crescendo' }),
+  base({ id: 'ironworks-belt', name: 'Rust Belt Run', biome: 'ironworks', season: 'summer', seed: 10920, length: 4352, twist: 0.515, elevation: 0.582, climb: -124, width: [3.13, 3.512], town: -1, farms: 0.025, bridges: 1, jumps: 2, puddles: 0.641, ditch: 0.015, pace: 'pearls' }),
+  base({ id: 'docks-dash', name: 'Dockyard Dash', biome: 'docks', season: 'summer', seed: 1023836, length: 2617, twist: 0.568, elevation: 0.11, climb: 0, width: [3.073, 3.464], town: -1, farms: 0.014, bridges: 1, jumps: 0, puddles: 0.908, ditch: 0.302, coast: { side: 1, cliffs: 0.08 }, fords: 1, pace: 'compact' }),
+  base({ id: 'docks-harbor', name: 'Harborside Crossing', biome: 'docks', season: 'autumn', seed: 1015807, length: 3809, twist: 0.64, elevation: 0.333, climb: 43, width: [2.773, 3.002], town: -1, farms: 0.012, bridges: 0, jumps: 2, puddles: 0.436, ditch: 0.86, coast: { side: -1, cliffs: 0.08 }, pace: 'core' }),
+  base({ id: 'docks-quay', name: 'Quayside Finale', biome: 'docks', season: 'spring', seed: 1000230, length: 4130, twist: 0.329, elevation: 0.31, climb: 45, width: [2.984, 3.451], town: -1, farms: 0.018, bridges: 1, jumps: 0, puddles: 0.339, ditch: 0.221, coast: { side: 1, cliffs: 0.08 }, pace: 'crescendo' }),
   base({ id: 'touge-momiji', name: 'Momiji Sprint', biome: 'touge', season: 'autumn', seed: 2007966, length: 2493, twist: 0.571, elevation: 1.254, climb: 0, width: [3.327, 3.493], town: -1, farms: 0.134, bridges: 0, jumps: 0, puddles: 0.783, ditch: 0.831, pace: 'compact' }),
   base({ id: 'touge-shrine', name: 'Shrine Gate Pass', biome: 'touge', season: 'spring', seed: 2000936, length: 3949, twist: 0.798, elevation: 1.097, climb: 0, width: [3.702, 3.994], town: -1, farms: 0.078, bridges: 0, jumps: 2, puddles: 0.873, ditch: 0.926, fords: 2, switchbacks: 0.307, ladder: true, pace: 'core' }),
   base({ id: 'touge-snow', name: 'Snow Country Touge', biome: 'touge', season: 'winter', seed: 2016735, length: 4268, twist: 0.84, elevation: 0.799, climb: 0, width: [2.744, 3.145], town: -1, farms: 0.131, bridges: 0, jumps: 1, puddles: 0.989, ditch: 0.313, switchbacks: 0.351, ladder: true, pace: 'pearls' }),
@@ -105,6 +105,7 @@ export const TRACKS: TrackSpec[] = [
 export const TRIAL_TRACKS: TrackSpec[] = [
   base({ id: 'trial-expressway', name: 'Expressway Test', biome: 'neonward', season: 'summer', seed: 3501, length: 2447, width: [4.3, 6], farms: 0, puddles: 0, ditch: 0, elevation: 0.2, route: EXPRESSWAY_TEST }),
   base({ id: 'trial-harbor', name: 'Harbor Streets Test', biome: 'harborheights', season: 'autumn', seed: 8522, length: 1050, width: [2.3, 6.2], farms: 0, puddles: 0, ditch: 0, elevation: 0.2, route: HARBOR_TEST }),
+  base({ id: 'trial-steelworks', name: 'Steelworks Test', biome: 'ironworks', season: 'summer', seed: 7703, length: 2500, twist: 0.4, elevation: 0.35, width: [3.4, 3.9], town: -1, farms: 0, puddles: 0.3, ditch: 0.3, sites: 0.75, pace: 'core' }),
 ];
 
 /** Is this one of the stages being tried out (no records, no ghosts kept)? */
@@ -162,6 +163,7 @@ export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
   'touge-kohaku': [2, 3],
   'trial-expressway': [2, 1],
   'trial-harbor': [2, 1],
+  'trial-steelworks': [2, 2],
 };
 
 /** The levels a spec gets when none are chosen: from the table for a fixed
@@ -319,6 +321,19 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
     spec.town = -1;
     // Japan's roads are sealed all the way: no gravel sections (rolled above, then dropped).
     if (b.family === 'japan') delete spec.surfaces;
+    // Works and docks: paved by what lies beside the road (industrySurfaces.ts), and most of
+    // the way through hand-made sites (sites.ts), which leave no room for loops and ladders.
+    if (b.family === 'industrial') {
+      delete spec.surfaces;
+      delete spec.crossings;
+      spec.sites = Math.round((0.5 + stream(seed, 0x517e6)() * 0.4) * 1000) / 1000;
+      if (spec.coast) {
+        // No stream comes down into a harbor above its sea.
+        delete spec.fords;
+        delete spec.viaducts;
+        spec.bridges = 0;
+      }
+    }
     if (f.season) spec.season = f.season;
     // (No ski run down through an onsen valley's town, and the road does not cross over itself in it.)
     if (f.pace === 'onsen') {

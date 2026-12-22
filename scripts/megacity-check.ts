@@ -26,7 +26,7 @@ const report = (name: string, bad: number, note: string) => {
   faults += bad;
   console.log(`${bad ? 'FAIL' : 'ok  '} ${name.padEnd(34)} ${bad ? `${bad} bad · ` : ''}${note}`);
 };
-const stages = TRIAL_TRACKS.map((t) => withLevels(t)).map((s) => new Stage(applySeason(biomeById(s.biome), s.season), s));
+const stages = TRIAL_TRACKS.filter((t) => t.route).map((t) => withLevels(t)).map((s) => new Stage(applySeason(biomeById(s.biome), s.season), s));
 
 /** Offset of (x, z) from sample i's centre line, + toward side +1. */
 const across = (st: Stage, i: number, x: number, z: number) => (x - st.xs[i]) * -st.dzs[i] + (z - st.zs[i]) * st.dxs[i];

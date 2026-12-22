@@ -7,11 +7,27 @@
 
 import type { Plot } from './fabric';
 import { stream } from './noise';
-import type { PlotLayout, PropPart } from './townKit';
+import type { BuildingPart, PlotLayout, PropPart } from './townKit';
 
 const EXTRA_SALT = 0x5e17c2a9;
 
 const range = (r: () => number, a: number, b: number) => a + r() * (b - a);
+
+/** Districts whose larger buildings may have a loading dock at the front. */
+const DOCKS = ['steelworks', 'warehouses', 'containers', 'quay', 'railyard', 'fishmarket'];
+export const DOCK_H = 1;
+
+/** The loading dock before a building, if it has one: `at` along its front from the middle, `w` long, `d` deep. */
+export function dockOf(p: Plot, b: BuildingPart): { at: number; w: number; d: number } | null {
+  if (p.row !== 0 || !p.district || !DOCKS.includes(p.district) || b.w < 18 || b.h < 5.2) return null;
+  // (Its steps need another metre in front of it.)
+  const d = Math.min(2.6, p.d / 2 - (b.lz + b.d / 2) - 1.3);
+  const r = stream(b.seed, EXTRA_SALT ^ 0x3c1d);
+  if (d < 1.6 || r() < 0.3) return null;
+  const n = Math.min(4, 1 + Math.floor(r() * Math.floor((b.w - 6) / 4.2)));
+  const w = n * 4.2 + 0.8;
+  return { at: (r() - 0.5) * (b.w - w - 1.6), w, d };
+}
 
 /** Adds the district's own things to a plot of the industrial family. */
 export function industrialExtras(p: Plot, out: PlotLayout): void {
@@ -24,6 +40,14 @@ export function industrialExtras(p: Plot, out: PlotLayout): void {
   const clear = (lx: number, lz: number, pw: number, pd: number) =>
     out.buildings.every((b) => Math.abs(b.lx - lx) >= (b.w + pw) / 2 + 0.5 || Math.abs(b.lz - lz) >= (b.d + pd) / 2 + 0.5) &&
     out.props.every((q) => Math.abs(q.lx - lx) >= (q.w + pw) / 2 + 0.4 || Math.abs(q.lz - lz) >= (q.d + pd) / 2 + 0.4);
+
+  for (const b of out.buildings) {
+    const dock = dockOf(p, b);
+    if (!dock) continue;
+    const [lx, lz] = [b.lx + dock.at, b.lz + b.d / 2 + dock.d / 2 + 0.03];
+    out.props = out.props.filter((q) => Math.abs(q.lx - lx) > (q.w + dock.w) / 2 + 0.3 || Math.abs(q.lz - lz) > (q.d + dock.d) / 2 + 0.3);
+    out.props.push({ kind: 'dock', lx, lz, w: dock.w, d: dock.d, h: DOCK_H, seed: b.seed, solid: true });
+  }
 
   switch (p.district) {
     case 'gasstation':

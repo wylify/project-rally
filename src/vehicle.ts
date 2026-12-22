@@ -470,7 +470,7 @@ export class Vehicle {
     stage.level = this.p.y;
     // On a road with two levels the car stays on its own, however high it jumps or low it lies.
     const on = this.wallAt.i;
-    if (stage.express && on >= 0) stage.level = stage.express.on(on) ? Math.max(this.p.y, stage.ys[on] - 1) : Math.min(this.p.y, stage.ys[on] + 2);
+    if (stage.decks && on >= 0) stage.level = stage.decks.on(on) ? Math.max(this.p.y, stage.ys[on] - 1) : Math.min(this.p.y, stage.ys[on] + 2);
     const P = this.params;
     const m = P.mass;
     this.force.set(0, -9.81 * m, 0);
@@ -1166,9 +1166,18 @@ export class Vehicle {
     const m = this.wallAt;
     // Followed along the road, so a stretch passing over or under is never
     // mistaken for this one; looked up afresh after a reset or a jump cut.
-    if (m.i < 0 || (this.p.x - m.x) ** 2 + (this.p.z - m.z) ** 2 > 9) m.i = stage.nearestIndex(this.p.x, this.p.z);
+    // (Where the road has no sides the car may be anywhere, so there too.)
+    if (m.i < 0 || walls.open(m.i) || (this.p.x - m.x) ** 2 + (this.p.z - m.z) ** 2 > 9) m.i = stage.nearestIndex(this.p.x, this.p.z);
     if (m.i < 0) return;
     m.i = walls.track(m.i, this.p.x, this.p.z);
+    if (walls.sites) {
+      // Come round from outside a site: these are not the walls it is between.
+      const w = walls.across(m.i, this.p.x, this.p.z);
+      if (w.q > w.right + 3 || -w.q > w.left + 3) {
+        m.i = -1;
+        return;
+      }
+    }
     m.x = this.p.x;
     m.z = this.p.z;
     const f = tmp.a.set(0, 0, 1).applyQuaternion(this.q);

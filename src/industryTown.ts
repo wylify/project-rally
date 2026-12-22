@@ -12,10 +12,12 @@ import type { Link, Plot, Pole } from './fabric';
 import { rope } from './highlandMesh';
 import type { P3 } from './highlandMesh';
 import { stream } from './noise';
-import { SHEET, BRICK_RED, RUST, SAFETY, PAINT, beam, bar, frustum, mul, weather } from './industryParts';
+import { SHEET, RUST, SAFETY, PAINT, bar, frustum, mul, weather } from './industryParts';
 import type { Fx } from './industryParts';
+import { drawPlotDock, drawPlotSite, furnacePlot, plotChimney, plotFurnace, plotSite, terraceHouse } from './industryKit';
+import type { KitPen } from './industryKit';
 import { GB } from './structures';
-import { toWorld, linkSupports, STOREY } from './townKit';
+import { layoutPlot, linkSupports, toWorld } from './townKit';
 import type { BuildingPart, PlotLayout, PropPart } from './townKit';
 import { DEFAULT_HOOKS, tube } from './townKitMesh';
 import type { Kit, TownHooks } from './townKitMesh';
@@ -24,113 +26,28 @@ const TOWN_SALT = 0x7d2b91c3;
 
 /** The stretch being drawn: its smoke and its glow go here. Set by `Industry.build` around `buildTown`. */
 let fx: Fx | null = null;
-export function drawInto(f: Fx | null): void {
+export function drawInto(f: Fx | null, kit: KitPen | null = null): void {
   fx = f;
+  pen = kit;
 }
+/** The factory kit's skins of that stretch. */
+let pen: KitPen | null = null;
 
 const rnd = (r: () => number, a: number, b: number) => a + r() * (b - a);
 const pick = <T>(r: () => number, a: T[]): T => a[Math.floor(r() * a.length)];
 
-// ------------------------------------------------------------------ windows
-
-/** One window in the local frame of a block: glass, a frame, and broken, boarded or lit by chance. */
-function pane(k: Kit, r: () => number, x: number, y: number, ww: number, hh: number, z: number, face: 1 | -1, brokenOdds: number, sill: number): void {
-  const { gb, win, night } = k;
-  const zz = (o: number) => face * (z + o);
-  const quad = (g: GB, ew: number, eh: number, o: number, hex: number) => g.quad([x - ew / 2, y - eh / 2, zz(o)], [x + ew / 2, y - eh / 2, zz(o)], [x + ew / 2, y + eh / 2, zz(o)], [x - ew / 2, y + eh / 2, zz(o)], hex);
-  gb.surf = SURF.GRAIN;
-  quad(gb, ww + 0.22, hh + 0.22, 0.015, sill);
-  const roll = r();
-  if (roll < brokenOdds * 0.35) {
-    // Boarded up.
-    gb.surf = SURF.BOARDS;
-    quad(gb, ww, hh, 0.03, 0x5a4a38);
-    gb.surf = SURF.GRAIN;
-    bar(gb, x - ww / 2, y - hh * 0.2, x + ww / 2, y + hh * 0.2, zz(0.045), 0.1, 0x3a2e24);
-    return;
-  }
-  win.surf = SURF.GLASS;
-  const lit = night ? (r() < 0.55 ? 0xffd27a : 0x2a2c32) : 0x28323e;
-  quad(win, ww, hh, 0.03, lit);
-  if (roll < brokenOdds) {
-    // Glass out: a dark hole with a few shards left in the frame.
-    gb.surf = SURF.GRAIN;
-    const hx = (r() - 0.5) * ww * 0.4;
-    gb.tri([x + hx - ww * 0.3, y - hh * 0.3, zz(0.05)], [x + hx + ww * 0.4, y - hh * 0.1, zz(0.05)], [x + hx, y + hh * 0.4, zz(0.05)], 0x0e0e10);
-    gb.tri([x - ww * 0.5, y + hh * 0.5, zz(0.05)], [x - ww * 0.15, y + hh * 0.5, zz(0.05)], [x - ww * 0.5, y + hh * 0.1, zz(0.05)], 0x1a1c20);
-  }
-}
-
 // ------------------------------------------------------------------ workers' houses
 
 function terrace(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
+  const { pots } = terraceHouse(pen!, p, bp, full);
   const { gb, win, night } = k;
   const r = stream(bp.seed, TOWN_SALT);
+  if (!full) return;
+  for (const [x, y, z] of pots) if (fx && fx.smoke.length < 5 && r() < 0.15 && !night) fx.smoke.push({ x, y, z, r: 0.3, kind: 'smoke' });
   const c = toWorld(p.x, p.z, p.rot, bp.lx, bp.lz);
   gb.at(c.x, p.y + 0.03, c.z, p.rot);
   win.at(c.x, p.y + 0.03, c.z, p.rot);
-  const { w, d, h } = bp;
-  // A street of terraces is one brick, a touch lighter or darker from house to house.
-  const brick = mul(BRICK_RED[(p.i >> 6) % BRICK_RED.length], 0.9 + stream(bp.seed, TOWN_SALT)() * 0.2);
-  gb.surf = SURF.BRICK;
-  gb.box(0, h / 2, 0, w, h, d, brick);
-  gb.surf = SURF.CONCRETE;
-  gb.box(0, 0.3, 0, w + 0.1, 0.6, d + 0.1, 0x6a6862);
-  // A slate roof with its ridge along the street.
-  const over = 0.3;
-  const rise = (d / 2 + over) * 0.5;
-  const yr = h + rise;
-  gb.surf = SURF.SLATE;
-  const slate = pick(r, [0x4a4e58, 0x54505a, 0x44484e]);
-  gb.quad([-w / 2 - 0.1, h - 0.1, d / 2 + over], [w / 2 + 0.1, h - 0.1, d / 2 + over], [w / 2 + 0.1, yr, 0], [-w / 2 - 0.1, yr, 0], slate);
-  gb.quad([w / 2 + 0.1, h - 0.1, -d / 2 - over], [-w / 2 - 0.1, h - 0.1, -d / 2 - over], [-w / 2 - 0.1, yr, 0], [w / 2 + 0.1, yr, 0], slate, 0.82);
-  gb.surf = SURF.BRICK;
-  gb.tri([-w / 2, h, d / 2], [-w / 2, h, -d / 2], [-w / 2, h + (d / 2) * 0.5, 0], mul(brick, 0.9));
-  gb.tri([w / 2, h, -d / 2], [w / 2, h, d / 2], [w / 2, h + (d / 2) * 0.5, 0], mul(brick, 0.9));
-  // Chimney stacks on the party walls, with pots.
-  for (const sx of [-1, 1]) {
-    if (r() < 0.25) continue;
-    const sy = h + (d / 2) * 0.5 * 0.4;
-    gb.surf = SURF.BRICK;
-    gb.box(sx * (w / 2 - 0.45), sy + 0.9, 0, 0.8, 1.8 + rise * 0.5, 0.7, mul(brick, 0.85));
-    gb.surf = SURF.TILES;
-    for (const dz of [-0.18, 0.18]) gb.cylinder(sx * (w / 2 - 0.45), dz, 0.13, sy + 1.8 + rise * 0.5, sy + 2.3 + rise * 0.5, 0xb0602a, 0, 0, 6);
-    if (full && fx && fx.smoke.length < 5 && r() < 0.15 && !k.night) fx.smoke.push({ x: c.x + (Math.cos(p.rot) * sx * (w / 2 - 0.45)), y: p.y + sy + 2.5 + rise * 0.5, z: c.z - Math.sin(p.rot) * sx * (w / 2 - 0.45), r: 0.3, kind: 'smoke' });
-  }
-  if (!full) {
-    if (night) {
-      win.surf = SURF.GLASS;
-      for (let i = 0; i < 2; i++) win.quad([-1 + i * 2.2, 1.4, d / 2 + 0.03], [-0.2 + i * 2.2, 1.4, d / 2 + 0.03], [-0.2 + i * 2.2, 2.5, d / 2 + 0.03], [-1 + i * 2.2, 2.5, d / 2 + 0.03], r() < 0.6 ? 0xffd27a : 0x2a2c32);
-    }
-    return;
-  }
-  const trim = 0xb8b4a8;
-  const storeys = Math.max(1, Math.round(h / STOREY));
-  const doorX = (r() < 0.5 ? -1 : 1) * w * 0.28;
-  // Door, step and fanlight.
-  gb.surf = SURF.BOARDS;
-  gb.box(doorX, 1.1, d / 2 + 0.05, 1.05, 2.2, 0.1, pick(r, [0x2a4a6a, 0x6a2a2a, 0x2a5a3a, 0x3a3a3e]));
-  gb.surf = SURF.CONCRETE;
-  gb.box(doorX, 0.12, d / 2 + 0.45, 1.5, 0.24, 0.8, 0x9a968c);
-  gb.box(doorX, 2.4, d / 2 + 0.1, 1.5, 0.18, 0.22, trim);
-  const wx = -doorX;
-  const bay = r() < 0.3 && d / 2 + 0.6 > 0;
-  for (let s = 0; s < storeys; s++) {
-    const y = s * STOREY + (s === 0 ? 1.6 : 1.7);
-    if (y + 0.8 > h) break;
-    for (const x of s === 0 ? [wx] : [doorX, wx]) {
-      if (s === 0 && bay) {
-        gb.surf = SURF.BRICK;
-        gb.box(x, 1.4, d / 2 + 0.35, 2.0, 2.2, 0.7, mul(brick, 1.05));
-        win.surf = SURF.GLASS;
-        win.quad([x - 0.8, 0.8, d / 2 + 0.72], [x + 0.8, 0.8, d / 2 + 0.72], [x + 0.8, 2.1, d / 2 + 0.72], [x - 0.8, 2.1, d / 2 + 0.72], night ? 0xffd27a : 0x28323e);
-      } else pane(k, r, x, y, 1.0, s === 0 ? 1.3 : 1.2, d / 2, 1, 0.12, trim);
-      gb.surf = SURF.CONCRETE;
-      gb.box(x, y + 0.85, d / 2 + 0.06, 1.4, 0.16, 0.2, trim);
-    }
-  }
-  // Back windows and a lit one at night.
-  for (let s = 0; s < storeys; s++) for (const x of [-w * 0.25, w * 0.25]) pane(k, r, x, s * STOREY + 1.7, 0.9, 1.2, d / 2, -1, 0.15, trim);
+  const { w, d } = bp;
   // A corner shop now and then: shop window, awning and a lit sign.
   if (p.row === 0 && r() < 0.1 && w >= 7.5) {
     gb.surf = SURF.METAL;
@@ -151,237 +68,20 @@ function terrace(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
       gb.quad([x - 0.3, 1.0, z], [x + 0.3, 1.0, z], [x + 0.3, 1.7, z], [x - 0.3, 1.7, z], PAINT[Math.floor(r() * PAINT.length)]);
     }
   }
-  // Some soot and damp on the brick.
-  weather(gb, r, w, h, d / 2 + 0.03, 0, 0.12, 0.5);
 }
 
-// ------------------------------------------------------------------ sheds and halls
+// ------------------------------------------------------------------ sheds and halls (siteKit.ts)
 
-/** A saw-tooth roof: glazed faces on the north side of every tooth, sheet on the slope. */
-function sawRoof(k: Kit, w: number, d: number, h: number, wall: number, roof: number): void {
-  const { gb, win, night } = k;
-  const n = Math.max(2, Math.round(w / 7));
-  const tw = w / n;
-  const rise = Math.min(3.0, tw * 0.42);
-  for (let t = 0; t < n; t++) {
-    const x0 = -w / 2 + t * tw;
-    const x1 = x0 + tw;
-    gb.surf = SURF.METAL;
-    gb.quad([x0, h, -d / 2], [x0, h, d / 2], [x1, h + rise, d / 2], [x1, h + rise, -d / 2], roof);
-    win.surf = SURF.GLASS;
-    win.quad([x1 + 0.02, h + rise, d / 2], [x1 + 0.02, h + rise, -d / 2], [x1 + 0.02, h + 0.05, -d / 2], [x1 + 0.02, h + 0.05, d / 2], night ? 0x5a4c36 : 0x34424e);
-    gb.surf = SURF.METAL;
-    gb.tri([x0, h, d / 2], [x1, h, d / 2], [x1, h + rise, d / 2], wall, 0.95);
-    gb.tri([x1, h, -d / 2], [x0, h, -d / 2], [x1, h + rise, -d / 2], wall, 0.9);
-    // A gutter in the valley between the teeth.
-    gb.surf = SURF.STEEL;
-    gb.box(x0, h + 0.05, 0, 0.3, 0.14, d, 0x4a4c50);
-  }
+function shed(p: Plot, bp: BuildingPart, full: boolean): void {
+  drawPlotSite(pen!, plotSite(p, bp), full);
 }
 
-function shed(k: Kit, p: Plot, bp: BuildingPart, full: boolean, hall = false): void {
-  const { gb, win, night } = k;
-  const r = stream(bp.seed, TOWN_SALT);
-  const c = toWorld(p.x, p.z, p.rot, bp.lx, bp.lz);
-  gb.at(c.x, p.y + 0.03, c.z, p.rot);
-  win.at(c.x, p.y + 0.03, c.z, p.rot);
-  const { w, d } = bp;
-  const h = hall ? Math.max(bp.h, 8.5) : bp.h;
-  const clad = pick(r, SHEET);
-  const brick = BRICK_RED[Math.floor(r() * BRICK_RED.length)];
-  const brickBase = r() < 0.5;
-  // Walls: brick or concrete up to the first metres, sheet above.
-  gb.surf = brickBase ? SURF.BRICK : SURF.CONCRETE;
-  gb.box(0, 0.7, 0, w, 1.4, d, brickBase ? brick : 0x8a8a86);
-  gb.surf = SURF.METAL;
-  gb.box(0, 1.4 + (h - 1.4) / 2, 0, w, h - 1.4, d, clad);
-  gb.surf = SURF.CONCRETE;
-  gb.box(0, 0.3, 0, w + 0.12, 0.6, d + 0.12, 0x6a6862);
-  // Roof.
-  const roofCol = mul(clad, 0.85);
-  const kind = bp.roof === 'saw' || hall || w > 24 ? (hall ? 'hall' : bp.roof === 'saw' ? 'saw' : 'gable') : bp.roof;
-  if (kind === 'saw') sawRoof(k, w, d, h, clad, roofCol);
-  else if (kind === 'hall') {
-    // A hall: a low gable and a monitor along the ridge with a band of clerestory glass.
-    const rise = Math.min(3.4, w * 0.12);
-    const mx = w * 0.18;
-    gb.surf = SURF.METAL;
-    gb.quad([-w / 2 - 0.2, h, -d / 2 - 0.2], [-w / 2 - 0.2, h, d / 2 + 0.2], [-mx, h + rise, d / 2 + 0.2], [-mx, h + rise, -d / 2 - 0.2], roofCol);
-    gb.quad([w / 2 + 0.2, h, d / 2 + 0.2], [w / 2 + 0.2, h, -d / 2 - 0.2], [mx, h + rise, -d / 2 - 0.2], [mx, h + rise, d / 2 + 0.2], roofCol, 0.9);
-    gb.quad([-mx, h + rise, d / 2 + 0.2], [mx, h + rise, d / 2 + 0.2], [mx, h + rise + 0.2, -d / 2 - 0.2], [-mx, h + rise + 0.2, -d / 2 - 0.2], mul(roofCol, 1.1));
-    gb.tri([-w / 2, h, d / 2 + 0.01], [w / 2, h, d / 2 + 0.01], [0, h + rise, d / 2 + 0.01], clad, 0.95);
-    gb.tri([w / 2, h, -d / 2 - 0.01], [-w / 2, h, -d / 2 - 0.01], [0, h + rise, -d / 2 - 0.01], clad, 0.9);
-    win.surf = SURF.GLASS;
-    win.quad([-mx - 0.1, h + rise, d / 2], [mx + 0.1, h + rise, d / 2], [mx + 0.1, h + rise + 0.9, d / 2], [-mx - 0.1, h + rise + 0.9, d / 2], night ? 0x6a5a40 : 0x34424e);
-  } else if (kind === 'gable') {
-    gb.surf = SURF.METAL;
-    gb.roof(w, d, h, 0.2, 0.3, roofCol, clad);
-  } else {
-    gb.surf = SURF.CONCRETE;
-    gb.box(0, h + 0.25, 0, w + 0.14, 0.5, d + 0.14, mul(clad, 0.9), 0x6a6c6e);
-    if (full) {
-      gb.surf = SURF.METAL;
-      for (let i = 0; i < 2 + Math.floor(r() * 2); i++) gb.box((r() - 0.5) * (w - 4), h + 1.0, (r() - 0.5) * (d - 4), 1.4, 1.0, 1.4, 0x8a8e92);
-      // A water tank on legs.
-      if (r() < 0.25) {
-        const tx = (r() - 0.5) * (w - 6);
-        const tz = (r() - 0.5) * (d - 6);
-        gb.surf = SURF.STEEL;
-        for (const [ax, az] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) gb.box(tx + ax * 0.8, h + 1.2, tz + az * 0.8, 0.1, 2.4, 0.1, 0x4a4c50);
-        gb.surf = SURF.METAL;
-        gb.cylinder(tx, tz, 1.2, h + 2.4, h + 4, mul(RUST[0], 1.2), 0.5, 0x6a6e72, 8);
-      }
-    }
-  }
-  if (!full) {
-    if (night) {
-      win.surf = SURF.GLASS;
-      for (let i = 0; i < 3; i++) win.quad([(r() - 0.5) * (w - 4) - 1, h - 2.2, d / 2 + 0.03], [(r() - 0.5) * 0 + 0, h - 2.2, d / 2 + 0.03], [0, h - 1.4, d / 2 + 0.03], [(r() - 0.5) * (w - 4) - 1, h - 1.4, d / 2 + 0.03], 0xffd27a);
-    }
-    return;
-  }
-  // ---- the front (+z): roller doors on a loading dock, windows high up, rust and paint
-  const gap = p.d / 2 - (bp.lz + d / 2);
-  const dock = Math.min(2.4, Math.max(0, gap - 0.4));
-  const nd = Math.max(1, Math.min(6, Math.floor((w - 3) / 6.5)));
-  const dockH = dock > 1.2 && p.row === 0 ? 1.15 : 0;
-  if (dockH) {
-    gb.surf = SURF.CONCRETE;
-    gb.box(0, dockH / 2, d / 2 + dock / 2, w - 0.6, dockH, dock, 0x8e8c86, 0x9a988e);
-    gb.surf = SURF.GRAIN;
-    gb.box(0, dockH + 0.02, d / 2 + dock - 0.15, w - 0.6, 0.04, 0.3, 0x2a2a28);
-    // Yellow edge stripes and rubber bumpers on the dock face.
-    gb.surf = SURF.CONCRETE;
-    for (let s = -w / 2 + 1; s < w / 2 - 1; s += 1.6) gb.box(s, dockH + 0.03, d / 2 + dock - 0.3, 0.8, 0.02, 0.16, SAFETY);
-    gb.surf = SURF.GRAIN;
-    for (let i = 0; i < nd; i++) gb.box(((i + 0.5) / nd - 0.5) * (w - 2), dockH * 0.55, d / 2 + dock + 0.08, 0.5, 0.6, 0.2, 0x1c1c1e);
-  }
-  for (let i = 0; i < nd; i++) {
-    const x = ((i + 0.5) / nd - 0.5) * (w - 2);
-    const dw = 3.9;
-    const dh = hall ? 5.2 : 4.0;
-    const open = r() < 0.22;
-    const y0 = dockH;
-    gb.surf = SURF.CONCRETE;
-    gb.box(x, y0 + dh / 2 + 0.2, d / 2 + 0.04, dw + 0.5, dh + 0.4, 0.12, 0x9a968c);
-    gb.surf = SURF.METAL;
-    // The shutter: ribbed, rolled up part of the way on some.
-    const drop = open ? dh * (0.35 + r() * 0.3) : dh;
-    gb.box(x, y0 + dh - drop / 2, d / 2 + 0.1, dw, drop, 0.1, mul(pick(r, [0x6a7076, 0x7a5a42, 0x5a6a70, 0x8a8474]), 1));
-    for (let g = 0; g < Math.floor(drop / 0.4); g++) gb.box(x, y0 + dh - 0.2 - g * 0.4, d / 2 + 0.17, dw - 0.1, 0.05, 0.04, 0x2e2e32);
-    if (open) {
-      gb.surf = SURF.GRAIN;
-      gb.box(x, y0 + (dh - drop) / 2, d / 2 + 0.07, dw - 0.1, dh - drop, 0.04, 0x0a0a0c);
-      if (night) win.box(x, y0 + (dh - drop) / 2 + 0.3, d / 2 + 0.09, dw - 0.6, Math.max(0.2, dh - drop - 0.8), 0.03, 0xd8a050);
-    }
-  }
-  // A band of windows above the doors, many broken.
-  const wn = Math.max(2, Math.floor((w - 2) / 3.4));
-  for (let i = 0; i < wn; i++) {
-    const x = ((i + 0.5) / wn - 0.5) * (w - 2);
-    pane(k, r, x, h - 1.3, 2.2, 0.9, d / 2, 1, 0.3, 0x4a4c50);
-  }
-  for (const sx of [-1, 1]) for (let i = 0; i < Math.floor(d / 6); i++) pane(k, r, (i + 0.5 - Math.floor(d / 6) / 2) * 6, h - 1.3, 2.2, 0.9, w / 2, sx as 1 | -1, 0.3, 0x4a4c50);
-  weather(gb, r, w, h, d / 2 + 0.03, dockH + 0.2, 0.55, 0.85);
-  // Sheet ribs on the long wall.
-  gb.surf = SURF.STEEL;
-  for (let x = -w / 2 + 2.4; x < w / 2 - 1; x += 2.4) gb.box(x, 1.4 + (h - 1.4 - 0.4) / 2, d / 2 + 0.05, 0.09, h - 1.8, 0.07, mul(clad, 0.8));
-  // A sign board over the doors on some.
-  if (r() < 0.45) {
-    gb.surf = SURF.METAL;
-    gb.box(0, h - 0.35, d / 2 + 0.12, Math.min(w * 0.4, 10), 0.8, 0.1, pick(r, [0x2a4a7a, 0x8a2a22, 0xd0b030, 0x2a6a4a]));
-  }
-}
-
-// ------------------------------------------------------------------ steelworks: halls, furnace, chimneys
-
-function chimney(k: Kit, x: number, z: number, y: number, rb: number, ht: number, r: () => number, src: { x: number; y: number; z: number } | null): void {
-  const { gb } = k;
-  const brick = r() < 0.55;
-  const hex = brick ? 0x8a4a3a : 0x9a9892;
-  gb.surf = brick ? SURF.BRICK : SURF.CONCRETE;
-  const r1 = rb * 0.62;
-  frustum(gb, x, z, rb, r1, y, y + ht, hex, 10);
-  // A cap, and bands near the top (red and white on the tall ones).
-  gb.surf = SURF.CONCRETE;
-  frustum(gb, x, z, r1 + 0.2, r1 + 0.2, y + ht - 0.5, y + ht, 0x5a5a5c, 10);
-  if (ht > 32) {
-    for (const [a, b] of [[0.78, 0.86], [0.92, 1.0]]) frustum(gb, x, z, rb - (rb - r1) * b + 0.03, rb - (rb - r1) * a + 0.03, y + ht * a, y + ht * b, 0xc8302a, 10);
-  }
-  // Iron hoops and a lightning rod.
-  gb.surf = SURF.STEEL;
-  for (let t = 0.2; t < 0.75; t += 0.18) frustum(gb, x, z, rb - (rb - r1) * t + 0.08, rb - (rb - r1) * t + 0.08, y + ht * t, y + ht * t + 0.1, 0x3a3a3e, 10);
-  if (src && fx) fx.smoke.push({ x: src.x, y: src.y + ht + 0.4, z: src.z, r: r1, kind: 'smoke' });
-  if (k.night && ht > 32) k.win.box(x, y + ht + 0.6, z, 0.4, 0.4, 0.4, 0xff2a1a);
-}
-
-function blastFurnace(k: Kit, p: Plot, bp: BuildingPart, r: () => number): void {
-  const { gb, win } = k;
-  const { w, d } = bp;
-  const R = Math.min(5.2, Math.min(w, d) * 0.19);
-  const cx = -w * 0.12;
-  const cz = -d * 0.18;
-  const y0 = bp.h;
-  const furn = 0x5a4a42;
-  gb.surf = SURF.STEEL;
-  // Hearth, bosh, stack: the shell steps in as it rises.
-  frustum(gb, cx, cz, R * 0.95, R * 0.95, y0, y0 + 7, mul(furn, 1.1), 14);
-  frustum(gb, cx, cz, R * 0.95, R * 1.05, y0 + 7, y0 + 11, furn, 14);
-  frustum(gb, cx, cz, R * 1.05, R * 0.72, y0 + 11, y0 + 28, mul(furn, 0.9), 14);
-  frustum(gb, cx, cz, R * 0.72, R * 0.5, y0 + 28, y0 + 33, 0x4a403a, 14, 0x3a3430);
-  // Cooling bands and a bustle pipe round the foot.
-  for (let y = y0 + 3; y < y0 + 27; y += 3.5) frustum(gb, cx, cz, R * 1.06 + 0.1, R * 1.06 + 0.1, y, y + 0.22, 0x8a5a38, 14);
-  frustum(gb, cx, cz, R * 1.35, R * 1.35, y0 + 8.5, y0 + 10.0, 0x7a6a58, 14);
-  // Hot-blast stoves: three slim domed towers beside it.
-  const nx = cx + R * 2.6;
-  for (let s = 0; s < 3; s++) {
-    const sx = nx + s * 4.6;
-    if (sx + 2.2 > w / 2 - 0.5) break;
-    frustum(gb, sx, cz + 2, 2.1, 2.1, y0, y0 + 19, 0x6a625a, 12, 0x5a524a);
-    gb.surf = SURF.STEEL;
-    gb.box(sx, y0 + 12, cz + 4.4, 0.7, 24, 0.7, 0x4a4a4e);
-  }
-  // Downcomer pipes from the top and the skip incline up the side.
-  const top: P3 = { x: cx, y: p.y + y0 + 33, z: cz };
-  void top;
-  gb.surf = SURF.STEEL;
-  const toW = (lx: number, y: number, lz: number): P3 => {
-    const q = toWorld(p.x, p.z, p.rot, bp.lx + lx, bp.lz + lz);
-    return { x: q.x, y: p.y + 0.03 + y, z: q.z };
-  };
-  for (const s of [-1, 1]) beam(gb, toW(cx + s * 0.8, y0 + 31, cz), toW(cx + s * 4.5, y0 + 25, cz + 5), 0.5, 0x5a5048);
-  for (const s of [-1, 1]) beam(gb, toW(cx + s * 0.5, y0 + 1, cz + R + 9), toW(cx + s * 0.5, y0 + 30, cz + R * 0.6), 0.14, 0x4a4c50);
-  // The tap hole glows.
-  win.surf = SURF.GLASS;
-  win.at(toW(cx, 0, cz + R).x, p.y + 0.03, toW(cx, 0, cz + R).z, p.rot);
-  win.box(0, y0 + 1.6, 0.1, 1.4, 1.2, 0.2, 0xff7a20);
-  if (fx) {
-    fx.glow.at(toW(cx, 0, cz + R).x, p.y + 0.03, toW(cx, 0, cz + R).z, p.rot);
-    fx.glow.box(0, y0 + 1.6, 0.35, 0.8, 0.7, 0.1, 0xffa840);
-    const q = toW(cx, 0, cz);
-    fx.smoke.push({ x: q.x, y: q.y + y0 + 34, z: q.z, r: R * 0.45, kind: 'smoke' });
-  }
-}
-
-function steelHall(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
-  shed(k, p, bp, full, bp.w > 24 && bp.d > 16);
+function steelHall(p: Plot, bp: BuildingPart, full: boolean): void {
+  if (furnacePlot(p, bp)) return plotFurnace(pen!, p, bp, fx?.smoke ?? []);
+  const b = plotSite(p, bp);
+  drawPlotSite(pen!, b, full);
   const r = stream(bp.seed, TOWN_SALT + 1);
-  const { gb } = k;
-  const c = toWorld(p.x, p.z, p.rot, bp.lx, bp.lz);
-  const { w, d } = bp;
-  gb.at(c.x, p.y + 0.03, c.z, p.rot);
-  if (w >= 22 && d >= 18 && r() < 0.4) blastFurnace(k, p, bp, r);
-  else if (r() < 0.5) {
-    const hx = (r() < 0.5 ? -1 : 1) * (w / 2 - 2);
-    const q = toWorld(p.x, p.z, p.rot, bp.lx + hx, bp.lz - d * 0.3);
-    chimney(k, hx, -d * 0.3, bp.h, 1.7, rnd(r, 28, 52), r, { x: q.x, y: p.y + 0.03 + bp.h, z: q.z });
-  }
-  // A pipe gallery along the back wall, and an overhead-crane runway stub out of the gable.
-  if (full) {
-    gb.surf = SURF.STEEL;
-    gb.at(c.x, p.y + 0.03, c.z, p.rot);
-    for (const sx of [-1, 1]) gb.box(sx * (w / 2 + 0.3), bp.h - 1.0, 0, 0.5, 0.5, d + 3.2, 0x6a5a4a);
-  }
+  if (b.w > 20 && b.d > 12 && r() < 0.45) plotChimney(pen!, b, r, fx?.smoke ?? []);
 }
 
 // ------------------------------------------------------------------ tank farm
@@ -484,14 +184,9 @@ function fishHall(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   gb.at(c.x, p.y + 0.03, c.z, p.rot);
   win.at(c.x, p.y + 0.03, c.z, p.rot);
   const { w, d } = bp;
-  const h = Math.max(5, Math.min(bp.h, 7));
-  // Solid at the back and ends (the footprint is a collider), an open arcade at the front.
-  gb.surf = SURF.BRICK;
-  gb.box(0, h / 2, 0, w, h, d, 0x6a7a84);
-  gb.surf = SURF.CONCRETE;
-  gb.box(0, 0.3, 0, w + 0.1, 0.6, d + 0.1, 0x6a6862);
-  gb.surf = SURF.METAL;
-  gb.roof(w, d, h, 0.18, 0.5, 0x6a7a74, 0x6a7a84);
+  const h = Math.max(6, Math.min(bp.h, 7.5));
+  // Solid at the back and ends (the footprint is a collider), an arcade of dark openings at the front.
+  drawPlotSite(pen!, { ...plotSite(p, { ...bp, h }, 'brick'), doors: [], storeys: 1, roof: 'gable' }, full);
   if (!full) return;
   // The front: arches over dark openings, with stalls and boxes of ice in front.
   const n = Math.max(2, Math.floor(w / 5));
@@ -517,7 +212,6 @@ function fishHall(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   win.box(0, h + 0.6, d / 2 - 0.1, Math.min(8, w * 0.5), 1.1, 0.2, night ? 0x60c0ff : 0x3a6a9a);
   win.quad([-1.2, h + 0.3, d / 2 + 0.05], [1.0, h + 0.3, d / 2 + 0.05], [1.5, h + 0.6, d / 2 + 0.05], [1.0, h + 0.9, d / 2 + 0.05], 0xe8f0f4);
   win.quad([-1.2, h + 0.3, d / 2 + 0.05], [1.0, h + 0.9, d / 2 + 0.05], [-1.0, h + 0.6, d / 2 + 0.05], [-1.2, h + 0.9, d / 2 + 0.05], 0xe8f0f4);
-  weather(gb, r, w, h, d / 2 + 0.03, 0, 0.3, 0.4);
 }
 
 // ------------------------------------------------------------------ the building hook
@@ -531,33 +225,23 @@ function building(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
     case 'tankfarm':
       return tankFarm(k, p, bp, full);
     case 'steelworks':
-      return small ? shed(k, p, bp, full) : steelHall(k, p, bp, full);
+      return small ? shed(p, bp, full) : steelHall(p, bp, full);
     case 'gasstation':
-      return small || bp.w < 20 ? shop(k, p, bp, full) : shed(k, p, bp, full);
+      return small || bp.w < 20 ? shop(k, p, bp, full) : shed(p, bp, full);
     case 'fishmarket':
-      return small ? shed(k, p, bp, full) : fishHall(k, p, bp, full);
+      return small ? shed(p, bp, full) : fishHall(k, p, bp, full);
     case 'warehouses':
     case 'containers':
     case 'quay':
     case 'drydock':
     case 'railyard':
     case 'scrapyard':
-      return small ? workshop(k, p, bp, full) : shed(k, p, bp, full);
+      return shed(p, bp, full);
   }
   // The fringe and everything else: houses for the workers when small, sheds when big.
   if (bp.w < 13 && bp.h > 4) return terrace(k, p, bp, full);
-  if (bp.w >= 16) return shed(k, p, bp, full);
-  workshop(k, p, bp, full);
-}
-
-/** A small workshop or a hut: the kit's own building, then rust and paint over its front. */
-function workshop(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
-  DEFAULT_HOOKS.building(k, p, bp, full);
-  if (!full) return;
-  const r = stream(bp.seed, TOWN_SALT + 5);
-  const c = toWorld(p.x, p.z, p.rot, bp.lx, bp.lz);
-  k.gb.at(c.x, p.y + 0.03, c.z, p.rot);
-  weather(k.gb, r, bp.w, bp.h, bp.d / 2 + 0.12, 0, 0.35, 0.6);
+  if (bp.w >= 16) return shed(p, bp, full);
+  shed(p, bp, full);
 }
 
 // ------------------------------------------------------------------ props
@@ -606,6 +290,11 @@ function prop(k: Kit, p: Plot, q: PropPart): void {
     win.at(c.x, p.y + 0.03, c.z, p.rot);
   };
   switch (q.kind) {
+    case 'dock': {
+      const bp = layoutPlot(p, 'industrial').buildings.find((b) => b.seed === q.seed);
+      if (bp) drawPlotDock(pen!, p, bp);
+      break;
+    }
     case 'pile': {
       at();
       if (dist === 'steelworks') {
