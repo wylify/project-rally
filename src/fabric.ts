@@ -23,6 +23,8 @@ import { clamp, lerp, smoothstep, stream } from './noise';
 const FABRIC_SALT = 0x0b1a5e77;
 const CLOSE_SALT = 0x4c7be213;
 const CLOSE_OLD_SALT = 0x1d93f6a7;
+/** How far back over the seam between two endless stretches a row is closed (m). */
+const SEAM = 40;
 
 /** What a plot is used for. */
 export type PlotKind = 'building' | 'compound' | 'yard' | 'parking' | 'garden' | 'field' | 'empty';
@@ -368,6 +370,9 @@ export interface FabricOptions {
   firstId?: number;
   /** Japan: where the pedestrian overpasses cross (yards.ts). */
   footbridges?: Footbridge[];
+  /** Endless: its poles, and is this box on anything it laid (plots, side streets, flights of steps)? */
+  priorPoles?: Pole[];
+  taken?: (b: Box) => boolean;
   /** Endless: the last pole of the stretch before, for the line to run on from. */
   priorPole?: Pole;
   /** Endless: more road follows, so a line that reaches the end of this stretch runs on. */
@@ -618,13 +623,14 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
       out.slots.push(slot);
     }
   }
+  const near = [...(o.priorPoles ?? []).filter((q) => q.i > from - SEAM - 40), ...out.poles];
   if (fam === 'japan') {
     closeRows(['onsenstreet'], CLOSE_SALT);
     closeRows(['oldtown', 'matsuri'], CLOSE_OLD_SALT);
   }
   for (const p of out.plots) {
     if (!OLD_ROWS.has(p.district ?? '') || p.row !== 0 || (p.face ?? 0) <= PAD_STEP) continue;
-    for (const q of out.poles) {
+    for (const q of near) {
       const lx = (q.x - p.x) * Math.cos(p.rot) - (q.z - p.z) * Math.sin(p.rot);
       const lz = (q.x - p.x) * Math.sin(p.rot) + (q.z - p.z) * Math.cos(p.rot);
       if (Math.abs(lx) < p.w / 2 + 0.5 && lz > p.d / 2 - 0.3 && lz < p.d / 2 + 3) p.pole = lx;
@@ -650,9 +656,9 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
     // A plot's front corner at its further (e = 1) or nearer (-1) end along the road.
     const corner = (p: Plot, e: number) => toWorld(p.x, p.z, p.rot, (-p.side * e * p.w) / 2, p.d / 2);
     const added: Plot[] = [];
-    const place = (p0: { x: number; z: number }, p1: { x: number; z: number }, side: 1 | -1, ci: number): boolean => {
+    const place = (p0: { x: number; z: number }, p1: { x: number; z: number }, side: 1 | -1, ci: number, seam: boolean): boolean => {
       const len = Math.hypot(p1.x - p0.x, p1.z - p0.z);
-      if (len < 1 || ci < from || ci >= to) return false;
+      if (len < 1 || ci < (seam ? from - SEAM : from) || ci >= to) return false;
       const ex = (p1.x - p0.x) / len;
       const ez = (p1.z - p0.z) / len;
       const rot = Math.atan2(side * ez, -side * ex);
@@ -670,7 +676,7 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
         for (const dep of deep > 8 ? [deep, 9.5, 8, 6].filter((x) => (kind === 'onsenstreet' ? x !== 9.5 : x >= least && x <= deep)) : [deep]) {
           const c = { x: (p0.x + p1.x) / 2 - (fx * dep) / 2, z: (p0.z + p1.z) / 2 - (fz * dep) / 2 };
           const box: Box = { x: c.x, z: c.z, rot, hw: w / 2, hd: dep / 2 };
-          if (grid.hits(box, 0.02)) continue;
+          if (grid.hits(box, 0.02) || (ci < from + 40 && o.taken?.(box))) continue;
           const nx = Math.max(1, Math.ceil(w / 4));
           const nz = Math.ceil(dep / 4);
           const lines: { lo: number; hi: number; sum: number }[] = [];
@@ -702,7 +708,7 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
           if (pd < least) continue;
           const pc = { x: (p0.x + p1.x) / 2 - (fx * pd) / 2, z: (p0.z + p1.z) / 2 - (fz * pd) / 2 };
           // (No flight of steps into a pole: there the pad lies a step over the street at most.)
-          if (fit.face > PAD_STEP && out.poles.some((q) => Math.abs((q.x - c.x) * fx + (q.z - c.z) * fz - dep / 2 - 1.6) < 2.6 && Math.abs((q.x - c.x) * ex + (q.z - c.z) * ez) < w / 2 + 1.4)) {
+          if (fit.face > PAD_STEP && near.some((q) => Math.abs((q.x - c.x) * fx + (q.z - c.z) * fz - dep / 2 - 1.6) < 2.6 && Math.abs((q.x - c.x) * ex + (q.z - c.z) * ez) < w / 2 + 1.4)) {
             fit.y = Math.max(fit.street + PAD_STEP, lines[0].hi - 0.6);
             fit.face = fit.y - fit.street;
             if (fit.face > PAD_STEP + 0.05) continue;
@@ -723,6 +729,8 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
         const s1 = c.i - c.w / 2;
         const gap = s1 - s0;
         if (gap < 0.8 || !quarter(Math.round((s0 + s1) / 2))) continue;
+        // (Endless: a hole over the seam to the stretch before is this stretch's to fill: only now are both its ends known.)
+        const seam = !!o.prior?.includes(a) && !o.prior.includes(c);
         const n = Math.max(1, Math.round(gap / (9 + rr() * 4)));
         const pts = [corner(a, 1)];
         for (let j = 1; j < n; j++) {
@@ -730,7 +738,7 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
           pts.push(sideAt(i, side, road.halfAt(i) + 1.3 + rr() * 0.5 + (o.setback?.(i, side) ?? 0)));
         }
         pts.push(corner(c, -1));
-        for (let j = 0; j < n; j++) place(pts[j], pts[j + 1], side, Math.round(s0 + (gap * (j + 0.5)) / n));
+        for (let j = 0; j < n; j++) place(pts[j], pts[j + 1], side, Math.round(s0 + (gap * (j + 0.5)) / n), seam);
       }
     }
     out.plots.push(...added);
@@ -792,6 +800,11 @@ export class FabricIndex {
       if (('half' in o && !o.run?.drop) || (!('half' in o) && !streetsOnly && o.row === 0 && o.density >= 0.42 && o.kind !== 'field')) return true;
     }
     return false;
+  }
+
+  /** Does box `b` lie on a plot, a side street or ground kept clear? */
+  hits(b: Box): boolean {
+    return this.grid.hits(b, 0.02);
   }
 
   /** On a plot or a side street, or within `margin` m of one. */

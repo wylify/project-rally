@@ -64,6 +64,15 @@ Triangles (HIGH, noon), before to after: sakura-oldtown 2300 522k to 539k, 2600 
 839k to 891k, 2550 585k to 663k. Draw calls within 3. All checks below were run again and pass; in `fingerprint 120`
 only sakura-oldtown changed, in the scenery column.
 
+### Endless mode
+
+Endless roads are laid in 250 m stretches, and a hole over the seam between two was never filled. Now the later
+stretch fills it, up to 40 m back (`SEAM`), keeping off the earlier one's plots, side streets, steps and poles
+(`FabricOptions.taken`, `priorPoles`). `scripts/endless-rows.ts <land> <seed>...` measures the rows and marks holes
+at a seam with `*`. On 14 roads (8 Sakura, 6 Touge) those went from 34 to 15; all but one of the rest are on onsen
+streets. Old town and festival rows are covered 76-95 % by plots on most streets; one is at 58 %.
+Seen in the game: Sakura seed 1 at 2.2 km (old town) and seed 2 at 10.2 km (festival), midday, no errors.
+
 ## Checks
 
 tsc clean. `era2-check 6` fails 0, `era2-fixed verify` all match, `crash-bench` and `trail-fingerprint` identical
@@ -74,7 +83,7 @@ differ in the last column only (scenery), their roads are the same. No console e
 ## Not verified
 
 - Frame rate; phones; the look on LOW (it builds and was counted, not judged).
-- Endless mode by eye (its towns and creeks pass the audit).
+- Onsen streets in endless mode by eye (the old town and festival streets were looked at there).
 - Driving through at speed: all looks were taken from a standing car or a placed camera.
 - The snow's fade toward the town along the open road was not looked at closely.
 - The pictures were taken just before the last small fix (steps beside a pole), except picture 2; picture 5 also

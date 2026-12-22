@@ -328,6 +328,8 @@ export class EndlessTrack implements Track {
       blocked: (x, z) => this.clearSpot(x, z, false) || this.yardBlocks(x, z) || (onsenSt && streamBlocks(sh, x, z)),
       footbridges: this.yards.footbridges,
       prior: this.fabricPrev,
+      priorPoles: this.fabrics.get(k - 1)?.poles,
+      taken: (q) => this.fabricIndex.hits(q),
       priorPole: this.fabrics.get(k - 1)?.poles.at(-1),
       open: e < this.final,
       firstId: this.fabricIndex.plots.length,
