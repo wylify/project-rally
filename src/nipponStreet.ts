@@ -25,7 +25,7 @@ import { Drape, onGround, ROAD_LIFT, type DV, type HeightSource } from './ground
 import { stream } from './noise';
 import { chochin, willow } from './nipponOldMesh';
 import { lanternsAt } from './nipponOld';
-import { bridgeDeck, creekBridges, creekReach, capPieces, capPoint, CAP_ROWS, creekCovers, creekRuns, inChannel, h32, pavedAt, S_BRIDGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
+import { bridgeDeck, creekBridges, creekReach, walkOut, walkPieces, capPieces, capPoint, CAP_ROWS, creekCovers, creekRuns, inChannel, h32, pavedAt, S_BRIDGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
 import { onsenLook, type OnsenLook } from './districts';
 import { evening, groundPool, streak } from './onsenGlow';
 import { deepSnow, type Snow, snowCap, snowOf, snowRoll } from './onsenHouses';
@@ -303,11 +303,6 @@ function creekRun(h: StreetHost, run: CreekRun): void {
   h.win.at(0, 0, 0, 0);
   // Which side of the centre line is the road's (along: the kerb there gives where soft)?
   const roadLat = run.side === 0 ? 0 : run.side > 0 ? -1 : 1;
-  const walkOut = (k: number, s: number): number => {
-    // How far out the walk on side s reaches from the centre line.
-    const r = creekReach(run, k)[s > 0 ? 0 : 1];
-    return run.side === 0 ? r + 0.3 : s === roadLat ? r + 0.05 : r;
-  };
   const snow = snowOf(h.b);
   const lit = evening(h.b) >= 0.3;
   for (let k = 0; k + 1 < P.length; k++) {
@@ -417,21 +412,13 @@ function creekRun(h: StreetHost, run: CreekRun): void {
       }
       // The walk on this bank, from the kerb out, on the ground the floors set to its level.
       gb.surf = SURF.STONE;
-      const fa = walkOut(k, s);
-      const fb = walkOut(k + 1, s);
+      const fa = walkOut(run, k, s);
+      const fb = walkOut(run, k + 1, s);
       const wy = (f: Fr, lat: number) => {
         const p = at(f, lat, 0);
         return G(p[0], p[2]) + 0.07;
       };
-      // (In pieces of a metre and a half at most: the ground under a wide one falls to the road.)
-      const nW = Math.max(run.side !== 0 && s !== roadLat ? 2 : 1, Math.ceil((Math.max(fa, fb) - S_EDGE) / 1.5));
-      for (let c = 0; c < nW; c++) {
-        const la0 = s * (S_EDGE + ((fa - S_EDGE) * c) / nW);
-        const la1 = s * (S_EDGE + ((fa - S_EDGE) * (c + 1)) / nW);
-        const lb0 = s * (S_EDGE + ((fb - S_EDGE) * c) / nW);
-        const lb1 = s * (S_EDGE + ((fb - S_EDGE) * (c + 1)) / nW);
-        gb.paveW(at(a, la1, wy(a, la1)), at(b, lb1, wy(b, lb1)), at(b, lb0, wy(b, lb0)), at(a, la0, wy(a, la0)), WALK);
-      }
+      walkPieces(road, run, k, s as 1 | -1, (p, q0, r, t) => gb.paveW(p, q0, r, t, WALK));
       // Its outer edge: a line of stones a little proud, down into the ground, so grass meets it cleanly.
       if (s !== roadLat) edging(gb, at(a, s * (fa - 0.2), wy(a, s * (fa - 0.2))), at(b, s * (fb - 0.2), wy(b, s * (fb - 0.2))), at(a, s * fa, wy(a, s * fa)), at(b, s * fb, wy(b, s * fb)));
       // Behind the far walk a strip of verge (the ground there may be drawn lowered), a stone edge before it.

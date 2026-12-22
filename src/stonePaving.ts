@@ -6,7 +6,7 @@
 
 import type { FabricIndex, FabricRoad, Plot } from './fabric';
 import { alley, backLane, drapeQuad, paved } from './lanePieces';
-import { capPieces, creekReach, creekRuns, S_EDGE, creekWalkY, type StreamHost } from './nipponStream';
+import { capPieces, creekRuns, creekWalkY, walkPieces, type StreamHost } from './nipponStream';
 import { hasFront, frontY, setbackAt, toLocal } from './townKit';
 import { forecourtColumns, forecourtPieces, reach } from './townFront';
 
@@ -53,7 +53,8 @@ export function pavingAt(road: PavedRoad, x: number, z: number, fronts = true): 
     if (!hasFront(p)) continue;
     const { lx, lz } = toLocal(p, x, z);
     if (Math.abs(lz) <= p.d / 2 + EDGE && Math.abs(lx) <= p.w / 2 + EDGE) {
-      y = Math.min(y, p.y);
+      // (Where a hillside stands against the back of a house it stays: cut down to the floor it leaves a trench behind.)
+      if (p.kind !== 'building' || lz > p.d / 2 - 1.5 || road.heightAt(x, z) < p.y + 0.6) y = Math.min(y, p.y);
       if (lz <= p.d / 2 - EDGE) continue;
     }
     if (!fronts || lz < p.d / 2 - EDGE || Math.abs(lx) > p.w / 2 + 3 || lz > p.d / 2 + setbackAt(p, road, lx) + EDGE) continue;
@@ -62,7 +63,7 @@ export function pavingAt(road: PavedRoad, x: number, z: number, fronts = true): 
   }
   if (road.creekHost) {
     const w = creekWalkY(road.creekHost, x, z);
-    if (!Number.isNaN(w) && out > 0.3) y = Math.min(y, w + 0.03);
+    if (!Number.isNaN(w) && out > 0.3) y = Math.min(y, w - 0.02);
   }
   if (out > 0 && out < PAVEMENT + EDGE) y = Math.min(y, roadLevel(road, i, x, z) + PAVEMENT_UP);
   return y === Infinity ? NaN : y;
@@ -118,6 +119,10 @@ export class FineGround {
     const quad = (a: V3, b: V3, c: V3, d: V3) => {
       this.piece(a, b, c);
       this.piece(a, c, d);
+      // (Bent ones are split either way, whichever way round they are drawn.)
+      if (Math.abs(a[1] + c[1] - b[1] - d[1]) < 0.02) return;
+      this.piece(a, b, d);
+      this.piece(b, c, d);
     };
     if (this.road.creekHost)
       for (const run of creekRuns(this.road.creekHost)) {
@@ -128,11 +133,7 @@ export class FineGround {
           const id = 1e6 * (run.id + 1) + k;
           if (this.laid.has(id)) continue;
           this.laid.add(id);
-          const P = (m: number, side: 0 | 1, out: boolean): V3 => {
-            const lat = (side ? -1 : 1) * (out ? creekReach(run, m)[side] + 0.1 : S_EDGE);
-            return [run.pts[m].x + run.nx[m] * lat, run.pts[m].y + 0.03, run.pts[m].z + run.nz[m] * lat];
-          };
-          for (const side of [0, 1] as const) quad(P(k, side, false), P(k + 1, side, false), P(k + 1, side, true), P(k, side, true));
+          for (const side of [1, -1] as const) walkPieces(this.road as unknown as StreamHost['road'], run, k, side, quad);
         }
         for (const dir of [-1, 1] as const) {
           const k = dir < 0 ? 0 : run.pts.length - 1;

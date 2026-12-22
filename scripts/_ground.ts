@@ -1,7 +1,7 @@
 // The drawn ground beside stone streets, on stages and endless roads alike (stone-ground.ts, town-audit.ts):
 // ground over the paving, and ground drawn well under where the car drives with nothing drawn over it.
 import './_headless.ts';
-import { boxesMeet, toLocal, townLog } from '../src/townKit.ts';
+import { boxesMeet, hasFront, toLocal, townLog } from '../src/townKit.ts';
 import { Nippon } from '../src/nippon.ts';
 import { GB } from '../src/structures.ts';
 import { SURF } from '../src/atlas.ts';
@@ -123,8 +123,10 @@ export function groundFaults(t: Road_, groups: Iterable<Group_>, a: number, b: n
         const x = P[A] * p + P[B] * s + P[C] * r, y = P[A + 1] * p + P[B + 1] * s + P[C + 1] * r, z = P[A + 2] * p + P[B + 2] * s + P[C + 2] * r;
         most = Math.max(most, mesh(x, z) - y);
       }
-      // (A slab under a house: on a plot behind the front row, or well inside a front one.)
-      if (t.fabricIndex.plotsNear(cx, cz, 0).some((q: Road_) => q.row > 0 || (q.kind === 'building' && Math.abs(toLocal(q, cx, cz).lz) < q.d / 2 - 1.5))) continue;
+      // (The foot of a house on a side street, standing in a slope.)
+      if (l / 2 > 10 && Number.isNaN(pavingAt(t, cx, cz))) continue;
+      // (The foot of a house standing in a slope: on a plot without a forecourt, or well inside a front one.)
+      if (t.fabricIndex.plotsNear(cx, cz, 0).some((q: Road_) => q.row > 0 || !hasFront(q) || (q.kind === 'building' && Math.abs(toLocal(q, cx, cz).lz) < q.d / 2 - 1.5))) continue;
       if (l / 2 < 1.6 && most < 0.1 && Number.isNaN(pavingAt(t, cx, cz))) continue;
       if (most > 0.02 && most < 1) found.push({ x: cx, y: cy, z: cz, down, text: `over ${most.toFixed(2)} @${i} out ${out(cx, cz, i).toFixed(1)} surf ${cell.array[A / 3]} area ${(l / 2).toFixed(1)} plan ${(pavingAt(t, cx, cz) - (P[A + 1] + P[B + 1] + P[C + 1]) / 3).toFixed(2)} (${cx.toFixed(1)},${cz.toFixed(1)}) ${tags.get(tagKey(cx, cz)) ?? ''}` });
     }
@@ -144,7 +146,7 @@ export function groundFaults(t: Road_, groups: Iterable<Group_>, a: number, b: n
       if (t.creekHost && inChannel(t.creekHost, x, z, 0.4)) continue;
       // (A slope down to the edge of paving that lies lower is no dip.)
       let near = false;
-      for (let p = -2; p <= 2 && !near; p++) for (let q = -2; q <= 2 && !near; q++) near = !!cover.get(ck(gi + p, gj + q))?.some((h) => h > y - (p || q ? 2 : 0.35) && h < y + 6);
+      for (let p = -2; p <= 2 && !near; p++) for (let q = -2; q <= 2 && !near; q++) near = !!cover.get(ck(gi + p, gj + q))?.some((h) => h > y - (p || q ? 2 : 0.35) && h < y + 9);
       if (near) continue;
       const k = ck(Math.round(x / 6), Math.round(z / 6));
       if (seen.has(k)) continue;

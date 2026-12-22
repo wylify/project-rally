@@ -631,6 +631,29 @@ export function creekWalkY(h: StreamHost, x: number, z: number): number {
   return y;
 }
 
+type P3 = [number, number, number];
+
+/** How far out the walk on side `s` (1: left) reaches from the centre line at point k. */
+export function walkOut(run: CreekRun, k: number, s: number): number {
+  const r = creekReach(run, k)[s > 0 ? 0 : 1];
+  return run.side === 0 ? r + 0.3 : s === -Math.sign(run.side) ? r + 0.05 : r;
+}
+
+/** The pieces the walk on side `s` is paved with from point k to k + 1, from the kerb out, on the ground. */
+export function walkPieces(road: StreamHost['road'], run: CreekRun, k: number, s: 1 | -1, each: (a: P3, b: P3, c: P3, d: P3) => void): void {
+  const fa = walkOut(run, k, s);
+  const fb = walkOut(run, k + 1, s);
+  const P = (m: number, lat: number): P3 => {
+    const x = run.pts[m].x + run.nx[m] * lat;
+    const z = run.pts[m].z + run.nz[m] * lat;
+    return [x, road.heightAt(x, z) + 0.07, z];
+  };
+  // (In pieces of a metre and a half at most: the ground under a wide one falls to the road.)
+  const n = Math.max(run.side !== 0 && s === Math.sign(run.side) ? 2 : 1, Math.ceil((Math.max(fa, fb) - S_EDGE) / 1.5));
+  const at = (m: number, f: number, c: number) => P(m, s * (S_EDGE + ((f - S_EDGE) * c) / n));
+  for (let c = 0; c < n; c++) each(at(k, fa, c + 1), at(k + 1, fb, c + 1), at(k + 1, fb, c), at(k, fa, c));
+}
+
 /** The rows of the paved cap beyond a run's end (m out from its face; past `S_CAP` it goes on over the ground, not at a road). */
 export const CAP_ROWS = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + 1, S_CAP + 2, S_CAP + S_CAP_VERGE];
 
