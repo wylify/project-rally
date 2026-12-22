@@ -183,6 +183,29 @@ export class PeopleAside {
     this.px = NaN;
   }
 
+  /** The onsen guest nearest (x, z) within `range`, for the sound of their sandals (null: none). */
+  nearestGuest(x: number, z: number, range: number): { x: number; z: number; d: number; hurrying: boolean } | null {
+    const R = Math.ceil(range / CELL);
+    const ci = Math.floor(x / CELL);
+    const cj = Math.floor(z / CELL);
+    let best: Group | null = null;
+    let d2 = range * range;
+    for (let i = ci - R; i <= ci + R; i++)
+      for (let j = cj - R; j <= cj + R; j++) {
+        const list = this.grid.get(key(i, j));
+        if (list)
+          for (const g of list) {
+            if (!g.guest) continue;
+            const d = (g.cx + g.ox - x) ** 2 + (g.cz + g.oz - z) ** 2;
+            if (d < d2) {
+              d2 = d;
+              best = g;
+            }
+          }
+      }
+    return best ? { x: best.cx + best.ox, z: best.cz + best.oz, d: Math.sqrt(d2), hurrying: best.fleeing } : null;
+  }
+
   /** Every member's spot right now (for the simulation). */
   each(f: (x: number, z: number) => void): void {
     for (const list of this.grid.values()) for (const g of list) if (g.calm >= 0) for (let m = 0; m < g.rx.length; m++) f(this.mx(g, m, g.ox, g.turn), this.mz(g, m, g.oz, g.turn));

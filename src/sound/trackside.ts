@@ -5,6 +5,9 @@
 // is in, which decides how the sound echoes.
 
 import type { Obstacle, Track } from '../stage';
+import { eastAsian } from '../biomes';
+import { creekRuns, type StreamHost } from '../nipponStream';
+import { people } from '../peopleAside';
 import { noiseBuffer, noiseHit, noiseLoop } from './noiseBank';
 import type { NoiseLoop } from './noiseBank';
 
@@ -36,7 +39,9 @@ export interface Echo {
 }
 
 /** How far each thing carries, metres (`pass`: room beside the car). */
-export const RANGE = { crowd: 45, church: 140, pass: 2.5 };
+export const RANGE = { crowd: 45, church: 140, pass: 2.5, water: 32, geta: 22, onsenBell: 70 };
+/** Peak levels of the onsen street's sounds (of the effects volume, before distance). */
+export const LEVEL = { water: 0.055, geta: 0.045, temple: 0.05 };
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 /** 1 up close, falling smoothly to exactly 0 at the edge of the range. */
@@ -86,6 +91,14 @@ export class Trackside {
   private cheerTimer = 0;
   private passCooldown = 0;
   private ahead = new Set<Obstacle>();
+  private waterSource: Source;
+  private getaSource: Source;
+  private templeSource: Source;
+  private water: NoiseLoop[];
+  /** Nearest water of an onsen creek, or null. */
+  private creek: { x: number; z: number; d: number } | null = null;
+  private getaTimer = 0;
+  private templeTimer = 6;
   private obs: Obstacle[] = [];
 
   constructor(
@@ -98,6 +111,14 @@ export class Trackside {
     this.passSource = new Source(ctx, out);
     // A crowd talking: two steady bands where voices sit.
     this.murmur = [480, 1100].map((hz) => noiseLoop(ctx, this.air, 'bandpass', hz, 1.8, this.crowdSource.input));
+    this.waterSource = new Source(ctx, out);
+    this.getaSource = new Source(ctx, out);
+    this.templeSource = new Source(ctx, out);
+    // Running water: a low rush and a lighter trickle over it.
+    this.water = [
+      noiseLoop(ctx, this.air, 'bandpass', 700, 0.8, this.waterSource.input),
+      noiseLoop(ctx, this.air, 'bandpass', 2600, 1.4, this.waterSource.input),
+    ];
   }
 
   /** One rising and falling cheer. */
@@ -127,6 +148,53 @@ export class Trackside {
       o.start(t);
       o.stop(t + decay + 0.05);
     }
+  }
+
+  /** A wooden sandal's clack on stone, and the other foot after it. */
+  private geta(gain: number, step: number): void {
+    for (const [delay, hz] of [
+      [0, 1750],
+      [step, 1450],
+    ]) {
+      noiseHit(this.ctx, this.getaSource.input, this.air, 'bandpass', hz * (0.93 + Math.random() * 0.14), 7, gain * 3, 0.05, delay, 0.002);
+    }
+  }
+
+  /** One stroke of a big temple bell, far off: low, with a long wavering tail. */
+  private temple(gain: number): void {
+    const t = this.ctx.currentTime;
+    for (const [hz, level, decay] of [
+      [112, 1, 7],
+      [113.4, 0.7, 6],
+      [268, 0.35, 4],
+      [415, 0.15, 2.2],
+    ]) {
+      const o = this.ctx.createOscillator();
+      o.frequency.value = hz;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gain * level, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0004, t + decay);
+      o.connect(g).connect(this.templeSource.input);
+      o.start(t);
+      o.stop(t + decay + 0.05);
+    }
+  }
+
+  /** Where the nearest water of an onsen creek is. */
+  private findCreek(f: TracksideFrame): void {
+    const host = (f.stage as { creekHost?: StreamHost | null }).creekHost;
+    this.creek = null;
+    if (!host) return;
+    let best = RANGE.onsenBell ** 2;
+    for (const run of creekRuns(host))
+      for (const p of run.pts) {
+        const d = (p.x - f.x) ** 2 + (p.z - f.z) ** 2;
+        if (d < best) {
+          best = d;
+          this.creek = { x: p.x, z: p.z, d: Math.sqrt(d) };
+        }
+      }
   }
 
   /** Looks up and down the road for people and surroundings (a few times a second). */
@@ -185,6 +253,7 @@ export class Trackside {
       this.scanTimer = 0;
       const buildings = (f.stage as { buildings?: { kind: string; x: number; z: number }[] }).buildings;
       this.church = buildings?.find((b) => b.kind === 'church') ?? null;
+      this.creek = null;
     }
     // Walks in and out of a roofed hall over about half a second.
     this.echo.hollow = Math.abs(this.echo.hollow - (f.covered ? 1 : 0)) < 0.01 ? (f.covered ? 1 : 0) : this.echo.hollow + ((f.covered ? 1 : 0) - this.echo.hollow) * Math.min(1, dt * 4);
@@ -192,6 +261,7 @@ export class Trackside {
     if (this.scanTimer <= 0) {
       this.scanTimer = 0.25;
       this.scan(f);
+      this.findCreek(f);
     }
 
     // Spectators: only the nearest group, and only once you are close to it.
@@ -217,9 +287,41 @@ export class Trackside {
       this.cheer(crowd * 0.4);
     }
 
+    // The onsen street: its water, and sandals on the stone where someone is near.
+    let water = 0;
+    if (this.creek && this.creek.d < RANGE.water) {
+      this.waterSource.place(f, this.creek.x, this.creek.z, RANGE.water);
+      water = loudnessAt(this.creek.d, RANGE.water, 5);
+    }
+    this.water[0].set(water * LEVEL.water);
+    this.water[1].set(water * LEVEL.water * 0.45);
+    this.getaTimer -= dt;
+    if (this.getaTimer <= 0) {
+      const g = people.nearestGuest(f.x, f.z, RANGE.geta);
+      if (g) {
+        this.getaTimer = g.hurrying ? 0.35 : 0.9 + Math.random() * 0.8;
+        this.getaSource.place(f, g.x, g.z, RANGE.geta);
+        this.geta(LEVEL.geta * loudnessAt(g.d, RANGE.geta, 4), g.hurrying ? 0.16 : 0.42);
+      } else this.getaTimer = 0.5;
+    }
+
+    // In Japan the hall by the road is a temple: its bell is deep and rare, and
+    // an onsen street hears it from somewhere up the valley too.
+    const temple = eastAsian((f.stage as unknown as { biome: Parameters<typeof eastAsian>[0] }).biome);
+    this.templeTimer -= dt;
+    if (temple && this.templeTimer <= 0) {
+      const hall = this.church && Math.hypot(this.church.x - f.x, this.church.z - f.z) < RANGE.church ? this.church : null;
+      if (hall || this.creek) {
+        const at = hall ?? { x: f.x + 60, z: f.z + 40 };
+        this.templeSource.place(f, at.x, at.z, 400);
+        this.temple(LEVEL.temple * (hall ? Math.max(0.35, loudnessAt(Math.hypot(at.x - f.x, at.z - f.z), RANGE.church, 20)) : 0.45));
+        this.templeTimer = 18 + Math.random() * 16;
+      } else this.templeTimer = 1;
+    }
+
     // The church strikes now and then while you are in earshot.
     this.bellTimer -= dt;
-    if (this.church && this.bellTimer <= 0) {
+    if (!temple && this.church && this.bellTimer <= 0) {
       const d = Math.hypot(this.church.x - f.x, this.church.z - f.z);
       if (d < RANGE.church) {
         this.bellTimer = 4.5;
@@ -253,5 +355,6 @@ export class Trackside {
 
   silence(): void {
     for (const m of this.murmur) m.set(0);
+    for (const m of this.water) m.set(0);
   }
 }
