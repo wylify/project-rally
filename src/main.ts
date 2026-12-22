@@ -42,6 +42,7 @@ import type { CarSpec } from './cars/specs';
 import { Wreck } from './cars/wreck';
 import { Debris } from './cars/debris';
 import { knock } from './knock';
+import { people } from './peopleAside';
 import { cacti } from './trail/cactus';
 import { Damage, noEffects } from './damage';
 import type { DamageMode } from './damage';
@@ -3364,6 +3365,8 @@ function goBack(): void {
   }
 }
 
+const carState = { x: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 1, halfW: 0.9, halfL: 2.1 };
+
 // ------------------------------------------------------------------ co-driver
 const SEV = ['', '1', '2', '3', '4', '5', '6'];
 const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS', ford: 'WATER SPLASH', tunnel: 'TUNNEL', hall: 'INTO HALL', rails: 'OVER RAILS', ramp: 'RAMP', torii: 'THROUGH TORII', shed: 'ROCK SHED', gate: 'THROUGH GATE', canyon: 'CONTAINER CANYON', quay: 'QUAY, FLAT OUT', ski: 'SKI CROSSING, CAUTION', tarmac: 'ONTO TARMAC', gravel: 'ONTO GRAVEL', sand: 'ONTO SAND' };
@@ -3906,6 +3909,22 @@ function frame(now: number): void {
       if (highland) car.v.multiplyScalar(Math.pow(0.95, highland.update(dt, progress, renderP, car.v, chase.camera.position)));
       for (const s of setPieces) s.update(dt, progress, chase.camera.position);
       era2Life?.update(dt, progress, renderP, chase.camera.position);
+      // People get out of the car's way (peopleAside.ts).
+      {
+        const q = renderQ;
+        const fx = 2 * (q.x * q.z + q.w * q.y);
+        const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+        const l = Math.hypot(fx, fz) || 1;
+        carState.x = renderP.x;
+        carState.z = renderP.z;
+        carState.vx = car.v.x;
+        carState.vz = car.v.z;
+        carState.fx = fx / l;
+        carState.fz = fz / l;
+        carState.halfW = car.geometry.halfW;
+        carState.halfL = car.geometry.halfL;
+        people.update(dt, carState, stage);
+      }
       // Windmill sails.
       endless?.view.animate(dt);
       if (endless?.trail) (endless.view as TrailView).smoke.update(chase.camera.position, dt);

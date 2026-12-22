@@ -29,7 +29,7 @@ import { bridgeDeck, creekBridges, creekReach, creekCovers, creekRuns, inChannel
 import { onsenLook, type OnsenLook } from './districts';
 import { evening, groundPool, streak } from './onsenGlow';
 import { deepSnow, SNOW_EDGE, SNOW_TOP } from './onsenHouses';
-import { crowd, guests } from './onsenPeople';
+import { crowd, Guests } from './onsenPeople';
 import { kerbLight, lampPost, WALK_LEN, walkThing, type WalkThing } from './onsenProps';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
@@ -775,8 +775,9 @@ function onsenStreet(h: StreetHost): void {
 
 /** Guests in yukata (onsenPeople.ts): on the far walk, on the footbridges, before the inns. */
 function strollers(h: StreetHost): void {
-  const { road, gb } = h;
+  const { road } = h;
   const n = crowd(h.b);
+  const all = new Guests();
   const G = (x: number, z: number) => road.heightAt(x, z);
   const level = (x: number, z: number): boolean => {
     const y = G(x, z);
@@ -802,14 +803,16 @@ function strollers(h: StreetHost): void {
         const u = (h32(s + 2) - 0.5) * 1.8;
         const p = at(a, u, 0);
         const yaw = cross ? Math.atan2(a.nx, a.nz) + (h32(s + 3) < 0.5 ? Math.PI : 0) : along + (h32(s + 3) < 0.5 ? Math.PI : 0);
-        guests(gb, h.b, p[0], p[2], yaw, (x, z) => d.yAt((x - P[k].x) * run.nx[k] + (z - P[k].z) * run.nz[k]) + 0.03, s);
+        const lat = (x: number, z: number) => (x - P[k].x) * run.nx[k] + (z - P[k].z) * run.nz[k];
+        const floor = (x: number, z: number) => (Math.abs(lat(x, z)) <= S_EDGE ? d.yAt(lat(x, z)) + 0.03 : G(x, z) + 0.08);
+        all.add(h.b, p[0], p[2], yaw, floor, s, { ax: run.nx[k], az: run.nz[k], span: S_EDGE });
       }
       if (run.side === 0 || k % 2 !== 0 || h32(s + 5) > n * 0.8) continue;
       if ([-2, -1, 0, 1, 2].some((d) => bridges.has(k + d))) continue;
       // (Between the willows on the kerb and the benches on the outer edge.)
       const p = at(a, (run.side > 0 ? 1 : -1) * (S_EDGE + 2.15 + 0.35 * (h32(s + 6) - 0.5)), 0, 0.5);
       if (!level(p[0], p[2]) || !clear(p[0], p[2]) || inChannel(h.sh, p[0], p[2], 0.4) || steps(h, p[0], p[2], 0.5)) continue;
-      guests(gb, h.b, p[0], p[2], along + (h32(s + 7) < 0.5 ? Math.PI : 0) + (h32(s + 8) - 0.5) * 0.4, (x, z) => G(x, z) + 0.08, s);
+      all.add(h.b, p[0], p[2], along + (h32(s + 7) < 0.5 ? Math.PI : 0) + (h32(s + 8) - 0.5) * 0.4, (x, z) => G(x, z) + 0.08, s);
     }
   }
   for (const p of h.plots) {
@@ -827,9 +830,10 @@ function strollers(h: StreetHost): void {
       const x = p.x + lx * c + lz * s;
       const z = p.z - lx * s + lz * c;
       if (!level(x, z) || !clear(x, z) || creekCovers(h.sh, x, z, 0.4)) continue;
-      guests(gb, h.b, x, z, p.rot + (h32(t + 43) < 0.5 ? 1 : -1) * (Math.PI / 2 + (h32(t + 44) - 0.5) * 0.7), (a, b) => G(a, b) + 0.05, t);
+      all.add(h.b, x, z, p.rot + (h32(t + 43) < 0.5 ? 1 : -1) * (Math.PI / 2 + (h32(t + 44) - 0.5) * 0.7), (a, b) => G(a, b) + 0.05, t);
     }
   }
+  all.finish(h.group);
 }
 
 /** Does a creek run in front of this plot? */

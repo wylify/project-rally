@@ -15,6 +15,8 @@ import { LOOSE_BRAKE, addWearRuts, wearRutMaterial } from './wearRuts';
 import type { Bridge, Obstacle, Prop } from './stage';
 import type { River } from './river';
 import { knock } from './knock';
+import { people as aside } from './peopleAside';
+import { drawInstances, type InstanceRef } from './peopleDraw';
 import type { Part } from './knock';
 import { forestEdgeAt } from './scenery';
 import type { Biome } from './biomes';
@@ -1735,9 +1737,16 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         (p.seed % 4 === 0 ? up : down).push(it);
       }
       const mat = retroMaterial();
-      instanced(root, rest, mat, restList, 300);
-      instanced(root, mergeGeometries([torso, armsDown])!, mat, down, 300);
-      if (up.length) instanced(root, mergeGeometries([torso.clone(), armsUp])!, mat, up, 300);
+      const bodies = instanced(root, rest, mat, restList, 300);
+      const downs = instanced(root, mergeGeometries([torso, armsDown])!, mat, down, 300);
+      const ups = up.length ? instanced(root, mergeGeometries([torso.clone(), armsUp])!, mat, up, 300) : [];
+      // (They step out of the car's way: peopleAside.ts.)
+      let d = 0;
+      let u = 0;
+      people.forEach((p, i) => {
+        const top = p.seed % 4 === 0 ? ups[u++] : downs[d++];
+        aside.add({ owner: root, members: [{ x: p.x, z: p.z }], ground: groundY, yaw: p.rot, draw: drawInstances([bodies[i], top] as InstanceRef[]) });
+      });
     }
 
     // Tape posts and red/white tape

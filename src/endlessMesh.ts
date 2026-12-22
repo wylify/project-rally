@@ -29,6 +29,8 @@ import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
 import type { MudPatch } from './mud';
 import type { Prop, Stage } from './stage';
 import { knock } from './knock';
+import { people as aside } from './peopleAside';
+import { drawInstances, type InstanceRef } from './peopleDraw';
 import { cacti } from './trail/cactus';
 import { LOOSE_BRAKE, addWearRuts, wearRutMaterial } from './wearRuts';
 import { fleet, surfGeometry, surfMaterial } from './coastMesh';
@@ -1116,9 +1118,16 @@ export class EndlessView {
           rest.push({ ...base, bright: 0.85 + (p.seed % 5) * 0.05 });
           (p.seed % 4 === 0 ? up : down).push({ ...base, tint: new THREE.Color(jackets[p.seed % jackets.length]) });
         }
-        instanced(group, kit.personRest, kit.plainMat, rest, 1e6);
-        if (down.length) instanced(group, kit.personDown, kit.plainMat, down, 1e6);
-        if (up.length) instanced(group, kit.personUp, kit.plainMat, up, 1e6);
+        const bodies = instanced(group, kit.personRest, kit.plainMat, rest, 1e6);
+        const downs = down.length ? instanced(group, kit.personDown, kit.plainMat, down, 1e6) : [];
+        const ups = up.length ? instanced(group, kit.personUp, kit.plainMat, up, 1e6) : [];
+        // (They step out of the car's way: peopleAside.ts.)
+        let d = 0;
+        let u = 0;
+        people.forEach((p, i) => {
+          const top = p.seed % 4 === 0 ? ups[u++] : downs[d++];
+          aside.add({ owner: group, members: [{ x: p.x, z: p.z }], ground: gy, yaw: p.rot, draw: drawInstances([bodies[i], top] as InstanceRef[]) });
+        });
       }
       const tposts = props.filter((p) => p.kind === 'tapePost').map((p) => ({ x: p.x, z: p.z, y: gy(p.x, p.z), rot: 0, s: 1 }));
       if (tposts.length) {

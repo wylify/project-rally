@@ -12,6 +12,7 @@
 // (a run spent mowing down marker poles) only MAX_DOWN stay; past that the
 // oldest sink into the ground and are dropped.
 
+import { people } from './peopleAside';
 import * as THREE from 'three';
 import type { Track as Stage } from './stage';
 import type { Vehicle } from './vehicle';
@@ -277,6 +278,7 @@ export class Knockables {
 
   /** Drops everything drawn by `owner` (it is being thrown away). */
   forget(owner: THREE.Object3D): void {
+    people.forget(owner);
     const own = this.byOwner.get(owner);
     if (!own) return;
     this.byOwner.delete(owner);
@@ -328,6 +330,7 @@ export class Knockables {
 
   /** Forgets everything (the world is unloaded; its meshes go with it). */
   clear(): void {
+    people.clear();
     this.grid.clear();
     this.byOwner.clear();
     this.moving.length = 0;
@@ -346,6 +349,7 @@ export class Knockables {
 
   /** Stands everything back up (a restart). */
   reset(): void {
+    people.reset();
     for (const w of this.wireDown) {
       for (const e of w.ends) e.fall = e.d = e.v = 0;
       writeWire(w);
