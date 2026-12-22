@@ -786,7 +786,7 @@ export class EndlessView {
           const v = j * TV + i;
           fine.add(c, t.x0 + i * CELL, t.z0 + j * CELL, [v, v + 1, v + TV, v + TV + 1], { nor, col, mix, kind: kinds });
         }
-        if (j % 4 === 3) yield t.version;
+        yield t.version;
       }
     const stepAt = (bi: number, bj: number) => (bi < 0 || bj < 0 || bi >= blocks || bj >= blocks ? 1 : steps[bj * blocks + bi]);
     const idxs: number[] = [];
@@ -1453,8 +1453,8 @@ export class EndlessView {
   update(progress: number, carX: number, carZ: number, camX: number, camZ: number, deadline: number): boolean {
     const tr = this.track;
     let done = tr.advance(progress, this.ahead, deadline);
-    // An onsen valley's hills have risen further on.
-    if (tr.valleyMoved) {
+    // An onsen valley's hills have risen further on (told once a stretch of them stands).
+    if (done && tr.valleyMoved) {
       this.markFarDirty(...tr.valleyMoved);
       tr.valleyMoved = null;
     }

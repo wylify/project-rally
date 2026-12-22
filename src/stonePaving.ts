@@ -42,14 +42,15 @@ export function byStone(road: { pavedAt?: (i: number) => boolean }, i: number): 
 }
 
 /** The lowest paving drawn over (x, z) by the plots along a stone street and its pavement, or NaN.
- *  `fronts`: with the plots' forecourts (`FineGround` has their very pieces). */
-export function pavingAt(road: PavedRoad, x: number, z: number, fronts = true): number {
+ *  `fronts`: with the plots' forecourts (`FineGround` has their very pieces).
+ *  `plots`: those that may be near, if known. */
+export function pavingAt(road: PavedRoad, x: number, z: number, fronts = true, plots?: Plot[]): number {
   const i = road.nearestIndex(x, z);
   if (i < 0 || !byStone(road, i)) return NaN;
   const out = road.distanceToRoad(x, z) - road.halfAt(i);
   if (out > 16) return NaN;
   let y = Infinity;
-  for (const p of road.fabricIndex.plotsNear(x, z, 5)) {
+  for (const p of plots ?? road.fabricIndex.plotsNear(x, z, 5)) {
     if (!hasFront(p)) continue;
     const { lx, lz } = toLocal(p, x, z);
     if (Math.abs(lz) <= p.d / 2 + EDGE && Math.abs(lx) <= p.w / 2 + EDGE) {
@@ -100,9 +101,12 @@ export class FineGround {
   private overs = new Map<number, number>();
   private bases = new Map<number, number>();
   private beds = new Map<number, number>();
+  private wets = new Map<number, boolean>();
   /** The lowest of those pieces over each half-step point, and the plots and creek ends whose pieces are in. */
   private fronts = new Map<number, number>();
   private laid = new Set<number | Plot>();
+  /** The plots whose pads may lie over the cell in hand. */
+  private pads: Plot[] = [];
 
   /** `grid`: a grid point's height as drawn (NaN: none there). `creek`: the creeks' level (NaN: none there).
    *  `drawnWith`: the plots drawn in one go with this one (lanes run between these). */
@@ -113,6 +117,7 @@ export class FineGround {
     this.overs.clear();
     this.bases.clear();
     this.beds.clear();
+    this.wets.clear();
     this.fronts.clear();
     this.laid.clear();
   }
@@ -241,18 +246,33 @@ export class FineGround {
     return y;
   }
 
+  /** May a creek lie within a half step of this point? (Asked per grid cell.) */
+  private wet(a: number, b: number): boolean {
+    const h = this.road.creekHost;
+    if (!h) return false;
+    const i = Math.floor(a / HALF);
+    const j = Math.floor(b / HALF);
+    const key = pointKey(i, j);
+    let w = this.wets.get(key);
+    if (w === undefined) {
+      const [x0, z0, x1, z1] = [i * CELL - STEP, j * CELL - STEP, (i + 1) * CELL + STEP, (j + 1) * CELL + STEP];
+      this.wets.set(key, (w = creekNear(h, x0, z0) || creekNear(h, x1, z0) || creekNear(h, x0, z1) || creekNear(h, x1, z1)));
+    }
+    return w;
+  }
+
   private over(a: number, b: number): number {
     const key = pointKey(a, b);
     let o = this.overs.get(key);
     if (o === undefined) {
       const x = a * STEP;
       const z = b * STEP;
-      let p = pavingAt(this.road, x, z, false) - CLEAR;
+      let p = pavingAt(this.road, x, z, false, this.pads) - CLEAR;
       const f = this.fronts.get(key);
       if (f !== undefined && !(p <= f - CLEAR)) p = f - CLEAR;
       // (The banks fall steeply: as low as the lowest of the bed a half step round it.)
       let c = NaN;
-      for (let i = -1; i <= 1; i++)
+      if (this.wet(a, b)) for (let i = -1; i <= 1; i++)
         for (let j = -1; j <= 1; j++) {
           const v = this.bed(a + i, b + j) - BED_CLEAR;
           if (!(v >= c)) c = Number.isNaN(v) ? c : v;
@@ -273,6 +293,7 @@ export class FineGround {
     if (!creek && (ni < 0 || !byStone(this.road, ni) || this.road.distanceToRoad(mx, mz) > this.road.halfAt(ni) + 20)) return null;
     if (this.overs.size > 300000) this.forget();
     this.lay(mx, mz);
+    this.pads = this.road.fabricIndex.plotsNear(mx, mz, 4).filter(hasFront);
     const at = (a: number, b: number) => this.over(i * HALF + a, j * HALF + b);
     // Under paving all over, and a little beyond (what lies over a point reaches EDGE past the paving itself)?
     let all = true;
