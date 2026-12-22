@@ -659,7 +659,7 @@ function lamp(h: StreetHost, x: number, y: number, z: number, rot: number, twin:
   lampPost(h, 0, 0, 0, twin);
   h.gb.at(0, 0, 0, 0);
   h.win.at(0, 0, 0, 0);
-  wetGlow(h, x, z, 0.32, 0xffc070, 0.6);
+  wetGlow(h, x, z, 0.3, 0xffc070, 0.42);
   h.solid(x, z, 0.18, 3.6);
   h.claim(x, z, 0.6);
 }

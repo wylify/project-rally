@@ -298,7 +298,13 @@ export function accessOf(p: Plot, lay: PlotLayout): Access[] {
   // A fence or wall along the front: steps up to its gate; else steps the width of the front.
   if (lay.fence !== 'none') return [{ lx: at, w: Math.min(GATE_W - 0.6, p.w - 1), kind: 'steps' }];
   // (Town-layout-4: at most 12 m wide, in the middle of a long front.)
-  return [{ lx: 0, w: Math.min(p.w - 0.6, 12), kind: 'steps' }];
+  const w = Math.min(p.w - 0.6, 12);
+  if (p.pole !== undefined && Math.abs(p.pole) < w / 2 + 0.5) {
+    // (A pole stands before the front: steps on its wider side only.)
+    const [a, b] = p.pole > 0 ? [-w / 2, p.pole - 0.5] : [p.pole + 0.5, w / 2];
+    return [{ lx: (a + b) / 2, w: b - a, kind: 'steps' }];
+  }
+  return [{ lx: 0, w, kind: 'steps' }];
 }
 
 // ------------------------------------------------------------------ parked things

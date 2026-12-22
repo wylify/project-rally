@@ -54,6 +54,8 @@ export interface Plot {
    *  PAD_STEP the plot gets steps (or a ramp) up from the street. */
   face?: number;
   street?: number;
+  /** Local x of a pole standing before the front, where the plot has steps (onsen streets). */
+  pole?: number;
   /** Onsen streets: the street's character, and which ends of its front row house stand free
    *  (1: the one further along the road, 2: the nearer one). */
   look?: OnsenLook;
@@ -614,6 +616,14 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
     }
   }
   if (fam === 'japan') closeRows();
+  for (const p of out.plots) {
+    if (p.district !== 'onsenstreet' || p.row !== 0 || (p.face ?? 0) <= PAD_STEP) continue;
+    for (const q of out.poles) {
+      const lx = (q.x - p.x) * Math.cos(p.rot) - (q.z - p.z) * Math.sin(p.rot);
+      const lz = (q.x - p.x) * Math.sin(p.rot) + (q.z - p.z) * Math.cos(p.rot);
+      if (Math.abs(lx) < p.w / 2 + 0.5 && lz > p.d / 2 - 0.3 && lz < p.d / 2 + 3) p.pole = lx;
+    }
+  }
   return out;
 
   /**
@@ -685,6 +695,7 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
           if (fit.face > PAD_STEP && out.poles.some((q) => Math.abs((q.x - c.x) * fx + (q.z - c.z) * fz - dep / 2 - 1.6) < 2.6 && Math.abs((q.x - c.x) * ex + (q.z - c.z) * ez) < w / 2 + 1.4)) {
             fit.y = Math.max(fit.street + PAD_STEP, lines[0].hi - 0.6);
             fit.face = fit.y - fit.street;
+            if (fit.face > PAD_STEP + 0.05) continue;
           }
           grid.add(box);
           added.push({ id: id++, i: ci, side, row: 0, x: pc.x, z: pc.z, rot, w, d: pd, kind: 'building', storeys: 2 + Math.round(roll * 2), y: fit.y, drop: fit.y - Math.min(gmin, fit.y), district: 'onsenstreet', density: dens(ci), seed: seed1, face: fit.face, street: fit.street });
