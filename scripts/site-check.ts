@@ -10,7 +10,7 @@ import { inObstacleBox } from '../src/roadside.ts';
 import { applySeason } from '../src/seasons.ts';
 import { OPEN, SITE_KINDS, outside, toLocal } from '../src/sites.ts';
 import { Stage, type Obstacle } from '../src/stage.ts';
-import { TRIAL_TRACKS, biomeById, specFromSeed, withLevels } from '../src/tracks.ts';
+import { TRACKS, TRIAL_TRACKS, biomeById, specFromSeed, withLevels } from '../src/tracks.ts';
 import { Vehicle } from '../src/vehicle.ts';
 
 const DT = 1 / 120;
@@ -273,7 +273,9 @@ if (part('walls')) {
 if (part('drive')) {
   console.log('\n== driven ==');
   const f = new THREE.Vector3();
-  for (const st of few) {
+  // The ready-made stages too: no sites on them yet, but they must stay drivable.
+  const ready = ONLY >= 0 ? [] : TRACKS.filter((t) => t.biome === 'ironworks' || t.biome === 'docks').map((t) => new Stage(applySeason(biomeById(t.biome), t.season), withLevels(t)));
+  for (const st of [...few, ...ready]) {
     console.log(`${st.spec.id} ${st.spec.biome}: ${st.sites.map((s) => `${s.kind} ${s.variant}`).join('; ')}`);
     for (const [name, grip, mode] of [['quick', 0.9, 'chase'], ['steady', 0.62, 'far'], ['too fast', 1.7, 'close']] as const) {
       const car = new Vehicle();
@@ -297,7 +299,7 @@ if (part('drive')) {
         const was = car.impact;
         const from = i;
         car.step(DT, { steer: Math.max(-1, Math.min(1, -e * 2.6)), throttle: over < -0.5 ? 1 : over < 0.5 ? 0.4 : 0, brake: over > 1 ? Math.min(1, over / 5) : 0, handbrake: 0 }, st as never);
-        i = watch(st, car, i, look);
+        i = st.walls ? watch(st, car, i, look) : st.nearestIndex(car.p.x, car.p.z);
         if (st.siteOf(i)) (inTime += DT), (inWay += i - from);
         top = Math.max(top, car.speed);
         if (car.impact > was + 1.5) hits++;
@@ -310,7 +312,7 @@ if (part('drive')) {
           chase.snap();
           last.x = NaN;
         }
-        if (Math.round(t / DT) % 2) continue;
+        if (Math.round(t / DT) % 2 || !st.walls) continue;
         chase.update(DT * 2, car, st as never, 0);
         const p = chase.camera.position;
         const k = st.walls!.track(i, p.x, p.z);
@@ -333,7 +335,7 @@ if (part('drive')) {
       }
       const done = i >= st.finishIndex;
       report(`  ${name}`, (done ? 0 : 1) + (look.out ? 1 : 0) + (resets && name !== 'too fast' ? 1 : 0), `${done ? t.toFixed(0) + ' s' : `stopped at ${i}`}, top ${(top * 3.6).toFixed(0)}, in sites ${((inWay / Math.max(1, inTime)) * 3.6).toFixed(0)} km/h on average, ${hits} hits, ${resets} resets${stuck.length ? ` at ${stuck.join(' ')}` : ''}${look.out ? ', ' + look.out : ''}`);
-      report('  camera', cam + (jerk > 0.6 ? 1 : 0), `${camWhy || 'inside halls, under decks and lintels'}; at most ${(jerk * 100).toFixed(0)} cm a frame beyond the car's own way (at ${jerkAt})`);
+      if (st.walls) report('  camera', cam + (jerk > 0.6 ? 1 : 0), `${camWhy || 'inside halls, under decks and lintels'}; at most ${(jerk * 100).toFixed(0)} cm a frame beyond the car's own way (at ${jerkAt})`);
     }
   }
 }

@@ -587,6 +587,7 @@ export function planSite(kind: SiteKind, o: SiteOptions): SitePlan {
   standClear(plan);
   openDoors(plan);
   plan.claim = claimOf(plan);
+  closeGates(plan);
   plan.fence = fenceOf(plan);
   plan.roofs = roofsOf(plan);
   plan.notes = callsOf(plan, moves);
@@ -808,6 +809,25 @@ function claimOf(s: SitePlan): SiteRect {
   return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, rot: 0, hw: (x1 - x0) / 2, hd: (z1 - z0) / 2 };
 }
 
+/** The walls beside each gate reach to the fence: no way round behind them. */
+function closeGates(s: SitePlan): void {
+  const n = s.xs.length;
+  const inside = (i: number) => Math.abs(s.zs[i] - s.claim.z) <= s.claim.hd - 1;
+  const first = s.left.findIndex((v) => v < OPEN);
+  let last = n - 1;
+  while (s.left[last] >= OPEN) last--;
+  let a = first;
+  while (a > 0 && inside(a - 1)) a--;
+  let b = last;
+  while (b < n - 1 && inside(b + 1)) b++;
+  for (let i = a; i < first; i++) (s.left[i] = s.left[first]), (s.right[i] = s.right[first]);
+  for (let i = last + 1; i <= b; i++) (s.left[i] = s.left[last]), (s.right[i] = s.right[last]);
+  for (const side of [-1, 1] as const) {
+    if (a < first) s.edges.push({ a, b: first, side, kind: 'wall' });
+    if (b > last) s.edges.push({ a: last, b, side, kind: 'wall' });
+  }
+}
+
 /** Round the ground, a metre in from its edge, open where the road goes through. */
 function fenceOf(s: SitePlan): SitePlan['fence'] {
   const c = s.claim;
@@ -820,7 +840,7 @@ function fenceOf(s: SitePlan): SitePlan['fence'] {
     const gaps: [number, number][] = [];
     for (let i = 1; i < n; i++)
       if ((s.zs[i - 1] - z) * (s.zs[i] - z) <= 0) {
-        const w = Math.min(8, Math.max(Math.min(s.left[i], 5.6), Math.min(s.right[i], 5.6))) + 0.3;
+        const w = Math.max(s.left[i] < OPEN ? s.left[i] : 0, s.right[i] < OPEN ? s.right[i] : 0, s.left[i - 1] < OPEN ? s.left[i - 1] : 0, 5) + 0.3;
         gaps.push([s.xs[i] - w, s.xs[i] + w]);
       }
     gaps.sort((a, b) => a[0] - b[0]);

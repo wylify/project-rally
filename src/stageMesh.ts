@@ -801,7 +801,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   const rock = new THREE.Color(b.rockColor);
   const verge = new THREE.Color(b.roadColor2).lerp(ca, 0.45);
   /** The paved ground of an industrial site (sites.ts). */
-  const yardCol = new THREE.Color(0x7a82a4);
+  // (Bluer than it looks: it is laid over the land's own warm ground picture. Swept snow in winter.)
+  const yardCol = new THREE.Color(b.groundKind === 'snow' || b.season === 'winter' ? 0xa9aba8 : 0x7a82a4);
   const floor = b.groundKind === 'snow' ? ca.clone().multiplyScalar(0.88) : new THREE.Color(b.treeColor2).lerp(ca, 0.45).multiplyScalar(0.85);
   const white = new THREE.Color(0xf4f7fa);
   const shore = new THREE.Color(b.roadColor).lerp(ca, 0.3);
