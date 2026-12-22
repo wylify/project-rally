@@ -378,7 +378,7 @@ export interface PaceNote {
   severity: number; // 1 (hairpin) .. 6 (flat-out kink); 0 for non-corner calls
   length: number;
   /** Non-corner calls: jump, crest, bridge, village, narrows. */
-  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | 'hall' | 'rails' | 'ramp' | 'torii' | 'shed' | 'gate' | 'canyon' | 'quay' | RoadKind;
+  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | 'hall' | 'rails' | 'ramp' | 'torii' | 'shed' | 'gate' | 'canyon' | 'quay' | 'onsen' | RoadKind;
   /** Extra call after a corner, e.g. "DON'T CUT". */
   extra?: string;
   /** A corner that tightens: the severity it starts at ("4 TIGHTENS 2"). */
