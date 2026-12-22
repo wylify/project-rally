@@ -36,7 +36,7 @@ export interface SiteDeck {
   rails: number;
 }
 
-/** A rectangle inside kept free for the road, in the building's own frame, up to `top` over its floor. */
+/** A way inside kept free for the road, in the building's own frame: from the road up to `top` over the building's ground floor (also where the road runs on a gallery). */
 export interface SiteLane {
   pts: { x: number; z: number; y: number; half: number }[];
   top: number;
@@ -66,5 +66,10 @@ export interface SiteBuilding {
   lane: SiteLane | null;
   /** All the road's ways through, where it comes through more than once (the first is `lane`). */
   lanes?: SiteLane[];
+  /** Other ways the road takes close by, in the building's own frame: annexes, chimneys and trees keep off them.
+   *  (Straight ahead of a road door, 22 m are kept clear without being asked.) */
+  clear?: SiteLane[];
+  /** Nothing leans on it or stands around it: only the building itself. */
+  plain?: boolean;
   seed: number;
 }

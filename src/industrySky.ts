@@ -2,16 +2,20 @@
 // towers and vents and a flare's black wisp (soft plumes, plume.ts), and the distant skyline of chimneys, cooling towers, cranes, pylons
 // and gasholders that stands on the horizon beyond the terrain's detail.
 
-import * as THREE from 'three';
-import { SURF } from './atlas';
-import type { Biome } from './biomes';
+import type * as THREE from 'three';
 import { plumeMesh } from './plume';
 import type { Plume } from './plume';
-import { GB } from './structures';
-import { frustum, mul, lowGraphics } from './industryParts';
-import type { Fx, SmokeSource } from './industryParts';
+import { lowGraphics } from './industryParts';
+import type { SmokeSource, Solid } from './industryParts';
+import { stream } from './noise';
 import type { SetRoad, StretchCtx } from './setpieces';
-import type { Kit } from './townKitMesh';
+import type { SiteEnv } from './siteKit';
+import { chimney, coolingTower, gantry, gasHolder, pylon, silos } from './siteLandmarks';
+import { Skin } from './siteSkin';
+import type { V } from './siteSkin';
+import { ST } from './siteTiles';
+
+const SKY_SALT = 0x4b1e93d7;
 
 const LIGHT = 0xffffff;
 
@@ -51,103 +55,154 @@ export function smokeFor(group: THREE.Group, sources: SmokeSource[]): void {
 
 // ------------------------------------------------------------------ skyline
 
-/** A distant thing: coarse, dark, and mixed toward the fog so it sits in the haze. */
-function haze(biome: Biome, hex: number, t: number): number {
-  return new THREE.Color(hex).lerp(new THREE.Color(biome.fog), t).getHex();
+/** A big thing of the skyline: where it stands and how far it reaches round its foot. */
+export interface Landmark {
+  x: number;
+  z: number;
+  R: number;
 }
 
-function farChimney(gb: GB, x: number, y: number, z: number, h: number, r: number, hex: number): void {
-  frustum(gb, x, z, r, r * 0.62, y, y + h, hex, 8);
-  frustum(gb, x, z, r * 0.62 + 0.1, r * 0.62 + 0.1, y + h * 0.9, y + h, mul(hex, 1.45), 8);
-}
+/** Room every landmark keeps from any part of the road, beyond its own reach (m). */
+export const ROOM = 85;
+/** How near its edge may come before the car needs something to hit there. */
+const REACH = 170;
 
-function coolingTower(gb: GB, x: number, y: number, z: number, h: number, r: number, hex: number): void {
-  // A hyperbolic shell: wide foot, a waist about two thirds up, flaring a little at the lip.
-  const prof = (t: number) => r * (1 - 0.32 * Math.sin(Math.min(1, t * 1.25) * Math.PI * 0.8) + 0.06 * t);
-  const N = 5;
-  for (let s = 0; s < N; s++) frustum(gb, x, z, prof(s / N), prof((s + 1) / N), y + (s / N) * h, y + ((s + 1) / N) * h, mul(hex, 0.92 + 0.08 * (s % 2)), 12);
-}
-
-function farCrane(gb: GB, x: number, y: number, z: number, h: number, yaw: number, hex: number): void {
-  gb.at(x, y, z, yaw);
-  gb.box(-10, h / 2, 0, 1.6, h, 1.6, hex);
-  gb.box(10, h / 2, 0, 1.6, h, 1.6, hex);
-  gb.box(0, h, 0, 24, 2, 2, hex);
-  gb.box(8, h + 1.5, 0, 56, 1.4, 1.6, hex);
-  gb.box(-24, h + 1, 0, 12, 2, 2, mul(hex, 0.8));
-}
-
-function pylon(gb: GB, x: number, y: number, z: number, h: number, yaw: number, hex: number): void {
-  gb.at(x, y, z, yaw);
-  gb.cylinder(0, 0, 3, 0, h * 0.5, hex, h * 0.5, hex, 4);
-  gb.box(0, h * 0.78, 0, 26, 0.9, 0.9, hex);
-  gb.box(0, h * 0.62, 0, 20, 0.8, 0.8, hex);
-}
-
-function gasHolder(gb: GB, x: number, y: number, z: number, r: number, h: number, hex: number): void {
-  frustum(gb, x, z, r, r, y, y + h, hex, 14);
-  frustum(gb, x, z, r, r * 0.9, y + h, y + h + 2, mul(hex, 1.2), 14, mul(hex, 1.1));
-  for (let a = 0; a < 6; a++) gb.box(x + Math.cos((a / 6) * 6.283) * (r + 1), y + h / 2 + 8, z + Math.sin((a / 6) * 6.283) * (r + 1), 1.2, h + 14, 1.2, mul(hex, 0.7));
-}
-
-function silos(gb: GB, x: number, y: number, z: number, hex: number): void {
-  for (let a = 0; a < 5; a++) frustum(gb, x + a * 10, z + (a % 2) * 3, 4.6, 4.6, y, y + 32 + (a % 3) * 4, mul(hex, 0.9 + 0.05 * a), 8, mul(hex, 0.8));
-  gb.at(x, y, z, 0);
-  gb.box(20, 36, 1.5, 48, 2.5, 2.5, mul(hex, 0.75));
+/** Whether the road between two samples keeps `d` metres away from (x, z). */
+export function roadClear(road: SetRoad, x: number, z: number, d: number, from = 0, to = road.length): boolean {
+  const near = d * d;
+  for (let i = from; i < to; i += 3) if ((road.xs[i] - x) ** 2 + (road.zs[i] - z) ** 2 < near) return false;
+  return true;
 }
 
 /**
- * The skyline of a stretch, as far from the road as the fog lets it be seen:
- * more of it where the works are dense, a lone chimney or pylon over open
- * land. Silhouettes with no windows or fittings (but a red light on top at
- * night), mixed toward the fog colour.
+ * The skyline of a stretch: more of it where the works are dense, a lone
+ * chimney or pylon over open land. Each thing is checked against the whole
+ * road laid so far (not only the part near by), the plots and what stands
+ * already, gets a footing on uneven ground, and is solid where a car could
+ * get to it. `put` takes each one with its smoke, for endless roads, which
+ * may still come to where it stands; elsewhere all go `into` one skin.
  */
-export function skyline(k: Kit, fx: Fx, ctx: StretchCtx, roadIn: SetRoad, density: (i: number) => number): void {
-  const road = roadIn;
+export function skyline(env: SiteEnv, ctx: StretchCtx, road: SetRoad, density: (i: number) => number, stand: Landmark[], into: Skin | null, open: boolean, solid: Solid, put: (at: Landmark, sk: Skin, smoke: SmokeSource[], lights: V[]) => void): void {
   const mid = (ctx.a + ctx.e) >> 1;
   const d = density(mid);
-  const r = ctx.rng;
+  const r = stream(ctx.k * 6151 + 29, SKY_SALT ^ Math.floor(ctx.rng() * 1e9));
   let n = d < 0.15 ? (r() < 0.35 ? 1 : 0) : 1 + Math.floor(d * 2.5 + r());
   if (lowGraphics()) n = Math.min(n, 1);
-  if (!n) return;
-  const { gb, win, night, b } = k;
-  const tint = (hex: number) => haze(b, hex, 0.52);
   const water = road.waterLevel;
+  const plots = road.fabric?.plots ?? ctx.fabric.plots;
+  /** Height of the ground for something reaching R around (x, z), or null where it cannot stand. */
+  const site = (x: number, z: number, R: number, gap: number): { y: number; low: number } | null => {
+    if (!roadClear(road, x, z, R + gap)) return null;
+    if (stand.some((s) => Math.hypot(s.x - x, s.z - z) < s.R + R + 25)) return null;
+    if (plots.some((p) => Math.hypot(p.x - x, p.z - z) < R + Math.hypot(p.w, p.d) / 2 + 4)) return null;
+    let [lo, hi] = [1e9, -1e9];
+    for (let k = 0; k <= 8; k++) {
+      const g = road.heightAt(x + (k ? Math.cos(k * 0.7854) * R : 0), z + (k ? Math.sin(k * 0.7854) * R : 0));
+      [lo, hi] = [Math.min(lo, g), Math.max(hi, g)];
+    }
+    if (water !== null && lo < water + 1.2) return null;
+    return hi - lo > Math.max(5, R * 0.45) ? null : { y: hi + 0.2, low: lo };
+  };
+  /** Colliders round the foot. */
+  const ring = (x: number, z: number, R: number, h: number) => {
+    if (open || roadClear(road, x, z, R + REACH)) return;
+    if (R < 3.5) return solid(x, z, R, h);
+    const m = Math.ceil((R * 6.283) / 4);
+    for (let k = 0; k < m; k++) solid(x + Math.cos((k / m) * 6.283) * (R - 2), z + Math.sin((k / m) * 6.283) * (R - 2), 2.4, h);
+  };
   for (let q = 0; q < n; q++) {
-    const i = Math.floor(ctx.a + r() * (ctx.e - ctx.a));
-    const side = r() < 0.5 ? -1 : 1;
-    const off = 260 + r() * 380;
-    const x = road.xs[i] - road.dzs[i] * side * off;
-    const z = road.zs[i] + road.dxs[i] * side * off;
-    const g = road.heightAt(x, z);
-    // Not out on the sea, and well clear of any other leg of the road.
-    if (water !== null && g < water + 1.2) continue;
-    if (road.distanceToRoad(x, z) < 200) continue;
-    // Keep the foot well in the ground: the terrain far off may be rough.
-    const y = Math.max(g, road.ys[i] - 25) - 4;
-    const pick = r();
-    gb.surf = SURF.CONCRETE;
-    const dark = tint(0x5a5e64);
-    const mid2 = tint(0x6e7276);
-    if (pick < 0.3) {
-      const h = 80 + r() * 60;
-      farChimney(gb, x, y, z, h + 4, 3.2 + r() * 1.5, mid2);
-      fx.smoke.push({ x, y: y + h + 5, z, r: 2.2, kind: 'smoke' });
-      if (night) win.box(x, y + h + 6, z, 1.4, 1.4, 1.4, 0xff2a1a);
-      // A second, shorter one beside it.
-      if (r() < 0.6) farChimney(gb, x + 22, y, z + 10, h * 0.7, 3, dark);
-    } else if (pick < 0.5) {
-      const h = 85 + r() * 25;
-      coolingTower(gb, x, y, z, h, 21 + r() * 5, mid2);
-      coolingTower(gb, x + 62, y, z + 14, h * 0.95, 21, dark);
-      fx.smoke.push({ x: x, y: y + h, z, r: 7, kind: 'steam' });
-    } else if (pick < 0.68) {
-      farCrane(gb, x, y, z, 50 + r() * 14, r() * 6.28, tint(0x7a5a4a));
-      if (night) win.box(x, y + 70, z, 1.4, 1.4, 1.4, 0xff2a1a);
-    } else if (pick < 0.8) {
-      for (let p = 0; p < 3; p++) pylon(gb, x + p * 140, y, z + p * 30, 44, Math.atan2(30, 140) + Math.PI / 2, dark);
-    } else if (pick < 0.9) gasHolder(gb, x, y, z, 26 + r() * 8, 28, tint(0x6a7074));
-    else silos(gb, x, y, z, tint(0x8a8e92));
+    const what = r();
+    const [s1, s2, s3] = [r(), r(), r()];
+    for (let t = 0; t < 6; t++) {
+      const i = Math.floor(ctx.a + r() * (ctx.e - ctx.a));
+      const side = r() < 0.5 ? -1 : 1;
+      const off = (open ? 270 : 130) + r() * (open ? 330 : 400);
+      const x = road.xs[i] - road.dzs[i] * side * off;
+      const z = road.zs[i] + road.dxs[i] * side * off;
+      const gap = open ? 170 : ROOM;
+      const sk = into ?? new Skin();
+      const smoke: SmokeSource[] = [];
+      const lights: V[] = [];
+      // Beyond a few hundred metres only the outline counts.
+      const far = roadClear(road, x, z, 300) || lowGraphics();
+      /** One round thing of radius R beside (x, z), on a footing down to the lowest ground under it; false where it has no room. */
+      const one = (dx: number, dz: number, R: number, h: number, draw: (x: number, y: number, z: number) => void): boolean => {
+        const at = site(x + dx, z + dz, R, gap);
+        if (!at) return false;
+        sk.set(ST.CONC, 0x8e8c86);
+        sk.turned(x + dx, z + dz, [[R * 1.06, at.low - 3], [R * 1.06, at.y + 0.3], [R * 0.5, at.y + 0.35]], far ? 10 : 18);
+        draw(x + dx, at.y, z + dz);
+        ring(x + dx, z + dz, R * 1.06, h);
+        return true;
+      };
+      let R = 0;
+      if (what < 0.32) {
+        const h = 62 + s1 * 60;
+        const look = { kind: s2 < 0.5 ? 'brick' : 'concrete', hex: s2 < 0.5 ? 0xa0604a : 0xb0aca2, rings: s2 > 0.6, far } as const;
+        const stack = (dx: number, dz: number, f: number) => one(dx, dz, (3 + s1 * 1.6) * f, h * f, (a, y, b) => {
+          chimney(sk, a, y, b, h * f, (3 + s1 * 1.6) * f, look);
+          smoke.push({ x: a, y: y + h * f + 0.5, z: b, r: 2.1 * f, kind: 'smoke' });
+          if (env.night) lights.push([a, y + h * f + 1, b]);
+        });
+        if (!stack(0, 0, 1)) continue;
+        R = 5;
+        if (s3 < 0.6 && stack(20, 9, 0.72)) R = 27;
+      } else if (what < 0.52) {
+        const [h, Rt] = [74 + s1 * 26, 25 + s1 * 6];
+        const tower = (dx: number, dz: number, f: number) => one(dx, dz, Rt * f * 1.04, h * f, (a, y, b) => {
+          coolingTower(sk, a, y, b, h * f, Rt * f, s2 < 0.5 ? 0xb8b2a6 : 0xaaa8a2, far);
+          smoke.push({ x: a, y: y + h * f, z: b, r: Rt * 0.3 * f, kind: 'steam' });
+        });
+        if (!tower(0, 0, 1)) continue;
+        R = Rt;
+        if (s3 < 0.75 && tower(Rt * 2.5, 12, 0.94)) R = Rt * 3.6;
+      } else if (what < 0.68) {
+        const [h, yaw, hex] = [38 + s1 * 14, s2 * 6.28, [0xb8603c, 0x4f7a94, 0xc89a3c, 0x6a7a6a][Math.floor(s3 * 4)]];
+        const at = site(x, z, 34, gap);
+        if (!at) continue;
+        R = 34;
+        sk.base(x, (at.y + at.low) / 2, z, yaw);
+        // (Its legs go down as far as the ground does.)
+        sk.set(ST.CONC, 0x8e8c86);
+        for (const e of [-13, 13]) sk.box(e, (at.low - at.y) / 2 - 1.2, 0, 4, at.y - at.low + 4, h * 0.56);
+        gantry(sk, 26, h, 24, hex, far);
+        sk.base();
+        for (const e of [-13, 13]) for (const f of [-0.2, 0, 0.2]) if (!open && !roadClear(road, x, z, R + REACH)) solid(x + e * Math.cos(yaw) + f * h * Math.sin(yaw), z - e * Math.sin(yaw) + f * h * Math.cos(yaw), 2, 12);
+        if (env.night) lights.push([x, (at.y + at.low) / 2 + h + 4, z]);
+      } else if (what < 0.8) {
+        // A line of pylons, each where there is room for it.
+        const yaw = s1 * 6.28;
+        let got = 0;
+        for (const e of [-1, 0, 1]) {
+          const [a, b] = [x + Math.sin(yaw) * 120 * e, z + Math.cos(yaw) * 120 * e];
+          const at = site(a, b, 5, gap);
+          if (!at) continue;
+          sk.base(a, at.low + 0.5, b, yaw);
+          pylon(sk, 40, 0x7a8288);
+          sk.base();
+          ring(a, b, 4, 30);
+          got++;
+        }
+        if (!got) continue;
+        R = got > 1 ? 125 : 6;
+      } else if (what < 0.9) {
+        const [Rg, h] = [17 + s1 * 9, 24 + s1 * 10];
+        if (!one(0, 0, Rg * 1.08, h, (a, y, b) => gasHolder(sk, a, y, b, Rg, h, s2 < 0.5 ? 0x7f9488 : 0x9a7a62, 0.35 + s3 * 0.6, far))) continue;
+        R = Rg * 1.1;
+      } else {
+        const at = site(x, z, 24, gap);
+        if (!at) continue;
+        R = 24;
+        const yaw = s2 * 6.28;
+        sk.base(x, at.low + 0.3, z, yaw);
+        silos(sk, 5, 4.3, 30 + s1 * 10, 0xc4bca8, far);
+        sk.base();
+        if (!open && !roadClear(road, x, z, R + REACH)) for (let e = -3; e <= 2; e++) solid(x + e * 8.9 * Math.cos(yaw), z - e * 8.9 * Math.sin(yaw), 4.4, 30);
+      }
+      const at = { x, z, R };
+      stand.push(at);
+      put(at, sk, smoke, lights);
+      break;
+    }
   }
-  gb.surf = SURF.GRAIN;
 }
