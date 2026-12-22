@@ -14,7 +14,8 @@
 // What colour a tree wears follows the season the biome was dressed for:
 //   sakura  spring: blossom; summer: deep green; autumn: red-orange; winter: bare
 //   maple   spring: fresh green with red tips; summer: green; autumn: red; winter: bare
-//   sugi    dark blue-green all year (snow on it in winter)
+//   sugi    dark blue-green all year (duller, snow along its boughs in winter)
+//   bamboo, bushes  their plain cards; in winter dull, bowed and snow-laden (`snowBamboo`, `snowBushes`)
 
 import { noteCrown } from './canopy';
 import * as THREE from 'three';
@@ -300,10 +301,12 @@ export function sakuraShape(kind: SakuraKind, low: boolean): THREE.BufferGeometr
     col.push(k, k, k);
   };
   // Trunk and limbs: tubes with the bark running along them.
-  for (const limb of far ? plan.limbs.slice(0, 3) : plan.limbs) {
+  for (const [n, limb] of (far ? plan.limbs.slice(0, 3) : plan.limbs).entries()) {
     // The trunk is the thick one; the limbs make do with three sides.
     const sides = far || low ? 3 : limb.sides > 4 ? 5 : 3;
     let run = rnd() * 60;
+    // Far off the clumps hide all but the trunk and the first limb.
+    if (far && n > 1) continue;
     // Far off, every other knuckle of a limb is enough.
     const keep = limb.p.map((_, k) => k).filter((k) => !far || k % 2 === 0 || k === limb.p.length - 1);
     const points = keep.map((k) => limb.p[k]);
@@ -469,6 +472,14 @@ export function sugiCard(seed: number, col: number, col2: number, trunk: number,
         ctx.fillStyle = shade(rnd() < 0.5 ? a : b, light);
         ctx.fillRect(x - 1.2, yy - 1.2, 2.2 + rnd() * 2, 2 + rnd() * 3.5);
       }
+      // Snow lying along the bough's back, thickest toward its tip.
+      if (snow)
+        for (let u = 0.12; u < 1; u += 1.6 / reach) {
+          if (rnd() < 0.24) continue;
+          const l = 0.84 + rnd() * 0.14;
+          ctx.fillStyle = rgb(l * 0.95, l * 0.98, l);
+          ctx.fillRect(mid + side * u * reach - 1.2, y - 6.5 + u * u * droop, 2.6, 1.6 + u * 1.8 + rnd());
+        }
     }
   }
   // The leading shoot.
@@ -871,7 +882,112 @@ export function sakuraCards(b: Biome): THREE.Texture[] {
 /** Cards for the sugi (a little blue-green, snow on it in winter). */
 export function sugiCards(b: Biome): THREE.Texture[] {
   const snow = b.groundKind === 'snow';
-  return [sugiCard(b.seed + 24, 0x3a6a3e, 0x244e34, b.trunkColor, snow), sugiCard(b.seed + 25, 0x4a7a42, 0x2c5a36, b.trunkColor, snow)];
+  if (snow) return [sugiCard(b.seed + 24, 0x36503e, 0x243c32, b.trunkColor, true), sugiCard(b.seed + 25, 0x405a42, 0x2a4436, b.trunkColor, true)];
+  return [sugiCard(b.seed + 24, 0x3a6a3e, 0x244e34, b.trunkColor, false), sugiCard(b.seed + 25, 0x4a7a42, 0x2c5a36, b.trunkColor, false)];
+}
+
+/** Winter in the Japanese landscapes: the plain bamboo and bush cards know no season. */
+export const japanSnow = (b: Biome): boolean => b.family === 'japan' && b.groundKind === 'snow';
+
+/** A bamboo clump in winter (the size of textures.ts `bambooCard`): dull green, its canes bowed by the snow on their leaves. */
+function snowBambooCard(seed: number, col: number, col2: number): THREE.Texture {
+  const W = 256;
+  const H = 448;
+  const [c, ctx] = makeCanvas(W, H);
+  const rnd = mulberry32(seed);
+  const a = hex(col);
+  const d = hex(col2);
+  const cane = hex(0x5e6644);
+  const n = 12 + Math.floor(rnd() * 4);
+  const canes: [number, number][][] = [];
+  for (let k = 0; k < n; k++) {
+    const spread = (k / (n - 1)) * 2 - 1 + (rnd() - 0.5) * 0.25;
+    const top = 24 + Math.abs(spread) * 120 + rnd() * 60;
+    const pts: [number, number][] = [];
+    for (let i = 0; i <= 26; i++) {
+      const t = i / 26;
+      pts.push([W / 2 + spread * (14 + Math.pow(t, 1.8) * W * 0.32 + Math.pow(t, 6) * 18), H - t * (H - top) + Math.pow(t, 5) * (14 + 74 * Math.abs(spread))]);
+    }
+    canes.push(pts);
+  }
+  canes.forEach((pts, k) => {
+    ctx.strokeStyle = shade(cane, 0.6 + (((k * 7) % n) / n) * 0.45);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      ctx.lineWidth = 4 * (1 - (i / pts.length) * 0.65);
+      ctx.beginPath();
+      ctx.moveTo(...pts[i]);
+      ctx.lineTo(...pts[i + 1]);
+      ctx.stroke();
+    }
+  });
+  for (const pts of canes)
+    for (let i = 11; i < pts.length; i++) {
+      const [x, y] = pts[i];
+      for (let s = 0; s < 2; s++) {
+        const side = rnd() < 0.5 ? -1 : 1;
+        const light = 0.6 + (1 - y / H) * 0.35 + (rnd() - 0.5) * 0.3;
+        ctx.fillStyle = shade(rnd() < 0.5 ? a : d, light);
+        // Leaves hanging steeply, pressed together.
+        for (let f = 0; f < 4; f++) {
+          const len = 8 + rnd() * 7;
+          ctx.save();
+          ctx.translate(x + side * 1.5, y);
+          ctx.rotate(side > 0 ? 0.45 + f * 0.25 + rnd() * 0.2 : Math.PI - 0.45 - f * 0.25 - rnd() * 0.2);
+          ctx.beginPath();
+          ctx.ellipse(len / 2, 0, len / 2, 1.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        // A pad of snow on the spray.
+        if (rnd() < 0.62) {
+          const l = 0.86 + rnd() * 0.12;
+          ctx.fillStyle = rgb(l * 0.95, l * 0.98, l);
+          ctx.beginPath();
+          ctx.ellipse(x + side * (3 + rnd() * 3), y - 1.5, 5 + rnd() * 3.5, 2 + rnd() * 1.4, side * 0.35, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  return card(c);
+}
+export function snowBamboo(b: Biome): THREE.Texture[] {
+  return [snowBambooCard(b.seed + 16, 0x4a5c3c, 0x34462f), snowBambooCard(b.seed + 17, 0x42543a, 0x2e402e)];
+}
+
+/** A bush under snow (the size of textures.ts `shrubCard`): brown twigs, a few dull leaves, a white cap. */
+function snowBushCard(seed: number, col: number): THREE.Texture {
+  const W = 128;
+  const H = 128;
+  const [c, ctx] = makeCanvas(W, H);
+  const rnd = mulberry32(seed);
+  const a = hex(col);
+  ctx.strokeStyle = rgb(0.3, 0.23, 0.18);
+  for (let i = 0; i < 26; i++) {
+    ctx.lineWidth = 1 + rnd();
+    ctx.beginPath();
+    ctx.moveTo(W / 2 + (rnd() - 0.5) * 12, H);
+    ctx.lineTo(W / 2 + (rnd() - 0.5) * 106, H - 26 - rnd() * 48);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 620; i++) {
+    const ang = Math.PI + rnd() * Math.PI;
+    const rr = Math.sqrt(rnd());
+    const y = H - 6 + Math.sin(ang) * rr * 66;
+    ctx.fillStyle = shade(rnd() < 0.45 ? hex(0x6a5a48) : a, 0.6 + ((H - y) / H) * 0.4 + (rnd() - 0.5) * 0.35);
+    ctx.fillRect(W / 2 + Math.cos(ang) * rr * 56, y, 2 + rnd() * 2, 2);
+  }
+  // Snow over the crown: heavy on top, broken lower down.
+  for (let i = 0; i < 420; i++) {
+    const ang = Math.PI * (1.06 + rnd() * 0.88);
+    const rr = 1 - rnd() * rnd() * 0.5;
+    const l = 0.84 + rnd() * 0.14;
+    ctx.fillStyle = rgb(l * 0.95, l * 0.98, l);
+    ctx.fillRect(W / 2 + Math.cos(ang) * rr * 56 - 2, H - 8 + Math.sin(ang) * rr * 68, 3 + rnd() * 4, 2 + rnd() * 1.5);
+  }
+  return card(c);
+}
+export function snowBushes(b: Biome): THREE.Texture[] {
+  return [snowBushCard(b.seed + 7, 0x46503c), snowBushCard(b.seed + 8, 0x525040)];
 }
 
 /** Cards for the Japanese maple that stands in for the broadleaf kind. */

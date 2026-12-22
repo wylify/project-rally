@@ -8,9 +8,9 @@
 import { SURF } from './atlas';
 import { stream } from './noise';
 import type { FabricRoad, Plot } from './fabric';
-import { gable, hisashi, koshi, mixc, mul, SNOW, walls } from './nipponHouses';
+import { gable, hisashi, koshi, mixc, mul, slat3, SNOW, walls } from './nipponHouses';
 import { gasLamp } from './nipponFixtures';
-import { drawOnsenHouse } from './onsenHouses';
+import { dressBehind, drawOnsenHouse } from './onsenHouses';
 import { drawOnsenProp } from './onsenProps';
 import { gardenTrees } from './nipponTrees';
 import { toWorld } from './townKit';
@@ -74,7 +74,7 @@ function mushiko(k: Kit, x: number, y: number, zf: number, w: number, h: number,
   win.box(x, y, zf + 0.02, w, h, 0.03, light);
   gb.surf = SURF.PLASTER;
   const n = Math.max(3, Math.round(w / 0.22));
-  for (let i = 0; i <= n; i++) gb.box(x - w / 2 + (i * w) / n, y, zf + 0.06, 0.1, h, 0.06, plaster);
+  for (let i = 0; i <= n; i++) slat3(gb, x - w / 2 + (i * w) / n, y, zf + 0.06, 0.1, h, 0.06, plaster);
   gb.box(x, y + h / 2 + 0.06, zf + 0.06, w + 0.2, 0.12, 0.08, plaster);
   gb.box(x, y - h / 2 - 0.06, zf + 0.06, w + 0.2, 0.12, 0.08, plaster);
 }
@@ -143,7 +143,7 @@ function koshiya(k: Kit, p: Plot, bp: BuildingPart, full: boolean, r: () => numb
     if (rich()) inuyarai(gb, lw > 0.8 ? lw : w - 1, zf);
     // The lantern at the door: the house's name on it, lit after dark (lantern blocks only).
     if (lit && (ochaya || r() < 0.45)) chochin(k, dx + ds * (dw / 2 + 0.35), 2.45, zf + 0.45, ochaya || r() < 0.4, ochaya ? 1.25 : 1);
-  }
+  } else dressBehind(k, bp, ST, 0x2a1e16, roof);
   gable(gb, w, d, h, Math.min(1.6, d * 0.16), 0.75, 0.06, true, roof, tileSurf(k), plaster, SURF.PLASTER);
   void night;
 }
@@ -205,7 +205,7 @@ function sakaya(k: Kit, p: Plot, bp: BuildingPart, full: boolean, r: () => numbe
     gb.cylinder(w / 4, zf + 1.05, 0.42, ST - 0.25, ST + 0.38, ball, 0, ball, 8);
     gb.cylinder(w / 4, zf + 1.05, 0.3, ST - 0.4, ST - 0.25, mul(ball, 0.85), 0, ball, 8);
     if (lanternsAt(p.district, p.i)) chochin(k, w / 4 - 1.5, 2.4, zf + 0.5, false, 1.2);
-  }
+  } else dressBehind(k, bp, ST, 0x2a1e16, roof);
   gable(gb, w, d, h, Math.min(1.8, d * 0.16), 0.8, 0.06, true, roof, tileSurf(k), 0xf0ece2, SURF.PLASTER);
 }
 
