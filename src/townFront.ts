@@ -10,7 +10,7 @@
 // things share, so they stand on the same surface.
 
 import { SURF } from './atlas';
-import type { Plot } from './fabric';
+import type { FabricRoad, Plot } from './fabric';
 import type { GB } from './structures';
 import type { PlotLayout } from './townKit';
 import { accessOf, boxesMeet, flightBox, frontY, hasFront, setbackAt, toLocal, toWorld, townLog } from './townKit';
@@ -28,7 +28,7 @@ const mul = (hex: number, k: number): number => {
 };
 
 /** How far a plot's forecourt runs on past its ends (half the gap to a neighbour in line with it). */
-function reach(p: Plot, fronts: Plot[]): [number, number] {
+export function reach(p: Plot, fronts: Plot[]): [number, number] {
   let left = 0;
   let right = 0;
   for (const q of fronts) {
@@ -56,16 +56,12 @@ export function frontage(k: Kit, plots: Plot[], lays: Map<number, PlotLayout>): 
   }
 }
 
-function forecourt(k: Kit, p: Plot, x0: number, x1: number): void {
-  const { gb, road } = k;
-  const jp = k.fam === 'japan';
-  const paving = jp ? 0x9a968c : 0x8e8c88;
-  const kerb = mul(paving, 1.16);
+/** Columns of points across a forecourt, each from the kerb to the plot's front, and `set`, the depth there. */
+type Columns = { set: number; pts: V3[] }[];
+
+export function forecourtColumns(p: Plot, road: FabricRoad, x0: number, x1: number): Columns {
   const n = Math.max(1, Math.ceil((x1 - x0) / 2));
-  const G = (x: number, z: number) => road.heightAt(x, z);
-  // Columns across the front: from the kerb (u = 0) to the plot's front (u = 1).
-  const cols: { set: number; pts: V3[] }[] = [];
-  const bands = [0, 0.3];
+  const cols: Columns = [];
   for (let c = 0; c <= n; c++) {
     const lx = x0 + ((x1 - x0) * c) / n;
     const set = setbackAt(p, road, lx);
@@ -79,10 +75,12 @@ function forecourt(k: Kit, p: Plot, x0: number, x1: number): void {
     }
     cols.push({ set, pts });
   }
-  void bands;
-  gb.at(0, 0, 0, 0);
-  gb.surf = SURF.CONCRETE;
-  for (let c = 0; c < n; c++) {
+  return cols;
+}
+
+/** The pieces a forecourt is paved with (stonePaving.ts keeps the ground under the same ones). */
+export function forecourtPieces(cols: Columns, each: (a: V3, b: V3, c: V3, d: V3, kerb: boolean, col: number) => void): void {
+  for (let c = 0; c + 1 < cols.length; c++) {
     const A = cols[c];
     const B = cols[c + 1];
     if (A.set < 0.25 || B.set < 0.25) continue;
@@ -93,8 +91,26 @@ function forecourt(k: Kit, p: Plot, x0: number, x1: number): void {
       const a1 = A.pts[Math.round(((j + 1) * (A.pts.length - 1)) / (m - 1))];
       const b0 = B.pts[Math.round((j * (B.pts.length - 1)) / (m - 1))];
       const b1 = B.pts[Math.round(((j + 1) * (B.pts.length - 1)) / (m - 1))];
-      gb.quadW(a0, b0, b1, a1, j === 0 ? kerb : paving);
+      each(a0, b0, b1, a1, j === 0, c);
     }
+  }
+}
+
+function forecourt(k: Kit, p: Plot, x0: number, x1: number): void {
+  const { gb, road } = k;
+  const jp = k.fam === 'japan';
+  const paving = jp ? 0x9a968c : 0x8e8c88;
+  const kerb = mul(paving, 1.16);
+  const G = (x: number, z: number) => road.heightAt(x, z);
+  const cols = forecourtColumns(p, road, x0, x1);
+  const n = cols.length - 1;
+  gb.at(0, 0, 0, 0);
+  gb.surf = SURF.CONCRETE;
+  forecourtPieces(cols, (a, b, c, d, first) => gb.quadW(a, b, c, d, first ? kerb : paving));
+  for (let c = 0; c < n; c++) {
+    const A = cols[c];
+    const B = cols[c + 1];
+    if (A.set < 0.25 || B.set < 0.25) continue;
     // The kerb's face down to the road.
     const a = A.pts[0];
     const b = B.pts[0];

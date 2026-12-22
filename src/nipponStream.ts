@@ -631,6 +631,34 @@ export function creekWalkY(h: StreamHost, x: number, z: number): number {
   return y;
 }
 
+/** The rows of the paved cap beyond a run's end (m out from its face; past `S_CAP` it goes on over the ground, not at a road). */
+export const CAP_ROWS = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + 1, S_CAP + 2, S_CAP + S_CAP_VERGE];
+
+/** A point of that cap: `lat` across the flow, `along` out from the face (nipponStreet.ts draws it from these). */
+export function capPoint(road: StreamHost['road'], run: CreekRun, k: number, dir: -1 | 1, lat: number, along: number, up = 0): [number, number, number] {
+  const q = run.pts[k];
+  const x = q.x + run.nx[k] * lat + run.nz[k] * along * dir;
+  const z = q.z + run.nz[k] * lat - run.nx[k] * along * dir;
+  const near = road.nearestIndex(x, z);
+  const onRoad = near >= 0 && road.distanceToRoad(x, z) < road.halfAt(near) + (run.ends[dir < 0 ? 0 : 1] === 'road' ? 1.0 : -0.1);
+  return [x, road.heightAt(x, z) + (onRoad ? -0.06 : along > S_CAP ? 0.11 : 0.07) + up, z];
+}
+
+/** The pieces a run's end is paved with. */
+export function capPieces(road: StreamHost['road'], run: CreekRun, k: number, dir: -1 | 1, each: (a: [number, number, number], b: [number, number, number], c: [number, number, number], d: [number, number, number], row: number) => void): void {
+  const [left, right] = creekReach(run, k);
+  const nCol = Math.max(3, Math.ceil((left + right) / 1.3));
+  for (let j = 0; j + 1 < CAP_ROWS.length; j++) {
+    if (CAP_ROWS[j] >= S_CAP && run.ends[dir < 0 ? 0 : 1] === 'road') continue;
+    for (let c = 0; c < nCol; c++) {
+      const l0 = -right + ((left + right) * c) / nCol;
+      const l1 = -right + ((left + right) * (c + 1)) / nCol;
+      const P = (l: number, a: number) => capPoint(road, run, k, dir, l, a);
+      each(P(l0, CAP_ROWS[j]), P(l1, CAP_ROWS[j]), P(l1, CAP_ROWS[j + 1]), P(l0, CAP_ROWS[j + 1]), j);
+    }
+  }
+}
+
 /** Is (x, z) in the creek's channel itself (kerb to kerb, end faces to end faces), grown by `margin`? */
 export function inChannel(h: StreamHost, x: number, z: number, margin = 0): boolean {
   const c = cacheOf(h.road);

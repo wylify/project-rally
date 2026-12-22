@@ -25,7 +25,7 @@ import { Drape, onGround, ROAD_LIFT, type DV, type HeightSource } from './ground
 import { stream } from './noise';
 import { chochin, willow } from './nipponOldMesh';
 import { lanternsAt } from './nipponOld';
-import { bridgeDeck, creekBridges, creekReach, creekCovers, creekRuns, inChannel, h32, pavedAt, S_BRIDGE, S_CAP_VERGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
+import { bridgeDeck, creekBridges, creekReach, capPieces, capPoint, CAP_ROWS, creekCovers, creekRuns, inChannel, h32, pavedAt, S_BRIDGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
 import { onsenLook, type OnsenLook } from './districts';
 import { evening, groundPool, streak } from './onsenGlow';
 import { deepSnow, type Snow, snowCap, snowOf, snowRoll } from './onsenHouses';
@@ -595,7 +595,6 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
   const { gb, road } = h;
   const f = frame(run, k);
   const W = S_WATER / 2;
-  const G = (x: number, z: number) => road.heightAt(x, z);
   // The face, toward the creek (its normal points back along the run).
   const face = (lat: number, y: number): V3 => at(f, lat, y);
   const fq = (p0: V3, p1: V3, p2: V3, p3: V3, hex: number, kk = 1) => {
@@ -607,26 +606,15 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
   fq(face(S_EDGE, f.y - S_BED - 0.3), face(-S_EDGE, f.y - S_BED - 0.3), face(-S_EDGE, top), face(S_EDGE, top), BANK, 0.9);
   // The kerb's top along the face.
   gb.surf = SURF.STONE;
-  const cap = (lat: number, along: number, up = 0): V3 => {
-    const p = at(f, lat, 0, along * dir);
-    const near = road.nearestIndex(p[0], p[2]);
-    const onRoad = near >= 0 && road.distanceToRoad(p[0], p[2]) < road.halfAt(near) + (kind === 'road' ? 1.0 : -0.1);
-    return [p[0], G(p[0], p[2]) + (onRoad ? -0.06 : along > S_CAP ? 0.11 : 0.07) + up, p[2]];
-  };
-  // The cap: paved as wide as the walks, out S_CAP beyond the face (it covers the ground the drawing lowers).
+  const cap = (lat: number, along: number, up = 0): V3 => capPoint(road, run, k, dir, lat, along, up);
+  // The cap: paved as wide as the walks, out S_CAP beyond the face, and on over the ground there (not under the road).
   const [left, right] = creekReach(run, k);
-  const nCol = Math.max(3, Math.ceil((left + right) / 1.3));
-  const steps = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + 1, S_CAP + 2, S_CAP + S_CAP_VERGE];
+  const steps = CAP_ROWS;
+  gb.surf = SURF.STONE;
+  capPieces(road, run, k, dir, (p, q, r, t, row) => gb.paveW(p, q, r, t, row === 0 ? KERB : WALK));
   for (let j = 0; j + 1 < steps.length; j++) {
-    // (Paved on beyond the cap too, over ground that may be drawn lowered; not under the road.)
-    const verge = steps[j] >= S_CAP;
-    if (verge && kind === 'road') continue;
+    if (steps[j] >= S_CAP && kind === 'road') continue;
     gb.surf = SURF.STONE;
-    for (let c = 0; c < nCol; c++) {
-      const l0 = -right + ((left + right) * c) / nCol;
-      const l1 = -right + ((left + right) * (c + 1)) / nCol;
-      gb.paveW(cap(l0, steps[j]), cap(l1, steps[j]), cap(l1, steps[j + 1]), cap(l0, steps[j + 1]), j === 0 ? KERB : WALK);
-    }
     for (const v of run.side === 0 ? [-right, left] : [run.side > 0 ? left : -right]) {
       if (kind === 'road' && steps[j] > 1.5) continue;
       const w = v - Math.sign(v) * 0.2;

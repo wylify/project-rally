@@ -3,6 +3,7 @@
 import './_headless.ts';
 import { boxesMeet, townLog } from '../src/townKit.ts';
 import { Nippon } from '../src/nippon.ts';
+import { GB } from '../src/structures.ts';
 import { SURF } from '../src/atlas.ts';
 import { pavingAt } from '../src/stonePaving.ts';
 import { inChannel } from '../src/nipponStream.ts';
@@ -53,14 +54,30 @@ export function drawnOf(t: Road_): (x: number, z: number) => number {
   };
 }
 
+// TAG=1: which function drew each piece (slow).
+const tags = new Map<string, string>();
+const tagKey = (x: number, z: number) => `${x.toFixed(1)},${z.toFixed(1)}`;
+if (Deno.env.get('TAG')) {
+  const triW = GB.prototype.triW;
+  GB.prototype.triW = function (a, b, c, hex, k) {
+    const at = (new Error().stack ?? '').split('\n').slice(2, 9).map((l) => l.trim().split(' ')[1]).filter((n) => n && !/GB\.|^file/.test(n));
+    tags.set(tagKey((a[0] + b[0] + c[0]) / 3, (a[2] + b[2] + c[2]) / 3), at.slice(0, 3).join('<'));
+    return triW.call(this, a, b, c, hex, k);
+  };
+}
+
 /** Builds the set pieces over samples [a, b] and gives their meshes. */
 export function builtOver(t: Road_, biome: Road_, seed: number, a: number, b: number): Set<Group_> {
   const out = new Set<Group_>();
+  townLog.on = true;
+  townLog.flights.length = 0;
+  townLog.things.length = 0;
   const sp = new Nippon(t, biome, seed) as Road_;
   for (let i = a; i < b + 200; i += 40) {
     sp.update(0.016, Math.min(i, t.length - 1), { x: 0, y: 0, z: 0 });
     sp.forEachBuilt((s: { group: Group_ }) => out.add(s.group));
   }
+  townLog.on = false;
   return out;
 }
 
@@ -103,8 +120,10 @@ export function groundFaults(t: Road_, groups: Iterable<Group_>, a: number, b: n
         const x = P[A] * p + P[B] * s + P[C] * r, y = P[A + 1] * p + P[B + 1] * s + P[C + 1] * r, z = P[A + 2] * p + P[B + 2] * s + P[C + 2] * r;
         most = Math.max(most, mesh(x, z) - y);
       }
+      // (A slab under a house on a plot behind the front row.)
+      if (t.fabricIndex.plotsNear(cx, cz, 0).some((q: { row: number }) => q.row > 0)) continue;
       if (l / 2 < 1.6 && most < 0.1 && Number.isNaN(pavingAt(t, cx, cz))) continue;
-      if (most > 0.02 && most < 1) slivers.push(`over ${most.toFixed(2)} @${i} out ${out(cx, cz, i).toFixed(1)} surf ${cell.array[A / 3]} area ${(l / 2).toFixed(1)} plan ${(pavingAt(t, cx, cz) - (P[A + 1] + P[B + 1] + P[C + 1]) / 3).toFixed(2)} (${cx.toFixed(1)},${cz.toFixed(1)})`);
+      if (most > 0.02 && most < 1) slivers.push(`over ${most.toFixed(2)} @${i} out ${out(cx, cz, i).toFixed(1)} surf ${cell.array[A / 3]} area ${(l / 2).toFixed(1)} plan ${(pavingAt(t, cx, cz) - (P[A + 1] + P[B + 1] + P[C + 1]) / 3).toFixed(2)} (${cx.toFixed(1)},${cz.toFixed(1)}) ${tags.get(tagKey(cx, cz)) ?? ''}`);
     }
   });
   // Dips: one per place.

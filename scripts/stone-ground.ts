@@ -15,7 +15,7 @@ const tell = (id: string, r: ReturnType<typeof groundFaults>) => {
   sum.stone += r.stone;
   sum.slivers += r.slivers.length;
   sum.dips += r.pits.length;
-  if (r.slivers.length + r.pits.length) console.log(`${id}: ${r.stone} m\n   ${[...r.slivers.slice(0, 6), ...r.pits.slice(0, 6)].join('\n   ')}`);
+  if (r.slivers.length + r.pits.length) console.log(`${id}: ${r.stone} m\n   ${[...r.slivers.slice(0, 40), ...r.pits.slice(0, 40)].join('\n   ')}`);
 };
 for (let s = lo; s <= hi; s++) {
   const land = s % 2 ? 'sakura' : 'touge';
