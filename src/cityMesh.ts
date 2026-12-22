@@ -4,7 +4,9 @@
 // megacity kit (package C2) replaces.
 
 import * as THREE from 'three';
+import { SURF } from './atlas';
 import type { CityLot } from './cityBlocks';
+import { addCityGround } from './cityGround';
 import { UNDER } from './expressway';
 import { ROAD_LIFT, onGround } from './ground';
 import { mulberry32 } from './noise';
@@ -132,32 +134,7 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
     if (m) root.add(m);
   };
 
-  // ---- the streets between the blocks (the driven road is laid over them), and paving on the blocks
-  {
-    const q = new Quads();
-    const pave = new THREE.Color(0x85858a);
-    const lines = (axis: 'x' | 'z') => city.streets.filter((s) => s.axis === axis).sort((p, r) => p.at - r.at);
-    const X = lines('z');
-    const Z = lines('x');
-    for (let a = 0; a + 1 < X.length; a++)
-      for (let c = 0; c + 1 < Z.length; c++) {
-        const [x0, x1, z0, z1] = [X[a].at + X[a].half, X[a + 1].at - X[a + 1].half, Z[c].at + Z[c].half, Z[c + 1].at - Z[c + 1].half];
-        q.quad([x0, city.y + 0.012, z1], [x1, city.y + 0.012, z1], [x1, city.y + 0.012, z0], [x0, city.y + 0.012, z0], pave, 0.94 + 0.12 * ((a * 7 + c * 3) % 5) / 4);
-      }
-    const col = new THREE.Color(b.roadColor).multiplyScalar(0.92);
-    const y = city.y + 0.012;
-    for (const s of city.streets) {
-      const [lo, hi] = s.axis === 'z' ? [city.box[2], city.box[3]] : [city.box[0], city.box[1]];
-      const n = Math.ceil((hi - lo) / 40);
-      for (let k = 0; k < n; k++) {
-        const p = lo + ((hi - lo) * k) / n;
-        const e = lo + ((hi - lo) * (k + 1)) / n;
-        const [x0, x1, z0, z1] = s.axis === 'z' ? [s.at - s.half, s.at + s.half, p, e] : [p, e, s.at - s.half, s.at + s.half];
-        q.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], col);
-      }
-    }
-    add(q, onGround(retroMaterial(), 1));
-  }
+  addCityGround(root, stage, { pave: 0x9a9690, pave2: 0x908c88, kerb: 0xb4b0a8, surf: SURF.CONCRETE, steps: 0xa09c94 });
 
   // ---- gray boxes
   {
@@ -179,8 +156,8 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
       for (const l of list) {
         const t = 0.62 + ((l.seed % 97) / 97) * 0.36;
         col.setRGB(t, t * 0.99, t * (0.96 + ((l.seed % 13) / 13) * 0.07));
-        q.box(l.x, l.z, l.hx, l.hz, city.y - 0.2, city.y + l.h, col, roof, BAY);
-        if (glow && !l.low) lit.box(l.x, l.z, l.hx, l.hz, city.y - 0.2, city.y + l.h, white, white, BAY, 0.03);
+        q.box(l.x, l.z, l.hx, l.hz, l.lo - 0.4, l.y + l.h, col, roof, BAY);
+        if (glow && !l.low) lit.box(l.x, l.z, l.hx, l.hz, l.lo - 0.4, l.y + l.h, white, white, BAY, 0.03);
       }
       add(q, wall);
       if (glow) add(lit, glow);
@@ -194,13 +171,13 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
     const band = new THREE.Color(0xd06a2a);
     for (const r of city.barriers) {
       const edge = r.side < 0 ? stage.walls.left : stage.walls.right;
-      ribbonWall(q, stage, r.side, r.a, r.b, (i) => edge[i], 0.35, () => city.y - 0.1, () => city.y + 0.75, conc);
-      ribbonWall(q, stage, r.side, r.a, r.b, (i) => edge[i], 0.35, () => city.y + 0.75, () => city.y + 1, band);
+      ribbonWall(q, stage, r.side, r.a, r.b, (i) => edge[i], 0.35, (i) => stage.ys[i] - 0.4, (i) => stage.ys[i] + 0.75, conc);
+      ribbonWall(q, stage, r.side, r.a, r.b, (i) => edge[i], 0.35, (i) => stage.ys[i] + 0.75, (i) => stage.ys[i] + 1, band);
     }
     // Across both ends.
     for (const i of [stage.walls.from, stage.walls.to]) {
       const s = i === stage.walls.from ? -1 : 1;
-      q.turned(stage.xs[i] + stage.dxs[i] * s * 0.2, stage.zs[i] + stage.dzs[i] * s * 0.2, stage.dxs[i], stage.dzs[i], (stage.walls.left[i] + stage.walls.right[i]) + 0.6, 0.4, city.y - 0.1, city.y + 1, band);
+      q.turned(stage.xs[i] + stage.dxs[i] * s * 0.2, stage.zs[i] + stage.dzs[i] * s * 0.2, stage.dxs[i], stage.dzs[i], (stage.walls.left[i] + stage.walls.right[i]) + 0.6, 0.4, stage.ys[i] - 0.4, stage.ys[i] + 1, band);
     }
     add(q, plain);
   }

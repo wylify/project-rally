@@ -1406,7 +1406,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     // Wet roads (and ice) pick up sky reflections; tarmac most of all.
     const tarmac = b.roadKind === 'tarmac';
     const sheen = Math.max((b.wet ?? 0) * (tarmac ? 0.5 : 0.35), b.ice ? 0.12 : 0, tarmac ? 0.05 : 0);
-    const roadMat = onGround(retroMaterial({ map: T.roadTexture(b.seed + 1, b.roadKind), texGain: 1.65, roadEdge: true, reflect: sheen, spec: sheen * 1.4 + (tarmac ? 0.1 : 0), gloss: 40 }), 2);
+    const roadMat = onGround(retroMaterial({ map: T.roadTexture(b.seed + 1, b.roadKind), texGain: 1.65, roadEdge: !stage.city, reflect: sheen, spec: sheen * 1.4 + (tarmac ? 0.1 : 0), gloss: 40 }), 2);
     const townMat = stage.town && !tarmac && b.roadKind !== 'snow' ? onGround(retroMaterial({ map: T.roadTexture(b.seed + 2, 'tarmac'), texGain: 1.65, roadEdge: true, reflect: Math.max(0.05, (b.wet ?? 0) * 0.5), spec: 0.12 + (b.wet ?? 0) * 0.6, gloss: 40 }), 2) : roadMat;
     const piece = 60; // rows per mesh: each is a draw call
     const kindMats = new Map<string, THREE.Material>();
