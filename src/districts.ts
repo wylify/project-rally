@@ -24,7 +24,7 @@ const TOWN_PACE_SALT = 0x5f03d746;
 /** The lands that may roll the all-town pace, and how often (a share of their seeds). */
 const TOWN_PACE: Partial<Record<string, number>> = { sakura: 0.08 };
 /** The onsen valley: the lands that may roll it, and how often. A stream of its own, before every other roll. */
-const VALLEY_SALT = 0x6b8b4567;
+const VALLEY_SALT = 0xc649ae5b;
 const VALLEY_PACE: Partial<Record<string, number>> = { sakura: 0.08, touge: 0.08 };
 /** Its street is an onsen street; a longer one passes a temple ground or a festival square halfway. */
 const VALLEY_MIDDLE: Partial<Record<DistrictKind, number>> = { matsuri: 1, shrine: 0.8, oldtown: 0.7 };

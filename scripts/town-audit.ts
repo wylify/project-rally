@@ -132,6 +132,7 @@ function drawn(st: Stage): void {
 }
 
 /** The stone streets (stoneStreet.ts): how level and wide they are, and grass or ground over the paving drawn beside them. */
+import { PAVEMENT, pavingAt } from '../src/stonePaving.ts';
 import { streetFaults } from './_street.ts';
 import { SURF } from '../src/atlas.ts';
 import { isOld } from '../src/nipponOld.ts';
@@ -180,6 +181,8 @@ function streets(id: string, land: string, st: Stage): void {
         const x = P[a * 3] * p + P[b * 3] * q + P[c * 3] * r, y = P[a * 3 + 1] * p + P[b * 3 + 1] * q + P[c * 3 + 1] * r, z = P[a * 3 + 2] * p + P[b * 3 + 2] * q + P[c * 3 + 2] * r;
         most = Math.max(most, drawnGround(st, x, z) - y);
       }
+      // (A small stone top with no paving planned there: a plinth or a step set into a slope, not a walk.)
+      if (l / 2 < 1.6 && most < 0.1 && Number.isNaN(pavingAt(st as never, cx, cz))) continue;
       if (most > 0.02 && most < 1) {
         over++;
         if (stoneEx.length < 30) stoneEx.push(`${id}: ground ${most.toFixed(2)} over paving at sample ${i}, ${(st.distanceToRoad(cx, cz) - st.halfAt(i)).toFixed(1)} m off the road, surf ${cell.array[a]} area ${(l / 2).toFixed(1)}`);
@@ -341,8 +344,8 @@ if (creekLands.length) {
     };
     // Ground drawn well under where the car drives, with nothing of the creek's paving over it.
     const pit = (x: number, z: number) => {
-      // (Another creek's cap and the paving beyond it may lie here.)
-      if (creekCovers(h, x, z, 2.9) || st.distanceToRoad(x, z) < st.halfAt(st.nearestIndex(x, z)) + 1) return;
+      // (Another creek's cap and the paving beyond it may lie here, or the pavement along the street.)
+      if (creekCovers(h, x, z, 2.9) || st.distanceToRoad(x, z) < st.halfAt(st.nearestIndex(x, z)) + (st.pavedAt?.(st.nearestIndex(x, z)) ? PAVEMENT : 1)) return;
       // (A plot, or the forecourt drawn before its front, covers it.)
       if (st.fabric!.plots.some((p) => {
         const dx = x - p.x, dz = z - p.z;

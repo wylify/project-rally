@@ -94,6 +94,8 @@ export const TRACKS: TrackSpec[] = [
   base({ id: 'sakura-lanes', name: 'Lantern Lanes', biome: 'sakura', season: 'autumn', seed: 3015628, length: 3745, twist: 0.887, elevation: 0.444, climb: 0, width: [3.439, 4.03], town: -1, farms: 0.541, bridges: 0, jumps: 0, puddles: 0.747, ditch: 0.046, viaducts: 1, hilltop: true, pace: 'core' }),
   base({ id: 'sakura-paddies', name: 'Paddy Terraces', biome: 'sakura', season: 'summer', seed: 3010152, length: 4106, twist: 0.045, elevation: 0.769, climb: 0, width: [3.331, 3.997], town: -1, farms: 0.446, bridges: 1, jumps: 1, puddles: 0.402, ditch: 0.678, viaducts: 1, hilltop: true, pace: 'crescendo' }),
   base({ id: 'sakura-oldtown', name: 'Yukemuri Old Town', biome: 'sakura', season: 'spring', seed: 167, length: 2802, twist: 0.138, elevation: 0.753, climb: 0, width: [2.781, 3.388], town: -1, farms: 0.242, bridges: 2, jumps: 1, puddles: 0.793, ditch: 0.476, pace: 'town' }),
+  base({ id: 'sakura-yukiakari', name: 'Yukiakari Onsen', biome: 'sakura', season: 'winter', seed: 377, length: 2939, twist: 0.251, elevation: 0.921, climb: 0, width: [3.47, 3.861], town: -1, farms: 0.524, bridges: 0, jumps: 0, puddles: 0.817, ditch: 0.081, hilltop: true, pace: 'onsen', time: 'night', weather: 'clear' }),
+  base({ id: 'touge-kohaku', name: 'Kohaku Valley', biome: 'touge', season: 'autumn', seed: 337, length: 2887, twist: 0.751, elevation: 1.098, climb: 212, width: [3.24, 3.753], town: -1, farms: 0.162, bridges: 1, jumps: 0, puddles: 0.67, ditch: 0.667, pace: 'onsen', time: 'sunset', weather: 'clear' }),
 ];
 
 /** What each fixed stage is built to: twistiness, elevation and hairpin width
@@ -142,6 +144,8 @@ export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
   'sakura-lanes': [5, 2],
   'sakura-paddies': [1, 3],
   'sakura-oldtown': [1, 3],
+  'sakura-yukiakari': [2, 4],
+  'touge-kohaku': [4, 4],
 };
 
 /** The levels a spec gets when none are chosen: from the table for a fixed
@@ -298,6 +302,8 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
     // Japan's roads are sealed all the way: no gravel sections (rolled above, then dropped).
     if (b.family === 'japan') delete spec.surfaces;
     if (f.season) spec.season = f.season;
+    // (No ski run down through an onsen valley's town.)
+    if (f.pace === 'onsen') delete spec.ski;
     // A harbour: quays and low ground at the water, no cliffs.
     if (spec.coast) spec.coast = { ...spec.coast, cliffs: Math.min(spec.coast.cliffs, 0.08) };
     // Touge: a ladder of hairpins up to the pass top, where there is one.

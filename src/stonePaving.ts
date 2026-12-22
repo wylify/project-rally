@@ -54,7 +54,8 @@ export function pavingAt(road: PavedRoad, x: number, z: number): number {
       continue;
     }
     if (lz < 0 || Math.abs(lx) > p.w / 2 + 3 || lz > p.d / 2 + setbackAt(p, road, lx)) continue;
-    y = Math.min(y, frontY(p, road, x, z));
+    // (Drawn in flat pieces: between their corners a little lower than its level here.)
+    y = Math.min(y, frontY(p, road, x, z) - 0.1);
   }
   if (road.creekHost) {
     const w = creekWalkY(road.creekHost, x, z);

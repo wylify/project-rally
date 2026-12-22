@@ -415,7 +415,9 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
     const x0 = road.xs[i] + dx * 6;
     const z0 = road.zs[i] + dz * 6;
     let ok = len;
-    for (let s = 10; s <= len; s += 5) {
+    // (In an old quarter its creek may cross right at the mouth.)
+    if (o.blocked && OLD_ROWS.has(districtAt(at(i), i)?.kind ?? '')) for (let s = 0; s < 10; s += 1.5) for (const q of [-3.4, 0, 3.4]) if (o.blocked(x0 + dx * s + dz * q, z0 + dz * s - dx * q)) ok = 0;
+    for (let s = 10; ok && s <= len; s += 5) {
       const x = x0 + dx * s;
       const z = z0 + dz * s;
       if (road.distanceToRoad(x, z) < road.halfAt(i) + 4 || wet(x, z) || o.blocked?.(x, z)) {
