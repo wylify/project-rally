@@ -61,10 +61,10 @@ export function pickCar(x: number, z: number, fam: Family): CarPick {
 
 type V3 = [number, number, number];
 type Pt = [number, number];
-type Paint = [number, Surf];
+export type Paint = [number, Surf];
 
 /** A cross-section at z: the right half of its outline (x >= 0), from the underside's middle up over the side to the top's middle. */
-interface Station {
+export interface Station {
   z: number;
   p: Pt[];
 }
@@ -100,7 +100,7 @@ function ring(s: Station): V3[] {
 }
 
 /** Skins the stations (rear to front); `col(segment, edge)` paints a face, `edge` counting the right half from the underside. */
-function loft(g: GB, sts: Station[], col: (seg: number, edge: number) => Paint, caps: [boolean, boolean] = [true, true]): void {
+export function loft(g: GB, sts: Station[], col: (seg: number, edge: number) => Paint, caps: [boolean, boolean] = [true, true]): void {
   const rings = sts.map(ring);
   const n = rings[0].length;
   const half = sts[0].p.length;
@@ -146,13 +146,13 @@ function lowerStation(z: number, b: number, d: number, w: number, sh: number): S
 /** [z, deck, width scale?], rear to front; the ends are rounded off by three more stations each. */
 type DeckKey = [number, number, number?];
 
-interface Body {
+export interface Body {
   sts: Station[];
   deckAt: (z: number) => number;
   wAt: (z: number) => number;
 }
 
-function lower(w: number, b: number, keys: DeckKey[], zr: number, zf: number, round = 1, sh = 0.09): Body {
+export function lower(w: number, b: number, keys: DeckKey[], zr: number, zf: number, round = 1, sh = 0.09): Body {
   const at = (z: number, d: number, k = 1): Pt3 => [z, b, d, w * k];
   const st: Pt3[] = [];
   const first = keys[0];
@@ -179,12 +179,12 @@ function lower(w: number, b: number, keys: DeckKey[], zr: number, zf: number, ro
 type Pt3 = [number, number, number, number];
 
 /** Thins a list of stations on lower graphics (the ends and every other one between). */
-function thin<T>(a: T[]): T[] {
+export function thin<T>(a: T[]): T[] {
   return hi() ? a : a.filter((_, i) => i === 0 || i === a.length - 1 || i % 2 === 0);
 }
 
 /** The glasshouse over a body: `keys` are [z, roof height] (the first and last stand on the deck), segments painted by `sides` and `tops` ('g' glass, 'p' paint). */
-function cabin(g: GB, body: Body, keys: Pt[], sides: string, tops: string, wTop: number, paint: number, camber = 0.03): void {
+export function cabin(g: GB, body: Body, keys: Pt[], sides: string, tops: string, wTop: number, paint: number, camber = 0.03): void {
   const sts: Station[] = keys.map(([z, y], i) => {
     const base = body.deckAt(z) - 0.01;
     const wb = Math.max(0.2, body.wAt(z) - 0.1);
@@ -205,7 +205,7 @@ function cabin(g: GB, body: Body, keys: Pt[], sides: string, tops: string, wTop:
 // ------------------------------------------------------------------ the details
 
 /** A flat plan shape (x, z points) standing between two heights. */
-function prism(g: GB, poly: Pt[], y0: number, y1: number, hex: number, surf: Surf = SURF.GRAIN): void {
+export function prism(g: GB, poly: Pt[], y0: number, y1: number, hex: number, surf: Surf = SURF.GRAIN): void {
   const cx = poly.reduce((a, p) => a + p[0], 0) / poly.length;
   const cz = poly.reduce((a, p) => a + p[1], 0) / poly.length;
   const from: V3 = [cx, (y0 + y1) / 2, cz];
@@ -235,7 +235,7 @@ function disc(g: GB, axis: 'x' | 'z', cx: number, cy: number, cz: number, r: num
 }
 
 /** Wheels with dark arches behind them; tyres a little proud of the body side. */
-function wheels(g: GB, w: number, b: number, zs: number[], r: number, n: number, arch: boolean, flare = 0): void {
+export function wheels(g: GB, w: number, b: number, zs: number[], r: number, n: number, arch: boolean, flare = 0): void {
   for (const sx of [-1, 1])
     for (const z of zs) {
       const x1 = sx * (w + 0.03 + flare);
@@ -263,7 +263,7 @@ function wheels(g: GB, w: number, b: number, zs: number[], r: number, n: number,
 }
 
 /** Lamp, plate and bumper at one end: `z` of the end face, its half width, the deck and sill there. */
-function ends(g: GB, win: GB, night: boolean, w: number, b: number, d: number, plate: number, front: boolean, zf: number, hasPlate = true): void {
+export function ends(g: GB, win: GB, night: boolean, w: number, b: number, d: number, plate: number, front: boolean, zf: number, hasPlate = true): void {
   const s = front ? 1 : -1;
   const we = w * 0.7;
   const n = night ? 1 : 0;
@@ -287,7 +287,7 @@ function ends(g: GB, win: GB, night: boolean, w: number, b: number, d: number, p
 }
 
 /** Mirrors and door seams. */
-function sideDetail(g: GB, w: number, b: number, body: Body, mirrorZ: number, seams: number[], paint: number): void {
+export function sideDetail(g: GB, w: number, b: number, body: Body, mirrorZ: number, seams: number[], paint: number): void {
   const d = body.deckAt(mirrorZ);
   g.surf = SURF.PLASTER;
   for (const sx of [-1, 1]) {
@@ -454,6 +454,6 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
 }
 
 /** A plain box-section station (for the van's box): chamfered shoulders. */
-function mk(z: number, b: number, d: number, w: number, sh: number): Station {
+export function mk(z: number, b: number, d: number, w: number, sh: number): Station {
   return lowerStation(z, b, d, w, sh);
 }

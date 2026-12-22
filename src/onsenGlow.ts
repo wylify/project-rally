@@ -24,6 +24,8 @@ interface Card {
 /** The stretch being built collects them here. */
 export const glowCards: Card[] = [];
 
+const LEVEL: [number, number] = [0, 0];
+
 /** How far lamps are lit (weather.ts `evening`). */
 export function evening(b: Biome): number {
   return b.night ? 1 : (b.evening ?? 0);
@@ -34,6 +36,11 @@ export function groundPool(x: number, y: number, z: number, r: number, hex: numb
   glowCards.push({ p: [[x - r, y, z + r], [x + r, y, z + r], [x + r, y, z - r], [x - r, y, z - r]], hex, a, kind: 2 });
 }
 
+/** The same on ground that slopes, by its corners in turn. */
+export function glowCard(p: [V3, V3, V3, V3], hex: number, a: number): void {
+  glowCards.push({ p, hex, a, kind: 2 });
+}
+
 /** A pool on any plane, by its corners in turn. */
 export function pool(p: [V3, V3, V3, V3], hex: number, a: number): void {
   glowCards.push({ p, hex, a, kind: 0 });
@@ -42,14 +49,17 @@ export function pool(p: [V3, V3, V3, V3], hex: number, a: number): void {
 /**
  * The reflection of a light at (x, z), on a level surface at height y: a streak lying on it from under
  * the light toward the camera. Which way that is only the shader knows, so the card is a point drawn
- * out there: `len` long and `w` wide.
+ * out there: `len` long and `w` wide. `slope`: how the surface rises along world x and z.
  */
-export function streak(x: number, y: number, z: number, w: number, len: number, hex: number, a: number): void {
+export function streak(x: number, y: number, z: number, w: number, len: number, hex: number, a: number, slope: [number, number] = LEVEL): void {
   const p: V3 = [x, y, z];
   glowCards.push({ p: [[-w, 0, len], [w, 1, len], [w, 1, len], [-w, 0, len]], hex, a, kind: 1 });
   streakAt.push(p);
+  streakSlope.push(slope);
 }
 const streakAt: V3[] = [];
+/** Rise of the surface per metre along world x and z. */
+const streakSlope: [number, number][] = [];
 
 const vertex = /* glsl */ `
   attribute vec3 color;
@@ -57,6 +67,7 @@ const vertex = /* glsl */ `
   attribute float aKind;
   attribute vec3 aRoot;
   attribute vec2 aSize;
+  attribute vec2 aSlope;
   varying vec3 vCol;
   varying vec2 vAt;
   varying float vKind;
@@ -75,6 +86,7 @@ const vertex = /* glsl */ `
       float t = aAt.y * 0.5 + 0.5;
       float len = min(aSize.y, l * 0.55);
       w = vec3(aRoot.x + d.x * len * t - d.y * aAt.x * aSize.x * (1.0 + t * 0.7), aRoot.y, aRoot.z + d.y * len * t + d.x * aAt.x * aSize.x * (1.0 + t * 0.7));
+      w.y += dot(w.xz - aRoot.xz, aSlope);
     }
     vWorld = w;
     gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
@@ -122,6 +134,7 @@ const power = { value: 1 };
 export function glowMesh(b: Biome): THREE.Mesh | null {
   const cards = glowCards.splice(0);
   const roots = streakAt.splice(0);
+  const slopes = streakSlope.splice(0);
   const ev = evening(b);
   if (!cards.length || ev < 0.3) return null;
   power.value = ev >= 1 ? 1 : ev * 0.7;
@@ -132,12 +145,14 @@ export function glowMesh(b: Biome): THREE.Mesh | null {
   const kind = new Float32Array(n * 4);
   const root = new Float32Array(n * 12);
   const size = new Float32Array(n * 8);
+  const slope = new Float32Array(n * 8);
   const idx: number[] = [];
   const c = new THREE.Color();
   const Q = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
   let s = 0;
   cards.forEach((q, i) => {
     c.setHex(q.hex).multiplyScalar(q.a);
+    const g = q.kind === 1 ? slopes[s] : null;
     const r = q.kind === 1 ? roots[s++] : null;
     for (let k = 0; k < 4; k++) {
       const o = i * 4 + k;
@@ -149,6 +164,7 @@ export function glowMesh(b: Biome): THREE.Mesh | null {
       if (r) {
         root.set(r, o * 3);
         size.set([q.p[1][0], q.p[0][2]], o * 2);
+        slope.set(g!, o * 2);
       }
     }
     idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
@@ -160,6 +176,7 @@ export function glowMesh(b: Biome): THREE.Mesh | null {
   g.setAttribute('aKind', new THREE.BufferAttribute(kind, 1));
   g.setAttribute('aRoot', new THREE.BufferAttribute(root, 3));
   g.setAttribute('aSize', new THREE.BufferAttribute(size, 2));
+  g.setAttribute('aSlope', new THREE.BufferAttribute(slope, 2));
   g.setIndex(idx);
   g.computeBoundingSphere();
   g.boundingSphere!.radius += 8;

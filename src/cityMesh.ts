@@ -1,25 +1,32 @@
-// Draws a route stage's raised road (deck, parapets, piers) and a stand-in for
-// the city round it: gray boxes with a plain window grid (cityBlocks.ts plans
-// them). The deck is meant to stay; the boxes, cars and lamps are what the
-// megacity kit (package C2) replaces.
+// Draws a route stage's raised road (deck, parapets, piers) and puts together
+// the city round it: cityKit.ts plans what stands where, cityGround.ts lays the
+// streets, cityHouses.ts, cityProps.ts and cityCars.ts draw it, square by
+// square, a few draw calls each.
 
 import * as THREE from 'three';
-import type { CityLot } from './cityBlocks';
+import { SURF, surfaceAtlas } from './atlas';
+import { WHITE, artSheet, facadeAtlas } from './cityArt';
+import { drawVehicle } from './cityCars';
+import { addCityGround } from './cityGround';
+import { Sheet, drawPart, drawSign, type Sink } from './cityHouses';
+import type { CityKit, SmallThing } from './cityKit';
+import { SMALL_KNOCK, drawClosure, drawLamp, drawPole, drawSmall } from './cityProps';
 import { UNDER } from './expressway';
 import { ROAD_LIFT, onGround } from './ground';
+import { knock } from './knock';
 import { mulberry32 } from './noise';
-import { retroMaterial } from './retro';
+import { evening, glowCard, glowMesh, streak } from './onsenGlow';
+import { cityNight, retroMaterial } from './retro';
 import type { Stage } from './stage';
-import { makeCanvas, roadTexture, toTexture } from './textures';
+import { GB } from './structures';
+import { broadleafCards, roadTexture } from './textures';
 
-/** Side of the squares the city is merged in: each is a draw call or two (m). */
-const CHUNK = 220;
+/** Side of the squares the city is merged in, near the road and far off (m). */
+const CHUNK = 160;
+const FAR_CHUNK = 320;
 /** Deck samples per mesh. */
 const SPAN = 120;
 const STEP = 2;
-/** A window bay is this wide and a storey this high (m); the texture holds BAYS x BAYS. */
-const BAY = 3.2;
-const BAYS = 8;
 const PARAPET = 1.05;
 const PARAPET_T = 0.3;
 /** Depth of the deck's girder under the road. */
@@ -58,22 +65,6 @@ class Quads {
     put(d, u0, v1);
   }
 
-  /** An upright box square to the world, without its underside. */
-  box(x: number, z: number, hx: number, hz: number, y0: number, y1: number, col: THREE.Color, top = col, bay = 0, grow = 0): void {
-    const X = hx + grow;
-    const Z = hz + grow;
-    const p = (sx: number, sz: number, y: number): V => [x + sx * X, y, z + sz * Z];
-    const wall = (ax: number, az: number, bx: number, bz: number, w: number) => {
-      const n = bay ? Math.max(1, Math.round((w * 2) / bay)) : 0;
-      this.quad(p(ax, az, y0), p(bx, bz, y0), p(bx, bz, y1), p(ax, az, y1), col, 1, bay ? [0, 0, n / BAYS, Math.round((y1 - y0) / bay) / BAYS] : undefined);
-    };
-    wall(-1, 1, 1, 1, hx);
-    wall(1, 1, 1, -1, hz);
-    wall(1, -1, -1, -1, hx);
-    wall(-1, -1, -1, 1, hz);
-    if (!grow) this.quad(p(-1, 1, y1), p(1, 1, y1), p(1, -1, y1), p(-1, -1, y1), top);
-  }
-
   /** A box along (dx, dz), `w` across and `l` long. */
   turned(x: number, z: number, dx: number, dz: number, w: number, l: number, y0: number, y1: number, col: THREE.Color): void {
     const p = (a: number, c: number, y: number): V => [x + dx * a * l * 0.5 + dz * c * w * 0.5, y, z + dz * a * l * 0.5 - dx * c * w * 0.5];
@@ -98,137 +89,173 @@ class Quads {
   }
 }
 
-/** BAYS x BAYS windows: dark glass in pale wall, or (lit) only the lit panes on nothing. */
-function windows(lit: boolean, share: number): THREE.Texture {
-  const S = 256;
-  const c = S / BAYS;
-  const [cv, ctx] = makeCanvas(S, S);
-  const r = mulberry32(77);
-  if (!lit) {
-    ctx.fillStyle = '#b4b4b4';
-    ctx.fillRect(0, 0, S, S);
-  }
-  for (let j = 0; j < BAYS; j++)
-    for (let i = 0; i < BAYS; i++) {
-      const on = r();
-      const warm = r();
-      if (lit) {
-        if (on > share) continue;
-        ctx.fillStyle = warm < 0.6 ? '#ffd890' : warm < 0.85 ? '#fff2d0' : '#c8e0ff';
-      } else ctx.fillStyle = on < 0.3 ? '#5a626c' : '#4a525c';
-      ctx.fillRect(i * c + c * 0.2, j * c + c * 0.25, c * 0.6, c * 0.5);
-    }
-  return toTexture(cv);
+/** What is built together: a square of the city, four draw calls or so. */
+interface Chunk {
+  walls: Sheet;
+  art: Sheet;
+  gb: GB;
+  /** Lamp heads and lit bits: they go into the art sheet's mesh. */
+  win: GB;
+  loose: GB;
+  small: { t: SmallThing; start: number; count: number }[];
 }
 
 export function addCity(root: THREE.Object3D, stage: Stage): void {
-  const city = stage.city;
-  if (!city) return;
+  const plan = stage.city;
+  const kit = plan?.kit;
+  if (!plan || !kit || !stage.walls) return;
   const b = stage.biome;
-  const evening = b.evening ?? (b.night ? 1 : 0);
-  const plain = retroMaterial();
-  const add = (q: Quads, mat: THREE.Material) => {
-    const m = q.mesh(mat);
-    if (m) root.add(m);
+  const lit = evening(b);
+  const night = lit > 0.3;
+  const wet = b.wet ?? 0;
+  const { city } = kit;
+  cityNight.value.set(lit * 1.25, 0.12 + 0.34 * Math.min(1, lit * 1.2));
+  selfLit.value = night ? 0.45 + 0.5 * lit : 0.12;
+  glowMesh(b); // (leaves none over from somewhere else)
+
+  addCityGround(root, stage, city === 'tokyo' ? { pave: 0xa09c96, pave2: 0x94908c, kerb: 0xb8b4ac, surf: SURF.CONCRETE, steps: 0xa8a49c } : { pave: 0xa8988a, pave2: 0x98908a, kerb: 0xb0aaa0, surf: SURF.CONCRETE, steps: 0xa89e92 });
+
+  const { map, glow } = facadeAtlas();
+  const wallMat = retroMaterial({ atlas: map, city: glow, texGain: 1.6 });
+  const artMat = retroMaterial({ map: artSheet(city), texGain: 1, self: selfLit });
+  const solidMat = retroMaterial({ atlas: surfaceAtlas() });
+  const groundY = plan.ground;
+  const chunks = new Map<string, Chunk>();
+  const chunk = (x: number, z: number, size: number): Chunk => {
+    const key = `${size},${Math.floor(x / size)},${Math.floor(z / size)}`;
+    let c = chunks.get(key);
+    if (!c) chunks.set(key, (c = { walls: new Sheet(), art: new Sheet(), gb: new GB(), win: new GB(), loose: new GB(), small: [] }));
+    return c;
   };
-
-  // ---- the streets between the blocks (the driven road is laid over them), and paving on the blocks
-  {
-    const q = new Quads();
-    const pave = new THREE.Color(0x85858a);
-    const lines = (axis: 'x' | 'z') => city.streets.filter((s) => s.axis === axis).sort((p, r) => p.at - r.at);
-    const X = lines('z');
-    const Z = lines('x');
-    for (let a = 0; a + 1 < X.length; a++)
-      for (let c = 0; c + 1 < Z.length; c++) {
-        const [x0, x1, z0, z1] = [X[a].at + X[a].half, X[a + 1].at - X[a + 1].half, Z[c].at + Z[c].half, Z[c + 1].at - Z[c + 1].half];
-        q.quad([x0, city.y + 0.012, z1], [x1, city.y + 0.012, z1], [x1, city.y + 0.012, z0], [x0, city.y + 0.012, z0], pave, 0.94 + 0.12 * ((a * 7 + c * 3) % 5) / 4);
-      }
-    const col = new THREE.Color(b.roadColor).multiplyScalar(0.92);
-    const y = city.y + 0.012;
-    for (const s of city.streets) {
-      const [lo, hi] = s.axis === 'z' ? [city.box[2], city.box[3]] : [city.box[0], city.box[1]];
-      const n = Math.ceil((hi - lo) / 40);
-      for (let k = 0; k < n; k++) {
-        const p = lo + ((hi - lo) * k) / n;
-        const e = lo + ((hi - lo) * (k + 1)) / n;
-        const [x0, x1, z0, z1] = s.axis === 'z' ? [s.at - s.half, s.at + s.half, p, e] : [p, e, s.at - s.half, s.at + s.half];
-        q.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], col);
-      }
-    }
-    add(q, onGround(retroMaterial(), 1));
+  // Light cards are collected in one list, so each kind of thing is drawn chunk by chunk.
+  const work = new Map<Chunk, (() => void)[]>();
+  const into = (x: number, z: number, size: number, f: (c: Chunk, k: Sink) => void) => {
+    const c = chunk(x, z, size);
+    let l = work.get(c);
+    if (!l) work.set(c, (l = []));
+    l.push(() => f(c, { city, walls: c.walls, art: c.art, gb: c.gb, ground: groundY, wet }));
+  };
+  for (const p of kit.parts) into(p.x, p.z, p.lod === 2 ? FAR_CHUNK : CHUNK, (_c, k) => drawPart(k, p));
+  for (const s of kit.signs) into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, s.over ? stage.ys[s.i] + ROAD_LIFT : null));
+  for (const c of kit.closures) into(c.x, c.z, CHUNK, (_c, k) => drawClosure(k, stage, c));
+  for (const v of kit.vehicles) into(v.x, v.z, CHUNK, (c) => drawVehicle(c.gb, c.win, night, city, v));
+  for (const l of kit.lamps) into(l.x, l.z, CHUNK, (c, k) => drawLamp(k, c.win, l, night, groundY));
+  for (const l of plan.lamps) into(l.x, l.z, CHUNK, (c, k) => drawLamp(k, c.win, { x: l.x, y: groundY(l.x, l.z), z: l.z, dx: Math.sin(l.rot), dz: Math.cos(l.rot), arm: 1.2, h: 5.2, wall: false }, night, groundY));
+  kit.poles.forEach((p, i) => into(p.x, p.z, CHUNK, (_c, k) => drawPole(k, kit, i)));
+  kit.small.forEach((t, i) =>
+    into(t.x, t.z, CHUNK, (c) => {
+      const start = c.loose.pos.length / 3;
+      drawSmall(c.loose, t, i);
+      c.small.push({ t, start, count: c.loose.pos.length / 3 - start });
+    }),
+  );
+  const put = (g: THREE.BufferGeometry | null, mat: THREE.Material): THREE.Mesh | null => {
+    if (!g) return null;
+    const m = new THREE.Mesh(g, mat);
+    root.add(m);
+    return m;
+  };
+  for (const [c, l] of work) {
+    for (const f of l) f();
+    lampsInto(c.art, c.win);
+    put(c.walls.geometry(true), wallMat);
+    put(c.art.geometry(false), artMat);
+    put(c.gb.geometry(), solidMat);
+    const loose = put(c.loose.geometry(), solidMat);
+    if (loose) for (const s of c.small) knock.add(root, SMALL_KNOCK[s.t.kind], { x: s.t.x, y: s.t.y, z: s.t.z, rot: s.t.rot, s: 1 }, [{ mesh: loose, index: -1, range: { start: s.start, count: s.count } }]);
+    const cards = glowMesh(b);
+    if (cards) root.add(cards);
   }
+  addTrees(root, stage, kit);
+  addZebras(root, stage, kit);
 
-  // ---- gray boxes
-  {
-    const cells = new Map<string, CityLot[]>();
-    for (const l of city.lots) {
-      const key = `${Math.floor(l.x / CHUNK)},${Math.floor(l.z / CHUNK)}`;
-      const list = cells.get(key);
-      if (list) list.push(l);
-      else cells.set(key, [l]);
-    }
-    const wall = retroMaterial({ map: windows(false, 0), texGain: 1.4 });
-    const glow = evening > 0.1 ? onGround(retroMaterial({ map: windows(true, 0.42 * evening), alphaTest: true, unlit: true, texGain: 1 }), 1) : null;
-    const col = new THREE.Color();
-    const roof = new THREE.Color(0x6c6c70);
-    const white = new THREE.Color(0xffffff);
-    for (const list of cells.values()) {
-      const q = new Quads();
-      const lit = new Quads();
-      for (const l of list) {
-        const t = 0.62 + ((l.seed % 97) / 97) * 0.36;
-        col.setRGB(t, t * 0.99, t * (0.96 + ((l.seed % 13) / 13) * 0.07));
-        q.box(l.x, l.z, l.hx, l.hz, city.y - 0.2, city.y + l.h, col, roof, BAY);
-        if (glow && !l.low) lit.box(l.x, l.z, l.hx, l.hz, city.y - 0.2, city.y + l.h, white, white, BAY, 0.03);
-      }
-      add(q, wall);
-      if (glow) add(lit, glow);
+  // Across both ends of the driven road.
+  const q = new Quads();
+  const paints = [new THREE.Color(0xd0402a), new THREE.Color(0xeceae2)];
+  for (const i of [stage.walls.from, stage.walls.to]) {
+    const s = i === stage.walls.from ? -1 : 1;
+    const w = stage.walls.left[i] + stage.walls.right[i] + 0.6;
+    const n = Math.round(w / 1.6);
+    const [dx, dz] = [stage.dxs[i], stage.dzs[i]];
+    for (let k = 0; k < n; k++) {
+      const o = ((k + 0.5) / n - 0.5) * w;
+      const [x, z] = [stage.xs[i] + dx * s * 0.25 - dz * o, stage.zs[i] + dz * s * 0.25 + dx * o];
+      q.turned(x, z, dx, dz, w / n - 0.05, 0.5, stage.ys[i] - 0.4, stage.ys[i] + 0.35, paints[k % 2]);
+      q.turned(x, z, dx, dz, w / n - 0.05, 0.26, stage.ys[i] + 0.35, stage.ys[i] + 1, paints[k % 2]);
     }
   }
+  const ends = q.mesh(retroMaterial());
+  if (ends) root.add(ends);
+  addDeck(root, stage, lit);
+}
 
-  // ---- barriers along the driven streets where no building closes them
-  if (stage.walls) {
-    const q = new Quads();
-    const conc = new THREE.Color(0xb4b2ac);
-    const band = new THREE.Color(0xd06a2a);
-    for (const r of city.barriers) {
-      const edge = r.side < 0 ? stage.walls.left : stage.walls.right;
-      ribbonWall(q, stage, r.side, r.a, r.b, (i) => edge[i], 0.35, () => city.y - 0.1, () => city.y + 0.75, conc);
-      ribbonWall(q, stage, r.side, r.a, r.b, (i) => edge[i], 0.35, () => city.y + 0.75, () => city.y + 1, band);
-    }
-    // Across both ends.
-    for (const i of [stage.walls.from, stage.walls.to]) {
-      const s = i === stage.walls.from ? -1 : 1;
-      q.turned(stage.xs[i] + stage.dxs[i] * s * 0.2, stage.zs[i] + stage.dzs[i] * s * 0.2, stage.dxs[i], stage.dzs[i], (stage.walls.left[i] + stage.walls.right[i]) + 0.6, 0.4, city.y - 0.1, city.y + 1, band);
-    }
-    add(q, plain);
-  }
+/** How much signs and shop windows shine by themselves. */
+const selfLit = { value: 0 };
 
-  // ---- lamps and parked cars under the deck
-  {
-    const q = new Quads();
-    const heads = new Quads();
-    const pole = new THREE.Color(0x4a4c52);
-    const lampCol = new THREE.Color(evening > 0.3 ? 0xffe2a8 : 0xc8c8c4);
-    for (const l of city.lamps) {
-      const dx = Math.sin(l.rot);
-      const dz = Math.cos(l.rot);
-      q.box(l.x, l.z, 0.07, 0.07, city.y, city.y + 5.2, pole);
-      heads.turned(l.x + dx * 0.8, l.z + dz * 0.8, dx, dz, 0.3, 1, city.y + 5.1, city.y + 5.25, lampCol);
+/** Triangles of plain bright colour, on the art sheet's white corner: no draw call of their own. */
+function lampsInto(art: Sheet, win: GB): void {
+  const [u, v] = WHITE;
+  const p = win.pos;
+  for (let i = 0; i < p.length; i += 9) {
+    const [ax, ay, az, bx, by, bz] = [p[i + 3] - p[i], p[i + 4] - p[i + 1], p[i + 5] - p[i + 2], p[i + 6] - p[i], p[i + 7] - p[i + 1], p[i + 8] - p[i + 2]];
+    const n = [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
+    const l = Math.hypot(n[0], n[1], n[2]) || 1;
+    const o = art.pos.length / 3;
+    for (let k = 0; k < 9; k++) {
+      art.pos.push(p[i + k]);
+      art.nor.push(n[k % 3] / l);
+      art.col.push(win.col[i + k]);
     }
-    const paints = [0xd8d8d4, 0x2c2e34, 0x8a8e96, 0x8a2a26, 0x2a4a7a, 0xe8e6de].map((h) => new THREE.Color(h));
-    const glass = new THREE.Color(0x20262e);
-    for (const c of city.cars) {
-      const dx = Math.sin(c.rot);
-      const dz = Math.cos(c.rot);
-      q.turned(c.x, c.z, dx, dz, 1.7, 4.1, city.y + 0.25, city.y + 0.85, paints[c.seed % paints.length]);
-      q.turned(c.x - dx * 0.2, c.z - dz * 0.2, dx, dz, 1.5, 2.1, city.y + 0.85, city.y + 1.4, glass);
-    }
-    add(q, plain);
-    add(heads, retroMaterial({ unlit: evening > 0.3 }));
+    art.uv.push(u, v, u, v, u, v);
+    art.cell.push(0, 0, 0);
+    art.idx.push(o, o + 1, o + 2);
   }
-  addDeck(root, stage, evening);
+}
+
+/** Trees on the terraces: crossed cards. */
+function addTrees(root: THREE.Object3D, stage: Stage, kit: CityKit): void {
+  const list = kit.parts.filter((p) => p.kind === 'terrace');
+  if (!list.length && !kit.trees.length) return;
+  const cards = broadleafCards(stage.biome, false);
+  const sheets = cards.map(() => new Sheet());
+  const tree = (x: number, y: number, z: number, h: number, w: number, a: number, k: number, card: number) => {
+    for (const t of [a, a + Math.PI / 2]) {
+      const [c, d] = [Math.cos(t) * w, Math.sin(t) * w];
+      sheets[card].quad([[x - c, y, z - d], [x + c, y, z + d], [x + c, y + h, z + d], [x - c, y + h, z - d]], [0, 1, 0], [0, 0, 1, 1], 0xffffff, k);
+    }
+  };
+  for (const t of kit.trees) tree(t.x, t.y - 0.05, t.z, 6 * t.s, 2.2 * t.s, t.s * 40, 0.95, Math.floor(t.s * 100) % sheets.length);
+  for (const p of list) {
+    const r = mulberry32(p.seed);
+    const n = Math.max(2, Math.round((p.hx * p.hz) / 14));
+    for (let i = 0; i < n; i++) {
+      const x = p.x + (((i + 0.5) / n) * 2 - 1) * (p.hx > p.hz ? p.hx - 2 : Math.max(0, p.hx - 3) * (r() - 0.5));
+      const z = p.z + (p.hx > p.hz ? Math.max(0, p.hz - 3) * (r() - 0.5) : (((i + 0.5) / n) * 2 - 1) * (p.hz - 2));
+      const [h, w, a, k] = [5.5 + r() * 3, 2 + r() * 0.8, r() * 3, 0.85 + r() * 0.25];
+      tree(x, p.y + p.h - 0.2, z, h, w, a, k, Math.floor(r() * sheets.length));
+    }
+  }
+  sheets.forEach((s, i) => {
+    const g = s.geometry(false);
+    if (g) root.add(new THREE.Mesh(g, retroMaterial({ map: cards[i], alphaTest: true, side: THREE.DoubleSide, texGain: 1.2 })));
+  });
+}
+
+/** Zebra crossings: bars along the road, on its surface. */
+function addZebras(root: THREE.Object3D, stage: Stage, kit: CityKit): void {
+  const g = new GB();
+  g.surf = SURF.CONCRETE;
+  for (const i of kit.zebras) {
+    const n = Math.floor((stage.hw[i] * 2 - 0.6) / 0.9);
+    const p = (k: number, o: number): V => [stage.xs[k] - stage.dzs[k] * o, stage.ys[k] - stage.bank[k] * o + ROAD_LIFT + 0.006, stage.zs[k] + stage.dxs[k] * o];
+    for (let s = 0; s < n; s++) {
+      const o = (s - (n - 1) / 2) * 0.9;
+      for (let k = i - 2; k < i + 2; k++) g.paveW(p(k, o - 0.22), p(k, o + 0.22), p(k + 1, o + 0.22), p(k + 1, o - 0.22), 0xd8d6cc);
+    }
+  }
+  const geo = g.geometry();
+  const wet = stage.biome.wet ?? 0;
+  if (geo) root.add(new THREE.Mesh(geo, onGround(retroMaterial({ atlas: surfaceAtlas(), reflect: Math.max(0.03, wet * 0.4), spec: 0.05 + wet * 0.6, gloss: 40 }), 3.5)));
 }
 
 /** An upright wall `t` thick following the road at `off(i)` out on one side, inner face on that line. */
@@ -333,6 +360,10 @@ function addDeck(root: THREE.Object3D, stage: Stage, evening: number): void {
   }
   const lampCol = new THREE.Color(evening > 0.3 ? 0xffd9a0 : 0xc8c8c4);
   const pole = new THREE.Color(0x5a5c62);
+  const shine = () => {
+    const g = glowMesh(b);
+    if (g) root.add(g);
+  };
   for (let i = E.a + 50, k = 0; i < E.b - 40; i += 36, k++) {
     const side = k % 2 ? 1 : -1;
     const o = W(i) + 0.15;
@@ -343,7 +374,20 @@ function addDeck(root: THREE.Object3D, stage: Stage, evening: number): void {
     q.turned(x, z, ix, iz, 0.16, 0.16, y - 0.1, y + 6.4, pole);
     q.turned(x + ix, z + iz, ix, iz, 0.1, 2, y + 6.3, y + 6.42, pole);
     heads.turned(x + ix * 1.7, z + iz * 1.7, ix, iz, 0.3, 1, y + 6.18, y + 6.3, lampCol);
+    // Its light on the road: a pool that follows the deck, and its image when wet.
+    const pt = (k: number, off: number): V => [stage.xs[k] - stage.dzs[k] * off, yAt(k, off) + ROAD_LIFT + 0.02, stage.zs[k] + stage.dxs[k] * off];
+    const [j, l] = [Math.max(E.a, i - 11), Math.min(E.b, i + 11)];
+    const mid = side * (W(i) - 1.6);
+    const far = side * Math.max(-W(i) + 0.1, W(i) - 1.6 - 8);
+    glowCard([pt(j, side * W(i)), pt(l, side * W(i)), pt(l, far - side * 1), pt(j, far - side * 1)], 0xffb45c, 0.55);
+    if (wet > 0.15) {
+      const c = pt(i, mid);
+      const s = (stage.ys[i + 4] - stage.ys[i - 4]) / 8;
+      streak(c[0], c[1], c[2], 0.6, 16, 0xffbe70, 0.6 * wet, [s * stage.dxs[i], s * stage.dzs[i]]);
+    }
+    if (k % 6 === 5) shine();
   }
+  shine();
   const m = q.mesh(mat);
   if (m) root.add(m);
   const h = heads.mesh(retroMaterial({ unlit: evening > 0.3 }));

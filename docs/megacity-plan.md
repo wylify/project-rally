@@ -1,4 +1,4 @@
-# Megacity landscapes: plan (v1, 2026-12-22, not started)
+# Megacity landscapes: plan (v2, 2026-12-22; C0 and C1 done, on dev in 0.28.0-alpha12)
 
 Two new landscapes sharing one city kit: one inspired by **Tokyo**, one by **Hong Kong**.
 Dense city streets and fast main roads in the same stage. Places are evoked, never copied:
@@ -15,6 +15,10 @@ Target release: **0.29.0**. Two short test stages come earlier, in the 0.28 dev 
 | First test | A small slice of both cities |
 | Mood | About two thirds dusk and night with more rain, one third day |
 | Style | Close to the inspiration, engaging to drive, no need to recreate exact places |
+| Era | 80s-90s streets (big neon signs, older apartment blocks, boxy taxis, small buses) with a modern glass skyline behind |
+| Landmarks | Recognizable at once, but our own shapes, colors and names |
+| Street width | Strong contrast: main roads about 10-14 m, broken up by market lanes about 4-5 m |
+| Hong Kong test stage | Narrow markets under signs and footbridges, then a winding peak climb with views over towers and harbor |
 
 ## What is feasible
 
@@ -123,7 +127,7 @@ A dense city is the heaviest scene so far. The heaviest onsen view is about 1.3 
 | --- | --- | --- | --- | --- |
 | **C0** Foundation | Trial flag, dev-only TEST list, the two landscape entries, wide-road support | Opus | 0.28.0 feature-complete | 0.28 dev |
 | **C1** Expressway proof | Curving deck with walls and ramps; plain gray blocks as city. **Go or no-go** | Opus | C0 | 0.28 dev |
-| **C2** City kit | Podiums, towers, shopfronts, signs, levels of detail | Opus | C0 | 0.28 dev |
+| **C2** City kit | Sloping streets first (needed for the peak climb), then podiums, towers, shopfronts, signs, levels of detail | Opus | C0 | 0.28 dev |
 | **C3** Two test stages | Tokyo: neon streets, ramp, expressway, back down. Hong Kong: canyon, market, climb to a viewpoint. About 2-2.5 km each | Opus | C1, C2 | 0.28 dev |
 | | **User plays both on dev; plan adjusted** | | | |
 | **C4** Districts | The remaining districts and landmarks, one city at a time | Opus, Sonnet for props | C3 | 0.29 dev |
@@ -131,7 +135,7 @@ A dense city is the heaviest scene so far. The heaviest onsen view is about 1.3 
 | **C6** Full use | Random stages, endless, builder, 6-8 fixed stages, a championship | Opus | C4 | 0.29 dev |
 | **C7** Tuning | Phones, target times, camera, final checks | Opus | all | 0.29.0 |
 
-C1 and C2 can run side by side: C1 owns the road files, C2 only adds new files.
+C1 is done, so C2 may change the city and road files. C3 starts from C2.
 
 ## Biggest risks
 

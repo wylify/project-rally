@@ -181,6 +181,7 @@ interface OverheadRoad {
   startIndex?: number;
   finishIndex?: number;
   checkpoints?: number[];
+  city?: { kit: { signs: { i: number; y0: number; over: boolean }[] } | null } | null;
 }
 
 /** The fabric's connectors over the road, by fabric (the footbridges come from the yards). */
@@ -217,6 +218,8 @@ function overheadsNear(stage: Stage, lo: number, hi: number, out: Overhead[]): O
   }
   if (road.fabric) for (const o of linkOverheads(road.fabric, stage)) add(o);
   if (road.fabrics) for (const f of road.fabrics.values()) for (const o of linkOverheads(f, stage)) add(o);
+  // A megacity's signs hung over the road (cityKit.ts).
+  for (const s of road.city?.kit?.signs ?? []) if (s.over && s.y0 - stage.ys[s.i] < 7) add({ a: s.i, b: s.i, h: s.y0 - stage.ys[s.i] - 0.1, walled: false });
   // The start, split and finish gantries (stageMesh.ts).
   const gantry = (i: number | undefined) => {
     if (i !== undefined && Number.isFinite(i)) add({ a: i, b: i, h: 4.4, walled: false });

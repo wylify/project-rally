@@ -16,6 +16,10 @@ export type RouteStep = {
   r?: number;
   ease?: number;
   hw?: number;
+  /** Pavement from here on, road's edge to building line (m; the route's own if never set; it eases over too). */
+  walk?: number;
+  /** Metres the street climbs (- falls) over this piece, eased at both ends. The city's ground follows. */
+  rise?: number;
   /** The road climbs onto the deck over this piece, or comes down from it. All between is deck. */
   ramp?: 'up' | 'down';
   /** The finish line stands at the end of this piece. */
@@ -36,6 +40,11 @@ export interface LaidRoute {
   zs: number[];
   heads: number[];
   hw: Float32Array;
+  /** Pavement width per sample, and the street's height over the start's. */
+  walk: Float32Array;
+  rise: Float32Array;
+  /** Uses pavements or slopes of its own: the blocks are fitted to the road (cityBlocks.ts). */
+  shaped: boolean;
   notes: PaceNote[];
   finish: number;
   /** The structure: foot of the ramp up, its top, start of the ramp down, its foot. Null without one. */
@@ -48,14 +57,19 @@ export interface LaidRoute {
 
 /** Half width over which the road eases from one width to the next (m either side of the change). */
 const WIDTH_EASE = 22;
+/** Metres over which one slope eases into the next (either side of the change). */
+const SLOPE_EASE = 18;
 
 export function layRoute(route: CityRoute): LaidRoute {
   const curv: number[] = [];
   const want: number[] = [];
+  const wantWalk: number[] = [];
+  const slope: number[] = [];
   const notes: PaceNote[] = [];
   const straights: [number, number][] = [];
   const corners: LaidRoute['corners'] = [];
   let hw = 4;
+  let walk = route.walk;
   let finish = -1;
   let a = -1;
   let upTo = -1;
@@ -64,6 +78,7 @@ export function layRoute(route: CityRoute): LaidRoute {
   for (const s of route.steps) {
     const from = curv.length;
     if (s.hw) hw = s.hw;
+    if (s.walk) walk = s.walk;
     if (s.turn) {
       const angle = (Math.abs(s.turn) * Math.PI) / 180;
       const R = s.r ?? 12;
@@ -81,7 +96,11 @@ export function layRoute(route: CityRoute): LaidRoute {
       if (R < 24) corners.push({ a: from, b: from + n - 1, dir });
     } else for (let k = 0; k < (s.go ?? 0); k++) curv.push(0);
     const to = curv.length;
-    while (want.length < to) want.push(hw);
+    while (want.length < to) {
+      want.push(hw);
+      wantWalk.push(walk);
+      slope.push((s.rise ?? 0) / (to - from));
+    }
     if (s.ramp === 'up') [a, upTo] = [from, to];
     if (s.ramp === 'down') [downFrom, b] = [from, to];
     if (!s.turn && !s.ramp && (a < 0 || b >= 0)) straights.push([from, to - 1]);
@@ -103,24 +122,35 @@ export function layRoute(route: CityRoute): LaidRoute {
     z += Math.cos(h);
   }
   // Widths ease over: never a step in the road's edge.
-  const w = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    let sum = 0;
-    let k = 0;
-    for (let d = -WIDTH_EASE; d <= WIDTH_EASE; d += 2) {
-      const f = 1 - Math.abs(d) / (WIDTH_EASE + 1);
-      sum += want[clamp(i + d, 0, n - 1)] * f;
-      k += f;
+  const eased = (list: number[], reach: number, step: number): Float32Array => {
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let sum = 0;
+      let k = 0;
+      for (let d = -reach; d <= reach; d += step) {
+        const f = 1 - Math.abs(d) / (reach + 1);
+        sum += list[clamp(i + d, 0, n - 1)] * f;
+        k += f;
+      }
+      out[i] = sum / k;
     }
-    w[i] = sum / k;
+    return out;
+  };
+  const w = eased(want, WIDTH_EASE, 2);
+  // Heights: the slopes ease over, then add up (so crests and dips are round).
+  const rise = new Float32Array(n);
+  if (slope.some((v) => v)) {
+    const g = eased(slope, SLOPE_EASE, 1);
+    for (let i = 1, h2 = 0; i < n; i++) rise[i] = h2 += g[i];
   }
+  const shaped = route.steps.some((s) => s.walk || s.rise);
   const deck = a >= 0 && b > 0 ? { a, upTo, downFrom, b } : null;
   if (deck) {
     notes.push({ index: a - 30, dir: 1, severity: 0, length: upTo - a, kind: 'ramp', extra: 'RAMP UP, EXPRESSWAY' });
     notes.push({ index: downFrom - 40, dir: 1, severity: 0, length: b - downFrom, kind: 'ramp', extra: 'RAMP DOWN, INTO STREETS' });
   }
   notes.sort((p, q) => p.index - q.index);
-  return { xs, zs, heads, hw: w, notes, finish: finish < 0 ? n - 60 : finish, deck, straights, corners };
+  return { xs, zs, heads, hw: w, walk: eased(wantWalk, WIDTH_EASE, 2), rise, shaped, notes, finish: finish < 0 ? n - 60 : finish, deck, straights, corners };
 }
 
 /** How far up the structure sample i is, 0 at street level .. 1 on the deck: an S curve with no kink at foot or top. */
@@ -175,20 +205,25 @@ export const EXPRESSWAY_TEST: CityRoute = {
   ],
 };
 
-/** Harbor Heights: only its streets so far, so that the landscape can be looked at. */
+/** Harbor Heights: a main road, market lanes barely wider than a bus, then a climb of 24 m through the streets. */
 export const HARBOR_TEST: CityRoute = {
   deck: 0,
   walk: 2.6,
   steps: [
-    { go: 190, hw: 4.3 },
+    { go: 110, hw: 6.2, walk: 3 },
+    { go: 60, hw: 4.3, walk: 2.4 },
     { turn: 90, r: 11 },
-    { go: 140, hw: 5 },
+    { go: 150, hw: 2.4, walk: 1.5 },
     { turn: -90, r: 11 },
-    { go: 220, hw: 4.3 },
-    { turn: -90, r: 11 },
-    { go: 130 },
+    { go: 90, hw: 2.25, walk: 1.4 },
     { turn: 90, r: 11 },
-    { go: 130, finish: true },
+    { go: 200, hw: 4, walk: 2.2, rise: 13 },
+    { turn: -90, r: 11, rise: 0.4 },
+    { go: 120, hw: 3.4, walk: 1.8, rise: 8.5 },
+    { turn: -90, r: 11 },
+    { go: 130, rise: 6.5, hw: 4.6 },
+    { turn: 90, r: 11 },
+    { go: 140, hw: 5.6, walk: 2.6, rise: -2.4, finish: true },
     { go: 100 },
   ],
 };

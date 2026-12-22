@@ -1,17 +1,26 @@
 // Measures the megacity trial stages: the raised road and its joints, the
 // parapets, what stands near the roads, a drive from start to finish, and the
 // camera. About a minute.
-//   deno run -A --unstable-sloppy-imports scripts/megacity-check.ts [quick]
+//   deno run -A --unstable-sloppy-imports scripts/megacity-check.ts [quick] [ground|kit|walls|drive]
+// (A part's name runs only that part: the four can run side by side.)
 
 import * as THREE from 'three';
 import { ChaseCamera } from '../src/camera.ts';
+import { drawVehicle } from '../src/cityCars.ts';
+import { Sheet, drawPart, drawSign, type Sink } from '../src/cityHouses.ts';
+import { SIGN_CLEAR, WALK_CLEAR } from '../src/cityKit.ts';
+import { drawClosure, drawLamp, drawPole, drawSmall } from '../src/cityProps.ts';
+import { glowCards } from '../src/onsenGlow.ts';
 import { applySeason } from '../src/seasons.ts';
 import { Stage } from '../src/stage.ts';
+import { GB } from '../src/structures.ts';
 import { TRIAL_TRACKS, biomeById, withLevels } from '../src/tracks.ts';
 import { Vehicle } from '../src/vehicle.ts';
 
 const DT = 1 / 120;
-const quick = Deno.args[0] === 'quick';
+const quick = Deno.args.includes('quick');
+const parts = Deno.args.filter((a) => a !== 'quick' && a !== 'all');
+const part = (name: string) => !parts.length || parts.includes(name);
 let faults = 0;
 const report = (name: string, bad: number, note: string) => {
   faults += bad;
@@ -23,7 +32,7 @@ const stages = TRIAL_TRACKS.map((t) => withLevels(t)).map((s) => new Stage(apply
 const across = (st: Stage, i: number, x: number, z: number) => (x - st.xs[i]) * -st.dzs[i] + (z - st.zs[i]) * st.dxs[i];
 
 // ---------------------------------------------------------------- surface and layers
-for (const st of stages) {
+for (const st of part('ground') ? stages : []) {
   console.log(`\n== ${st.spec.name}: ${st.length} m of road, ${st.finishIndex - st.startIndex} m driven ==`);
   const W = st.walls!;
   let gaps = 0;
@@ -65,8 +74,8 @@ for (const st of stages) {
     let low = Infinity;
     let high = 0;
     for (let i = d.upTo; i <= d.downFrom; i++) {
-      low = Math.min(low, st.ys[i] - st.city!.y);
-      high = Math.max(high, st.ys[i] - st.city!.y);
+      low = Math.min(low, st.ys[i] - st.city!.ground(st.xs[i], st.zs[i]));
+      high = Math.max(high, st.ys[i] - st.city!.ground(st.xs[i], st.zs[i]));
     }
     report('deck height', low < 8 || high > 12 || d.downFrom - d.upTo < 700 ? 1 : 0, `${low.toFixed(1)} to ${high.toFixed(1)} m over ${d.downFrom - d.upTo} m`);
     // Where the road passes under its own deck.
@@ -86,13 +95,51 @@ for (const st of stages) {
     report('own road under the deck', bad + (room < 5 ? 1 : 0), under ? `${under} m, headroom ${room.toFixed(1)} m` : 'does not happen here');
   }
 
+  // -------------------------------------------------------------- slopes and widths
+  {
+    const c = st.city!;
+    let grade = 0;
+    let bend = 0;
+    for (let i = 1; i + 1 < st.length; i++) {
+      if (d?.on(i)) continue;
+      grade = Math.max(grade, Math.abs(st.ys[i + 1] - st.ys[i]));
+      bend = Math.max(bend, Math.abs(st.ys[i + 1] - 2 * st.ys[i] + st.ys[i - 1]));
+    }
+    report('streets\' slopes', grade > 0.1 || bend > 0.004 ? 1 : 0, `${(Math.max(...st.ys) - Math.min(...st.ys)).toFixed(1)} m from lowest to highest, steepest ${(grade * 100).toFixed(1)} %, sharpest bend ${(bend * 1000).toFixed(1)} mm/m²`);
+    let lo = Infinity;
+    let hi = 0;
+    let step = 0;
+    for (let i = 0; i < st.length; i++) {
+      [lo, hi] = [Math.min(lo, st.hw[i] * 2), Math.max(hi, st.hw[i] * 2)];
+      if (i) step = Math.max(step, Math.abs(st.hw[i] - st.hw[i - 1]), Math.abs(W.left[i] - W.left[i - 1]));
+    }
+    report('widths', step > 0.25 ? 1 : 0, `road ${lo.toFixed(1)} to ${hi.toFixed(1)} m, its sides move at most ${(step * 100).toFixed(0)} cm per m`);
+    // The pavement is level with the road from wall to wall; the ground under buildings is under their floor.
+    let off = 0;
+    let floats = 0;
+    for (let i = W.from; i < W.to; i++)
+      for (const s of [-1, 1]) {
+        if (d?.on(i)) continue;
+        const o = s * (W.left[i] - 0.1);
+        off = Math.max(off, Math.abs(c.ground(st.xs[i] - st.dzs[i] * o, st.zs[i] + st.dxs[i] * o) - st.ys[i]));
+      }
+    for (const l of c.lots)
+      for (let k = 0; k < 40; k++) {
+        const u = k < 20 ? (k % 10) / 4.5 - 1 : k < 30 ? -1 : 1;
+        const v = k < 10 ? -1 : k < 20 ? 1 : (k % 10) / 4.5 - 1;
+        if (c.ground(l.x + u * l.hx, l.z + v * l.hz) < l.lo - 0.15) floats++;
+      }
+    report('pavement against road', off > 0.3 ? 1 : 0, `at most ${(off * 100).toFixed(0)} cm apart at the building line`);
+    report('buildings off the ground', floats, `deepest foot ${Math.max(...c.lots.map((l) => l.y - l.lo)).toFixed(1)} m under its ground floor`);
+  }
+
   // -------------------------------------------------------------- what stands near the roads
   const c = st.city!;
   let inRoad = 0;
   let inDeck = 0;
   let inStreet = 0;
   const gapTo = (l: { x: number; z: number; hx: number; hz: number }, i: number) => Math.hypot(Math.max(0, Math.abs(st.xs[i] - l.x) - l.hx), Math.max(0, Math.abs(st.zs[i] - l.z) - l.hz));
-  const things = [...c.lots.map((l) => ({ x: l.x, z: l.z, hx: l.hx, hz: l.hz, top: c.y + l.h })), ...c.piers.map((p) => ({ x: p.x, z: p.z, hx: p.r * 0.85, hz: p.r * 0.85, top: p.top, pier: true })), ...c.lamps.map((l) => ({ x: l.x, z: l.z, hx: 0.1, hz: 0.1, top: c.y + 5.3 })), ...c.cars.map((l) => ({ x: l.x, z: l.z, hx: 1, hz: 1, top: c.y + 1.5 }))];
+  const things = [...c.lots.map((l) => ({ x: l.x, z: l.z, hx: l.hx, hz: l.hz, top: l.y + l.h })), ...c.piers.map((p) => ({ x: p.x, z: p.z, hx: p.r * 0.85, hz: p.r * 0.85, top: p.top, pier: true })), ...c.lamps.map((l) => ({ x: l.x, z: l.z, hx: 0.1, hz: 0.1, top: c.ground(l.x, l.z) + 5.3 })), ...c.cars.map((l) => ({ x: l.x, z: l.z, hx: 1, hz: 1, top: c.ground(l.x, l.z) + 1.5 }))];
   for (const l of things) {
     for (let i = 0; i < st.length; i++) {
       const g = gapTo(l, i);
@@ -119,10 +166,176 @@ for (const st of stages) {
   if (at.length) report('longest span between piers', span > 48 ? 1 : 0, `${span} m`);
 }
 
+// ---------------------------------------------------------------- the city kit
+for (const st of part('kit') ? stages : []) {
+  const c = st.city!;
+  const kit = c.kit!;
+  const W = st.walls!;
+  const d = st.express;
+  console.log(`\n== ${st.spec.name}: the ${kit.city} kit ==`);
+  // Road samples by place.
+  const cells = new Map<string, number[]>();
+  for (let i = 0; i < st.length; i++) {
+    const k = `${Math.floor(st.xs[i] / 12)},${Math.floor(st.zs[i] / 12)}`;
+    (cells.get(k) ?? cells.set(k, []).get(k)!).push(i);
+  }
+  /** Nearest sample of the street (or of the deck), and the distance. */
+  const road = (x: number, z: number, deck: boolean): [number, number] => {
+    let [best, at] = [1e9, -1];
+    for (let a = -1; a <= 1; a++)
+      for (let b = -1; b <= 1; b++)
+        for (const i of cells.get(`${Math.floor(x / 12) + a},${Math.floor(z / 12) + b}`) ?? []) {
+          if (!!d?.on(i) !== deck) continue;
+          const q = Math.hypot(st.xs[i] - x, st.zs[i] - z);
+          if (q < best) [best, at] = [q, i];
+        }
+    return [at, best];
+  };
+
+  // As drawn: every corner of every triangle, against the space the car and the deck need.
+  const bad: Record<string, number> = {};
+  const first: Record<string, string> = {};
+  const say = (what: string, where: string) => {
+    bad[what] = (bad[what] ?? 0) + 1;
+    first[what] ??= where;
+    if (Deno.args.includes('all')) console.log(`       ${what}: ${where}`);
+  };
+  let tris = 0;
+  let lowest = Infinity;
+  const test = (what: string, draw: (k: Sink, win: GB) => void, reach = 0.1, topMax = Infinity) => {
+    const k: Sink = { city: kit.city, walls: new Sheet(), art: new Sheet(), gb: new GB(), ground: c.ground, wet: 1 };
+    const win = new GB();
+    draw(k, win);
+    glowCards.length = 0;
+    tris += (k.walls.idx.length + k.art.idx.length) / 3 + (k.gb.pos.length + win.pos.length) / 9;
+    for (const pos of [k.walls.pos, k.art.pos, k.gb.pos, win.pos])
+      for (let v = 0; v < pos.length; v += 3) {
+        const [x, y, z] = [pos[v], pos[v + 1], pos[v + 2]];
+        if (!(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z))) say('not a number', what);
+        if (y > topMax + 0.02) say('over the height a lot allows', `${what} at ${x.toFixed(0)},${z.toFixed(0)}`);
+        const [i, q] = road(x, z, false);
+        if (i >= 0 && q < W.left[i] - reach) {
+          const up = y - Math.max(c.ground(x, z), st.ys[i]);
+          // (Kerb-high parts of a step or foot may cross the line; nothing the car could meet.)
+          if (up > 0.12) {
+            const over = q < st.hw[i] ? SIGN_CLEAR - 0.05 : WALK_CLEAR - 0.05;
+            if (q < st.hw[i]) lowest = Math.min(lowest, up);
+            if (up < over) say(q < st.hw[i] ? 'over the road, too low' : 'over the pavement, too low', `${what} at sample ${i}, ${(W.left[i] - q).toFixed(2)} m in, ${up.toFixed(1)} m up`);
+          }
+        }
+        if (!d) continue;
+        const [j, e] = road(x, z, true);
+        // (Rails meet the foot of a ramp's parapet.)
+        if (j >= 0 && e < W.left[j] + (what === 'closure' ? -0.15 : 0.25) && y > st.ys[j] - 1.45 && y < st.ys[j] + 5.2) say('in the deck\'s space', `${what} at sample ${j}, ${(W.left[j] - e).toFixed(1)} m in, ${(y - st.ys[j]).toFixed(1)} m over it`);
+      }
+  };
+  const low = c.lots.filter((l) => l.low);
+  for (const p of kit.parts) {
+    const lot = p.low ? low.find((l) => Math.abs(l.x - p.x) < 0.01 && Math.abs(l.z - p.z) < 0.01) : null;
+    test(p.kind, (k) => drawPart(k, p), 0.1, lot ? lot.y + lot.h : Infinity);
+  }
+  for (const s of kit.signs) test('sign', (k) => drawSign(k, s, s.over ? st.ys[s.i] : null));
+  for (const o of kit.closures) test('closure', (k) => drawClosure(k, st, o), 0.2);
+  for (const v of kit.vehicles) test(v.model, (k, win) => drawVehicle(k.gb, win, true, kit.city, v));
+  for (const l of kit.lamps) test('lamp', (k, win) => drawLamp(k, win, l, true, c.ground));
+  kit.poles.forEach((_, i) => test('pole', (k) => drawPole(k, kit, i), 0.45));
+  for (const what of ['not a number', 'over the height a lot allows', 'over the road, too low', 'over the pavement, too low', "in the deck's space"]) report(what, bad[what] ?? 0, first[what] ? `first: ${first[what]}` : what.startsWith('over the road') ? `lowest thing over the road ${lowest.toFixed(1)} m up` : 'none');
+  console.log(`     drawn: ${Math.round(tris / 1000)}k triangles in the whole city`);
+
+  // Fronts on the wall line, wall to wall with the road's limits.
+  let off = 0;
+  let where = '';
+  for (const p of kit.parts)
+    for (const f of p.faces) {
+      if (f.role !== 'road' || !p.front) continue;
+      const D = f.nx ? p.hx : p.hz;
+      let near = 1e9;
+      let railed = false;
+      for (let u = -0.9; u <= 0.91; u += 0.3) {
+        const [x, z] = [p.x + f.nx * D + f.nz * u * f.half, p.z + f.nz * D - f.nx * u * f.half];
+        const [i, q] = road(x, z, false);
+        if (i < 0) continue;
+        near = Math.min(near, Math.abs(q - W.left[i]));
+        railed ||= kit.closures.some((o) => i >= o.a - 1 && i <= o.b + 1);
+      }
+      // (Where the line runs a little in front of a house, a rail stands on it.)
+      if (near > 0.4 && !railed) {
+        off++;
+        if (Deno.args.includes('all')) console.log(`       front ${p.kind} at ${p.x.toFixed(0)},${p.z.toFixed(0)} ${p.hx.toFixed(1)}x${p.hz.toFixed(1)}: ${near.toFixed(2)} m`);
+        where ||= `${p.kind} at ${p.x.toFixed(0)},${p.z.toFixed(0)}: ${near.toFixed(2)} m`;
+      }
+    }
+  report('fronts off the wall line', off, where || 'all on it');
+
+  // Nothing inside anything else.
+  type Box = { x: number; z: number; ax: number; az: number; l: number; w: number; y0: number; y1: number; n: string };
+  const clash = (a: Box, b: Box) => {
+    if (a.y0 > b.y1 || b.y0 > a.y1) return false;
+    for (const [ux, uz] of [[a.ax, a.az], [-a.az, a.ax], [b.ax, b.az], [-b.az, b.ax]]) {
+      const r = (o: Box) => o.l * Math.abs(o.ax * ux + o.az * uz) + o.w * Math.abs(-o.az * ux + o.ax * uz);
+      if (Math.abs((a.x - b.x) * ux + (a.z - b.z) * uz) >= r(a) + r(b) - 0.02) return false;
+    }
+    return true;
+  };
+  const parts: Box[] = kit.parts.map((p) => ({ x: p.x, z: p.z, ax: 1, az: 0, l: p.hx, w: p.hz, y0: p.lo, y1: p.y + p.h, n: p.kind }));
+  const cars: Box[] = kit.vehicles.map((v) => ({ x: v.x, z: v.z, ax: Math.sin(v.rot), az: Math.cos(v.rot), l: v.model === 'minibus' ? 3.2 : 2.3, w: 0.95, y0: v.y, y1: v.y + 2, n: v.model }));
+  const signs: Box[] = kit.signs.map((s) => ({ x: s.x, z: s.z, ax: s.nx, az: s.nz, l: (s.out[1] - s.out[0]) / 2, w: 0.13, y0: s.y0, y1: s.y1, n: 'sign' }));
+  const piers: Box[] = c.piers.map((p) => ({ x: p.x, z: p.z, ax: st.dxs[p.i], az: st.dzs[p.i], l: p.r * 0.85, w: p.r * 0.85, y0: c.ground(p.x, p.z), y1: p.top, n: 'pier' }));
+  const posts: Box[] = [...kit.lamps.filter((l) => !l.wall), ...kit.poles].map((p) => ({ x: p.x, z: p.z, ax: 1, az: 0, l: 0.08, w: 0.08, y0: p.y, y1: p.y + p.h, n: 'post' }));
+  let inside = 0;
+  let which = '';
+  const against = (a: Box[], b: Box[]) => {
+    a.forEach((p, i) =>
+      b.forEach((q, j) => {
+        if (a === b && j <= i) return;
+        if (Math.abs(p.x - q.x) + Math.abs(p.z - q.z) > p.l + p.w + q.l + q.w || !clash(p, q)) return;
+        inside++;
+        which ||= `${p.n} and ${q.n} at ${p.x.toFixed(0)},${p.z.toFixed(0)}`;
+      }),
+    );
+  };
+  const trees: Box[] = kit.trees.map((t) => ({ x: t.x, z: t.z, ax: 1, az: 0, l: 1.2, w: 1.2, y0: t.y, y1: t.y + 6, n: 'tree' }));
+  against(parts, parts);
+  against(trees, parts);
+  against(trees, cars);
+  against(trees, signs);
+  for (const t of kit.trees) {
+    const [i, q] = road(t.x, t.z, false);
+    const [j, e] = road(t.x, t.z, true);
+    if ((i >= 0 && q < W.left[i] + 1) || (j >= 0 && e < W.left[j] + 1)) inside++, (which ||= `tree by the road at ${t.x.toFixed(0)},${t.z.toFixed(0)}`);
+  }
+  for (const o of [cars, signs, piers, posts]) against(o, parts);
+  against(cars, cars);
+  against(cars, piers);
+  against(cars, posts);
+  against(signs, signs);
+  against(signs, piers);
+  against(signs, posts);
+  report('things inside each other', inside, which || `${parts.length} buildings, ${cars.length} vehicles, ${signs.length} signs, ${posts.length} posts, ${trees.length} trees`);
+
+  // Small things on the pavement: off the road, off the walls.
+  let loose = 0;
+  for (const t of kit.small) {
+    const [i, q] = road(t.x, t.z, false);
+    if (i < 0 || q < st.hw[i] + 0.3 || q > W.left[i]) loose++;
+  }
+  report('small things off the pavement', loose, `${kit.small.length} of them`);
+  report('open side streets', kit.closures.length === c.barriers.length ? 0 : 1, `${kit.closures.filter((o) => o.at === 'mouth').length} mouths closed, ${kit.closures.filter((o) => o.at !== 'mouth').length} gaps railed`);
+}
+
 // ---------------------------------------------------------------- escapes
 type Look = { minGap: number; out: string | null; peak: number };
 const f = new THREE.Vector3();
 /** Watches a car on its road: still between the walls, and still on its level? */
+/** Within an awning's reach (the longest thing on a front, drawn 1.0 m out) and 5 cm of a house front along the road, below its top. */
+function byFront(st: Stage, x: number, y: number, z: number): boolean {
+  return st.city!.kit!.parts.some((p) => !p.low && p.kind !== 'terrace' && y < p.y + p.h && Math.abs(x - p.x) < p.hx + 1.05 && Math.abs(z - p.z) < p.hz + 1.05 && p.faces.some((f) => {
+    if (f.role === 'blind') return false;
+    const out = (x - p.x) * f.nx + (z - p.z) * f.nz - (f.nx ? p.hx : p.hz);
+    return out > -0.5 && out < 1.05 && Math.abs((x - p.x) * f.nz - (z - p.z) * f.nx) < f.half + 0.1;
+  }));
+}
+
 function watch(st: Stage, car: Vehicle, i: number, look: Look): number {
   const W = st.walls!;
   i = W.track(i, car.p.x, car.p.z);
@@ -136,7 +349,7 @@ function watch(st: Stage, car: Vehicle, i: number, look: Look): number {
   else if (i <= W.from - 2 || i >= W.to + 2) look.out ??= `past the end at ${i}`;
   return i;
 }
-{
+if (part('walls')) {
   let runs = 0;
   let escaped = 0;
   let tight = Infinity;
@@ -189,6 +402,7 @@ function watch(st: Stage, car: Vehicle, i: number, look: Look): number {
           runs++;
           if (hard > 1) met++;
           // The same shot with the walls away must get out, or this test proves nothing.
+          // (Not always: in the narrow lanes a house behind the wall line stops some.)
           if (k % 8 === 0) {
             tried++;
             const free = new Vehicle();
@@ -216,7 +430,7 @@ function watch(st: Stage, car: Vehicle, i: number, look: Look): number {
   }
   console.log(`\n== walls ==`);
   report('escapes', escaped, `${runs} hits at 60-260 km/h, 8-90°, sideways, backward, rolled and airborne; middle never nearer than ${tight.toFixed(2)} m to a wall, up to ${peak.toFixed(1)} m high (${((performance.now() - t0) / 1000).toFixed(0)} s)`);
-  report('the test itself', met < runs * 0.8 || loose < tried * 0.8 ? 1 : 0, `${met} of them hit something hard; without the walls ${loose} of ${tried} got out`);
+  report('the test itself', met < runs * 0.8 || loose < tried * 0.75 ? 1 : 0, `${met} of them hit something hard; without the walls ${loose} of ${tried} got out`);
   for (const l of first) console.log('     ' + l);
   // Along a parapet, not into it: the car should slide on, not catch on a joint.
   const st = stages.find((s) => s.express)!;
@@ -249,8 +463,8 @@ function watch(st: Stage, car: Vehicle, i: number, look: Look): number {
 }
 
 // ---------------------------------------------------------------- a drive, and the camera on it
-console.log(`\n== driven ==`);
-for (const st of stages) {
+if (part('drive')) console.log(`\n== driven ==`);
+for (const st of part('drive') ? stages : []) {
   for (const [name, grip, mode] of [['quick', 0.95, 'chase'], ['steady', 0.7, 'far'], ['late', 1.35, 'close'], ['much too fast', 2.6, 'chase']] as const) {
     const car = new Vehicle();
     car.reset(st, st.startIndex);
@@ -292,15 +506,42 @@ for (const st of stages) {
       const k = W.track(i, p.x, p.z);
       const q = across(st, k, p.x, p.z);
       st.level = car.p.y;
-      const why = Math.min(W.left[k] + q, W.right[k] - q) < 0.05 ? 'through a wall' : p.y < st.heightAt(p.x, p.z) + 0.2 ? 'under the road' : st.city!.lots.some((l) => Math.abs(p.x - l.x) < l.hx && Math.abs(p.z - l.z) < l.hz && p.y < st.city!.y + l.h) ? 'in a building' : '';
+      const why = Math.min(W.left[k] + q, W.right[k] - q) < 0.05 ? 'through a wall' : byFront(st, p.x, p.y, p.z) ? 'among the awnings' : st.city!.kit!.signs.some((o) => Math.abs(o.x - p.x) < 4 && Math.abs(o.z - p.z) < 4 && p.y > o.y0 - 0.15 && p.y < o.y1 + 0.15 && Math.abs((p.x - o.wx) * o.nz - (p.z - o.wz) * o.nx) < 0.3 && (p.x - o.wx) * o.nx + (p.z - o.wz) * o.nz < o.out[1] + 0.15 && (p.x - o.wx) * o.nx + (p.z - o.wz) * o.nz > 0) ? 'in a sign' : p.y < st.heightAt(p.x, p.z) + 0.2 ? 'under the road' : st.city!.lots.some((l) => Math.abs(p.x - l.x) < l.hx && Math.abs(p.z - l.z) < l.hz && p.y < l.y + l.h) ? 'in a building' : '';
       if (why) {
         camBad++;
-        camWhy ||= `${why} at sample ${k}`;
+        camWhy ||= `${why} at sample ${k}, ${Math.min(W.left[k] + q, W.right[k] - q).toFixed(2)} m from the wall`;
       }
     }
     const done = i >= st.finishIndex;
     report(`${st.spec.name}, ${name}`, (done ? 0 : 1) + (look.out ? 1 : 0), `${done ? t.toFixed(1) + ' s' : `stopped at ${i}`}, top ${(top * 3.6).toFixed(0)} km/h${topDeck ? ` (deck ${(topDeck * 3.6).toFixed(0)})` : ''}, ${hits} hits, ${air.toFixed(1)} s off the ground${look.out ? ', ' + look.out : ''}`);
     report('  camera', camBad, camWhy || 'always between the walls, over the road, out of buildings');
   }
+}
+// The car close along either wall, standing: what the camera comes to rest in.
+for (const st of part('drive') ? stages : []) {
+  let bad = 0;
+  let where = '';
+  let n = 0;
+  const car = new Vehicle();
+  for (const mode of ['far', 'chase', 'close'] as const) {
+    const chase = new ChaseCamera(16 / 9);
+    chase.mode = mode;
+    for (const side of [-1, 1])
+      for (let i = st.walls!.from + 14; i < st.walls!.to - 8; i += 5) {
+        if (st.express && i > st.express.a - 24 && i < st.express.b + 24) continue;
+        car.reset(st, i);
+        const o = side * (st.walls!.left[i] - 1.05);
+        car.p.x -= st.dzs[i] * o;
+        car.p.z += st.dxs[i] * o;
+        chase.snap();
+        for (let k = 0; k < 20; k++) chase.update(1 / 60, car, st as never, 0);
+        const p = chase.camera.position;
+        n++;
+        if (!byFront(st, p.x, p.y, p.z)) continue;
+        bad++;
+        where ||= `${mode} view, sample ${i}, side ${side}`;
+      }
+  }
+  report(`${st.spec.name}, hugging walls`, bad, where || `${n} places, camera clear of every front and awning`);
 }
 console.log(`\n${faults ? `${faults} FAULTS` : 'no faults'}`);
