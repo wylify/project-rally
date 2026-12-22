@@ -237,6 +237,8 @@ interface Style {
 const BASE: Record<Family, Style> = {
   industrial: { front: [18, 36], depth: [16, 30], setback: [3, 7], gap: [3, 10], storeys: [1, 3], kinds: { building: 5, compound: 1.5, yard: 1.2, parking: 0.6, empty: 1 } },
   japan: { front: [8, 15], depth: [9, 15], setback: [1.2, 3], gap: [0.8, 3], storeys: [1, 3], kinds: { building: 7, garden: 1, parking: 0.5, empty: 0.4 } },
+  // (Not laid out by this file yet: the megacity's trial stages have their own plan, cityBlocks.ts.)
+  megacity: { front: [12, 24], depth: [12, 24], setback: [2.6, 2.6], gap: [0.4, 1], storeys: [4, 20], kinds: { building: 1 } },
 };
 
 /** District tweaks to the family's style. */

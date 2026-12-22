@@ -135,6 +135,14 @@ export function applySeason(b: Biome, s: Season): Biome {
 /** Era-2 landscapes: blossom in spring, red maples in autumn, and their own
  *  road names kept (the plain season code above only knows 'tarmac'). */
 function family(o: Biome, b: Biome, s: Season): void {
+  // A city's ground is paved: no season greens or browns it (snow still lies on it).
+  if (b.family === 'megacity' && s !== 'winter') {
+    for (const k of ['groundColor', 'groundColor2', 'groundColor3', 'roadColor', 'roadColor2'] as const) o[k] = b[k];
+    o.verge = b.verge;
+    o.flowers = false;
+    o.leaves = s === 'autumn' ? 0.15 : 0;
+    o.damp = 0;
+  }
   if (s === 'spring' && b.roadKind === 'tarmac') o.road = grip(b.road, 0.95);
   if (b.blossom && s === 'spring') {
     o.leafColor = b.blossom.color;

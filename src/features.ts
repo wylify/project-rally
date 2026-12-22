@@ -2,7 +2,7 @@
 // tunnels, rock arches, switchbacks and landmarks. stage.ts places them,
 // featureMesh.ts and landmarkMesh.ts draw them.
 
-import { BIOMES } from './biomes';
+import { BIOMES, TRIAL_BIOMES } from './biomes';
 import type { Biome, SpanKind, Surface } from './biomes';
 import { clamp, fbm, lerp, mulberry32, smoothstep } from './noise';
 
@@ -26,7 +26,7 @@ const NOMINAL: Record<RoadKind, Surface> = {
 
 /** The driving surface of `kind`, as wet or slippery as the dressed biome's own road. */
 export function roadSurface(kind: RoadKind, dressed: Biome): Surface {
-  const base = BIOMES.find((b) => b.id === dressed.id);
+  const base = BIOMES.find((b) => b.id === dressed.id) ?? TRIAL_BIOMES.find((b) => b.id === dressed.id);
   const k = base ? Math.min(1.05, dressed.road.grip / base.road.grip) : 1;
   return { ...NOMINAL[kind], grip: NOMINAL[kind].grip * k };
 }

@@ -7,11 +7,14 @@
 
 declare const __CHANNEL__: string;
 declare const __DEV_LABEL__: string;
+declare const __TRIALS__: boolean;
 
 export const CHANNEL: string = typeof __CHANNEL__ !== 'undefined' ? __CHANNEL__ : 'release';
 export const DEV = CHANNEL === 'dev';
 /** What the dev build was made from (branch commit and date), shown by the version. */
 export const DEV_LABEL: string = typeof __DEV_LABEL__ !== 'undefined' ? __DEV_LABEL__ : '';
+/** Stages still being tried out are listed (STAGES, under TEST): on the dev channel and on a local dev server, never in a release build. */
+export const TRIALS: boolean = typeof __TRIALS__ !== 'undefined' && __TRIALS__;
 const PREFIX = 'dev:';
 
 function namespacedStorage(real: Storage, prefix: string): Storage {

@@ -61,7 +61,7 @@ export interface LineRow {
   reach: number;
 }
 
-export const hasLines = (b: Biome): boolean => b.family === 'japan' || b.family === 'industrial';
+export const hasLines = (b: Biome): boolean => b.family === 'japan' || b.family === 'industrial' || b.family === 'megacity';
 
 const gapCache = new WeakMap<Fabric, Gap[]>();
 
@@ -125,7 +125,7 @@ export class RoadLines {
    * is the lift over a bridge deck (straight, not draped), else undefined.
    */
   paint(drape: Drape, b: Biome, p: LineRow, q: LineRow, flat?: number): void {
-    const jp = b.family === 'japan';
+    const jp = b.family === 'japan' || b.family === 'megacity';
     const hw = Math.min(p.hw, q.hw);
     if (hw < EDGE_MIN) return;
     // Slush and fallen leaves half cover them.

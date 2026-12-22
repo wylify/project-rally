@@ -63,11 +63,11 @@ function stampServiceWorker(): Plugin {
 // RALLY_HTTP=1: plain HTTP on :5179 (desktop browsers, no certificate warning).
 const http = process.env.RALLY_HTTP === '1';
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   // Relative asset paths: works at a domain root and under /project-rally/ on GitHub Pages.
   base: './',
   build: { chunkSizeWarningLimit: 900 },
-  define: { __CHANNEL__: JSON.stringify(channel), __DEV_LABEL__: JSON.stringify(devLabel) },
+  define: { __CHANNEL__: JSON.stringify(channel), __DEV_LABEL__: JSON.stringify(devLabel), __TRIALS__: JSON.stringify(channel === 'dev' || command === 'serve') },
   plugins: [...(http ? [] : [basicSsl()]), stampServiceWorker(), channelIdentity()],
   server: { host: true, port: http ? 5179 : 5180, strictPort: true },
-});
+}));

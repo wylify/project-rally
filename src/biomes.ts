@@ -10,7 +10,7 @@ import { mulberry32 } from './noise';
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 export type HouseStyle = 'nordic' | 'chalet' | 'adobe' | 'farm' | 'med' | 'stone' | 'tuscan' | 'tropic' | 'asian' | 'brick' | 'japan';
 /** Landscape families that share one set-piece module (era 2 on). */
-export type Family = 'industrial' | 'japan';
+export type Family = 'industrial' | 'japan' | 'megacity';
 /** How the fullness of a stage is laid out along it (districts.ts). */
 /** `town`: (Sakura Valley, rare) nearly all of it old town and onsen streets, little nature. */
 export type PaceShape = 'compact' | 'core' | 'pearls' | 'crescendo' | 'outskirts' | 'town' | 'onsen';
@@ -152,6 +152,8 @@ export interface Biome {
   // ---- full landscapes (era 2 on; docs/new-biomes-plan.md). All unset on older ones.
   /** The family whose set pieces dress it (industry.ts, nippon.ts). */
   family?: Family;
+  /** Still being tried out: only in TRIAL_BIOMES, never in BIOMES. */
+  trial?: boolean;
   /** Weights of the pace shapes a seeded stage may take (districts.ts). */
   pace?: Partial<Record<PaceShape, number>>;
   /** Weights of the districts its full parts are made of. */
@@ -1425,6 +1427,97 @@ export const BIOMES: Biome[] = [
     vista: 'fuji',
     blossom: { color: 0xf6c4d4, color2: 0xeaa2bc },
     neighbours: ['touge', 'asia', 'farmland'],
+  },
+];
+
+// ------------------------------------------------------------------ trial landscapes
+
+/** What the two cities share (docs/megacity-plan.md): sealed ground, no woods, no far mountains to speak of. */
+const CITY = {
+  family: 'megacity',
+  trial: true,
+  road: { name: 'tarmac', grip: 1, rolling: 0.012, slipPeak: 0.14, falloff: 0.78, bumpiness: 0.008 },
+  verge: { name: 'paving', grip: 0.92, rolling: 0.014, slipPeak: 0.14, falloff: 0.8, bumpiness: 0.01 },
+  skyTop: 0x3a6cb0,
+  skyHorizon: 0xc4ccd4,
+  fogNear: 40,
+  sun: 0xffeedc,
+  ambient: 0x6a7a98,
+  roadColor2: 0x3c3d42,
+  rockColor: 0x74747a,
+  treeColor: 0x3a5a36,
+  treeColor2: 0x2c4a2a,
+  trunkColor: 0x4a3a30,
+  treeDensity: 0,
+  treeShape: 'round',
+  snowCaps: false,
+  sunDir: [0.42, 0.6, 0.4],
+  cloudiness: 0.45,
+  cloudColor: 0xf2f2f4,
+  groundKind: 'grass',
+  roadKind: 'tarmac',
+  grassColor: 0x5a7a40,
+  flowers: false,
+  species: {},
+  forest: 0,
+  grass: 0,
+  mesas: false,
+  snowLine: Infinity,
+  water: null,
+  leafColor: 0x4a7a34,
+  leafColor2: 0x3a6428,
+  birchLeaf: 0x6a9a3a,
+  houseStyle: 'japan',
+  barrier: 'none',
+  fieldColor: 0x7a9a3c,
+  fieldColor2: 0x5e7e2e,
+  farms: 0,
+  climbs: 0,
+  mixed: 0,
+} satisfies Partial<Biome>;
+
+/**
+ * Landscapes being tried out. They stand apart from BIOMES on purpose: nothing
+ * that rolls, counts or numbers landscapes (seeds, ERA, endless runs, builder
+ * codes, the scripts' rotations) can meet one. Only a trial stage names one
+ * (TRIAL_TRACKS in tracks.ts). On release an entry moves to the end of BIOMES
+ * with the next `era`, and loses `trial`.
+ */
+export const TRIAL_BIOMES: Biome[] = [
+  {
+    ...CITY,
+    id: 'neonward',
+    name: 'Neon Ward',
+    seed: 3501,
+    fog: 0xb4bcc6,
+    fogFar: 1300,
+    roadColor: 0x4a4b51,
+    groundColor: 0x5e6066,
+    groundColor2: 0x54565c,
+    groundColor3: 0x66666a,
+    groundAmb: 0x4a4a50,
+    hilliness: 5,
+    mountains: 60,
+    baseTemp: 16,
+    climate: { precip: 1.4 },
+  },
+  {
+    ...CITY,
+    id: 'harborheights',
+    name: 'Harbor Heights',
+    seed: 8522,
+    fog: 0xb8c4c8,
+    fogFar: 1150,
+    roadColor: 0x4e4d4e,
+    groundColor: 0x646260,
+    groundColor2: 0x585654,
+    groundColor3: 0x6c6862,
+    groundAmb: 0x4c4a46,
+    hilliness: 5,
+    mountains: 260,
+    baseTemp: 23,
+    tropical: true,
+    climate: { precip: 1.6, fog: 1.3 },
   },
 ];
 

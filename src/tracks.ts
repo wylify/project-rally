@@ -9,7 +9,9 @@
 // times add up; rival drivers get times from a reference pace computed from
 // each stage's corners, grip and hills.
 
-import { BIOMES, ORIGINAL, newerBiome } from './biomes';
+import { BIOMES, ORIGINAL, TRIAL_BIOMES, newerBiome } from './biomes';
+import { TRIALS } from './channel';
+import { EXPRESSWAY_TEST, HARBOR_TEST } from './cityRoute';
 import { familySpec, stageFullness } from './districts';
 import { buildSpec, decodeBuild } from './builder';
 import type { Biome, PaceShape, Season } from './biomes';
@@ -23,7 +25,7 @@ import type { Stage, TrackSpec } from './stage';
 import type { TimeOfDay, Weather } from './weather';
 
 export function biomeById(id: string): Biome {
-  return BIOMES.find((b) => b.id === id) ?? BIOMES[0];
+  return BIOMES.find((b) => b.id === id) ?? TRIAL_BIOMES.find((b) => b.id === id) ?? BIOMES[0];
 }
 
 const base = (o: Partial<TrackSpec> & Pick<TrackSpec, 'id' | 'name' | 'biome' | 'season' | 'seed'>): TrackSpec => ({
@@ -98,6 +100,18 @@ export const TRACKS: TrackSpec[] = [
   base({ id: 'touge-kohaku', name: 'Kohaku Valley', biome: 'touge', season: 'autumn', seed: 3042, length: 3272, twist: 0.341, elevation: 0.813, climb: 68, width: [3.472, 3.845], town: -1, farms: 0.144, bridges: 0, jumps: 1, puddles: 0.681, ditch: 0.886, pace: 'onsen', time: 'sunset', weather: 'clear' }),
 ];
 
+/** Stages being tried out: listed under TEST in development and dev-channel builds only, and
+ *  known to nothing else (they are in no list anything rolls from, and keep no records). */
+export const TRIAL_TRACKS: TrackSpec[] = [
+  base({ id: 'trial-expressway', name: 'Expressway Test', biome: 'neonward', season: 'summer', seed: 3501, length: 2447, width: [4.3, 6], farms: 0, puddles: 0, ditch: 0, elevation: 0.2, route: EXPRESSWAY_TEST }),
+  base({ id: 'trial-harbor', name: 'Harbor Streets Test', biome: 'harborheights', season: 'autumn', seed: 8522, length: 900, width: [4.3, 5], farms: 0, puddles: 0, ditch: 0, elevation: 0.2, route: HARBOR_TEST }),
+];
+
+/** Is this one of the stages being tried out (no records, no ghosts kept)? */
+export function isTrial(spec: Pick<TrackSpec, 'id'>): boolean {
+  return spec.id.startsWith('trial-');
+}
+
 /** What each fixed stage is built to: twistiness, elevation and hairpin width
  *  (unset: mixed). */
 export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
@@ -146,6 +160,8 @@ export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
   'sakura-oldtown': [1, 3],
   'sakura-yukiakari': [5, 3],
   'touge-kohaku': [2, 3],
+  'trial-expressway': [2, 1],
+  'trial-harbor': [2, 1],
 };
 
 /** The levels a spec gets when none are chosen: from the table for a fixed
@@ -165,6 +181,8 @@ export function defaultLevels(spec: TrackSpec): Levels {
  */
 export function withLevels(spec: TrackSpec, choice: { twist?: number; hills?: number; hairpins?: HairpinStyle } = {}): TrackSpec {
   if (spec.levels) return spec;
+  // (A road laid by hand is what it is, whatever the menu asks for.)
+  if (spec.route) choice = {};
   const own = defaultLevels(spec);
   const levels: Levels = {
     twist: (choice.twist || own.twist) as Level,
@@ -443,7 +461,7 @@ export const CHAMPIONSHIPS: Championship[] = [
 export function specById(id: string): TrackSpec {
   const [base, code] = id.split('~');
   const [seed, build] = base.slice(5).split('+');
-  const spec = base.startsWith('seed:') ? (build ? buildSpec(Number(seed), decodeBuild(build)) : specFromSeed(Number(seed))) : (TRACKS.find((t) => t.id === base) ?? TRACKS[0]);
+  const spec = base.startsWith('seed:') ? (build ? buildSpec(Number(seed), decodeBuild(build)) : specFromSeed(Number(seed))) : (TRACKS.find((t) => t.id === base) ?? (TRIALS ? TRIAL_TRACKS.find((t) => t.id === base) : undefined) ?? TRACKS[0]);
   return code ? withLevels(spec, decodeLevels(code)) : spec;
 }
 

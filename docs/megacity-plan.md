@@ -1,0 +1,149 @@
+# Megacity landscapes: plan (v1, 2026-12-22, not started)
+
+Two new landscapes sharing one city kit: one inspired by **Tokyo**, one by **Hong Kong**.
+Dense city streets and fast main roads in the same stage. Places are evoked, never copied:
+no real names, logos or exact buildings.
+
+Target release: **0.29.0**. Two short test stages come earlier, in the 0.28 dev version only.
+
+## Decisions (user, 2026-12-22)
+
+| Question | Decision |
+| --- | --- |
+| Split | Two landscapes, one shared kit |
+| Traffic | Closed road, living city: taxis, minibuses and trains move on *other* roads, never on yours |
+| First test | A small slice of both cities |
+| Mood | About two thirds dusk and night with more rain, one third day |
+| Style | Close to the inspiration, engaging to drive, no need to recreate exact places |
+
+## What is feasible
+
+| Wish | Verdict | How |
+| --- | --- | --- |
+| Dense streets, shops, signs, side streets | Yes | The plot and street layout of the Japan and factory towns, with new building types |
+| Skyscrapers | Yes | Podium with shops in full detail; simple tower above it with a window pattern |
+| Scramble crossing, electric town, old temple quarter | Yes | City squares and districts; temple parts exist |
+| Lattice tower, convention hall by the water | Yes | Landmarks seen from far off, passed close by at times |
+| Harbor, marina, bay | Yes | Quays and sea from Docklands |
+| Markets, footbridges, hanging neon signs | Yes | Stalls and footbridges exist; signs over the road are new |
+| Road up the peak with views over the city | Yes | Sakura Pass's hairpins, retaining walls and views, with a skyline below |
+| Walled-city block | Yes, as a set piece | A huge ragged block to drive past, and one narrow passage through it |
+| Elevated expressway | **Yes, but the hardest part** | See below |
+| Moving taxis, buses, trains | Yes | On separate decks, side roads and the far carriageway. The distant freight train is the start |
+| Stacked junctions (three or more levels) | Scenery only | You drive one level; the others are drawn around you |
+| Driving anywhere in an open city | No | The game is built round one rally road |
+
+### The expressway
+
+The ground can hold one height at each point, plus a bridge deck above it. Today's viaducts are
+straight, need a valley under them, and keep all other roads away. An expressway needs:
+
+- a long deck that can curve and bank, 8-12 m above level streets, with ramps up and down
+- solid walls on both sides, so nobody can fall off
+- a wider road: 11-13 m against about 7.5 m today, with the camera, co-driver calls and
+  autopilot checked at 180 km/h and more
+- streets, lamps and cars drawn below, which the car can never reach
+
+If this fails the C1 test, the fallback is an expressway on a solid embankment or along the
+waterfront: just as fast, less spectacular.
+
+## The two landscapes
+
+### Tokyo (working name: Neon Ward)
+
+| District | Character | Driving |
+| --- | --- | --- |
+| Scramble | Wide crossing, video walls, crowds behind barriers | Sharp turn across an open square |
+| Electric town | Tall narrow shops, stacked signs, railway viaduct | Short straights, square corners |
+| Old temple quarter | Big gate, lantern street, low houses | Narrow and technical |
+| Back lanes | Bars, wires, vending machines | Tightest part, 4-5 m |
+| Office towers | Glass, plazas, avenues | Medium-fast, wide corners |
+| Expressway | Deck between towers, tunnels, long curves | Flat out |
+| Harbor | Big suspension bridge, warehouses | Fast, open |
+
+### Hong Kong (working name: Harbor Heights)
+
+| District | Character | Driving |
+| --- | --- | --- |
+| Canyon | 30-50 floor slabs, signs over the road | Narrow, high walls, 90-degree corners |
+| Market | Stalls, awnings, tubs, footbridges | Slow, things to knock over |
+| Walled block | One dark ragged mass, wires, tiny shops | One narrow passage |
+| Terraces | Steep streets, stairs, retaining walls with roots | Climbing hairpins |
+| Peak road | Forest, stone walls, city lights below | Flowing climb or descent |
+| Waterfront | Convention hall, promenade, marina | Fast sweeps |
+| Flyover | Decks curling between towers | Fast |
+
+Every stage mixes at least one tight and one fast part, so the rhythm is
+**squeeze, release, squeeze**. Peak stages start or end in the city.
+
+Vehicles: boxy city taxis in our own color schemes, small buses, delivery vans, double-deck trams or
+buses. Seasons matter less: cherry trees in spring, colored avenues in autumn, light snow in
+Tokyo only, heavy summer rain in both.
+
+## What makes it fun
+
+- Wet neon reflections, using the cheap method from the onsen streets.
+- Echo between walls, tunnels and under decks.
+- Shortcuts are blocked by believable closures (barriers, police cars, tape).
+- Big junction signs and arrow boards so 90-degree corners read early.
+- Things to knock over at markets and roadworks.
+- Later idea: a short drift pad in a multi-level car park.
+
+## Performance
+
+A dense city is the heaviest scene so far. The heaviest onsen view is about 1.3 million triangles.
+
+| | Limit |
+| --- | --- |
+| Heaviest view, HIGH | 1.3 million triangles |
+| Draw calls above today's towns | 40 or less |
+| Longest single step while building an endless road | 20 ms |
+
+- **Three levels of detail:** full street level near the road, plain floors above, flat towers behind.
+- **Tall fronts hide what is behind them:** back rows are only built where the road can see them.
+- **Windows and signs are light patterns, not lights.** No new real-time lights.
+- **Moving vehicles** are instanced, at most about 40 in view.
+- Phones get fewer signs, no back rows and shorter towers in the distance. Measured from C1, not at the end.
+
+## Rules
+
+1. Everything in `docs/new-biomes-plan.md` section 0 still applies: old seeds, stages and baselines
+   never change; new rolls use their own random stream.
+2. During testing the two landscapes are marked as **trial**: not in random stages, endless,
+   the builder or championships, and not counted in `ERA`. Only the dev version lists them,
+   under STAGES as TEST. The release version shows nothing.
+3. At release they become era 3. Trial stages may change freely until then, and their times are not kept.
+4. New look code goes in new files. One session at a time owns `stage.ts`, `roadgen.ts`,
+   `endless.ts` and `main.ts`.
+5. Merging and pushing only on the user's word.
+
+## Work packages
+
+| Package | Contents | Model | Needs | Release |
+| --- | --- | --- | --- | --- |
+| **C0** Foundation | Trial flag, dev-only TEST list, the two landscape entries, wide-road support | Opus | 0.28.0 feature-complete | 0.28 dev |
+| **C1** Expressway proof | Curving deck with walls and ramps; plain gray blocks as city. **Go or no-go** | Opus | C0 | 0.28 dev |
+| **C2** City kit | Podiums, towers, shopfronts, signs, levels of detail | Opus | C0 | 0.28 dev |
+| **C3** Two test stages | Tokyo: neon streets, ramp, expressway, back down. Hong Kong: canyon, market, climb to a viewpoint. About 2-2.5 km each | Opus | C1, C2 | 0.28 dev |
+| | **User plays both on dev; plan adjusted** | | | |
+| **C4** Districts | The remaining districts and landmarks, one city at a time | Opus, Sonnet for props | C3 | 0.29 dev |
+| **C5** Life | Moving taxis, buses, trains; crowds; city sound | Sonnet | C3 | 0.29 dev |
+| **C6** Full use | Random stages, endless, builder, 6-8 fixed stages, a championship | Opus | C4 | 0.29 dev |
+| **C7** Tuning | Phones, target times, camera, final checks | Opus | all | 0.29.0 |
+
+C1 and C2 can run side by side: C1 owns the road files, C2 only adds new files.
+
+## Biggest risks
+
+1. **The expressway.** Tested first, with a fallback.
+2. **Phone performance.** Measured from the first test stage.
+3. **Camera in narrow canyons.** The building-aware camera from alpha8 is the base; footbridges and signs overhead are new.
+4. **Repetition.** Square grids can feel alike, so districts change every 400-800 m.
+5. **Size.** This is larger than the onsen work. The test stages decide whether both cities ship together or Tokyo first.
+
+## Still open (defaults in brackets)
+
+- Final names of the landscapes (the working names above).
+- Both cities in 0.29.0, or one first (decide after the C3 test).
+- Trail mode in the city (no).
+- Left-hand traffic for the moving cars, as in both cities (yes).

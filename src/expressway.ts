@@ -1,0 +1,215 @@
+// A road on two levels: the elevated part of a stage, and the solid walls
+// along a road that must not be left (docs/megacity-handover/c0-c1.md).
+//
+// The stage's ground knows one height and one nearest road sample per spot.
+// The raised samples (from the foot of the ramp up to the foot of the ramp
+// down) therefore live in a layer of their own: they are not stamped into the
+// ground, and this file answers for them. Which layer a question is about is
+// told by `stage.level`, the height of whoever asks (NaN: the ground).
+//
+// The walls are not obstacles but a limit to how far off the centre line the
+// body may reach, known for every sample and side: no posts to catch on, no
+// joints to slip through and no top to climb over.
+
+import type * as THREE from 'three';
+import { clamp, lerp } from './noise';
+
+/** Width of the driving surface beyond the lane edge up to the parapet's face (m). */
+export const PARAPET_IN = 0.35;
+/** The deck's height answers this far beyond the lane edge (under the parapet too). */
+const PAD = 1.5;
+/** Whoever is this far under the deck is on the ground below it. */
+export const UNDER = 3.5;
+const CELL = 2.5;
+/** The deck's own grid reaches this far from its centre line. */
+const REACH = 45;
+
+export interface Centreline {
+  xs: ArrayLike<number>;
+  ys: ArrayLike<number>;
+  zs: ArrayLike<number>;
+  dxs: ArrayLike<number>;
+  dzs: ArrayLike<number>;
+  hw: ArrayLike<number>;
+  bank: ArrayLike<number>;
+}
+
+export class Elevated {
+  private ox = Infinity;
+  private oz = Infinity;
+  private nx = 0;
+  private nz = 0;
+  private grid: Int32Array;
+  /** What `at` found last: nearest sample, distance, offset across (+ as `bank`), height. */
+  readonly hit = { i: -1, d: 1e9, perp: 0, y: 0, out: 0 };
+
+  constructor(
+    private road: Centreline,
+    /** Foot of the ramp up, and of the ramp down. */
+    readonly a: number,
+    readonly b: number,
+    readonly upTo: number,
+    readonly downFrom: number,
+  ) {
+    let x1 = -Infinity;
+    let z1 = -Infinity;
+    for (let i = a; i <= b; i++) {
+      this.ox = Math.min(this.ox, road.xs[i]);
+      this.oz = Math.min(this.oz, road.zs[i]);
+      x1 = Math.max(x1, road.xs[i]);
+      z1 = Math.max(z1, road.zs[i]);
+    }
+    this.ox -= REACH;
+    this.oz -= REACH;
+    this.nx = Math.ceil((x1 + REACH - this.ox) / CELL) + 1;
+    this.nz = Math.ceil((z1 + REACH - this.oz) / CELL) + 1;
+    this.grid = new Int32Array(this.nx * this.nz).fill(-1);
+    const best = new Float32Array(this.grid.length).fill(REACH * REACH);
+    const R = Math.ceil(REACH / CELL);
+    for (let i = a; i <= b; i++) {
+      const ci = Math.round((road.xs[i] - this.ox) / CELL);
+      const cj = Math.round((road.zs[i] - this.oz) / CELL);
+      for (let j = Math.max(0, cj - R); j <= Math.min(this.nz - 1, cj + R); j++)
+        for (let k = Math.max(0, ci - R); k <= Math.min(this.nx - 1, ci + R); k++) {
+          const d = (this.ox + k * CELL - road.xs[i]) ** 2 + (this.oz + j * CELL - road.zs[i]) ** 2;
+          const g = j * this.nx + k;
+          if (d < best[g]) {
+            best[g] = d;
+            this.grid[g] = i;
+          }
+        }
+    }
+  }
+
+  /** Is sample i carried by the structure (its feet belong to the street)? */
+  on(i: number): boolean {
+    return i > this.a && i < this.b;
+  }
+
+  /** Fills `hit` for the deck (or ramp) at or beside (x, z); false when it is far away. */
+  at(x: number, z: number): boolean {
+    const gi = Math.round((x - this.ox) / CELL);
+    const gj = Math.round((z - this.oz) / CELL);
+    if (!(gi >= 0 && gj >= 0 && gi < this.nx && gj < this.nz)) return false;
+    let i = this.grid[gj * this.nx + gi];
+    if (i < 0) return false;
+    const r = this.road;
+    // The grid's sample is right to a metre or two: walk to the nearest.
+    let d = (r.xs[i] - x) ** 2 + (r.zs[i] - z) ** 2;
+    for (const s of [1, -1]) {
+      while (i + s >= this.a && i + s <= this.b) {
+        const e = (r.xs[i + s] - x) ** 2 + (r.zs[i + s] - z) ** 2;
+        if (e >= d) break;
+        d = e;
+        i += s;
+      }
+    }
+    // Between two samples: the share of the way is the same along every line
+    // across the road, so the surface has no seams in a curve.
+    const along = (k: number) => (x - r.xs[k]) * r.dxs[k] + (z - r.zs[k]) * r.dzs[k];
+    const own = along(i);
+    const j = clamp(i + (own >= 0 ? 1 : -1), this.a, this.b);
+    let t = 0;
+    const h = this.hit;
+    h.out = 0;
+    if (j !== i) {
+      const other = along(j);
+      t = clamp(own / (own - other || 1), 0, 1);
+    } else h.out = Math.abs(own);
+    const side = (k: number) => (x - r.xs[k]) * r.dzs[k] - (z - r.zs[k]) * r.dxs[k];
+    h.i = i;
+    h.perp = lerp(side(i), side(j), t);
+    h.d = Math.hypot(h.perp, h.out);
+    h.y = lerp(r.ys[i], r.ys[j], t) + lerp(r.bank[i], r.bank[j], t) * h.perp;
+    return true;
+  }
+
+  /** Height of the deck's surface at (x, z), or NaN beside it. */
+  heightAt(x: number, z: number, pad = PAD): number {
+    if (!this.at(x, z)) return NaN;
+    const h = this.hit;
+    return h.out > 0.01 || Math.abs(h.perp) > this.road.hw[h.i] + pad ? NaN : h.y;
+  }
+
+  /** Of the deck and the ground's nearest road sample (`gi`, `gd` away), which one a question
+   *  asked at height `level` is about. True: the deck (see `hit`). */
+  nearer(x: number, z: number, level: number, gd: number, groundY: number): boolean {
+    if (!this.at(x, z)) return false;
+    const h = this.hit;
+    if (!Number.isFinite(level)) return h.d < gd;
+    return h.d + 3 * Math.abs(level - h.y) < gd + 3 * Math.abs(level - groundY);
+  }
+}
+
+const TMP = { i: 0, q: 0, nx: 0, nz: 0, left: 0, right: 0 };
+
+/** The solid sides of a road: how far from its centre line anything may reach, per sample. */
+export class RoadWalls {
+  constructor(
+    private road: Pick<Centreline, 'xs' | 'zs' | 'dxs' | 'dzs'>,
+    /** Metres from the centre line to the wall's face, on side -1 (left) and +1 (right, see `sideOf`). */
+    readonly left: Float32Array,
+    readonly right: Float32Array,
+    /** The road is closed off across at these samples. */
+    readonly from: number,
+    readonly to: number,
+  ) {}
+
+  /** The sample nearest (x, z), walking from sample `i` (never onto another stretch passing over or under). */
+  track(i: number, x: number, z: number): number {
+    const r = this.road;
+    const n = r.xs.length;
+    i = clamp(i, 0, n - 1);
+    let d = (r.xs[i] - x) ** 2 + (r.zs[i] - z) ** 2;
+    for (const s of [1, -1]) {
+      while (i + s >= 0 && i + s < n) {
+        const e = (r.xs[i + s] - x) ** 2 + (r.zs[i + s] - z) ** 2;
+        if (e >= d) break;
+        d = e;
+        i += s;
+      }
+    }
+    return i;
+  }
+
+  /** Where (x, z) is across the road near sample `i`: offset `q` (+ toward side +1), the unit
+   *  vector that way, and the walls' distance either side. The result is reused. */
+  across(i: number, x: number, z: number): typeof TMP {
+    const r = this.road;
+    i = this.track(i, x, z);
+    const along = (x - r.xs[i]) * r.dxs[i] + (z - r.zs[i]) * r.dzs[i];
+    const j = clamp(i + (along >= 0 ? 1 : -1), 0, r.xs.length - 1);
+    const t = clamp(Math.abs(along), 0, 1);
+    let nx = -lerp(r.dzs[i], r.dzs[j], t);
+    let nz = lerp(r.dxs[i], r.dxs[j], t);
+    const l = Math.hypot(nx, nz) || 1;
+    nx /= l;
+    nz /= l;
+    TMP.i = i;
+    TMP.nx = nx;
+    TMP.nz = nz;
+    TMP.q = (x - lerp(r.xs[i], r.xs[j], t)) * nx + (z - lerp(r.zs[i], r.zs[j], t)) * nz;
+    TMP.left = lerp(this.left[i], this.left[j], t);
+    TMP.right = lerp(this.right[i], this.right[j], t);
+    return TMP;
+  }
+
+  /** Metres past sample `to`'s closure (+) or before `from`'s (-), else 0. */
+  past(x: number, z: number, i: number): { over: number; dx: number; dz: number } | null {
+    const r = this.road;
+    for (const [k, s] of [[this.from, -1], [this.to, 1]] as const) {
+      if (Math.abs(i - k) > 12) continue;
+      const over = ((x - r.xs[k]) * r.dxs[k] + (z - r.zs[k]) * r.dzs[k]) * s;
+      if (over > 0) return { over, dx: -r.dxs[k] * s, dz: -r.dzs[k] * s };
+    }
+    return null;
+  }
+
+  /** Brings a point (the camera) back inside the walls, `gap` m from them. */
+  keep(p: THREE.Vector3 | { x: number; z: number }, near: number, gap: number): void {
+    const w = this.across(near, p.x, p.z);
+    const off = clamp(w.q, -(w.left - gap), w.right - gap) - w.q;
+    p.x += w.nx * off;
+    p.z += w.nz * off;
+  }
+}

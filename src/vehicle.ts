@@ -5,6 +5,7 @@
 // Car local axes: +z forward, +y up, -x right.
 
 import * as THREE from 'three';
+import type { RoadWalls } from './expressway';
 import type { Track as Stage, Obstacle, ObstacleBox } from './stage';
 import { Surface } from './biomes';
 import { noEffects } from './damage';
@@ -418,6 +419,9 @@ export class Vehicle {
     const yaw = Math.atan2(stage.dxs[i], stage.dzs[i]);
     // On this stretch of road, not on a bridge over it (or under one).
     if (stage.ys[i] !== undefined) stage.level = stage.ys[i] + 0.5;
+    this.wallAt.i = stage.walls ? i : -1;
+    this.wallAt.x = x;
+    this.wallAt.z = z;
     this.p.set(x, stage.heightAt(x, z) + this.geometry.resetLift, z);
     this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
     this.v.set(0, 0, 0);
@@ -464,6 +468,9 @@ export class Vehicle {
   step(dt: number, input: DriveInput, stage: Stage): void {
     // Where the road passes over itself, the car is on the level it is at.
     stage.level = this.p.y;
+    // On a road with two levels the car stays on its own, however high it jumps or low it lies.
+    const on = this.wallAt.i;
+    if (stage.express && on >= 0) stage.level = stage.express.on(on) ? Math.max(this.p.y, stage.ys[on] - 1) : Math.min(this.p.y, stage.ys[on] + 2);
     const P = this.params;
     const m = P.mass;
     this.force.set(0, -9.81 * m, 0);
@@ -986,6 +993,7 @@ export class Vehicle {
     this.q.normalize();
 
     this.collideObstacles(stage, dt);
+    if (stage.walls) this.collideWalls(stage.walls, stage);
     this.impact *= Math.exp(-dt * 6);
   }
 
@@ -1143,6 +1151,58 @@ export class Vehicle {
       const keep = 1.2 * throttle * Math.min(1, Math.abs(slip) / 0.25) * w;
       this.force.x += ux * keep * P.mass;
       this.force.z += uz * keep * P.mass;
+    }
+  }
+
+  /** The road sample the walls were last asked about, and where the car was then. */
+  private wallAt = { i: -1, x: 0, z: 0 };
+
+  /**
+   * A road with solid sides (expressway.ts): no corner of the body gets past
+   * them, however fast, high or sideways it comes. Each corner meets the wall
+   * as a contact like any other; the car's middle is held inside in any case.
+   */
+  private collideWalls(walls: RoadWalls, stage: Stage): void {
+    const m = this.wallAt;
+    // Followed along the road, so a stretch passing over or under is never
+    // mistaken for this one; looked up afresh after a reset or a jump cut.
+    if (m.i < 0 || (this.p.x - m.x) ** 2 + (this.p.z - m.z) ** 2 > 9) m.i = stage.nearestIndex(this.p.x, this.p.z);
+    if (m.i < 0) return;
+    m.i = walls.track(m.i, this.p.x, this.p.z);
+    m.x = this.p.x;
+    m.z = this.p.z;
+    const f = tmp.a.set(0, 0, 1).applyQuaternion(this.q);
+    const flat = Math.hypot(f.x, f.z);
+    const fx = flat > 0.05 ? f.x / flat : 0;
+    const fz = flat > 0.05 ? f.z / flat : 1;
+    const G = this.geometry;
+    const hz = G.halfW + (G.halfL - G.halfW) * Math.min(1, flat);
+    this.pushLeft = MAX_PUSH;
+    for (const u of [1, -1])
+      for (const v of [1, -1]) {
+        const x = this.p.x + fx * hz * u + fz * G.halfW * v;
+        const z = this.p.z + fz * hz * u - fx * G.halfW * v;
+        const w = walls.across(m.i, x, z);
+        const pen = w.q > 0 ? w.q - w.right : -w.q - w.left;
+        if (pen > 0) {
+          const s = w.q > 0 ? -1 : 1;
+          this.contact(tmp.c.set(x, this.p.y, z), tmp.b.set(w.nx * s, 0, w.nz * s), pen, 'wall');
+        }
+        const end = walls.past(x, z, m.i);
+        if (end) this.contact(tmp.c.set(x, this.p.y, z), tmp.b.set(end.dx, 0, end.dz), end.over, 'wall');
+      }
+    // Whatever happened above, the middle of the car stays well inside.
+    const w = walls.across(m.i, this.p.x, this.p.z);
+    const over = w.q > 0 ? w.q - w.right + 0.5 : -w.q - w.left + 0.5;
+    if (over > 0) {
+      const s = w.q > 0 ? 1 : -1;
+      this.p.x -= w.nx * s * over;
+      this.p.z -= w.nz * s * over;
+      const out = (this.v.x * w.nx + this.v.z * w.nz) * s;
+      if (out > 0) {
+        this.v.x -= w.nx * s * out;
+        this.v.z -= w.nz * s * out;
+      }
     }
   }
 
