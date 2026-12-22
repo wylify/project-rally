@@ -27,8 +27,9 @@ import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import type { Fullness } from './districts';
-import { FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
+import { onsenTowns, FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
 import { isOld } from './nipponOld';
+import { Valley } from './valley';
 import { byStone, PavedGround } from './stonePaving';
 import { levelStone, stoneGround, stoneMeshY, stoneWeights, stoneWidths } from './stoneStreet';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
@@ -48,6 +49,8 @@ export const ROAD_HALF = 3.7;
 export const ROCKINESS: Record<string, number> = { alpine: 1, desert: 0.9, moor: 0.85, coast: 0.7, lakes: 0.6, forest: 0.45, beach: 0.35, farmland: 0.25 };
 const CELL = 2.5;
 const STAMP_RADIUS = 42;
+/** How high an onsen valley's sides stand over its street (m). */
+const VALLEY_HILLS = 46;
 /** The straight the finish stands on, 50 m along it (and 15 m on past it). */
 const RUN_OUT = 65;
 /** Road on past it to the stop control, and out to the road it meets. */
@@ -381,7 +384,7 @@ export interface PaceNote {
   severity: number; // 1 (hairpin) .. 6 (flat-out kink); 0 for non-corner calls
   length: number;
   /** Non-corner calls: jump, crest, bridge, village, narrows. */
-  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | 'hall' | 'rails' | 'ramp' | 'torii' | 'shed' | 'gate' | 'canyon' | 'quay' | RoadKind;
+  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | 'hall' | 'rails' | 'ramp' | 'torii' | 'shed' | 'gate' | 'canyon' | 'quay' | 'onsen' | RoadKind;
   /** Extra call after a corner, e.g. "DON'T CUT". */
   extra?: string;
   /** A corner that tightens: the severity it starts at ("4 TIGHTENS 2"). */
@@ -764,6 +767,7 @@ export class Stage implements Track {
     if (this.yards) this.shapeYardRoad(this.yards);
     this.fitLandToRoad();
     this.raiseMassif(levels.hills);
+    if (this.stone && !this.coast) this.valley = new Valley(this, this.stone, spec.pace === 'onsen' ? VALLEY_HILLS : 0, spec.seed);
     this.makeBridges();
     this.makeOverpasses();
     this.shapeCreeks();
@@ -818,7 +822,9 @@ export class Stage implements Track {
 
   /** Background forest density 0..1 (dense patches with clearings; none in fields and villages). */
   forestAt(x: number, z: number): number {
-    const f = forestAtFor(this.biome, x, z) * this.belowTreeLine(x, z);
+    // (An onsen valley's sides are wooded all along.)
+    const own = forestAtFor(this.biome, x, z);
+    const f = (this.valley ? Math.max(own, 0.85 * this.valley.wooded(x, z)) : own) * this.belowTreeLine(x, z);
     if (this.coast && this.coast.inland(x, z) < 46) {
       // Wooded islands out at sea.
       return this.coast.isleAt(x, z) > 7 ? Math.max(f, 0.6) : 0;
@@ -1310,7 +1316,7 @@ export class Stage implements Track {
     const villageAt = spec.town >= 0 && hi - lo > 300 ? Math.round(lo + (hi - lo - 260) * spec.town) : -1;
     this.plannedTown = villageAt >= 0 ? [villageAt, villageAt + 260] : null;
     const full = this.fullness;
-    const planner = new RoadPlanner(layout, { twist: spec.twist, elevation: spec.elevation, village: this.plannedTown, length: target, start: 80, levels: this.levels, ...(full ? { dense: denseHook(() => full), give: aim < 1 ? clamp((1 - aim) * 2.5, 0, 1) : 0, turnBack: full.shape === 'town' ? (pos: number) => streamTurnBack(full, pos) : undefined } : {}) });
+    const planner = new RoadPlanner(layout, { twist: spec.twist, elevation: spec.elevation, village: this.plannedTown, length: target, start: 80, levels: this.levels, ...(full ? { dense: denseHook(() => full), give: aim < 1 ? clamp((1 - aim) * 2.5, 0, 1) : 0, turnBack: full.shape === 'town' || full.shape === 'onsen' ? (pos: number) => streamTurnBack(full, pos) : undefined } : {}) });
     // Rated roads may run closer beside themselves: the legs of a tight hairpin
     // stay near for longer than the sweeping roads of before ever did.
     const beside = spacing.beside;
@@ -2654,8 +2660,9 @@ export class Stage implements Track {
     this.addObstacle({ x: best.x, z: best.z, r: 3.5, kind: 'house', scale: 1, h: 6 });
   }
 
-  /** Calls where the road narrows a lot. */
+  /** Calls where the road narrows a lot, and where an onsen town's street begins. */
   private callNarrows(): void {
+    for (const d of onsenTowns(this.fullness?.districts ?? [])) this.notes.push({ index: d.from, dir: 1, severity: 0, length: d.to - d.from, kind: 'onsen' });
     // (A stone street is narrow all along: only its pinches are called.)
     for (const p of this.stonePinches) if (this.hw[p] < 1.9) this.notes.push({ index: p - 24, dir: 1, severity: 0, length: 30, kind: 'narrows' });
     let armed = false; // only after a stretch that was clearly wider
@@ -2684,7 +2691,10 @@ export class Stage implements Track {
     const r = this.ramp;
     const climb = r ? (this.spec.reverse ? -this.spec.climb : this.spec.climb) * smoothstep(-0.12, 1.12, ((x - r.x) * r.ux + (z - r.z) * r.uz) / r.len) : 0;
     const fit = this.landFit ? this.landFit(x, z) : 0;
-    if (!this.coast) return h + climb + fit + (this.massif ? this.massif.height(x, z) : 0) + (this.shelf ? this.shelf.height(x, z) : 0);
+    if (!this.coast) {
+      h += climb + fit + (this.massif ? this.massif.height(x, z) : 0) + (this.shelf ? this.shelf.height(x, z) : 0);
+      return this.valley ? this.valley.lay(x, z, h) : h;
+    }
     // By the sea, not down to the shore.
     const inland = fit ? fit * smoothstep(30, 110, this.coast.inland(x, z)) : 0;
     const away = this.massif ? this.massif.height(x, z) * smoothstep(60, 220, this.coast.inland(x, z)) : 0;
@@ -2695,6 +2705,8 @@ export class Stage implements Track {
 
   /** Broad correction of the landscape toward the road. */
   private landFit: ((x: number, z: number) => number) | null = null;
+  /** The ground round the paved quarters, and an onsen valley's hills (valley.ts). */
+  private valley: Valley | null = null;
   /** Mountainsides and valleys standing back from the road. */
   private massif: Massif | null = null;
   /** Shelf roads: the land tilted across the road, and how fully each sample is one (0..1). */

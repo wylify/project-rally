@@ -12,7 +12,7 @@
 import { BIOMES, ORIGINAL, newerBiome } from './biomes';
 import { familySpec, stageFullness } from './districts';
 import { buildSpec, decodeBuild } from './builder';
-import type { Biome, Season } from './biomes';
+import type { Biome, PaceShape, Season } from './biomes';
 import type { RoadKind } from './features';
 import { HAIRPIN_LABEL, HILL_LEVELS, TWIST_LEVELS, decodeLevels, encodeLevels, hillLabel, twistLabel } from './levels';
 import type { HairpinStyle, Level, Levels } from './levels';
@@ -215,7 +215,7 @@ function setPieces(seed: number, b: Biome, elevation: number, coastal: boolean):
  *  rest of the stage stays as close to the seed's own as the land allows.
  *  `era`: the landscapes the seed may roll (0: the original ones, as seeds
  *  always have; newer ones take over a share of seeds, see `newerBiome`). */
-export function specFromSeed(seed: number, force: { biome?: string; season?: Season } = {}, era = 0): TrackSpec {
+export function specFromSeed(seed: number, force: { biome?: string; season?: Season; pace?: PaceShape } = {}, era = 0): TrackSpec {
   seed = seed >>> 0;
   const r = mulberry32(seed ^ 0x5bd1e995);
   // Beaches and ultra hills are rolled separately, so that most seeds keep
@@ -290,7 +290,7 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
   if (!spec.coast?.until && spec.length > 2700 && mulberry32(seed ^ 0x3c6ef372)() < 0.25) spec.crossings = 1;
   // Era-2 landscapes: a pace shape, its length, and their own season odds.
   if (b.family) {
-    const f = familySpec(seed, b, force.season);
+    const f = familySpec(seed, b, force.season, force.pace);
     spec.pace = f.pace;
     spec.length = f.length;
     // Its districts are its towns: no separate village street.
@@ -301,10 +301,11 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
     // A harbour: quays and low ground at the water, no cliffs.
     if (spec.coast) spec.coast = { ...spec.coast, cliffs: Math.min(spec.coast.cliffs, 0.08) };
     // Touge: a ladder of hairpins up to the pass top, where there is one.
-    const top = stageFullness(b, seed, f.pace, 80, 80 + f.length)?.districts.find((d) => d.kind === 'passtop' && d.to - d.from >= 300);
+    // (An onsen valley has its own hairpins, in the town.)
+    const top = f.pace === 'onsen' ? undefined : stageFullness(b, seed, f.pace, 80, 80 + f.length)?.districts.find((d) => d.kind === 'passtop' && d.to - d.from >= 300);
     // (It climbs up to the pass top, and the layout wants room after it.)
     // Without one, a touge still climbs a ladder somewhere in its middle.
-    const at = top ? Math.min(top.from - 80 - 250, f.length - 1050) : b.id === 'touge' && f.length >= 2600 ? Math.round(f.length * (0.25 + stream(seed, 0x7a11e5)() * 0.2)) : -1;
+    const at = top ? Math.min(top.from - 80 - 250, f.length - 1050) : b.id === 'touge' && f.pace !== 'onsen' && f.length >= 2600 ? Math.round(f.length * (0.25 + stream(seed, 0x7a11e5)() * 0.2)) : -1;
     if (at >= 150) {
       spec.switchbacks = at / f.length;
       spec.ladder = true;
@@ -314,7 +315,7 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
 }
 
 /** How full the road is, in a few words (era-2 stages). */
-const PACE_LABEL: Record<NonNullable<TrackSpec['pace']>, string> = { compact: 'PACKED', core: 'CITY CORE', pearls: 'STRING OF TOWNS', crescendo: 'BUILDS UP', outskirts: 'OUTSKIRTS', town: 'OLD TOWN' };
+const PACE_LABEL: Record<NonNullable<TrackSpec['pace']>, string> = { compact: 'PACKED', core: 'CITY CORE', pearls: 'STRING OF TOWNS', crescendo: 'BUILDS UP', outskirts: 'OUTSKIRTS', town: 'OLD TOWN', onsen: 'ONSEN VALLEY' };
 
 /** One line describing a spec, e.g. "SPRING · 3.2 KM · T4 TWISTY · E3 HILLY · NARROW". */
 export function describeSpec(s: TrackSpec): string {

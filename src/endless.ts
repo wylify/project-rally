@@ -1478,6 +1478,10 @@ export class EndlessTrack implements Track {
       half = easeFromStart(easeToGantry(half, i, this.finishIndex), i, START);
       this.widths[i] = lerp(this.halfAt(i), half, k);
     }
+    // Where an onsen town's street begins.
+    const at = this.stoneSh.districtAt;
+    for (let i = f0; i < f1; i++)
+      if (K[i - f0] && at(i)?.kind === 'onsenstreet' && at(i - 1)?.kind !== 'onsenstreet') this.addCall({ index: i, dir: 1, severity: 0, length: 40, kind: 'onsen' });
     for (const p of w.pinches) this.addCall({ index: p - 24, dir: 1, severity: 0, length: 30, kind: 'narrows' });
   }
 

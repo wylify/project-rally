@@ -293,7 +293,7 @@ if (creekLands.length) {
     // Seeds with an onsen street, and every fixed stage with one.
     for (let s = 1, got = 0; got < n && s < 4000; s++) {
       const sp = withLevels(specFromSeed(s, { biome: b.id }, ERA));
-      if (sp.pace !== 'town' && s % 7) continue;
+      if (sp.pace !== 'town' && sp.pace !== 'onsen' && s % 7) continue;
       const st = new Stage(applySeason(biomeById(sp.biome), sp.season), sp);
       if (!st.fullness?.districts.some((d) => d.kind === 'onsenstreet')) continue;
       specs.push(sp);

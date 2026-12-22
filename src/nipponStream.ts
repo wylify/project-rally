@@ -192,6 +192,18 @@ function nearLegs(p: StreamPlan, i: number): boolean {
 
 /** All-town stages: the road planner turns back once in an onsen street (roadgen.ts `turnBack`),
  *  well inside it, so its creek can run between the two legs. */
+/** The onsen towns to call: each onsen street, or several of one valley town as one. */
+export function onsenTowns<D extends { kind: string; from: number; to: number }>(list: D[]): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  for (const d of list) {
+    if (d.kind !== 'onsenstreet') continue;
+    const last = out[out.length - 1];
+    if (last && d.from - last.to < 400) last.to = d.to;
+    else out.push({ from: d.from, to: d.to });
+  }
+  return out;
+}
+
 export function streamTurnBack(f: { districts: District_[] }, pos: number): boolean {
   for (const d of f.districts) if (d.kind === 'onsenstreet' && pos >= d.from + 90 && pos < d.to - 260) return true;
   return false;
