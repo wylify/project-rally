@@ -3,7 +3,7 @@
 
 import type { DriveInput } from './vehicle';
 import { clamp } from './noise';
-import { GamepadInput } from './gamepad';
+import { GamepadInput, firstPad } from './gamepad';
 import { settings } from './settings';
 import { TouchControls, isTouchDevice } from './touch';
 
@@ -23,6 +23,10 @@ export class Input {
   private mouseId: number | null = null;
   private mouse0 = { x: 0, y: 0 };
   private mouseAt = { x: 0, y: 0 };
+  /** The finger working the screen as the camera stick (controller layout). */
+  private stickId: number | null = null;
+  private stick0 = { x: 0, y: 0 };
+  private stickAt = { x: 0, y: 0 };
   source: InputSource = isTouchDevice() ? 'touch' : 'keyboard';
   onSourceChange: ((s: InputSource) => void) | null = null;
   readonly pad = new GamepadInput();
@@ -41,6 +45,7 @@ export class Input {
     addEventListener('blur', () => {
       this.keys.clear();
       this.mouseId = null;
+      this.stickId = null;
     });
     this.touch = new TouchControls((c) => this.press(c));
 
@@ -49,13 +54,24 @@ export class Input {
     const canvas = document.getElementById('game');
     if (canvas) {
       canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-      canvas.addEventListener('pointerdown', (e) => {
-        if (e.pointerType !== 'mouse' || this.mouseId !== null) return;
+      const capture = (id: number) => {
         try {
-          canvas.setPointerCapture(e.pointerId);
+          canvas.setPointerCapture(id);
         } catch {
           /* fine */
         }
+      };
+      canvas.addEventListener('pointerdown', (e) => {
+        if (e.pointerType !== 'mouse') {
+          if (!this.padLayoutForced || this.stickId !== null) return;
+          capture(e.pointerId);
+          this.stickId = e.pointerId;
+          this.stick0 = { x: e.clientX, y: e.clientY };
+          this.stickAt = { x: e.clientX, y: e.clientY };
+          return;
+        }
+        if (this.mouseId !== null) return;
+        capture(e.pointerId);
         this.mouseId = e.pointerId;
         this.mouse0 = { x: e.clientX, y: e.clientY };
         this.mouseAt = { x: e.clientX, y: e.clientY };
@@ -63,16 +79,18 @@ export class Input {
       });
       canvas.addEventListener('pointermove', (e) => {
         if (e.pointerId === this.mouseId) this.mouseAt = { x: e.clientX, y: e.clientY };
+        if (e.pointerId === this.stickId) this.stickAt = { x: e.clientX, y: e.clientY };
       });
       const end = (e: PointerEvent) => {
         if (e.pointerId === this.mouseId) this.mouseId = null;
+        if (e.pointerId === this.stickId) this.stickId = null;
       };
       canvas.addEventListener('pointerup', end);
       canvas.addEventListener('pointercancel', end);
       canvas.addEventListener('lostpointercapture', end);
     }
     addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'touch') this.setSource('touch');
+      if (e.pointerType === 'touch' && !this.padLayoutForced) this.setSource('touch');
     });
   }
 
@@ -80,6 +98,30 @@ export class Input {
     if (this.source === s) return;
     this.source = s;
     this.onSourceChange?.(s);
+  }
+
+  /** A controller is connected and the setting keeps its layout on screen. */
+  get padLayoutForced(): boolean {
+    return settings.padForceLayout && firstPad() !== null;
+  }
+
+  /** Played on a phone or tablet, with the touch controls or a controller. */
+  get handheld(): boolean {
+    return this.source === 'touch' || (this.padLayoutForced && isTouchDevice());
+  }
+
+  /** The screen as a stick: the finger's offset from where it landed, -1..1,
+   *  with a small dead zone and the controller's inversion. */
+  private screenStick(): { x: number; y: number } {
+    if (this.stickId === null || !this.padLayoutForced) return { x: 0, y: 0 };
+    const radius = Math.min(innerWidth, innerHeight) * 0.25;
+    const x = (this.stickAt.x - this.stick0.x) / radius;
+    const y = (this.stick0.y - this.stickAt.y) / radius;
+    const mag = Math.hypot(x, y);
+    const dz = 0.08;
+    if (mag <= dz) return { x: 0, y: 0 };
+    const k = Math.min(1, (mag - dz) / (1 - dz)) / mag;
+    return { x: x * k * (settings.padInvertX ? -1 : 1), y: y * k * (settings.padInvertY ? -1 : 1) };
   }
 
   press(code: string): void {
@@ -126,7 +168,10 @@ export class Input {
     const pad = this.pad.update(dt, (c) => this.press(c));
     if (pad.active) this.setSource('gamepad');
     const t = this.touch.update(dt);
-    if (t.active) this.setSource('touch');
+    if (this.padLayoutForced) {
+      // Also when it was just connected, or the setting just turned on.
+      if (this.source === 'touch') this.setSource('gamepad');
+    } else if (t.active) this.setSource('touch');
 
     // Merge: largest steering wins; pedals take the max of all sources.
     // Touch auto-accelerate only counts while touch is the active source.
@@ -138,13 +183,16 @@ export class Input {
       handbrake = Math.max(handbrake, src.handbrake);
     }
 
-    // Look: the right stick, a mouse drag, Q/E/X keys, or a drag in the
-    // middle of the touch screen.
+    // Look: the right stick (or the screen standing in for it), a mouse drag,
+    // Q/E/X keys, or a drag in the middle of the touch screen.
+    const screen = this.screenStick();
+    const stickX = pad.lookX || pad.lookY ? pad.lookX : screen.x;
+    const stickY = pad.lookX || pad.lookY ? pad.lookY : screen.y;
     const orbiting = settings.padCamStick === 'orbit';
-    this.orbit.x = orbiting ? pad.lookX : 0;
-    this.orbit.y = orbiting ? pad.lookY : 0;
-    let lx = orbiting ? 0 : pad.lookX;
-    let ly = orbiting ? 0 : pad.lookY;
+    this.orbit.x = orbiting ? stickX : 0;
+    this.orbit.y = orbiting ? stickY : 0;
+    let lx = orbiting ? 0 : stickX;
+    let ly = orbiting ? 0 : stickY;
     if (pad.lookBack) {
       lx = 1;
       ly = 0;

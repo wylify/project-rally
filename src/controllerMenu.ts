@@ -113,6 +113,7 @@ export class ControllerMenu {
         { label: 'SET UP ALL', sub: 'wheels, pedals, any controller', action: () => this.start(CONTROLS, true) },
         { label: 'STICKS & TRIGGERS', sub: LAYOUT[settings.padLayout].split(' (')[0], action: go('sticks') },
         { label: 'CAMERA STICK', sub: CAM_STICK[settings.padCamStick].split(' (')[0], action: go('camera') },
+        option('FORCE CONTROLLER LAYOUT', settings.padForceLayout ? 'ON (drag the screen to look around)' : 'OFF (touching shows touch controls)', () => (settings.padForceLayout = !settings.padForceLayout)),
         { label: 'VIBRATION & ICONS', sub: settings.rumble ? pct(settings.rumbleLevel) : 'OFF', action: go('feedback') },
         { label: 'TEST CONTROLS', sub: 'try every button and stick', action: () => this.startTest() },
         done,

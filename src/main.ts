@@ -462,7 +462,7 @@ function applyGraphics(rebuild: boolean): void {
   if (halfTextures() !== wasHalf) rebuildCars();
   audio.lowRate = settings.graphics === 'ultra';
   tireMarks.enabled = settings.graphics !== 'ultra';
-  petals.setQuality(settings.graphics, input.source === 'touch');
+  petals.setQuality(settings.graphics, input.handheld);
   pipeline.verticalRes = renderHeight();
   pipeline.glow = g.glow;
   retroCfg.resolution = renderHeight();
@@ -859,7 +859,7 @@ function askTilt(): void {
  *  FULL SCREEN; until then, only on touch screens in a browser tab. Phones are
  *  held in landscape. */
 function raceFullscreen(): void {
-  const touch = input.source === 'touch';
+  const touch = input.handheld;
   if (settings.fullscreen === 'off') return;
   if (settings.fullscreen === 'auto' && (!touch || installedApp())) return;
   if (shownFullscreen()) return;
@@ -872,7 +872,7 @@ function fullscreenLabel(): string {
   if (shownFullscreen()) return 'ON (set by the app or browser)';
   if (!canFullscreen()) return installedApp() ? 'not available in this app' : 'not available in this browser';
   if (settings.fullscreen === 'on') return 'OFF · back on when a race starts';
-  if (settings.fullscreen === 'auto' && input.source === 'touch' && !installedApp()) return 'OFF · on when a race starts';
+  if (settings.fullscreen === 'auto' && input.handheld && !installedApp()) return 'OFF · on when a race starts';
   return 'OFF';
 }
 

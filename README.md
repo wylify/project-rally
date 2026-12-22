@@ -209,6 +209,9 @@ touch CAM, reset and pause buttons go (bottom when there is room, or top) and
   response and sensitivity.
 - **Camera stick**: look (swings back) or orbit (stays where you put it), speed, deadzone,
   inversion.
+- **Force controller layout** (on by default): while a controller is connected, touching the screen
+  does not bring up the touch controls; dragging anywhere on the road view works as the camera stick
+  (with its mode, speed and inversion).
 - **Vibration & icons**: strength, and Xbox, PlayStation or Nintendo button pictures.
 - **Test controls**: try every button and stick.
 

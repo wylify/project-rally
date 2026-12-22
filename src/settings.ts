@@ -57,6 +57,9 @@ export interface Settings {
   padInvertY: boolean;
   /** Button pictures. */
   padIcons: PadIcons;
+  /** While a controller is connected, touching the screen does not bring up the
+   *  touch controls: a drag works as the camera stick. */
+  padForceLayout: boolean;
   driftAssist: boolean;
   camera: string;
   graphics: 'high' | 'low' | 'ultra';
@@ -174,6 +177,7 @@ const defaults: Settings = {
   padInvertX: false,
   padInvertY: false,
   padIcons: 'auto',
+  padForceLayout: true,
   driftAssist: true,
   camera: 'chase',
   // Phones start on the lighter setting.
