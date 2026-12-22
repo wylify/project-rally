@@ -6,7 +6,7 @@
 
 import type { FabricIndex, FabricRoad, Plot } from './fabric';
 import { alley, backLane, drapeQuad, paved } from './lanePieces';
-import { capPieces, creekRuns, creekWalkY, walkPieces, type StreamHost } from './nipponStream';
+import { capPieces, creekNear, creekRuns, creekWalkY, walkPieces, type StreamHost } from './nipponStream';
 import { hasFront, frontY, setbackAt, toLocal } from './townKit';
 import { forecourtColumns, forecourtPieces, reach } from './townFront';
 
@@ -54,7 +54,8 @@ export function pavingAt(road: PavedRoad, x: number, z: number, fronts = true): 
     const { lx, lz } = toLocal(p, x, z);
     if (Math.abs(lz) <= p.d / 2 + EDGE && Math.abs(lx) <= p.w / 2 + EDGE) {
       // (Where a hillside stands against the back of a house it stays: cut down to the floor it leaves a trench behind.)
-      if (p.kind !== 'building' || lz > p.d / 2 - 1.5 || road.heightAt(x, z) < p.y + 0.6) y = Math.min(y, p.y);
+      const inside = lz > 0.35 - p.d / 2 && Math.abs(lx) < p.w / 2 - 0.35;
+      if (inside || p.kind !== 'building' || lz > p.d / 2 - 1.5 || road.heightAt(x, z) < p.y + 0.6) y = Math.min(y, p.y);
       if (lz <= p.d / 2 - EDGE) continue;
     }
     if (!fronts || lz < p.d / 2 - EDGE || Math.abs(lx) > p.w / 2 + 3 || lz > p.d / 2 + setbackAt(p, road, lx) + EDGE) continue;
@@ -98,6 +99,7 @@ export class FineGround {
   /** Per half-step point: how far what lies there is under the terrain, with its clearance (-Infinity: nothing there). */
   private overs = new Map<number, number>();
   private bases = new Map<number, number>();
+  private beds = new Map<number, number>();
   /** The lowest of those pieces over each half-step point, and the plots and creek ends whose pieces are in. */
   private fronts = new Map<number, number>();
   private laid = new Set<number | Plot>();
@@ -110,6 +112,7 @@ export class FineGround {
   forget(): void {
     this.overs.clear();
     this.bases.clear();
+    this.beds.clear();
     this.fronts.clear();
     this.laid.clear();
   }
@@ -178,11 +181,13 @@ export class FineGround {
     const x1 = Math.max(a[0], b[0], c[0]) + EDGE;
     const z1 = Math.max(a[2], b[2], c[2]) + EDGE;
     const j0 = Math.ceil((Math.min(a[2], b[2], c[2]) - EDGE) / STEP);
-    const seg = (p: V3, q: V3, x: number, z: number): [number, number] => {
+    const seg = (p: V3, q: V3, x: number, z: number): [number, number, number, number] => {
       const ex = q[0] - p[0];
       const ez = q[2] - p[2];
       const t = Math.max(0, Math.min(1, ((x - p[0]) * ex + (z - p[2]) * ez) / (ex * ex + ez * ez || 1)));
-      return [(p[0] + ex * t - x) ** 2 + (p[2] + ez * t - z) ** 2, p[1] + (q[1] - p[1]) * t];
+      const nx = p[0] + ex * t;
+      const nz = p[2] + ez * t;
+      return [(nx - x) ** 2 + (nz - z) ** 2, p[1] + (q[1] - p[1]) * t, nx, nz];
     };
     for (let i = Math.ceil((Math.min(a[0], b[0], c[0]) - EDGE) / STEP); i * STEP <= x1; i++)
       for (let j = j0; j * STEP <= z1; j++) {
@@ -195,9 +200,10 @@ export class FineGround {
         let y: number;
         if (s >= 0 && t >= 0 && s + t <= 1) y = a[1] + s * (b[1] - a[1]) + t * (c[1] - a[1]);
         else {
-          const [d2, h] = [seg(a, b, x, z), seg(b, c, x, z), seg(c, a, x, z)].reduce((m, q) => (q[0] < m[0] ? q : m));
+          const [d2, h, nx, nz] = [seg(a, b, x, z), seg(b, c, x, z), seg(c, a, x, z)].reduce((m, q) => (q[0] < m[0] ? q : m));
           if (d2 > EDGE * EDGE) continue;
-          y = h;
+          // (Where the land rises from the edge, no lower under it than at the edge.)
+          y = h + Math.max(0, this.base(i, j) - this.base(nx / STEP, nz / STEP));
         }
         const key = pointKey(i, j);
         const had = this.fronts.get(key);
@@ -228,6 +234,13 @@ export class FineGround {
     return D + (C - D) * (1 - u) + (B - D) * (1 - v);
   }
 
+  private bed(a: number, b: number): number {
+    const key = pointKey(a, b);
+    let y = this.beds.get(key);
+    if (y === undefined) this.beds.set(key, (y = this.creek(a * STEP, b * STEP)));
+    return y;
+  }
+
   private over(a: number, b: number): number {
     const key = pointKey(a, b);
     let o = this.overs.get(key);
@@ -237,7 +250,13 @@ export class FineGround {
       let p = pavingAt(this.road, x, z, false) - CLEAR;
       const f = this.fronts.get(key);
       if (f !== undefined && !(p <= f - CLEAR)) p = f - CLEAR;
-      const c = this.creek(x, z) - BED_CLEAR;
+      // (The banks fall steeply: as low as the lowest of the bed a half step round it.)
+      let c = NaN;
+      for (let i = -1; i <= 1; i++)
+        for (let j = -1; j <= 1; j++) {
+          const v = this.bed(a + i, b + j) - BED_CLEAR;
+          if (!(v >= c)) c = Number.isNaN(v) ? c : v;
+        }
       const y = Number.isNaN(p) ? c : Number.isNaN(c) ? p : Math.min(p, c);
       this.overs.set(key, (o = Number.isNaN(y) ? -Infinity : this.base(a, b) - y));
     }
@@ -249,7 +268,9 @@ export class FineGround {
     const mx = (i + 0.5) * CELL;
     const mz = (j + 0.5) * CELL;
     const ni = this.road.nearestIndex(mx, mz);
-    if (ni < 0 || !byStone(this.road, ni) || this.road.distanceToRoad(mx, mz) > this.road.halfAt(ni) + 20) return null;
+    // (A hairpin's creek lies further from the road.)
+    const creek = !!this.road.creekHost && creekNear(this.road.creekHost, mx, mz);
+    if (!creek && (ni < 0 || !byStone(this.road, ni) || this.road.distanceToRoad(mx, mz) > this.road.halfAt(ni) + 20)) return null;
     if (this.overs.size > 300000) this.forget();
     this.lay(mx, mz);
     const at = (a: number, b: number) => this.over(i * HALF + a, j * HALF + b);

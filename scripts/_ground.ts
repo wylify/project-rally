@@ -144,6 +144,8 @@ export function groundFaults(t: Road_, groups: Iterable<Group_>, a: number, b: n
       const y = t.heightAt(x, z), d = y - mesh(x, z);
       if (!(d > 0.35)) continue;
       if (t.creekHost && inChannel(t.creekHost, x, z, 0.4)) continue;
+      // (Inside a house standing in a slope.)
+      if (t.fabricIndex.plotsNear(x, z, 0).some((q: Road_) => q.kind === 'building')) continue;
       // (A slope down to the edge of paving that lies lower is no dip.)
       let near = false;
       for (let p = -2; p <= 2 && !near; p++) for (let q = -2; q <= 2 && !near; q++) near = !!cover.get(ck(gi + p, gj + q))?.some((h) => h > y - (p || q ? 2 : 0.35) && h < y + 9);
