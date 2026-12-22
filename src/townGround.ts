@@ -16,7 +16,7 @@ import { accessOf, boxesMeet, drivable, flightBox, frontY, hasFront, layoutPlot,
 import type { GateBox } from './townKit';
 import { FOOT_OFF, FOOT_RUN, FOOT_W } from './yards';
 import type { Family } from './biomes';
-import { SHED_REACH, type YardPlan } from './yards';
+import { HALL_WALL, SHED_REACH, type YardPlan } from './yards';
 
 /** Steepest a side street climbs or falls (rise over run). */
 export const STREET_GRADE = 0.12;
@@ -272,9 +272,11 @@ export function gridKey(i: number, j: number): number {
 
 /** On the hill a rock shed leans against (its wall side, within its reach): the town leaves that ground alone. */
 export function byShed(y: YardPlan | null | undefined, road: FabricRoad, x: number, z: number): boolean {
-  if (!y || !y.sheds.length) return false;
+  if (!y || (!y.sheds.length && !y.halls.length)) return false;
   const i = road.nearestIndex(x, z);
   if (i < 0) return false;
+  // (A hall's floor: a grid point set just outside its wall still tilts the ground inside.)
+  for (const h of y.halls) if (i >= h.a - 4 && i <= h.b + 4 && road.distanceToRoad(x, z) < road.halfAt(i) + HALL_WALL + 4) return true;
   for (const h of y.sheds) {
     if (i < h.a - 4 || i > h.b + 4) continue;
     const wall = -(h.side ?? 1);

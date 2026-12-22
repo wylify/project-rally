@@ -607,6 +607,15 @@ function roll(kinds: Kind[], r: Rng): Kind {
   return kinds[0];
 }
 
+/** Whether the crown of a tree `h` m tall at (x, z) keeps off road doors and the ways past them. */
+function crownClear(b: SiteBuilding, x: number, z: number, h: number): boolean {
+  for (let k = 0; k < 8; k++) {
+    const [px, pz] = [x + Math.cos(k * 0.7854) * h * 0.52, z + Math.sin(k * 0.7854) * h * 0.52];
+    if (atDoor(b, px, pz, 0, h, 0, 22, 0.3) || (b.clear ?? []).some((l) => inLane(l, px, pz, 0, h, 0.3))) return false;
+  }
+  return true;
+}
+
 /** Whether a turned box stands clear of lanes, doors, decks, columns and what is there already. */
 function free(p: SitePlan, it: Omit<Item, 'seed' | 'k' | 'solid'>, others: Item[], inside: boolean): boolean {
   const { b } = p;
@@ -768,7 +777,10 @@ function outsideItems(p: SitePlan, r: Rng): void {
         if (r() < 0.75) {
           const half = (side % 2 ? b.w : b.d) / 2 + 6 + r() * 2;
           const [x, z] = side === 0 ? [u, half] : side === 2 ? [u, -half] : side === 1 ? [half, u] : [-half, u];
-          put('tree', x, 0, z, 0, 1.2, 6 + r() * 2, 1.2);
+          const h = 6 + r() * 2;
+          // (Its crown is as wide as it is tall: that keeps off doors and roads as well, not only the trunk.)
+          if (!crownClear(b, x, z, h)) r();
+          else put('tree', x, 0, z, 0, 1.2, h, 1.2);
         }
   }
   if (ruin) {
