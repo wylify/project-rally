@@ -31,7 +31,8 @@ import { addLandmarks } from './landmarkMesh';
 import { addDecor } from './asianMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footing, paletteFor } from './structures';
 import { surfaceAtlas } from './atlas';
-import { mapleCards, roadSide, sakuraCards, sakuraShape, setTreeRoad, sugiCards, type SakuraKind } from './nipponTrees';
+import { mapleCards, roadSide, sakuraCards, sakuraShape, setTreeRoad, sugiCards, willowShape, type SakuraKind } from './nipponTrees';
+import { alongCreek, noGrowth } from './nipponStream';
 import { settings } from './settings';
 import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
 import { buildJungleKit, footMatrices, jungleAsCards, type JungleKit } from './jungleTree';
@@ -331,6 +332,8 @@ export interface CardInst extends Inst {
   wind: number;
   /** A garden tree: a sakura that keeps the field shape and is not turned to the road. */
   free?: boolean;
+  /** A willow (nipponTrees.ts `willowShape`), bare branches with or without snow on them. */
+  willow?: { snow: boolean; road: boolean; bare: boolean };
 }
 
 /** Keeps each sakura shape's instances apart from the cards and each other. */
@@ -360,6 +363,7 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
       // Coarser cells for these, so three shapes don't mean three times the draw calls.
       k = (Math.floor(it.x / (cell * 2)) + 500) * 1000 + Math.floor(it.z / (cell * 2)) + 500 + SAKURA_KEY[kind];
     }
+    if (it.willow) k += it.willow.road ? 5e9 : 4e9;
     let g = groups.get(k);
     if (!g) groups.set(k, (g = []));
     g.push(i);
@@ -373,7 +377,9 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
   const out: THREE.InstancedMesh[] = [];
   for (const g of groups.values()) {
     const kind = kinds[g[0]] ?? null;
-    const geo = (kind ? sakuraShape(kind, settings.graphics !== 'high') : unitCard).clone();
+    const low = settings.graphics !== 'high';
+    const willow = list[g[0]].willow;
+    const geo = (willow ? willowShape(low, willow.snow, willow.road, willow.bare) : kind ? sakuraShape(kind, low) : unitCard).clone();
     const card = new Float32Array(g.length * 4);
     const dim = new Float32Array(g.length * 3);
     const mesh = new THREE.InstancedMesh(geo, mat, g.length);
@@ -381,7 +387,7 @@ export function instancedCards(root: THREE.Object3D, mat: THREE.Material, list: 
       const it = list[li];
       q.setFromAxisAngle(up, yaws[li] ?? it.rot);
       // Every other sakura is mirrored across its reach: two trees from one.
-      sc.set(it.s, it.s * (it.sy ?? 1), kind && (it.rot * 3.7) % 1 < 0.5 ? -it.s : it.s);
+      sc.set(it.s, it.s * (it.sy ?? 1), (kind || willow) && Math.abs(it.rot * 3.7) % 1 < 0.5 ? -it.s : it.s);
       p.set(it.x, it.y, it.z);
       mesh.setMatrixAt(i, m4.compose(p, q, sc));
       mesh.setColorAt(i, it.tint ?? c.setScalar(it.bright ?? 1));
@@ -661,6 +667,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   /** Inside a tunnel cutting, a stream or a landmark: nothing grows here. */
   const clearSpot = (x: number, z: number): boolean => {
     if (stage.fords.length && stage.inFord(x, z)) return true;
+    if (noGrowth(stage, x, z)) return true;
     if ((stage.pads.length && stage.padAt(x, z) > 0) || stage.onJunction(x, z, 2.5)) return true;
     if (stage.ski && stage.pisteDist(x, z) < stage.ski.half + 10) return true;
     if (stage.aqueducts.length && stage.underAqueduct(x, z, 3)) return true;
@@ -999,7 +1006,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const j = wj0 + lj;
         const g = j * nx + i;
         const l = lj * lnx + li;
-        height[l] = H[g];
+        height[l] = stage.meshY ? stage.meshY(stage.ox + i * CELL, stage.oz + j * CELL, H[g]) : H[g];
         dist[l] = stage.dist[g];
         cellLook(i, j, gNor, gCol, gMix, l);
       }
@@ -1392,7 +1399,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
             drape.tri(b2, d, cc);
           }
         }
-        if (lines && (stage.roadKindAt(r * step) ?? b.roadKind) === 'tarmac') lines.paint(drape, b, lineRows[r], lineRows[r + 1], deck ? 0.03 + 0.012 : undefined);
+        if (lines && (stage.roadKindAt(r * step) ?? b.roadKind) === 'tarmac' && !stage.pavedAt?.(r * step)) lines.paint(drape, b, lineRows[r], lineRows[r + 1], deck ? 0.03 + 0.012 : undefined);
       }
       const midI = ((r0 + r1) >> 1) * step;
       const mk = stage.roadKindAt(midI);
@@ -1452,7 +1459,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
           const next = vergeRow(r + 1, side);
           const i = r * step;
           drape.level = stage.ys[i] + 0.5;
-          if (!onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i)) strip(drape, prev, next);
+          if (!onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next)) strip(drape, prev, next);
           prev = next;
         }
         if (drape.idx.length) root.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), vergeMat));
@@ -1646,6 +1653,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const off = stage.hw[i] + 1.4;
         const x = stage.xs[i] - stage.dzs[i] * side * off;
         const z = stage.zs[i] + stage.dxs[i] * side * off;
+        if (noGrowth(stage, x, z)) continue;
         list.push({ x, z, y: stage.heightAt(x, z), rot: 0, s: 1 });
       }
     }

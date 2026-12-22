@@ -206,3 +206,192 @@ for (const [land, s] of Object.entries(sum)) {
   console.log(`${land.padEnd(9)} ${counts} | faults ${faults.reduce((a, [, v]) => a + v, 0)} ${JSON.stringify(Object.fromEntries(faults))}`);
 }
 void flightBox;
+
+// ---- the onsen street's creek (nipponStream.ts): what lies in its channel, its ends, its footbridges,
+// the terrain mesh round it, and where the stone street starts and stops
+import { bridgeDeck, creekBridges, creekCovers, creekProfile, creekReach, S_CAP_VERGE, S_VERGE, creekRuns, inChannel, pavedAt, S_BRIDGE, S_CAP, S_EDGE, S_FAR, S_HALF, S_KERB_UP, S_OFF, type StreamHost } from '../src/nipponStream.ts';
+import { densityAt, districtAt } from '../src/districts.ts';
+import type { Obstacle, TrackSpec } from '../src/stage.ts';
+import { EndlessTrack } from '../src/endless.ts';
+const G25 = 2.5;
+const creekLands = lands.filter((b) => b.family === 'japan');
+if (creekLands.length) {
+  console.log('\nonsen creeks (every count after the lengths must be 0):');
+  const specs: TrackSpec[] = [];
+  for (const b of creekLands) {
+    // Seeds with an onsen street, and every fixed stage with one.
+    for (let s = 1, got = 0; got < n && s < 4000; s++) {
+      const sp = withLevels(specFromSeed(s, { biome: b.id }, ERA));
+      if (sp.pace !== 'town' && s % 7) continue;
+      const st = new Stage(applySeason(biomeById(sp.biome), sp.season), sp);
+      if (!st.fullness?.districts.some((d) => d.kind === 'onsenstreet')) continue;
+      specs.push(sp);
+      got++;
+    }
+    for (const t of TRACKS) if (t.biome === b.id) specs.push(withLevels(t));
+  }
+  let bad = 0;
+  for (const sp of specs) {
+    const st = new Stage(applySeason(biomeById(sp.biome), sp.season), sp);
+    const full = st.fullness;
+    if (!full) continue;
+    const h: StreamHost = { road: st, districtAt: (i) => districtAt(full, i), density: (i) => densityAt(full, i), stage: true };
+    const runs = creekRuns(h);
+    const c = { things: 0, ends: 0, bridges: 0, poke: 0, pit: 0, paving: 0, streets: 0 };
+    const ex: string[] = [];
+    const hit = (what: string, x: number, z: number) => {
+      c.things++;
+      if (ex.length < 6) ex.push(`${what} at ${x.toFixed(0)},${z.toFixed(0)} (sample ${st.nearestIndex(x, z)})`);
+    };
+    if (runs.length) {
+      const f = st.fabric!;
+      for (const p of f.plots) for (let a = 0; a <= 4; a++) for (let e = 0; e <= 4; e++) {
+        const q = toWorld(p.x, p.z, p.rot, (a / 4 - 0.5) * p.w, (e / 4 - 0.5) * p.d);
+        if (inChannel(h, q.x, q.z)) { hit('plot', q.x, q.z); a = e = 9; }
+      }
+      for (const s of f.streets) for (let t = 0; t <= 20; t++) {
+        const x = s.x0 + ((s.x1 - s.x0) * t) / 20, z = s.z0 + ((s.z1 - s.z0) * t) / 20;
+        if (inChannel(h, x, z, s.half)) { hit('street', x, z); break; }
+      }
+      for (const t of placeSlots(f, 'japan', st)) if (inChannel(h, t.x, t.z, t.thing === 'car' ? 1.6 : 0.4)) hit('slot ' + t.thing, t.x, t.z);
+      for (const p of f.poles) if (inChannel(h, p.x, p.z, 0.15)) hit('pole', p.x, p.z);
+      for (const o of st.obstacles) if (inChannel(h, o.x, o.z)) hit('obstacle ' + o.kind, o.x, o.z);
+      for (const o of st.props) if (inChannel(h, o.x, o.z)) hit('prop ' + o.kind, o.x, o.z);
+      for (const o of st.decor as { x: number; z: number; kind?: string }[]) if (inChannel(h, o.x, o.z)) hit('decor ' + o.kind, o.x, o.z);
+    }
+    let len = 0, soft = 0, bridges = 0;
+    const mesh = (x: number, z: number): number => {
+      // The drawn terrain: the lowered vertices, on the grid's own diagonal.
+      const gx = (x - st.ox) / G25, gz = (z - st.oz) / G25;
+      const i = Math.floor(gx), j = Math.floor(gz), tx = gx - i, tz = gz - j;
+      const V = (a: number, b: number) => st.meshY!(st.ox + a * G25, st.oz + b * G25, st.height[b * st.nx + a]);
+      const A = V(i, j), B = V(i + 1, j), C = V(i, j + 1), D = V(i + 1, j + 1);
+      return tx + tz <= 1 ? A + (B - A) * tx + (C - A) * tz : D + (C - D) * (1 - tx) + (B - D) * (1 - tz);
+    };
+    // Ground drawn well under where the car drives, with nothing of the creek's paving over it.
+    const pit = (x: number, z: number) => {
+      if (creekCovers(h, x, z, 0) || st.distanceToRoad(x, z) < st.halfAt(st.nearestIndex(x, z)) + 1) return;
+      if (st.heightAt(x, z) - mesh(x, z) > 0.25) {
+        c.pit++;
+        if (ex.length < 6) ex.push(`pit ${(st.heightAt(x, z) - mesh(x, z)).toFixed(2)} at sample ${st.nearestIndex(x, z)}, ${(st.distanceToRoad(x, z) - st.halfAt(st.nearestIndex(x, z))).toFixed(1)} m off the road`);
+      }
+    };
+    for (const run of runs) {
+      const P = run.pts;
+      len += (P.length - 1) * 2;
+      soft += run.soft.filter(Boolean).length * 2;
+      // Ends: the cap beyond is ground at the walks' level (or the road), and no other creek opens within it.
+      for (const [k, dir] of [[0, -1], [P.length - 1, 1]] as const) {
+        const ux = run.nz[k] * dir, uz = -run.nx[k] * dir;
+        for (const s of [0.6, 2, S_CAP - 0.2]) {
+          const x = P[k].x + ux * s, z = P[k].z + uz * s;
+          const ni = st.nearestIndex(x, z);
+          const onRoad = st.distanceToRoad(x, z) < st.halfAt(ni) + 1.8;
+          if (inChannel(h, x, z) || (!onRoad && Math.abs(st.heightAt(x, z) - (P[k].y + (P[k].y - P[k - dir].y) * (s / 2))) > 0.35)) {
+            c.ends++;
+            if (ex.length < 6) ex.push(`end ${run.ends[dir < 0 ? 0 : 1]} at sample ${P[k].i}: ground ${(st.heightAt(x, z) - P[k].y).toFixed(2)} from the walk, ${s} m out`);
+            break;
+          }
+        }
+      }
+      // Footbridges: both deck ends a step at most over the walk's ground, clear over the kerbs, near level.
+      for (const k of creekBridges(run)) {
+        bridges++;
+        const d = bridgeDeck(run, k, (x, z) => st.heightAt(x, z));
+        const over = [-1, 1].map((s) => d.yAt(s * S_EDGE) - (P[k].y + S_KERB_UP));
+        if (d.ends.some((y) => Math.abs(y - P[k].y) > 0.3) || over.some((v) => v < -0.03) || d.yAt(S_BRIDGE) - d.ends[1] > 0.3) {
+          c.bridges++;
+          if (ex.length < 6) ex.push(`footbridge ${d.kind} at sample ${P[k].i}: ends ${d.ends.map((y) => (y - P[k].y).toFixed(2))} over kerb ${over.map((v) => v.toFixed(2))}`);
+        }
+      }
+      // The terrain mesh: never through the bed, banks or water; no pit beyond what the walks and caps cover.
+      for (let k = 0; k + 1 < P.length; k++) {
+        for (let lat = -S_HALF + 0.1; lat < S_HALF; lat += 0.4) {
+          const x = P[k].x + run.nx[k] * lat, z = P[k].z + run.nz[k] * lat;
+          if (mesh(x, z) > P[k].y + Math.max(creekProfile(lat), -1.6) + 0.02) c.poke++;
+        }
+        // (Just past the verge behind the far walk.)
+        if (run.side !== 0) pit(P[k].x + run.nx[k] * run.side * (S_EDGE + S_FAR + S_VERGE + 0.1), P[k].z + run.nz[k] * run.side * (S_EDGE + S_FAR + S_VERGE + 0.1));
+      }
+      // Round the caps.
+      for (const [k, dir] of [[0, -1], [P.length - 1, 1]] as const) {
+        const ux = run.nz[k] * dir, uz = -run.nx[k] * dir;
+        const [l, r] = creekReach(run, k);
+        for (let t = 0; t <= 10; t++) {
+          const lat = -r + ((l + r) * t) / 10;
+          if (run.ends[dir < 0 ? 0 : 1] !== 'road') pit(P[k].x + run.nx[k] * lat + ux * (S_CAP + S_CAP_VERGE + 0.1), P[k].z + run.nz[k] * lat + uz * (S_CAP + S_CAP_VERGE + 0.1));
+        }
+      }
+    }
+    void S_OFF;
+    // The stone street: whole runs (40 m or more, gaps 30 m or more), so each start and stop is one threshold.
+    let from = -1, last = -1e9, stone = 0;
+    for (let i = 0; i < st.xs.length; i += 2) {
+      const on = !!st.pavedAt?.(i);
+      if (on) stone += 2;
+      if (on && from < 0) {
+        from = i;
+        if (i - last < 30) c.paving++;
+      } else if (!on && from >= 0) {
+        if (i - from < 40) c.paving++;
+        last = i;
+        from = -1;
+      }
+    }
+    // Side streets whose mouth is half on the stone.
+    if (st.pavedAt) for (const s of st.fabric!.streets) if (st.pavedAt(s.i - 6) !== st.pavedAt(s.i + 6)) c.streets++;
+    if (!runs.length && !stone) continue;
+    const sum = c.things + c.ends + c.bridges + c.poke + c.pit + c.paving;
+    bad += sum;
+    console.log(`${sum ? 'BAD ' : 'ok  '} ${sp.id.padEnd(26)} creek ${len} m in ${runs.length} runs (${runs.filter((r) => r.side === 0).length} hairpin), gives on ${soft} m, footbridges ${bridges}, stone ${stone} m | in channel ${c.things}  ends ${c.ends}  bridge ends ${c.bridges}  ground through ${c.poke}  pits ${c.pit}  paving ${c.paving}  | mouths at a threshold ${c.streets}`);
+    for (const e of ex) console.log('      ', e);
+  }
+  // The endless road: the same creeks in its 250 m stretches, laid as the road is generated.
+  for (const b of creekLands) for (let seed = 1; seed <= n; seed++) {
+    const t = new EndlessTrack({ biome: applySeason(b, 'spring'), seed: 4320 + seed, time: 'noon', weather: 'clear', lengthKm: 14, sectorKm: 2, changing: false, biomeKm: 20, weatherRate: 1, levels: { twist: 2, hills: 2, hairpins: 'mixed' }, era: ERA } as never);
+    for (let i = 0; i < 900 && !t.complete; i++) t.advance(t.length, 6000, performance.now() + 1e6);
+    if (!t.creekHost) {
+      console.log(`--   endless ${b.id} ${4320 + seed}: no creek`);
+      continue;
+    }
+    const h = t.creekHost;
+    const c = { things: 0, ends: 0, poke: 0, bed: 0 };
+    let len = 0;
+    const seen: Obstacle[] = [];
+    const G = (x: number, z: number) => (t as unknown as { sample(k: string, x: number, z: number): number }).sample('height', x, z);
+    const runs = creekRuns(h);
+    for (const pc of t.pieces) for (const o of pc?.props ?? []) if (inChannel(h, o.x, o.z)) c.things++;
+    for (const f of t.fabrics.values()) for (const q of f.poles) if (inChannel(h, q.x, q.z, 0.15)) c.things++;
+    for (const p of t.fabricIndex.plots) for (let a = 0; a <= 4; a++) for (let e = 0; e <= 4; e++) {
+      const q = toWorld(p.x, p.z, p.rot, (a / 4 - 0.5) * p.w, (e / 4 - 0.5) * p.d);
+      if (inChannel(h, q.x, q.z)) { c.things++; a = e = 9; }
+    }
+    for (const run of runs) {
+      const P = run.pts;
+      len += (P.length - 1) * 2;
+      for (let k = 0; k < P.length; k++) {
+        seen.length = 0;
+        for (const o of t.obstaclesNear(P[k].x, P[k].z, seen)) if (inChannel(h, o.x, o.z)) c.things++;
+        // (Not the ends' own points, which lie on their faces.)
+        if (k > 0 && k + 1 < P.length && Math.abs(t.heightAt(P[k].x, P[k].z) - (P[k].y - 1.85)) > 0.15) c.bed++;
+        for (let lat = -S_HALF + 0.1; k + 1 < P.length && lat < S_HALF; lat += 0.4) {
+          const x = P[k].x + run.nx[k] * lat, z = P[k].z + run.nz[k] * lat;
+          const gx = x / G25, gz = z / G25, i = Math.floor(gx), j = Math.floor(gz), tx = gx - i, tz = gz - j;
+          const V = (a: number, e: number) => t.meshY!(a * G25, e * G25, G(a * G25, e * G25));
+          const A = V(i, j), B = V(i + 1, j), C = V(i, j + 1), D = V(i + 1, j + 1);
+          const m = tx + tz <= 1 ? A + (B - A) * tx + (C - A) * tz : D + (C - D) * (1 - tx) + (B - D) * (1 - tz);
+          if (m > P[k].y + Math.max(creekProfile(lat), -1.6) + 0.02) c.poke++;
+        }
+      }
+      for (const [k, dir] of [[0, -1], [P.length - 1, 1]] as const) {
+        const x = P[k].x + run.nz[k] * dir * 2, z = P[k].z - run.nx[k] * dir * 2;
+        if (inChannel(h, x, z) || (t.distanceToRoad(x, z) > t.halfAt(t.nearestIndex(x, z)) + 1.8 && Math.abs(t.heightAt(x, z) - (P[k].y + (P[k].y - P[k - dir].y))) > 0.35)) c.ends++;
+      }
+    }
+    const sum = c.things + c.ends + c.poke + c.bed;
+    bad += sum;
+    console.log(`${sum ? 'BAD ' : 'ok  '} endless ${b.id} ${4320 + seed}: creek ${len} m in ${runs.length} runs | in channel ${c.things}  ends ${c.ends}  ground through ${c.poke}  bed off ${c.bed}`);
+  }
+  void pavedAt;
+  console.log(bad ? `creeks: ${bad} faults` : 'creeks: 0 faults');
+}

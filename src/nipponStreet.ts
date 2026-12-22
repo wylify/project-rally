@@ -1,27 +1,36 @@
 // The street of the old quarters (nipponOld.ts), as the Japan set piece's
 // scene draws it beside the plots (nippon.ts `Scene`):
-// - stone paving laid over the road through the quarter (the car still
+// - stone paving laid over the road through the quarter, in whole runs with a
+//   granite threshold where it starts and ends (`pavedAt`; the car still
 //   drives on the road's own surface: flagstones grip like tarmac);
 // - strings of paper lanterns across the street, eave to eave: every few
 //   metres in festival, now and then in the quiet blocks that hang lanterns;
-// - the onsen street's hot stream (nipponStream.ts): stone-banked channel,
-//   jade water, steam, paved walks, gas lamps and willows on its banks,
-//   arched wooden, flat timber and stone footbridges over it, and where the
-//   road crosses it at a hairpin, stone parapets with lanterns on the road
-//   bridge and the culvert's mouths below.
+// - the onsen street's hot creek (nipponStream.ts): sunken between rough
+//   stone banks, rocks, small falls, plants and mineral stains in it, steam
+//   off it, a low kerb with posts and chains on top (lower and giving where
+//   the creek is on the outside of a fast bend), paved walks, gas lamps and
+//   willows on its banks, footbridges across on abutments, every end a
+//   culvert under a paved crossing, a spring among rocks, or the road; where
+//   the road crosses it at a hairpin, stone parapets on the road bridge.
 // Everything goes into the scene's merged builders but the paving, which is
 // one mesh of its own per stretch (+1 draw call where there is an old quarter).
-// Rolls: `stream(seed, STREET_SALT)` per stretch, never the scene's own roll.
+// Rolls: `stream(seed, STREET_SALT)` per stretch, never the scene's own roll;
+// the creek's details come from hashes of their road samples, so stretches agree.
 
 import * as THREE from 'three';
-import { surfaceAtlas, SURF } from './atlas';
+import { surfaceAtlas, SURF, SURF_SIZE } from './atlas';
 import type { Biome } from './biomes';
 import type { FabricRoad, Plot } from './fabric';
-import { onGround, ROAD_LIFT } from './ground';
+import { Drape, onGround, ROAD_LIFT, type DV, type HeightSource } from './ground';
 import { stream } from './noise';
 import { chochin, willow } from './nipponOldMesh';
 import { lanternsAt } from './nipponOld';
-import { alongRuns, streamPlanAt, S_COPING_UP, S_FAR, S_WALK, S_WALL, S_WATER, S_WATER_UP, type StreamHost, type StreamPt } from './nipponStream';
+import { bridgeDeck, creekBridges, creekReach, creekCovers, creekRuns, inChannel, h32, pavedAt, S_BRIDGE, S_CAP_VERGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
+import { onsenLook, type OnsenLook } from './districts';
+import { evening, groundPool, streak } from './onsenGlow';
+import { deepSnow, SNOW_EDGE, SNOW_TOP } from './onsenHouses';
+import { crowd, guests } from './onsenPeople';
+import { kerbLight, lampPost, WALK_LEN, walkThing, type WalkThing } from './onsenProps';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
 import { GB } from './structures';
@@ -29,6 +38,7 @@ import { GB } from './structures';
 const STREET_SALT = 0x3ad1e6f7;
 
 type V3 = [number, number, number];
+type Frame_ = Fr;
 
 export interface StreetHost {
   road: FabricRoad;
@@ -49,85 +59,93 @@ export interface StreetHost {
   solidBox(cx: number, cz: number, rot: number, hw: number, hd: number, y1: number): void;
   claim(x: number, z: number, r: number): void;
   puff(x: number, y: number, z: number, s: number, h: number, r0: number, r1: number, alpha: number): void;
+  /** Free ground for scenery at sample i, `margin` m off the road's edge (off plots, streets and stands). */
+  free(x: number, z: number, i: number, margin: number): boolean;
+}
+
+/** The character of the onsen street at sample i (null elsewhere). */
+function lookAt(h: StreetHost, i: number): OnsenLook | null {
+  const d = h.sh.districtAt(i);
+  return d?.kind === 'onsenstreet' ? onsenLook(d) : null;
+}
+
+/** How wet the stone is (0..1): the weather's, and an onsen street in winter is cleared, wet and steaming. */
+function wetStone(h: StreetHost): number {
+  return Math.max(h.b.wet ?? 0, deepSnow(h.b) ? 0.75 : 0);
 }
 
 const OLD = new Set(['oldtown', 'matsuri', 'onsenstreet']);
 const rich = () => settings.graphics === 'high';
 const mats = new Map<string, THREE.Material>();
-
 /** Everything of the old quarters' street in samples [a, e) of the stretch. */
 export function drawStreet(h: StreetHost): void {
   const r = stream((h.k * 0x9e3779b1) ^ 0x51ed, STREET_SALT);
   let any = false;
   for (let i = h.a; i < h.e; i += 4) if (OLD.has(h.districtKind(i) ?? '') && h.density(i) >= 0.55) any = true;
-  if (!any) return;
+  if (!any && !creekRuns(h.sh).some((run) => run.pts.some((q) => q.i >= h.a && q.i < h.e))) return;
   paving(h);
   lanternStrings(h, r);
-  streams(h, r);
+  creeks(h);
+  onsenStreet(h);
+  strollers(h);
 }
 
 // ------------------------------------------------------------------ paving
 
-const STONES = [0x8e8a82, 0x9a948a, 0x847e76, 0xa29c90, 0x948c80, 0x7c7870];
+const PAVE = 0x9e998e;
+const GRANITE = 0x6e6a64;
+const SETTS = 0x5e5a54;
+/** Widths of the granite line along the road's edges and of the band across it at a run's ends (m). */
+const KERB_LINE = 0.35;
+const BAND = 0.6;
 
 function paving(h: StreetHost): void {
   const { road } = h;
-  const g = new GB();
-  g.surf = SURF.STONE;
-  const lift = ROAD_LIFT + 0.008;
-  const y = (x: number, z: number) => road.heightAt(x, z) + lift;
-  const step = rich() ? 1 : 2;
-  let any = false;
-  for (let i = h.a; i < h.e; i += step) {
-    if (!OLD.has(h.districtKind(i) ?? '') || h.density(i) < 0.58) continue;
-    const j = Math.min(i + step, road.xs.length - 1);
-    const hw = h.half(i);
-    const hw1 = h.half(j);
-    const P = (k: number, off: number, w: number): V3 => {
-      const x = road.xs[k] - road.dzs[k] * off;
-      const z = road.zs[k] + road.dxs[k] * off;
-      void w;
-      return [x, y(x, z), z];
-    };
-    // Rows of slabs across the road, a running bond: every other row starts half a slab over.
-    const n = Math.max(3, Math.round((2 * hw) / (rich() ? 0.95 : 1.6)));
-    const sw = (2 * hw) / n;
-    const sw1 = (2 * hw1) / n;
-    const shift = (Math.floor(i / step) % 2) * 0.5;
-    const gap = 0.035;
-    for (let c = -1; c < n; c++) {
-      const u0 = Math.max(0, (c + shift) / n);
-      const u1 = Math.min(1, (c + 1 + shift) / n);
-      if (u1 - u0 < 0.05) continue;
-      const hash = (Math.imul(i * 31 + c, 0x9e3779b1) >>> 20) % STONES.length;
-      const a0 = -hw + u0 * 2 * hw + gap;
-      const a1 = -hw + u1 * 2 * hw - gap;
-      const b0 = -hw1 + u0 * 2 * hw1 + gap;
-      const b1 = -hw1 + u1 * 2 * hw1 - gap;
-      // (Lengthwise, the slab stops short of the next row by the joint.)
-      const f = gap / step;
-      const A = P(i, a0, sw);
-      const B = P(i, a1, sw);
-      const C = P(j, b1, sw1);
-      const D = P(j, b0, sw1);
-      const lerp3 = (p: V3, q: V3, t: number): V3 => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
-      g.quadW(lerp3(A, D, f), lerp3(B, C, f), lerp3(B, C, 1 - f), lerp3(A, D, 1 - f), STONES[hash]);
+  // Draped as the road's own ribbon is, a little over it: one sheet of flagstones (the stone texture, laid
+  // by the map: no seams, no tiling per slab), a granite line along both edges, and a straight band of
+  // granite setts where the stone starts and stops. No piece lies over another.
+  const g = new Drape(road as unknown as HeightSource, ROAD_LIFT + 0.01, [3, 2, 1], 0.018);
+  const inv = 1 / SURF_SIZE[SURF.STONE];
+  const col = new THREE.Color();
+  // A point at a fraction of a sample, `off` out from the centre line.
+  const V = (kf: number, u: number, hex: number): DV => {
+    const k = Math.max(0, Math.min(road.xs.length - 2, Math.floor(kf)));
+    const t = kf - k;
+    const L = (v: ArrayLike<number>) => v[k] + (v[k + 1] - v[k]) * t;
+    const hw = h.half(k) + (h.half(k + 1) - h.half(k)) * t;
+    const e = hw + 0.1;
+    const off = Math.abs(u) > 1 ? Math.sign(u) * e : Math.abs(u) === 1 ? Math.sign(u) * (e - KERB_LINE) : u * hw;
+    const x = L(road.xs) - L(road.dzs) * off;
+    const z = L(road.zs) + L(road.dxs) * off;
+    col.setHex(hex);
+    return { x, z, a: [col.r, col.g, col.b, x * inv, z * inv, SURF.STONE] };
+  };
+  const cols = [-2, -1, -0.5, 0, 0.5, 1, 2];
+  const row = (s0: number, s1: number, hex: number) => {
+    for (let c = 0; c + 1 < cols.length; c++) {
+      const hx = c === 0 || c === cols.length - 2 ? GRANITE : hex;
+      const p = V(s0, cols[c], hx);
+      const q = V(s0, cols[c + 1], hx);
+      const r = V(s1, cols[c], hx);
+      const t = V(s1, cols[c + 1], hx);
+      g.tri(p, q, r);
+      g.tri(q, t, r);
     }
-    // A granite kerb line along both edges.
-    for (const s of [-1, 1]) {
-      const A = P(i, s * (hw - 0.02), 0);
-      const B = P(i, s * (hw - 0.3), 0);
-      const C = P(j, s * (hw1 - 0.3), 0);
-      const D = P(j, s * (hw1 - 0.02), 0);
-      if (s > 0) g.quadW(A, B, C, D, 0x6e6a64);
-      else g.quadW(B, A, D, C, 0x6e6a64);
-    }
-    any = true;
+  };
+  const last = road.xs.length - 1;
+  for (let i = Math.ceil(h.a / 2) * 2; i < h.e && i + 2 <= last; i += 2) {
+    if (!pavedAt(h.sh, i)) continue;
+    g.level = road.ys[i] + 0.5;
+    const s0 = pavedAt(h.sh, i - 2) ? i : i + BAND;
+    const s1 = pavedAt(h.sh, i + 2) ? i + 2 : i + 2 - BAND;
+    const dark = deepSnow(h.b) && lookAt(h, i) ? 0.52 : 1;
+    if (s0 > i) row(i, s0, mul(SETTS, dark));
+    row(s0, s1, mul(PAVE, dark));
+    if (s1 < i + 2) row(s1, i + 2, SETTS);
   }
-  if (!any) return;
-  const geo = g.geometry();
-  if (!geo) return;
-  const wet = h.b.wet ?? 0;
+  if (!g.idx.length) return;
+  const geo = g.geometry(['color', 'uv', 'aCell']);
+  const wet = wetStone(h);
   const key = `pave-${Math.round(wet * 10)}`;
   let m = mats.get(key);
   if (!m) mats.set(key, (m = onGround(retroMaterial({ atlas: surfaceAtlas(), side: THREE.DoubleSide, reflect: Math.max(0.04, wet * 0.5), spec: 0.15 + wet * 1.2, gloss: 40 }), 2.5)));
@@ -159,7 +177,6 @@ function lanternStrings(h: StreetHost, r: () => number): void {
     if (!kind || !OLD.has(kind) || h.density(i) < 0.6) continue;
     const every = kind === 'matsuri' ? 8 : kind === 'onsenstreet' ? 22 : 15;
     if (i % every !== 0 || !lanternsAt(kind, i)) continue;
-    // (The onsen street's stream side has no eaves near enough: its strings hang on the other side's posts.)
     const L = frontAt(h, i, -1);
     const R = frontAt(h, i, 1);
     if (!L || !R) continue;
@@ -181,7 +198,6 @@ function lanternStrings(h: StreetHost, r: () => number): void {
       const p: V3 = [pa.x + (pb.x - pa.x) * t, ya + (yb - ya) * t - sag * 4 * t * (1 - t), pa.z + (pb.z - pa.z) * t];
       if (prev) h.gb.box((p[0] + prev[0]) / 2, (p[1] + prev[1]) / 2, (p[2] + prev[2]) / 2, 0.05, 0.05, 0.05, 0x1e1a18);
       if (prev) {
-        // A thin rope piece between the two points (as a stretched box along the street's normal).
         const dx = p[0] - prev[0];
         const dz = p[2] - prev[2];
         const l = Math.hypot(dx, dz);
@@ -195,251 +211,744 @@ function lanternStrings(h: StreetHost, r: () => number): void {
   }
 }
 
-// ------------------------------------------------------------------ the hot stream
+// ------------------------------------------------------------------ the hot creek
 
-const WATER = 0x5aa8a0;
-const WATER_NIGHT = 0x2a5a58;
-const BANK = 0x8a8478;
-const COPING = 0xaaa498;
-const WALK = 0x9a948a;
+const WATER = 0x3a645c;
+const WATER_NIGHT = 0x1c4244;
+const BANK = 0x7e786c;
+const BANK2 = 0x6a665c;
+const KERB = 0xa49e92;
+const WALK = 0xa8a296;
+const POST = 0x8e887c;
+const CHAIN = 0x2a2624;
+const ROCK = [0x7a746a, 0x8a8478, 0x6e6a62, 0x948c7e];
 
-interface Sec {
-  p: StreamPt;
-  /** Unit across the flow (to the left of it). */
+/** A creek point's frame: centre, unit across (n, to the left of the flow), unit along (u), walks' level. */
+interface Fr {
+  x: number;
+  z: number;
   nx: number;
   nz: number;
+  ux: number;
+  uz: number;
+  y: number;
 }
 
-function sections(pts: StreamPt[]): Sec[] {
-  return pts.map((p, k) => {
-    const a = pts[Math.max(0, k - 1)];
-    const b = pts[Math.min(pts.length - 1, k + 1)];
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
-    const l = Math.hypot(dx, dz) || 1;
-    return { p, nx: -dz / l, nz: dx / l };
-  });
+function frame(run: CreekRun, k: number): Fr {
+  const q = run.pts[k];
+  return { x: q.x, z: q.z, nx: run.nx[k], nz: run.nz[k], ux: run.nz[k], uz: -run.nx[k], y: q.y };
 }
 
-function streams(h: StreetHost, r: () => number): void {
-  const { road } = h;
-  const done = new Set<number>();
-  for (let i = h.a; i < h.e; i += 8) {
-    const plan = streamPlanAt(h.sh, i);
-    if (!plan || done.has(plan.from)) continue;
-    done.add(plan.from);
-    // The along stream: runs over the stretch (plus the next point, so segments join up).
-    for (const run of alongRuns(h.sh, Math.max(plan.from, h.a - 2), Math.min(plan.to, h.e + 2))) {
-      const before = alongRunsHas(h, run[0].i - 2);
-      const after = alongRunsHas(h, run[run.length - 1].i + 2);
-      channel(h, r, run, plan.side, !before, !after, false);
-    }
-    // The hairpin stream: drawn by the stretches that own its points.
-    if (plan.hairpin) {
-      const pts = plan.hairpin.pts;
-      // Runs of points not under the road.
-      let k = 0;
-      while (k < pts.length) {
-        if (pts[k].under) {
-          k++;
-          continue;
-        }
-        let e = k;
-        while (e + 1 < pts.length && !pts[e + 1].under) e++;
-        const run = pts.slice(k, e + 1);
-        const mine = run.some((q) => q.i >= h.a && q.i < h.e);
-        if (mine) channel(h, r, run, 0, k === 0, e === pts.length - 1, true, k > 0, e < pts.length - 1);
-        k = e + 1;
-      }
-      // The road bridge over it at the apex: parapets on both edges of the road, lanterns on their ends.
-      const apex = plan.hairpin.apex;
-      if (apex >= h.a && apex < h.e) roadBridge(h, pts);
-    }
+const at = (f: Fr, lat: number, y: number, along = 0): V3 => [f.x + f.nx * lat + f.ux * along, y, f.z + f.nz * lat + f.uz * along];
+
+/** The creek runs with a point in this stretch. */
+function creeks(h: StreetHost): void {
+  for (const run of creekRuns(h.sh)) {
+    if (!run.pts.some((q) => q.i >= h.a && q.i < h.e)) continue;
+    creekRun(h, run);
   }
-  void road;
 }
 
-function alongRunsHas(h: StreetHost, i: number): boolean {
-  return alongRuns(h.sh, i, i + 1).length > 0;
-}
-
-/**
- * One run of channel: walls, coping, water, walks, steam, lamps, willows and bridges. `side` (along mode) is
- * the road's side of the stream (walk there, far promenade beyond); 0 for the hairpin's walks on both banks.
- * `capA` / `capB`: a closed end; `culA` / `culB`: the end is the mouth of a culvert under the road.
- */
-function channel(h: StreetHost, r: () => number, pts: StreamPt[], side: number, capA: boolean, capB: boolean, hairpin: boolean, culA = false, culB = false): void {
-  const { gb, win, road } = h;
-  if (pts.length < 2) return;
-  const S = sections(pts);
+function creekRun(h: StreetHost, run: CreekRun): void {
+  const { gb, road } = h;
+  const P = run.pts;
+  if (P.length < 2) return;
   const W = S_WATER / 2;
-  const O = W + S_WALL;
+  const owned = (k: number) => P[k].i >= h.a && P[k].i < h.e;
+  const G = (x: number, z: number) => road.heightAt(x, z);
+  const bridges = creekBridges(run);
+  const nearBridge = (k: number) => bridges.has(k - 1) || bridges.has(k) || bridges.has(k + 1);
   gb.at(0, 0, 0, 0);
-  win.at(0, 0, 0, 0);
-  const owned = (k: number) => S[k].p.i >= h.a && S[k].p.i < h.e;
-  const at = (s: Sec, off: number, y: number): V3 => [s.p.x + s.nx * off, y, s.p.z + s.nz * off];
-  const ground = (s: Sec, off: number) => road.heightAt(s.p.x + s.nx * off, s.p.z + s.nz * off);
-  // Smooth levels along the run (no steps in the water).
-  const ys = S.map((_, k) => {
-    let sum = 0;
-    let n = 0;
-    for (let j = Math.max(0, k - 2); j <= Math.min(S.length - 1, k + 2); j++) {
-      sum += S[j].p.y;
-      n++;
-    }
-    return sum / n;
-  });
-  // Which bank is the road's (along mode): the walk on that side is the narrow one.
-  const nearSign = (s: Sec) => {
-    if (!side) return 0;
-    const i = s.p.i;
-    const tx = s.p.x - road.xs[i];
-    const tz = s.p.z - road.zs[i];
-    return tx * s.nx + tz * s.nz < 0 ? 1 : -1;
+  h.win.at(0, 0, 0, 0);
+  // Which side of the centre line is the road's (along: the kerb there gives where soft)?
+  const roadLat = run.side === 0 ? 0 : run.side > 0 ? -1 : 1;
+  const walkOut = (k: number, s: number): number => {
+    // How far out the walk on side s reaches from the centre line.
+    const r = creekReach(run, k)[s > 0 ? 0 : 1];
+    return run.side === 0 ? r + 0.3 : s === roadLat ? r + 0.05 : r;
   };
-  for (let k = 0; k + 1 < S.length; k++) {
+  const snow = deepSnow(h.b);
+  const lit = evening(h.b) >= 0.3;
+  for (let k = 0; k + 1 < P.length; k++) {
     if (!owned(k)) continue;
-    const a = S[k];
-    const b = S[k + 1];
-    const ya = ys[k];
-    const yb = ys[k + 1];
-    const wa = ya + S_WATER_UP;
-    const wb = yb + S_WATER_UP;
-    const ca = ya + S_COPING_UP;
-    const cb = yb + S_COPING_UP;
-    // Water.
+    const a = frame(run, k);
+    const b = frame(run, k + 1);
+    const look = lookAt(h, P[k].i) ?? 'grand';
+    const hk = h32(P[k].i * 131 + k * 17 + run.side * 7);
+    // Water: a flat sheet from bank to bank, a little under the banks' feet.
+    const wa = a.y - S_DROP;
+    const wb = b.y - S_DROP;
     gb.surf = SURF.GLASS;
-    gb.quadW(at(a, -W, wa), at(b, -W, wb), at(b, W, wb), at(a, W, wa), h.night ? WATER_NIGHT : WATER);
+    gb.quadW(at(a, -W - 0.2, wa), at(b, -W - 0.2, wb), at(b, W + 0.2, wb), at(a, W + 0.2, wa), h.night ? WATER_NIGHT : evening(h.b) >= 0.7 ? 0x2e5654 : WATER);
     for (const s of [-1, 1]) {
-      // Inner face (above the water), outer face (down into the ground), coping on top.
+      const soft = s === roadLat && (run.soft[k] || run.soft[k + 1]);
+      const q = (p0: V3, p1: V3, p2: V3, p3: V3, hex: number, kk = 1) => (s > 0 ? gb.quadW(p0, p1, p2, p3, hex, kk) : gb.quadW(p1, p0, p3, p2, hex, kk));
+      // The bank: rough stone, from the kerb's inner face down past the water, with a bulge midway.
+      gb.surf = SURF.DRYSTONE;
+      const ja = 0.1 * (h32(P[k].i * 3 + s) - 0.5);
+      const jb = 0.1 * (h32(P[k + 1].i * 3 + s + (k + 1) * 5) - 0.5);
+      const midA = s * (W + S_BANK * 0.45 + ja);
+      const midB = s * (W + S_BANK * 0.45 + jb);
+      q(at(a, s * S_HALF, a.y - 0.02), at(b, s * S_HALF, b.y - 0.02), at(b, midB, b.y - S_DROP * 0.55), at(a, midA, a.y - S_DROP * 0.55), BANK);
+      q(at(a, midA, a.y - S_DROP * 0.55), at(b, midB, b.y - S_DROP * 0.55), at(b, s * (W - 0.05), wb - 0.3), at(a, s * (W - 0.05), wa - 0.3), BANK2);
+      // Mineral stains just over the water (ochre and white), now and then.
+      if (h32(P[k].i * 11 + s * 3) < 0.35) {
+        const t0 = at(a, s * (W + 0.18), wa + 0.38);
+        const t1 = at(b, s * (W + 0.18), wb + 0.38);
+        const p0 = at(a, s * (W + 0.02), wa + 0.04);
+        const p1 = at(b, s * (W + 0.02), wb + 0.04);
+        gb.surf = SURF.GRAIN;
+        q(t0, t1, p1, p0, h32(P[k].i + s) < 0.5 ? 0xb8803a : 0xd8d2c0);
+      }
+      // The kerb: a low stone edge over the bank, lower where it gives.
       gb.surf = SURF.STONE;
-      const fa = Math.min(ground(a, s * O), ya) - 0.3;
-      const fb = Math.min(ground(b, s * O), yb) - 0.3;
-      const q = (p0: V3, p1: V3, p2: V3, p3: V3, hex: number) => (s > 0 ? gb.quadW(p0, p1, p2, p3, hex) : gb.quadW(p1, p0, p3, p2, hex));
-      q(at(b, s * W, wb - 0.05), at(a, s * W, wa - 0.05), at(a, s * W, ca), at(b, s * W, cb), BANK);
-      q(at(a, s * O, fa), at(b, s * O, fb), at(b, s * O, cb), at(a, s * O, ca), BANK);
-      q(at(a, s * (W - 0.06), ca), at(b, s * (W - 0.06), cb), at(b, s * (O + 0.06), cb), at(a, s * (O + 0.06), ca), COPING);
-      // The walk on this bank: paving from the wall's foot out.
-      const near = nearSign(a) === s;
-      const wide = hairpin ? Math.min(3.2, Math.max(0.8, a.p.room - O - 0.8)) : near ? S_WALK - 0.25 : S_FAR - 0.2;
+      const up = soft ? 0.08 : S_KERB_UP;
+      const i0 = s * S_HALF;
+      const o0 = s * S_EDGE;
+      q(at(a, i0, a.y + up), at(b, i0, b.y + up), at(b, o0, b.y + up), at(a, o0, a.y + up), KERB);
+      q(at(b, i0, b.y - 0.25), at(a, i0, a.y - 0.25), at(a, i0, a.y + up), at(b, i0, b.y + up), KERB, 0.85);
+      q(at(a, o0, a.y + up), at(a, o0, a.y - 0.05), at(b, o0, b.y - 0.05), at(b, o0, b.y + up), KERB, 0.9);
+      if (snow) {
+        // Snow on the kerb, rounded, hanging a little over the bank; the bank's upper half under it.
+        gb.surf = SURF.SNOW;
+        const t = 0.15 + 0.1 * h32(P[k].i * 17 + s);
+        const t1 = 0.15 + 0.1 * h32(P[k + 1].i * 17 + s);
+        const ii = s * (S_HALF - 0.12);
+        const oo = s * (S_EDGE + 0.02);
+        const mid = s * (S_HALF + S_KERB / 2);
+        q(at(a, ii, a.y + up + t * 0.5), at(b, ii, b.y + up + t1 * 0.5), at(b, mid, b.y + up + t1), at(a, mid, a.y + up + t), SNOW_TOP);
+        q(at(a, mid, a.y + up + t), at(b, mid, b.y + up + t1), at(b, oo, b.y + up + 0.02), at(a, oo, a.y + up + 0.02), SNOW_TOP, 0.95);
+        q(at(a, ii, a.y + up + t * 0.5), at(a, ii - s * 0.05, a.y - 0.1), at(b, ii - s * 0.05, b.y - 0.1), at(b, ii, b.y + up + t1 * 0.5), SNOW_EDGE, 0.9);
+        const la = 0.35 + 0.4 * h32(P[k].i * 23 + s * 5);
+        const lb = 0.35 + 0.4 * h32(P[k + 1].i * 23 + s * 5);
+        const bk = (f: Frame_, l: number, lift: number): V3 => at(f, s * (S_HALF - S_BANK * 0.55 * l - 0.09 * lift), f.y - S_DROP * 0.55 * l + 0.09 * lift);
+        q(bk(a, 0, 1), bk(b, 0, 1), bk(b, lb, 1), bk(a, la, 1), SNOW_TOP, 0.96);
+        q(bk(a, la, 1), bk(b, lb, 1), bk(b, lb + 0.12, 0), bk(a, la + 0.12, 0), SNOW_EDGE, 0.85);
+      }
+      // Low lights on the kerb, their glow in the water under them.
+      if ((k + (s > 0 ? 1 : 0)) % 3 === 1 && !bridges.has(k) && !soft) {
+        const p = at(a, s * (S_HALF + S_KERB / 2), 0, 1);
+        const y = (a.y + b.y) / 2 + up;
+        kerbLight(h, p[0], y, p[2]);
+        if (lit) {
+          const g = at(a, s * (S_EDGE + 0.35), 0, 1);
+          groundPool(g[0], G(g[0], g[2]) + 0.12, g[2], 1.15, 0xffa04a, 0.3);
+          const w = at(a, s * (W - 0.1), wa + 0.03, 1);
+          streak(w[0], w[1], w[2], 0.13, 2.4, 0xffa850, 0.6);
+        }
+      }
+      // Posts and chains on the kerb (none where it gives, none at a footbridge).
+      if (!soft && !bridges.has(k)) {
+        const pl = s * (S_HALF + S_KERB / 2);
+        const pa = at(a, pl, a.y + up);
+        if (k % 2 === 0 || rich()) {
+          gb.at(pa[0], pa[1], pa[2], Math.atan2(-a.uz, a.ux));
+          gb.box(0, 0.36, 0, 0.14, 0.72, 0.14, POST);
+          gb.box(0, 0.75, 0, 0.18, 0.06, 0.18, mul(POST, 0.9));
+          if (snow) {
+            gb.surf = SURF.SNOW;
+            gb.box(0, 0.86, 0, 0.24, 0.18, 0.24, SNOW_EDGE, SNOW_TOP);
+            gb.surf = SURF.STONE;
+          }
+          gb.at(0, 0, 0, 0);
+        }
+        // The chain to the next post: two sagging pieces (one on lower settings); open at a footbridge.
+        const pb = at(b, pl, b.y + up);
+        const top = 0.62;
+        const sag = 0.16;
+        const pieces = bridges.has(k + 1) ? 0 : rich() ? 2 : 1;
+        for (let c = 0; c < pieces; c++) {
+          const t0 = c / pieces;
+          const t1 = (c + 1) / pieces;
+          const y0 = top - sag * 4 * t0 * (1 - t0);
+          const y1 = top - sag * 4 * t1 * (1 - t1);
+          const c0: V3 = [pa[0] + (pb[0] - pa[0]) * t0, pa[1] + (pb[1] - pa[1]) * t0 + y0, pa[2] + (pb[2] - pa[2]) * t0];
+          const c1: V3 = [pa[0] + (pb[0] - pa[0]) * t1, pa[1] + (pb[1] - pa[1]) * t1 + y1, pa[2] + (pb[2] - pa[2]) * t1];
+          gb.surf = SURF.STEEL;
+          gb.quadW(c0, c1, [c1[0], c1[1] - 0.04, c1[2]], [c0[0], c0[1] - 0.04, c0[2]], CHAIN);
+          gb.quadW(c1, c0, [c0[0], c0[1] - 0.04, c0[2]], [c1[0], c1[1] - 0.04, c1[2]], CHAIN);
+        }
+      }
+      // The walk on this bank, from the kerb out, on the ground the floors set to its level.
       gb.surf = SURF.STONE;
-      const wy = (s0: Sec, off: number) => Math.max(ground(s0, off), Math.min(s0 === a ? ya : yb, ground(s0, off) + 0.25)) + 0.03;
-      q(at(a, s * (O + wide), wy(a, s * (O + wide))), at(b, s * (O + wide), wy(b, s * (O + wide))), at(b, s * O, wy(b, s * O)), at(a, s * O, wy(a, s * O)), k % 2 ? WALK : 0x928c82);
+      const fa = walkOut(k, s);
+      const fb = walkOut(k + 1, s);
+      const wy = (f: Fr, lat: number) => {
+        const p = at(f, lat, 0);
+        return G(p[0], p[2]) + 0.07;
+      };
+      const nW = run.side !== 0 && s !== roadLat ? 2 : 1;
+      for (let c = 0; c < nW; c++) {
+        const la0 = s * (S_EDGE + ((fa - S_EDGE) * c) / nW);
+        const la1 = s * (S_EDGE + ((fa - S_EDGE) * (c + 1)) / nW);
+        const lb0 = s * (S_EDGE + ((fb - S_EDGE) * c) / nW);
+        const lb1 = s * (S_EDGE + ((fb - S_EDGE) * (c + 1)) / nW);
+        gb.paveW(at(a, la1, wy(a, la1)), at(b, lb1, wy(b, lb1)), at(b, lb0, wy(b, lb0)), at(a, la0, wy(a, la0)), WALK);
+      }
+      // Its outer edge: a line of stones a little proud, down into the ground, so grass meets it cleanly.
+      if (s !== roadLat) edging(gb, at(a, s * (fa - 0.2), wy(a, s * (fa - 0.2))), at(b, s * (fb - 0.2), wy(b, s * (fb - 0.2))), at(a, s * fa, wy(a, s * fa)), at(b, s * fb, wy(b, s * fb)));
+      // Behind the far walk a strip of verge (the ground there may be drawn lowered), a stone edge before it.
+      if (run.side !== 0 && s !== roadLat) {
+        const vy = (f: Fr, lat: number) => wy(f, lat) - 0.02;
+        gb.surf = SURF.GRAIN;
+        q(at(a, s * (fa + S_VERGE), vy(a, s * (fa + S_VERGE))), at(b, s * (fb + S_VERGE), vy(b, s * (fb + S_VERGE))), at(b, s * fb, vy(b, s * fb)), at(a, s * fa, vy(a, s * fa)), h.b.groundColor2);
+      }
     }
-    // Colliders: one box over every four segments (8 m) of the walls.
-    if (k % 4 === 0) {
-      const e = S[Math.min(S.length - 1, k + 4)];
-      const cx = (a.p.x + e.p.x) / 2;
-      const cz = (a.p.z + e.p.z) / 2;
-      const len = Math.hypot(e.p.x - a.p.x, e.p.z - a.p.z);
-      if (len > 0.5) h.solidBox(cx, cz, Math.atan2(-(e.p.z - a.p.z), e.p.x - a.p.x), len / 2 + 0.3, O, ya + S_COPING_UP);
+    // Rocks along the water's edges and now and then in the stream; plants on the banks.
+    const nr = (rich() ? 2 : 1) + (look === 'village' ? 2 : 0);
+    for (let j = 0; j < nr; j++) {
+      const hr = h32(P[k].i * 53 + j * 977 + k);
+      const s = hr < 0.5 ? -1 : 1;
+      const lat = s * (W - 0.15 - 0.3 * h32(P[k].i * 7 + j));
+      const t = h32(P[k].i * 29 + j * 13);
+      const p = at(a, lat, wa - 0.12, t * 2);
+      rock(gb, p, (look === 'village' ? 0.4 : 0.25) + (look === 'village' ? 0.55 : 0.3) * h32(P[k].i + j * 31), ROCK[(P[k].i + j) % ROCK.length], hr * 6.28);
+    }
+    if (hk < 0.12) rock(gb, at(a, (hk - 0.06) * 8, wa - 0.18, 1), 0.35 + hk * 2, ROCK[k % ROCK.length], hk * 40);
+    if (rich() && h32(P[k].i * 5 + 3) < 0.4) {
+      const s = h32(P[k].i * 9) < 0.5 ? -1 : 1;
+      const p = at(a, s * (W + S_BANK * 0.3), a.y - S_DROP * 0.62);
+      gb.surf = SURF.GRAIN;
+      gb.at(p[0], p[1], p[2], hk * 6.28);
+      gb.box(0, 0.12, 0, 0.55, 0.26, 0.4, 0x4a6a32);
+      gb.box(0.12, 0.22, 0.05, 0.3, 0.22, 0.3, 0x5a7a3a);
+      gb.at(0, 0, 0, 0);
+    }
+    // A small fall over a line of rocks now and then.
+    if (k > 3 && k < P.length - 4 && h32(P[k].i * 61 + 5) < 0.06 && !nearBridge(k)) {
+      for (let c = 0; c < 5; c++) rock(gb, at(a, -W + 0.3 + c * ((S_WATER - 0.6) / 4), wa - 0.08), 0.32, ROCK[c % ROCK.length], c * 1.3);
+      gb.surf = SURF.GLASS;
+      gb.quadW(at(a, -W + 0.1, wa + 0.03, 0.15), at(a, W - 0.1, wa + 0.03, 0.15), at(a, W - 0.1, wa - 0.02, 0.9), at(a, -W + 0.1, wa - 0.02, 0.9), 0xd8e8e4);
     }
     // Steam off the water.
     if (k % (rich() ? 3 : 6) === 1) {
-      const s = r();
-      h.puff(a.p.x + a.nx * (s - 0.5) * 2, wa, a.p.z + a.nz * (s - 0.5) * 2, s, 3 + s * 3, 0.9, 2.4, 0.38);
-    } else r();
-    // Lamps on the walks, willows over the water, bridges across.
-    const idx = Math.round(a.p.i / 2) + (hairpin ? k : 0);
-    if (idx % 8 === 3 && k > 1 && k < S.length - 3) {
-      const s = side ? nearSign(a) || 1 : k % 16 < 8 ? 1 : -1;
-      const off = s * (O + 0.45);
-      lamp(h, a.p.x + a.nx * off, ground(a, off), a.p.z + a.nz * off);
+      const s = h32(P[k].i * 41);
+      h.puff(a.x + a.nx * (s - 0.5) * 2, wa, a.z + a.nz * (s - 0.5) * 2, s, 3 + s * 3, 0.9, 2.4, 0.38);
     }
-    if (idx % 7 === 5 && k > 1 && k < S.length - 2) {
-      const s = side ? -(nearSign(a) || 1) : k % 14 < 7 ? -1 : 1;
-      const off = s * (O + (side ? 1.6 : 1.1));
-      const x = a.p.x + a.nx * off;
-      const z = a.p.z + a.nz * off;
-      const y0 = ground(a, off);
-      gb.at(x, y0, z, r() * 6.28);
-      willow({ gb, b: h.b }, 5.2 + r() * 1.6, r);
-      gb.at(0, 0, 0, 0);
-      h.solid(x, z, 0.3, 4);
+    // Lamps on the walks, willows on the far walk (or by turns on a hairpin's).
+    const idx = Math.round(P[k].i / 2) + (run.side === 0 ? k : 0);
+    if (idx % 8 === 3 && k > 1 && k < P.length - 3 && !nearBridge(k)) {
+      const s = run.side === 0 ? (k % 16 < 8 ? 1 : -1) : roadLat;
+      const p = at(a, s * (S_EDGE + 0.4), 0);
+      lamp(h, p[0], G(p[0], p[2]), p[2], Math.atan2(-a.uz, a.ux), look !== 'village');
+      if (lit) {
+        const w = at(a, s * (W - 0.05), wa + 0.03);
+        streak(w[0], w[1], w[2], 0.24, 3.4, 0xffc070, 0.95);
+        const o = at(a, -s * (W * 0.3), wa + 0.03, 0.6);
+        streak(o[0], o[1], o[2], 0.16, 2.2, 0xffb060, 0.5);
+      }
     }
-    if (idx % 22 === 11 && k > 2 && k < S.length - 4) bridge(h, a, ya, (idx >> 1) % 3, side ? -(nearSign(a) || 1) : 0);
+    // The lit windows over the far bank, standing in the water: broad dim streaks, by turns.
+    if (lit && k % 2 === 0 && h32(P[k].i * 73 + run.id) < 0.75) {
+      const far = run.side === 0 ? (h32(P[k].i * 79) < 0.5 ? 1 : -1) : -roadLat;
+      const w = at(a, far * W * (0.2 + 0.7 * h32(P[k].i * 83)), wa + 0.025, h32(P[k].i * 89) * 2);
+      streak(w[0], w[1], w[2], 0.3 + 0.3 * h32(P[k].i * 97), 2.8, h32(P[k].i * 101) < 0.7 ? 0xff9c40 : 0xffd08a, 0.42);
+    }
+    const every = look === 'willow' ? 5 : look === 'grand' ? 9 : 14;
+    if (idx % every === every - 2 && k > 1 && k < P.length - 2 && !nearBridge(k)) {
+      const s = run.side === 0 ? (Math.floor(idx / every) % 2 ? -1 : 1) : -roadLat;
+      const room = run.side === 0 ? P[k].room - S_EDGE : S_FAR;
+      if (room > 1.6) {
+        const p = at(a, s * (S_EDGE + Math.min(1.2, room - 0.6)), 0);
+        const y0 = G(p[0], p[2]);
+        willow(road, p[0], y0, p[2], 6.2 + 1.2 * h32(P[k].i * 997));
+        h.solid(p[0], p[2], 0.3, 4);
+      }
+    } else if (run.side !== 0 && idx % 5 === 1 && k > 2 && k < P.length - 3 && !nearBridge(k)) {
+      // On the outer edge of the far walk: benches, planters, barrels, a stall now and then.
+      const roll = h32(P[k].i * 107 + 5);
+      const kind: WalkThing = roll < 0.25 ? 'bench' : roll < 0.5 ? 'planter' : roll < 0.62 ? 'barrels' : look === 'village' ? 'steambox' : roll < 0.85 ? 'stall' : 'bench';
+      const p = at(a, -roadLat * (S_EDGE + S_FAR - 0.62), 0, 0.5);
+      if (!steps(h, p[0], p[2], WALK_LEN[kind] / 2 + 0.4)) {
+        // (Its front, local z, looks back over the creek to the road.)
+        const rot = Math.atan2(a.nx * roadLat, a.nz * roadLat);
+        const y = G(p[0], p[2]) + 0.08;
+        gb.at(p[0], y, p[2], rot);
+        h.win.at(p[0], y, p[2], rot);
+        let n = 0;
+        walkThing(h, kind, () => h32(P[k].i * 211 + n++ * 37));
+        gb.at(0, 0, 0, 0);
+        h.win.at(0, 0, 0, 0);
+        if (kind === 'steambox') h.puff(p[0], y + 0.9, p[2], 0.4, 2.4, 0.3, 1.0, 0.4);
+      }
+    }
+    if (snow && run.side !== 0 && k % 3 === 0 && idx % 5 !== 1 && !nearBridge(k)) {
+      const p = at(a, -roadLat * (S_EDGE + S_FAR - 0.6), 0, 1);
+      if (!steps(h, p[0], p[2], 2) && h32(P[k].i * 113) < 0.75) heap(h, p[0], p[2], Math.atan2(-a.uz, a.ux), 3 + 1.5 * h32(P[k].i * 127), 0.6, 0.4 + 0.5 * h32(P[k].i * 131));
+    }
+    if (look === 'village' && rich()) pipes(h, a, b, run.side === 0 ? 1 : -roadLat, k);
+    if (bridges.has(k)) bridge(h, run, k);
+    // Colliders: the kerb on the road's side (both kerbs on a hairpin), one box over every four segments.
+    if (k % 4 === 0) {
+      const e = Math.min(P.length - 1, k + 4);
+      const f = frame(run, e);
+      for (const s of run.side === 0 ? [-1, 1] : [roadLat]) {
+        let soft = false;
+        for (let j = k; j <= e; j++) if (run.soft[j]) soft = true;
+        if (soft && run.side !== 0) continue;
+        const pa = at(a, s * (S_HALF + S_KERB / 2), 0);
+        const pb = at(f, s * (S_HALF + S_KERB / 2), 0);
+        const len = Math.hypot(pb[0] - pa[0], pb[2] - pa[2]);
+        if (len > 0.5) h.solidBox((pa[0] + pb[0]) / 2, (pa[2] + pb[2]) / 2, Math.atan2(-(pb[2] - pa[2]), pb[0] - pa[0]), len / 2 + 0.3, S_KERB / 2 + 0.1, Math.max(a.y, f.y) + 0.9);
+      }
+    }
   }
-  // The ends: a closed end, or the mouth of a culvert under the road.
-  const end = (s: Sec, y: number, culvert: boolean, sign: number) => {
-    if (!(s.p.i >= h.a && s.p.i < h.e)) return;
-    const c = y + S_COPING_UP;
-    const tx = s.nz * sign;
-    const tz = -s.nx * sign;
-    const P = (off: number, yy: number, push = 0): V3 => [s.p.x + s.nx * off + tx * push, yy, s.p.z + s.nz * off + tz * push];
-    gb.surf = SURF.STONE;
-    gb.quadW(P(-O, y - 0.3), P(O, y - 0.3), P(O, c + (culvert ? 0.3 : 0)), P(-O, c + (culvert ? 0.3 : 0)), BANK);
-    gb.quadW(P(O, y - 0.3), P(-O, y - 0.3), P(-O, c + (culvert ? 0.3 : 0)), P(O, c + (culvert ? 0.3 : 0)), BANK, 0.9);
-    if (culvert) {
-      // A dark arch where the water runs under the road.
-      gb.quadW(P(-W + 0.2, y + S_WATER_UP - 0.05, -0.04), P(W - 0.2, y + S_WATER_UP - 0.05, -0.04), P(W - 0.2, c + 0.1, -0.04), P(-W + 0.2, c + 0.1, -0.04), 0x141618);
-    } else if (sign < 0) {
-      // The source: steam pouring off a timber trough over the head of the stream.
-      gb.surf = SURF.TIMBER;
-      gb.at(s.p.x, c, s.p.z, Math.atan2(-tz, tx));
-      gb.box(0, 0.25, 0, 0.9, 0.5, S_WATER + 0.6, 0x6a4a30);
-      gb.at(0, 0, 0, 0);
-      h.puff(s.p.x, c + 0.3, s.p.z, 0.6, 7, 1.2, 3.4, 0.55);
-    }
-  };
-  if (capA || culA) end(S[0], ys[0], culA, -1);
-  if (capB || culB) end(S[S.length - 1], ys[S.length - 1], culB, 1);
+  // The ends.
+  for (const [k, dir] of [[0, -1], [P.length - 1, 1]] as const) {
+    if (!owned(k)) continue;
+    end(h, run, k, dir, run.ends[dir < 0 ? 0 : 1]);
+  }
 }
 
-/** A gas lamp on a walk (Ginzan): iron post, glass head, glowing after dark. */
-function lamp(h: StreetHost, x: number, y: number, z: number): void {
-  const { gb, win, night } = h;
-  gb.surf = SURF.STEEL;
-  gb.cylinder(x, z, 0.08, y, y + 3.1, 0x2a2a2e, 0, 0, 6);
-  gb.box(x, y + 0.15, z, 0.34, 0.3, 0.34, 0x2a2a2e);
-  win.surf = SURF.GLASS;
-  win.box(x, y + 3.35, z, 0.4, 0.5, 0.4, night ? 0xffe0a0 : 0xe8e4d8);
-  gb.box(x, y + 3.66, z, 0.56, 0.08, 0.56, 0x2a2a2e);
+const mul = (hex: number, k: number) => {
+  const r = Math.min(255, ((hex >> 16) & 255) * k);
+  const g = Math.min(255, ((hex >> 8) & 255) * k);
+  const b = Math.min(255, (hex & 255) * k);
+  return (r << 16) | (g << 8) | b;
+};
+
+/** A line of edging stones along a walk's outer edge: i0-i1 its inner line, o0-o1 its outer. */
+function edging(gb: GB, i0: V3, i1: V3, o0: V3, o1: V3): void {
+  const up = (p: V3, d: number): V3 => [p[0], p[1] + d, p[2]];
+  gb.surf = SURF.STONE;
+  gb.paveW(up(i0, 0.06), up(i1, 0.06), up(o1, 0.06), up(o0, 0.06), GRANITE);
+  // (The face outward; both ways round, whichever side it lies.)
+  gb.quadW(up(o0, 0.06), up(o1, 0.06), up(o1, -0.5), up(o0, -0.5), GRANITE, 0.85);
+  gb.quadW(up(o1, 0.06), up(o0, 0.06), up(o0, -0.5), up(o1, -0.5), GRANITE, 0.85);
+}
+
+/** A rough rock: a squashed eight-faced stone. */
+function rock(gb: GB, p: V3, s: number, hex: number, rot: number): void {
+  gb.surf = SURF.DRYSTONE;
+  gb.at(p[0], p[1], p[2], rot);
+  const t: V3 = [0.1 * s, s * 0.75, -0.05 * s];
+  const d: V3 = [0, -s * 0.2, 0];
+  const ring: V3[] = [
+    [s, 0.1 * s, 0],
+    [0.1 * s, 0, s * 0.8],
+    [-s * 0.9, 0.05 * s, 0.1 * s],
+    [0, 0.12 * s, -s * 0.85],
+  ];
+  for (let j = 0; j < 4; j++) {
+    const a = ring[j];
+    const b = ring[(j + 1) % 4];
+    gb.tri(a, t, b, hex, j % 2 ? 0.9 : 1);
+    gb.tri(b, d, a, hex, 0.7);
+  }
+  gb.at(0, 0, 0, 0);
+}
+
+/**
+ * An end of a run at point k (dir -1: its first point, +1: its last): a face across from kerb to kerb
+ * down to the bed, a paved cap beyond it (over a culvert, under the spring's rocks, up to the road),
+ * posts and a chain along the face's top that the car hits.
+ */
+function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind): void {
+  const { gb, road } = h;
+  const f = frame(run, k);
+  const W = S_WATER / 2;
+  const G = (x: number, z: number) => road.heightAt(x, z);
+  // The face, toward the creek (its normal points back along the run).
+  const face = (lat: number, y: number): V3 => at(f, lat, y);
+  const fq = (p0: V3, p1: V3, p2: V3, p3: V3, hex: number, kk = 1) => {
+    gb.quadW(p0, p1, p2, p3, hex, kk);
+    gb.quadW(p1, p0, p3, p2, hex, kk);
+  };
+  gb.surf = SURF.DRYSTONE;
+  const top = f.y + S_KERB_UP;
+  fq(face(S_EDGE, f.y - S_BED - 0.3), face(-S_EDGE, f.y - S_BED - 0.3), face(-S_EDGE, top), face(S_EDGE, top), BANK, 0.9);
+  // The kerb's top along the face.
+  gb.surf = SURF.STONE;
+  const cap = (lat: number, along: number, up = 0): V3 => {
+    const p = at(f, lat, 0, along * dir);
+    const near = road.nearestIndex(p[0], p[2]);
+    const onRoad = near >= 0 && road.distanceToRoad(p[0], p[2]) < road.halfAt(near) + (kind === 'road' ? 1.0 : -0.1);
+    return [p[0], G(p[0], p[2]) + (onRoad ? -0.06 : 0.07) + up, p[2]];
+  };
+  // The cap: paved as wide as the walks, out S_CAP beyond the face (it covers the ground the drawing lowers).
+  const [left, right] = creekReach(run, k);
+  const nCol = Math.max(3, Math.ceil((left + right) / 2));
+  const steps = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + S_CAP_VERGE];
+  for (let j = 0; j + 1 < steps.length; j++) {
+    // (Paved on beyond the cap too, over ground that may be drawn lowered; not under the road.)
+    const verge = j === steps.length - 2;
+    if (verge && kind === 'road') continue;
+    gb.surf = SURF.STONE;
+    for (let c = 0; c < nCol; c++) {
+      const l0 = -right + ((left + right) * c) / nCol;
+      const l1 = -right + ((left + right) * (c + 1)) / nCol;
+      gb.paveW(cap(l0, steps[j]), cap(l1, steps[j]), cap(l1, steps[j + 1]), cap(l0, steps[j + 1]), j === 0 ? KERB : WALK);
+    }
+    for (const v of run.side === 0 ? [-right, left] : [run.side > 0 ? left : -right]) {
+      if (kind === 'road' && steps[j] > 1.5) continue;
+      const w = v - Math.sign(v) * 0.2;
+      edging(gb, cap(w, steps[j]), cap(w, steps[j + 1]), cap(v, steps[j]), cap(v, steps[j + 1]));
+    }
+    // The verge goes on behind it on the far side.
+    if (run.side !== 0) {
+      gb.surf = SURF.GRAIN;
+      const v0 = run.side > 0 ? left : -right;
+      const v1 = v0 + run.side * S_VERGE;
+      gb.paveW(cap(v0, steps[j], -0.02), cap(v1, steps[j], -0.02), cap(v1, steps[j + 1], -0.02), cap(v0, steps[j + 1], -0.02), h.b.groundColor2);
+    }
+  }
+  if (kind === 'culvert' || kind === 'road') {
+    // The culvert's mouth: a dark arch over the water.
+    const y0 = f.y - S_DROP - 0.05;
+    const rise = S_DROP - 0.55;
+    const n = 6;
+    for (let j = 0; j < n; j++) {
+      const a0 = Math.PI * (j / n);
+      const a1 = Math.PI * ((j + 1) / n);
+      const p = (a: number, r: number): V3 => at(f, Math.cos(a) * (W - 0.15) * r, y0 + Math.sin(a) * rise * r, -0.03 * dir);
+      fq(p(a0, 0), p(a0, 1), p(a1, 1), p(a1, 0), 0x121416);
+    }
+    // A keystone band of dressed stone round it.
+    gb.surf = SURF.STONE;
+    for (let j = 0; j < n; j++) {
+      const a0 = Math.PI * (j / n);
+      const a1 = Math.PI * ((j + 1) / n);
+      const p = (a: number, r: number): V3 => at(f, Math.cos(a) * (W - 0.15) * r, y0 + Math.sin(a) * rise * r, -0.05 * dir);
+      fq(p(a0, 1), p(a0, 1.18), p(a1, 1.18), p(a1, 1), KERB);
+    }
+  } else {
+    // The spring: rocks heaped against the face and on the cap, a timber trough pouring steaming water.
+    for (let j = 0; j < 7; j++) {
+      const t = j / 6;
+      const lat = (t - 0.5) * (S_WATER + 0.6);
+      rock(gb, at(f, lat, f.y - S_DROP - 0.1 + 0.5 * h32(j + k), -0.4 * dir - 0.3 * h32(j * 3)), 0.45 + 0.3 * h32(j * 7 + k), ROCK[j % ROCK.length], j * 1.7);
+    }
+    for (let j = 0; j < 4; j++) rock(gb, cap((j - 1.5) * 1.3, 1.2 + h32(j) * 2, -0.1), 0.5 + 0.3 * h32(j * 5), ROCK[(j + 1) % ROCK.length], j * 2.1);
+    gb.surf = SURF.TIMBER;
+    const tp = at(f, 0, top + 0.25, -0.2 * dir);
+    gb.at(tp[0], tp[1], tp[2], Math.atan2(-f.uz, f.ux));
+    gb.box(-0.7 * dir, 0, 0, 1.8, 0.3, 0.6, 0x5a3e28);
+    gb.at(0, 0, 0, 0);
+    gb.surf = SURF.GLASS;
+    const sp = at(f, 0, top + 0.1, -1.4 * dir);
+    gb.quadW([sp[0] - 0.25 * f.nx, sp[1], sp[2] - 0.25 * f.nz], [sp[0] + 0.25 * f.nx, sp[1], sp[2] + 0.25 * f.nz], [sp[0] + 0.25 * f.nx, f.y - S_DROP, sp[2] + 0.25 * f.nz], [sp[0] - 0.25 * f.nx, f.y - S_DROP, sp[2] - 0.25 * f.nz], 0xd0e8e4);
+    // (Mineral stains under the spout.)
+    gb.surf = SURF.GRAIN;
+    fq(face(0.9, f.y - S_DROP + 0.05), face(-0.9, f.y - S_DROP + 0.05), face(-0.6, top - 0.2), face(0.6, top - 0.2), 0xb8803a);
+    h.puff(f.x - f.ux * dir * 0.8, f.y - 0.6, f.z - f.uz * dir * 0.8, 0.6, 7, 1.2, 3.4, 0.55);
+  }
+  // Posts and a chain along the face's top; the car hits them.
+  const n = 4;
+  for (let j = 0; j <= n; j++) {
+    const lat = -S_HALF + (2 * S_HALF * j) / n;
+    const p = at(f, lat, top, 0.15 * dir);
+    gb.surf = SURF.STONE;
+    gb.box(p[0], p[1] + 0.36, p[2], 0.14, 0.72, 0.14, POST);
+    if (j < n) {
+      const q = at(f, lat + (2 * S_HALF) / n, top + 0.6, 0.15 * dir);
+      gb.surf = SURF.STEEL;
+      gb.quadW([p[0], p[1] + 0.6, p[2]], q, [q[0], q[1] - 0.04, q[2]], [p[0], p[1] + 0.56, p[2]], CHAIN);
+      gb.quadW(q, [p[0], p[1] + 0.6, p[2]], [p[0], p[1] + 0.56, p[2]], [q[0], q[1] - 0.04, q[2]], CHAIN);
+    }
+  }
+  const c = at(f, 0, 0, 0.15 * dir);
+  h.solidBox(c[0], c[2], Math.atan2(-f.nz, f.nx), S_EDGE, 0.25, top + 0.8);
+  h.claim(c[0], c[2], S_EDGE + 0.5);
+  if (kind === 'road') roadBridge(h, run, k);
+}
+
+/** A gas lamp on a walk, its two arms along the creek; its light lies on the walk, the road and in the wet stone. */
+function lamp(h: StreetHost, x: number, y: number, z: number, rot: number, twin: boolean): void {
+  h.gb.at(x, y, z, rot);
+  h.win.at(x, y, z, rot);
+  lampPost(h, 0, 0, 0, twin);
+  h.gb.at(0, 0, 0, 0);
+  h.win.at(0, 0, 0, 0);
+  wetGlow(h, x, z, 0.3, 0xffc070, 0.42);
   h.solid(x, z, 0.18, 3.6);
   h.claim(x, z, 0.6);
 }
 
+/** The reflection of a light on the wet stone at its foot: faint when dry, long and bright in the rain. */
+function wetGlow(h: StreetHost, x: number, z: number, w: number, hex: number, a: number): void {
+  if (evening(h.b) < 0.3) return;
+  const wet = wetStone(h);
+  if (wet < 0.05) return;
+  streak(x, h.road.heightAt(x, z) + 0.12, z, w, 2.5 + 4.5 * wet, hex, a * Math.min(1, 0.15 + wet));
+}
+
+/** Does a flight of steps or a raised front of a plot come down near (x, z)? */
+function steps(h: StreetHost, x: number, z: number, r: number): boolean {
+  for (const p of h.plots) {
+    if (p.row !== 0 || (p.face ?? 0) <= 0.3) continue;
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const lx = dx * Math.cos(p.rot) - dz * Math.sin(p.rot);
+    const lz = dx * Math.sin(p.rot) + dz * Math.cos(p.rot);
+    if (Math.abs(lx) < p.w / 2 + r && lz > 0 && lz < p.d / 2 + 4) return true;
+  }
+  return false;
+}
+
+/** The village's hot-water pipes along the far bank, rusty, on brackets, with a valve now and then. */
+function pipes(h: StreetHost, a: Fr, b: Fr, s: number, k: number): void {
+  const { gb } = h;
+  gb.surf = SURF.METAL;
+  const W = S_WATER / 2;
+  for (const [t, hex] of [[0.62, 0x9a5a3a], [0.8, 0x8a8478]] as const) {
+    const lat = s * (W + S_BANK * t - 0.12);
+    const y = -S_DROP * (1 - t) - 0.02;
+    const p0 = at(a, lat, a.y + y);
+    const p1 = at(b, lat, b.y + y);
+    const up = (p: V3, d: number): V3 => [p[0], p[1] + d, p[2]];
+    gb.quadW(up(p0, 0.1), up(p1, 0.1), p1, p0, hex);
+    const q0 = at(a, lat + s * 0.1, a.y + y + 0.1);
+    const q1 = at(b, lat + s * 0.1, b.y + y + 0.1);
+    gb.quadW(q0, q1, up(p1, 0.1), up(p0, 0.1), mul(hex, 1.15));
+    if (k % 5 === 2) {
+      gb.at(p0[0], p0[1], p0[2], 0);
+      gb.box(0, 0.05, 0, 0.2, 0.24, 0.2, 0x6a4030);
+      gb.at(0, 0, 0, 0);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ what lies on the onsen street itself
+
+/** How far before and behind an onsen street its deep snow fades out along the road (m). */
+const SNOW_FADE = 160;
+
+/** Light from the doors on wet stone; in winter the heaps the plough left, and mist off the warm road. */
+function onsenStreet(h: StreetHost): void {
+  const { road } = h;
+  const snow = deepSnow(h.b);
+  const lit = evening(h.b) >= 0.3;
+  for (const p of h.plots) {
+    if (p.row !== 0 || p.district !== 'onsenstreet' || p.w < 3) continue;
+    const c = Math.cos(p.rot);
+    const s = Math.sin(p.rot);
+    const W = (lx: number, lz: number): [number, number] => [p.x + lx * c + lz * s, p.z - lx * s + lz * c];
+    const creekSide = h.sh && onCreek(h, p);
+    if (lit && !creekSide) {
+      // Two or three doors' and windows' light standing in the wet stone before the house.
+      const n = p.w > 8 ? 3 : 2;
+      for (let j = 0; j < n; j++) {
+        const x = (((j + 0.5) / n - 0.5) * p.w * 0.8) + (h32(p.seed + j) - 0.5) * 1.2;
+        const [wx, wz] = W(x, p.d / 2 + 0.9);
+        wetGlow(h, wx, wz, 0.4 + 0.4 * h32(p.seed + j * 7), h32(p.seed + j * 3) < 0.6 ? 0xff9c40 : 0xffc880, 0.5);
+      }
+    }
+    if (snow && !creekSide && (p.face ?? 0) <= 0.45) {
+      // Heaps at both ends of the front, clear of the door in the middle and of the road.
+      for (const e of [-1, 1]) {
+        const len = Math.min(3.2, p.w * 0.3) * (0.7 + 0.5 * h32(p.seed + e));
+        const [hx, hz] = W(e * (p.w / 2 - len / 2), p.d / 2 + 0.75);
+        const ni = road.nearestIndex(hx, hz);
+        if (ni < 0 || road.distanceToRoad(hx, hz) < road.halfAt(ni) + 0.75) continue;
+        heap(h, hx, hz, p.rot, len, 0.6, 0.4 + 0.45 * h32(p.seed + e * 5));
+      }
+    }
+  }
+  if (!snow) return;
+  const near = (i: number): number => {
+    // 1 on the street, falling to 0 over SNOW_FADE either way.
+    for (let d = 0; d <= SNOW_FADE; d += 10) {
+      if (lookAt(h, i - d) && i - d >= 0) return 1 - d / SNOW_FADE;
+      if (lookAt(h, i + d)) return 1 - d / SNOW_FADE;
+    }
+    return 0;
+  };
+  for (let i = Math.ceil(h.a / 5) * 5; i < h.e; i += 5) {
+    const t = near(i);
+    if (t <= 0) continue;
+    if (t >= 1 && i % 15 === 0) {
+      const s = h32(i * 13);
+      const off = (s - 0.5) * 1.6 * h.half(i);
+      h.puff(road.xs[i] - road.dzs[i] * off, road.ys[i] + 0.02, road.zs[i] + road.dxs[i] * off, s, 1.3, 0.8, 1.7, 0.13);
+    }
+    // Banks beside the open road toward the town, higher the nearer it is.
+    for (const side of [-1, 1]) {
+      if (h32(i * 7 + side) > 0.4 + 0.6 * t) continue;
+      const off = h.half(i) + 1.55;
+      const x = road.xs[i] - road.dzs[i] * side * off;
+      const z = road.zs[i] + road.dxs[i] * side * off;
+      if (!h.free(x, z, i, 1.0) || pavedAt(h.sh, i)) continue;
+      heap(h, x, z, Math.atan2(road.dzs[i] * side, -road.dxs[i] * side) + Math.PI / 2, 5.6, 0.65, (0.15 + 0.55 * t) * (0.75 + 0.5 * h32(i * 19 + side)));
+    }
+  }
+}
+
+/** Guests in yukata (onsenPeople.ts): on the far walk, on the footbridges, before the inns. */
+function strollers(h: StreetHost): void {
+  const { road, gb } = h;
+  const n = crowd(h.b);
+  const G = (x: number, z: number) => road.heightAt(x, z);
+  const level = (x: number, z: number): boolean => {
+    const y = G(x, z);
+    for (const [dx, dz] of [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]]) if (Math.abs(G(x + dx, z + dz) - y) > 0.14) return false;
+    return true;
+  };
+  const clear = (x: number, z: number): boolean => {
+    const i = road.nearestIndex(x, z);
+    return i < 0 || road.distanceToRoad(x, z) > h.half(i) + 1.0;
+  };
+  for (const run of creekRuns(h.sh)) {
+    const P = run.pts;
+    const bridges = creekBridges(run);
+    for (let k = 1; k < P.length - 1; k++) {
+      if (P[k].i < h.a || P[k].i >= h.e || !lookAt(h, P[k].i)) continue;
+      const a = frame(run, k);
+      const s = P[k].i * 977 + run.id * 31 + k;
+      const along = Math.atan2(a.ux, a.uz);
+      if (bridges.has(k) && h32(s) < n) {
+        // Standing at the rail over the water, or crossing.
+        const d = bridgeDeck(run, k, G);
+        const cross = h32(s + 1) < 0.5;
+        const u = (h32(s + 2) - 0.5) * 1.8;
+        const p = at(a, u, 0);
+        const yaw = cross ? Math.atan2(a.nx, a.nz) + (h32(s + 3) < 0.5 ? Math.PI : 0) : along + (h32(s + 3) < 0.5 ? Math.PI : 0);
+        guests(gb, h.b, p[0], p[2], yaw, (x, z) => d.yAt((x - P[k].x) * run.nx[k] + (z - P[k].z) * run.nz[k]) + 0.03, s);
+      }
+      if (run.side === 0 || k % 2 !== 0 || h32(s + 5) > n * 0.8) continue;
+      if ([-2, -1, 0, 1, 2].some((d) => bridges.has(k + d))) continue;
+      // (Between the willows on the kerb and the benches on the outer edge.)
+      const p = at(a, (run.side > 0 ? 1 : -1) * (S_EDGE + 2.15 + 0.35 * (h32(s + 6) - 0.5)), 0, 0.5);
+      if (!level(p[0], p[2]) || !clear(p[0], p[2]) || inChannel(h.sh, p[0], p[2], 0.4) || steps(h, p[0], p[2], 0.5)) continue;
+      guests(gb, h.b, p[0], p[2], along + (h32(s + 7) < 0.5 ? Math.PI : 0) + (h32(s + 8) - 0.5) * 0.4, (x, z) => G(x, z) + 0.08, s);
+    }
+  }
+  for (const p of h.plots) {
+    if (p.row !== 0 || p.district !== 'onsenstreet' || p.w < 5 || (p.face ?? 0) > 0.45) continue;
+    if (onCreek(h, p)) continue;
+    const c = Math.cos(p.rot);
+    const s = Math.sin(p.rot);
+    const lz = p.d / 2 + 0.75;
+    // (In winter the ends of the front belong to the snow heaps.)
+    const m = p.w > 9 ? 2 : 1;
+    for (let j = 0; j < m; j++) {
+      const t = p.seed + j * 101;
+      if (h32(t + 41) > n) continue;
+      const lx = ((j + 0.5) / m - 0.5 + (h32(t + 42) - 0.5) * 0.3) * p.w * (m > 1 ? 0.4 : 0.35);
+      const x = p.x + lx * c + lz * s;
+      const z = p.z - lx * s + lz * c;
+      if (!level(x, z) || !clear(x, z) || creekCovers(h.sh, x, z, 0.4)) continue;
+      guests(gb, h.b, x, z, p.rot + (h32(t + 43) < 0.5 ? 1 : -1) * (Math.PI / 2 + (h32(t + 44) - 0.5) * 0.7), (a, b) => G(a, b) + 0.05, t);
+    }
+  }
+}
+
+/** Does a creek run in front of this plot? */
+function onCreek(h: StreetHost, p: Plot): boolean {
+  const x = p.x + Math.sin(p.rot) * (p.d / 2 + 5);
+  const z = p.z + Math.cos(p.rot) * (p.d / 2 + 5);
+  return creekRuns(h.sh).some((run) => run.side !== 0 && run.pts.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 36));
+}
+
+/** A heap of ploughed snow, `len` along local x at yaw `rot`, `half` wide each way, `top` high: soft, lumpy, no collider. */
+function heap(h: StreetHost, x: number, z: number, rot: number, len: number, half: number, top: number): void {
+  const { gb, road } = h;
+  const c = Math.cos(rot);
+  const s = Math.sin(rot);
+  const n = Math.max(2, Math.round(len / 1.1));
+  const P = (lx: number, lz: number, up: number): V3 => {
+    const wx = x + lx * c + lz * s;
+    const wz = z - lx * s + lz * c;
+    return [wx, road.heightAt(wx, wz) + up, wz];
+  };
+  gb.surf = SURF.SNOW;
+  const row = (j: number): V3[] => {
+    const lx = (j / n - 0.5) * len;
+    const e = j === 0 || j === n ? 0 : 1;
+    const t = top * (e ? 0.75 + 0.5 * h32(Math.round(x * 3) + j * 17) : 0.02);
+    const w = half * (e ? 1 : 0.5);
+    return [P(lx, w, -0.05), P(lx, w * 0.55, t * 0.75), P(lx, -w * 0.1, t), P(lx, -w * 0.65, t * 0.7), P(lx, -w, -0.05)];
+  };
+  let prev = row(0);
+  for (let j = 1; j <= n; j++) {
+    const next = row(j);
+    for (let q = 0; q < 4; q++) gb.quadW(prev[q], next[q], next[q + 1], prev[q + 1], q % 3 ? SNOW_TOP : SNOW_EDGE);
+    prev = next;
+  }
+}
+
 /**
- * A footbridge across the stream at section `s`: 0 an arched wooden bridge in red lacquer or bare
- * wood, 1 a flat timber bridge with rails, 2 a stone arch with low parapets. `near` (along mode)
- * is the side of the road: a post there the car can hit.
+ * A footbridge across the creek at point k: 0 an arched wooden bridge in red lacquer or bare wood,
+ * 1 a flat timber bridge a step up, 2 a stone arch with low parapets. Its deck lands on the walks
+ * beyond both kerbs, on stone abutments that stand on the bed.
  */
-function bridge(h: StreetHost, s: Sec, y: number, kind: number, near: number): void {
-  const { gb, win, night } = h;
-  const O = S_WATER / 2 + S_WALL;
-  const half = O + 0.7;
-  const top = y + S_COPING_UP;
-  const tx = s.nz;
-  const tz = -s.nx;
-  // The bridge's frame: local x across the stream, z along it.
-  gb.at(s.p.x, 0, s.p.z, Math.atan2(-s.nz, s.nx));
-  win.at(s.p.x, 0, s.p.z, Math.atan2(-s.nz, s.nx));
-  void tx;
-  void tz;
+function bridge(h: StreetHost, run: CreekRun, k: number): void {
+  const { gb, win, night, road } = h;
+  const f = frame(run, k);
+  const half = S_BRIDGE;
   const W = 1.8;
+  // Deck level: flush with the walk at both ends, arched over the kerbs and the water.
+  const { kind, ends, yAt } = bridgeDeck(run, k, (x, z) => road.heightAt(x, z));
   const lac = h.b.season === 'winter' ? 0x8a2a1e : 0xb0301e;
+  const wood = kind === 0 ? (h32(run.pts[k].i) < 0.5 ? lac : 0x6a4a30) : 0x7a5a3a;
+  // The bridge's frame: local x across the creek, z along it.
+  const rot = Math.atan2(-f.nz, f.nx);
+  gb.at(f.x, 0, f.z, rot);
+  win.at(f.x, 0, f.z, rot);
   const n = 10;
-  const yAt = (u: number) => top + 0.05 + (kind === 0 ? 0.75 * Math.sin(Math.PI * (u + half) / (2 * half)) : kind === 2 ? 0.35 * Math.sin(Math.PI * (u + half) / (2 * half)) : 0.15);
-  const wood = kind === 0 ? ((s.p.i >> 3) % 2 ? lac : 0x6a4a30) : 0x7a5a3a;
-  for (let q = 0; q < n; q++) {
-    const u0 = -half + (q / n) * 2 * half;
-    const u1 = -half + ((q + 1) / n) * 2 * half;
+  const deck = kind === 2 ? 0x9a948a : 0x6a5038;
+  const side = kind === 2 ? 0x8a8478 : wood;
+  for (let j = 0; j < n; j++) {
+    const u0 = -half + (j / n) * 2 * half;
+    const u1 = -half + ((j + 1) / n) * 2 * half;
     const y0 = yAt(u0);
     const y1 = yAt(u1);
     gb.surf = kind === 2 ? SURF.STONE : SURF.BOARDS;
-    const deck = kind === 2 ? 0x9a948a : 0x6a5038;
     gb.quad([u0, y0, W / 2], [u1, y1, W / 2], [u1, y1, -W / 2], [u0, y0, -W / 2], deck);
-    gb.quad([u0, y0 - 0.25, W / 2], [u1, y1 - 0.25, W / 2], [u1, y1, W / 2], [u0, y0, W / 2], kind === 2 ? 0x8a8478 : wood);
-    gb.quad([u1, y1 - 0.25, -W / 2], [u0, y0 - 0.25, -W / 2], [u0, y0, -W / 2], [u1, y1, -W / 2], kind === 2 ? 0x8a8478 : wood);
+    // The deck's sides: a timber beam, or the stone arch's spandrels down to the arch over the water.
+    const soffit = (u: number, y: number) => {
+      if (kind !== 2) return y - 0.28;
+      const a = Math.abs(u);
+      if (a >= S_HALF) return Math.min(y - 0.3, f.y - 0.05);
+      const archTop = f.y - 0.35;
+      const spring = f.y - S_DROP + 0.1;
+      return spring + (archTop - spring) * Math.sqrt(1 - (a / S_HALF) ** 2);
+    };
+    const s0 = soffit(u0, y0);
+    const s1 = soffit(u1, y1);
+    gb.quad([u0, s0, W / 2], [u1, s1, W / 2], [u1, y1, W / 2], [u0, y0, W / 2], side);
+    gb.quad([u1, s1, -W / 2], [u0, s0, -W / 2], [u0, y0, -W / 2], [u1, y1, -W / 2], side);
     if (kind === 2) {
-      // Low stone parapets.
-      for (const sz of [-1, 1]) gb.box((u0 + u1) / 2, (y0 + y1) / 2 + 0.3, (sz * (W - 0.2)) / 2, u1 - u0 + 0.02, 0.6, 0.2, 0x9e988c);
+      // The arch's underside, and low parapets.
+      gb.quad([u1, s1, W / 2], [u0, s0, W / 2], [u0, s0, -W / 2], [u1, s1, -W / 2], 0x6e6a62);
+      for (const sz of [-1, 1]) {
+        gb.box((u0 + u1) / 2, (y0 + y1) / 2 + 0.3, (sz * (W - 0.2)) / 2, u1 - u0 + 0.02, 0.6, 0.2, 0x9e988c);
+        if (deepSnow(h.b)) {
+          gb.surf = SURF.SNOW;
+          gb.box((u0 + u1) / 2, (y0 + y1) / 2 + 0.67, (sz * (W - 0.2)) / 2, u1 - u0 + 0.02, 0.16, 0.26, SNOW_EDGE, SNOW_TOP);
+          gb.surf = SURF.STONE;
+        }
+      }
     } else {
-      // Rails on posts.
+      gb.quad([u1, s1, W / 2], [u0, s0, W / 2], [u0, s0, -W / 2], [u1, s1, -W / 2], mul(side, 0.6));
       gb.surf = SURF.TIMBER;
       for (const sz of [-1, 1]) {
         gb.box((u0 + u1) / 2, (y0 + y1) / 2 + 0.85, (sz * (W - 0.1)) / 2, u1 - u0 + 0.02, 0.08, 0.08, wood);
-        if (q % 2 === 0) gb.box(u0, y0 + 0.45, (sz * (W - 0.1)) / 2, 0.09, 0.9, 0.09, wood);
+        if (deepSnow(h.b)) {
+          gb.surf = SURF.SNOW;
+          const z = (sz * (W - 0.1)) / 2;
+          for (const [z0, z1, h0, h1] of [[z - 0.09, z, 0.9, 1.04], [z, z + 0.09, 1.04, 0.9]]) gb.quadW([u0, y0 + h1, z1], [u1, y1 + h1, z1], [u1, y1 + h0, z0], [u0, y0 + h0, z0], SNOW_TOP);
+          gb.quadW([u0, y0 + 0.02, z - sz * 0.02], [u1, y1 + 0.02, z - sz * 0.02], [u1, y1 + 0.12, z - sz * 0.05], [u0, y0 + 0.12, z - sz * 0.05], SNOW_EDGE);
+          gb.quadW([u0, y0 + 0.12, z - sz * 0.05], [u1, y1 + 0.12, z - sz * 0.05], [u1, y1 + 0.03, z - sz * 0.35], [u0, y0 + 0.03, z - sz * 0.35], SNOW_TOP);
+          gb.surf = SURF.TIMBER;
+        }
+        if (j % 2 === 0) gb.box(u0, y0 + 0.45, (sz * (W - 0.1)) / 2, 0.09, 0.9, 0.09, wood);
       }
+    }
+  }
+  // Abutments: dressed stone on each bank from the bed up under the deck's ends (timber bridges also a pier pair).
+  gb.surf = SURF.STONE;
+  for (const su of [-1, 1]) {
+    const u = su * (S_HALF + 0.05);
+    const yTop = yAt(su * S_HALF) - (kind === 1 ? 0.28 : 0.3);
+    const yBot = f.y - S_BED - 0.1;
+    gb.box(u, (yTop + yBot) / 2, 0, 0.6, yTop - yBot, W + 0.3, 0x8e887c);
+    // Its landing stone on the walk, down into the ground.
+    const q = at(f, su * (half - 0.15), 0);
+    const g = road.heightAt(q[0], q[2]);
+    gb.box(su * (half - 0.15), (yAt(su * half) - 0.02 + g - 0.15) / 2, 0, 0.36, yAt(su * half) - 0.02 - g + 0.15, W + 0.1, 0x9a948a);
+    if (kind === 1) {
+      // The step up onto the flat deck, on the walk.
+      gb.box(su * (half + 0.25), ends[su < 0 ? 0 : 1] + 0.1, 0, 0.5, 0.2, W, 0x9a948a);
     }
   }
   // Posts at the four corners with a giboshi cap; lanterns on the stone bridge's.
@@ -459,45 +968,40 @@ function bridge(h: StreetHost, s: Sec, y: number, kind: number, near: number): v
     }
   gb.at(0, 0, 0, 0);
   win.at(0, 0, 0, 0);
-  // The car can hit the end posts on the road's bank.
-  for (const su of near ? [near] : [-1, 1])
+  // The car hits the end posts on the walks.
+  for (const su of run.side === 0 ? [-1, 1] : [run.side > 0 ? -1 : 1])
     for (const sz of [-1, 1]) {
-      const ox = s.p.x + s.nx * su * half + s.nz * sz * (W / 2);
-      const oz = s.p.z + s.nz * su * half - s.nx * sz * (W / 2);
-      h.solid(ox, oz, 0.2, 1.2);
+      const p = at(f, su * half, 0, (sz * W) / 2);
+      h.solid(p[0], p[2], 0.2, 1.2);
     }
-  h.claim(s.p.x, s.p.z, half + 0.5);
+  h.claim(f.x, f.z, half + 0.5);
 }
 
-/** The road over the stream at a hairpin: stone parapets with lantern posts along both edges of the road. */
-function roadBridge(h: StreetHost, pts: StreamPt[]): void {
+/** The road over the creek at a hairpin: stone parapets with lantern posts along both edges of the road. */
+export function roadBridge(h: StreetHost, run: CreekRun, k: number): void {
   const { road, gb } = h;
-  const under = pts.filter((q) => q.under);
-  if (!under.length) return;
+  const q = run.pts[k];
   const kit = { gb: h.gb, win: h.win, night: h.night };
-  // Where the stream meets each edge of the road: the first and last points under it.
-  for (const q of [under[0], under[under.length - 1]]) {
-    const ni = road.nearestIndex(q.x, q.z);
-    if (ni < 0) continue;
-    const hw = h.half(ni);
-    const lat = (q.x - road.xs[ni]) * -road.dzs[ni] + (q.z - road.zs[ni]) * road.dxs[ni];
-    const sgn = lat < 0 ? -1 : 1;
-    const off = hw + 0.45;
-    const cx = road.xs[ni] - road.dzs[ni] * sgn * off;
-    const cz = road.zs[ni] + road.dxs[ni] * sgn * off;
-    const y = road.ys[ni];
-    const L = S_WATER + 2 * S_WALL + 1.6;
-    const rot = Math.atan2(-road.dzs[ni], road.dxs[ni]);
-    gb.at(cx, y, cz, rot);
-    h.win.at(cx, y, cz, rot);
-    gb.surf = SURF.STONE;
-    gb.box(0, 0.4, 0, L, 0.8, 0.4, 0x9e988c, 0xb0aa9e);
-    for (const s of [-1, 1]) {
-      gb.box((s * L) / 2, 0.65, 0, 0.5, 1.3, 0.5, 0x8e887c);
-      chochin(kit, (s * L) / 2, 1.75, 0, true, 0.9);
-    }
-    gb.at(0, 0, 0, 0);
-    h.win.at(0, 0, 0, 0);
-    h.solidBox(cx, cz, rot, L / 2 + 0.25, 0.25, y + 0.8);
+  const ni = road.nearestIndex(q.x, q.z);
+  if (ni < 0) return;
+  const hw = h.half(ni);
+  const lat = (q.x - road.xs[ni]) * -road.dzs[ni] + (q.z - road.zs[ni]) * road.dxs[ni];
+  const sgn = lat < 0 ? -1 : 1;
+  const off = hw + 0.45;
+  const cx = road.xs[ni] - road.dzs[ni] * sgn * off;
+  const cz = road.zs[ni] + road.dxs[ni] * sgn * off;
+  const y = road.heightAt(cx, cz);
+  const L = 2 * S_EDGE + 1.6;
+  const rot = Math.atan2(-road.dzs[ni], road.dxs[ni]);
+  gb.at(cx, y, cz, rot);
+  h.win.at(cx, y, cz, rot);
+  gb.surf = SURF.STONE;
+  gb.box(0, 0.4, 0, L, 0.8, 0.4, 0x9e988c, 0xb0aa9e);
+  for (const s of [-1, 1]) {
+    gb.box((s * L) / 2, 0.65, 0, 0.5, 1.3, 0.5, 0x8e887c);
+    chochin(kit, (s * L) / 2, 1.75, 0, true, 0.9);
   }
+  gb.at(0, 0, 0, 0);
+  h.win.at(0, 0, 0, 0);
+  h.solidBox(cx, cz, rot, L / 2 + 0.25, 0.25, y + 0.8);
 }

@@ -7,9 +7,13 @@
 
 import { SURF } from './atlas';
 import { stream } from './noise';
-import type { Plot } from './fabric';
+import type { FabricRoad, Plot } from './fabric';
 import { gable, hisashi, koshi, mixc, mul, SNOW, walls } from './nipponHouses';
 import { gasLamp } from './nipponFixtures';
+import { drawOnsenHouse } from './onsenHouses';
+import { drawOnsenProp } from './onsenProps';
+import { gardenTrees } from './nipponTrees';
+import { toWorld } from './townKit';
 import { lanternsAt } from './nipponOld';
 import { settings } from './settings';
 import type { GB } from './structures';
@@ -251,72 +255,6 @@ function yamon(k: Kit, bp: BuildingPart, r: () => number): void {
   gable(gb, w, d, h, d * 0.38, 0.7, 0.5, true, tile(k, r), tileSurf(k), 0xf0ece2, SURF.PLASTER);
 }
 
-/**
- * A ryokan of the onsen street (Ginzan): three or four timber storeys, each
- * floor standing a little further out over the street, a wooden balcony rail
- * across every upper floor, white plaster bands, shoji aglow, gas lamps and
- * a curved porch at the door, a tall name board down one corner.
- */
-function yado(k: Kit, bp: BuildingPart, full: boolean, r: () => number): void {
-  const { gb, win, night } = k;
-  const { w, d, h } = bp;
-  const floors = Math.max(3, Math.round(h / ST));
-  const fh = h / floors;
-  const zf = d / 2;
-  const wood = pick(r, [0x6a4a34, 0x5a3e2a, 0x7a5a40, 0x4a3628]);
-  const roof = winterOf(k) ? SNOW : pick(r, [0x3e444c, 0x4a3a34, 0x2e3a44]);
-  const jut = r() < 0.6 ? 0.35 : 0;
-  gb.surf = SURF.STONE;
-  gb.box(0, 0.25, 0, w + 0.1, 0.5, d + 0.1, 0x8a867c);
-  for (let f = 0; f < floors; f++) {
-    const y0 = f * fh;
-    const out = f * jut;
-    // Each floor its own box, jutting out over the one below.
-    gb.surf = SURF.BOARDS;
-    gb.box(0, y0 + fh / 2, out / 2, w, fh, d + out, wood);
-    const face = zf + out;
-    gb.surf = SURF.PLASTER;
-    gb.box(0, y0 + fh - 0.35, face + 0.02, w, 0.45, 0.04, 0xece6d4);
-    if (!full && f === 0) continue;
-    const n = Math.max(2, Math.floor(w / 2.1));
-    for (let i = 0; i < n; i++) {
-      const x = (i - (n - 1) / 2) * (w / n);
-      if (f === 0 && Math.abs(x) < 1.4) continue;
-      koshi(k, x, y0 + fh * 0.48, face, Math.min(1.7, w / n - 0.35), fh * 0.48, night ? (r() < 0.8 ? 0xffd890 : 0x4a3a2a) : 0xd8d4bc, 0x2a1e18);
-    }
-    if (full && f >= 1) {
-      // The balcony: boards on brackets, a rail with close balusters.
-      gb.surf = SURF.BOARDS;
-      gb.box(0, y0 + 0.08, face + 0.5, w - 0.2, 0.1, 1.0, mul(wood, 1.1));
-      gb.surf = SURF.TIMBER;
-      gb.box(0, y0 + 0.9, face + 0.97, w - 0.2, 0.08, 0.08, 0x2a1e18);
-      const m = rich() ? Math.max(4, Math.round(w / 0.35)) : Math.max(3, Math.round(w / 0.9));
-      for (let i = 0; i <= m; i++) gb.box(-w / 2 + 0.1 + (i * (w - 0.2)) / m, y0 + 0.5, face + 0.97, 0.04, 0.8, 0.04, 0x2a1e18);
-    }
-    if (f < floors - 1) hisashi(gb, w + 0.2, y0 + fh - 0.05, face, full ? 0.7 : 0.4, roof, tileSurf(k));
-  }
-  if (full) {
-    gb.surf = SURF.BOARDS;
-    door(k, 0, zf, 2.2, pick(r, NOREN), true);
-    gb.surf = tileSurf(k);
-    gb.flaredRoof(1.6, 0.8, 2.7, 0.65, 0.35, 0.5, roof, mul(roof, 0.8));
-    for (const s of [-1, 1]) chochin(k, s * 1.55, 2.2, zf + 0.6, false, 1.1);
-    const sx = (r() < 0.5 ? -1 : 1) * (w / 2 - 0.4);
-    gb.surf = SURF.GRAIN;
-    gb.box(sx, fh + 1.3, zf + jut + 0.3, 0.7, 2.8, 0.12, 0x2a1e18);
-    win.surf = SURF.GLASS;
-    win.box(sx, fh + 1.3, zf + jut + 0.38, 0.5, 2.5, 0.03, night ? 0xfff0d0 : 0xe8e0d0);
-  }
-}
-
-/** The roof of a ryokan, drawn after `yado`, reaching out over its jutting top floor. */
-function yadoRoof(k: Kit, bp: BuildingPart, r: () => number): void {
-  const { gb } = k;
-  const roof = winterOf(k) ? SNOW : pick(r, [0x3e444c, 0x4a3a34, 0x2e3a44]);
-  gb.surf = tileSurf(k);
-  gb.flaredRoof(bp.w / 2, bp.d / 2 + 0.6, bp.h + 0.05, Math.min(bp.w, bp.d) * 0.3, 0.9, 0.5, roof, mul(roof, 0.7));
-}
-
 /** Draws a building of the old quarters. Returns false for a type it does not know. */
 export function drawOld(k: Kit, p: Plot, bp: BuildingPart, full: boolean): boolean {
   const r = stream(bp.seed, OLD_LOOK);
@@ -340,8 +278,8 @@ export function drawOld(k: Kit, p: Plot, bp: BuildingPart, full: boolean): boole
       yamon(k, bp, r);
       return true;
     case 'yado':
-      yado(k, bp, full, r);
-      yadoRoof(k, bp, r);
+    case 'mise':
+      drawOnsenHouse(k, p, bp, full);
       return true;
     default:
       return false;
@@ -430,40 +368,16 @@ function dashi(k: Kit, q: PropPart, r: () => number): void {
   if (rich()) for (let i = 0; i < 4; i++) person(gb, (i % 2 ? 0.5 : -0.5), d / 2 + 0.9 + i * 0.6, 0, r);
 }
 
-/** A weeping willow `h` tall at the frame's origin (by the canals and the hot stream). */
-export function willow(k: Pick<Kit, 'gb' | 'b'>, h: number, r: () => number): void {
-  const { gb } = k;
-  const season = k.b.season;
-  const bare = season === 'winter' || k.b.bareTrees === true;
-  const leaf = bare ? 0x6a5a40 : season === 'autumn' ? 0xb8a848 : season === 'spring' ? 0x9cc860 : 0x6a9a40;
-  gb.surf = SURF.TIMBER;
-  const lean = (r() - 0.5) * 0.6;
-  gb.box(lean * 0.3, h * 0.3, 0, 0.32, h * 0.6, 0.32, 0x4a3a2a);
-  gb.box(lean * 0.8, h * 0.72, 0, 0.22, h * 0.3, 0.22, 0x4a3a2a);
-  // A crown of hanging strands: thin curtains from the top down nearly to the ground.
-  gb.surf = SURF.GRAIN;
-  const n = rich() ? 14 : 8;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + r() * 0.3;
-    const R = 1.1 + r() * 1.0;
-    const x = lean * 0.8 + Math.cos(a) * R;
-    const z = Math.sin(a) * R;
-    const top = h - r() * 0.6;
-    const len = (bare ? 0.55 : 0.75) * h + r() * 0.8;
-    const wd = bare ? 0.18 : 0.6;
-    const tx = -Math.sin(a) * wd;
-    const tz = Math.cos(a) * wd;
-    const col = mul(leaf, 0.85 + r() * 0.3);
-    gb.quad([x - tx, top, z - tz], [x + tx, top, z + tz], [x * 1.12 + tx * 0.6, top - len, z * 1.12 + tz * 0.6], [x * 1.12 - tx * 0.6, top - len, z * 1.12 - tz * 0.6], col);
-  }
-  // The top of the crown.
-  gb.surf = SURF.GRAIN;
-  gb.box(lean * 0.8, h - 0.1, 0, 2.4, 0.5, 2.4, mul(leaf, 0.8));
+/** A weeping willow `h` tall at (x, y, z), its short-stranded side turned to the road (nipponTrees.ts draws it). */
+export function willow(road: FabricRoad, x: number, y: number, z: number, h: number): void {
+  const i = road.nearestIndex(x, z);
+  gardenTrees.push({ x, y, z, h, kind: 'willow', yaw: i < 0 ? undefined : Math.atan2(-(road.zs[i] - z), road.xs[i] - x), over: i >= 0 && road.distanceToRoad(x, z) < road.halfAt(i) + 4 });
 }
 
 /** Draws a prop of the old quarters. Returns false for a kind it does not know. */
 export function drawOldProp(k: Kit, p: Plot, q: PropPart): boolean {
   const { gb, win, night } = k;
+  if (p.district === 'onsenstreet' && drawOnsenProp(k, p, q)) return true;
   const r = stream(q.seed, OLD_LOOK ^ 0x51);
   switch (q.kind as string) {
     case 'andon': {
@@ -486,9 +400,11 @@ export function drawOldProp(k: Kit, p: Plot, q: PropPart): boolean {
       gb.cylinder(q.w / 2 - 0.3, -0.1, 1.2, 2.0, 2.02, 0xc8302a, 0.45, 0xc8302a, 10);
       return true;
     }
-    case 'willow':
-      willow(k, q.h, r);
+    case 'willow': {
+      const c = toWorld(p.x, p.z, p.rot, q.lx, q.lz);
+      willow(k.road, c.x, p.y, c.z, q.h);
       return true;
+    }
     case 'bukewall': {
       const along = q.w >= q.d;
       const L = along ? q.w : q.d;

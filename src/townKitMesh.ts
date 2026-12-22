@@ -956,8 +956,11 @@ function streetOn(k: Kit, s: Street): void {
   const at = (t: number, off: number, lift = 0): V3 => [s.x0 + ux * t + nx * off, lvl(t) + 0.04 + lift, s.z0 + uz * t + nz * off];
   const G = (x: number, z: number) => road.heightAt(x, z);
   // The carriageway: the road's own tarmac, draped on the ground (from the road's edge, with the apron).
+  // Old-town: off a stone street its first metres are the same stone, to a straight granite band.
+  const stoneIn = (road as { pavedAt?(i: number): boolean }).pavedAt?.(s.i) ? Math.min(STONE_IN, Math.max(0, end - mouth - JUNCTION_FLARE - 4)) : 0;
+  const t0s = mouth + JUNCTION_FLARE + stoneIn;
   const ts: number[] = [];
-  for (let t = mouth + JUNCTION_FLARE; t < end; t += 2) ts.push(t);
+  for (let t = t0s; t < end; t += 2) ts.push(t);
   ts.push(end);
   for (let i = 0; i + 1 < ts.length; i++) {
     const t0 = ts[i];
@@ -965,11 +968,21 @@ function streetOn(k: Kit, s: Street): void {
     const offs = [-W, -W / 2, 0, W / 2, W];
     for (let c = 0; c + 1 < offs.length; c++) tarmacQuad(k, at(t0, offs[c]), at(t0, offs[c + 1]), at(t1, offs[c]), at(t1, offs[c + 1]), [offs[c] / W, offs[c + 1] / W], [t0, t1]);
   }
+  if (stoneIn > 0) {
+    const offs = [-W, -W / 2, 0, W / 2, W];
+    const tt = [mouth + JUNCTION_FLARE, mouth + JUNCTION_FLARE + stoneIn / 2, t0s - 0.5, t0s];
+    for (let i = 0; i + 1 < tt.length; i++)
+      for (let c = 0; c + 1 < offs.length; c++) stoneQuad(k, at(tt[i], offs[c], STONE_UP), at(tt[i], offs[c + 1], STONE_UP), at(tt[i + 1], offs[c + 1], STONE_UP), at(tt[i + 1], offs[c], STONE_UP), i === tt.length - 2 ? STONE_BAND : STONE_PAVE);
+  }
   gb.at(0, 0, 0, 0);
   gb.surf = SURF.CONCRETE;
-  for (let i = 0; i + 1 < ts.length; i++) {
-    const t0 = ts[i];
-    const t1 = ts[i + 1];
+  // (Pavements all along, the stone part included.)
+  const ks: number[] = [];
+  for (let t = mouth + JUNCTION_FLARE; t < end; t += 2) ks.push(t);
+  ks.push(end);
+  for (let i = 0; i + 1 < ks.length; i++) {
+    const t0 = ks[i];
+    const t1 = ks[i + 1];
     for (const sgn of [-1, 1]) {
       // Kerb and pavement (a kerb's height over the street), out to the street's retaining walls.
       const h = 0.14;
@@ -1005,11 +1018,11 @@ function streetOn(k: Kit, s: Street): void {
       gb.surf = SURF.CONCRETE;
     }
   }
-  const run = end - mouth - JUNCTION_FLARE;
-  // Lines on paved streets only, as on the road.
-  if ((k.surface ?? k.b.roadKind) === 'tarmac') streetLines(k.paint ?? gb, (t, off) => at(mouth + JUNCTION_FLARE + t * run, off, 0.01), run, W, jp);
+  const run = end - t0s;
+  // Lines on paved streets only, as on the road (and from where the stone stops).
+  if ((k.surface ?? k.b.roadKind) === 'tarmac') streetLines(k.paint ?? gb, (t, off) => at(t0s + t * run, off, 0.01), run, W, jp);
   // The junction: an apron from the road's edge, flared round both corners.
-  junction(k, s, mouth, at);
+  junction(k, s, mouth, at, stoneIn > 0);
   // The rally's closure a few metres in: barrier boards on trestles, cones, tape.
   closure(k, at(mouth + CLOSE_AT, 0), ux, uz, W);
   // The end: a building across it (Japan: nipponLanes.ts puts a house there).
@@ -1044,7 +1057,7 @@ function streetOn(k: Kit, s: Street): void {
 
 /** The apron where a side street meets the road: from the road's edge to the street, flared round
  *  both corners, in the road's own tarmac on the ground set to it (townGround.ts). */
-function junction(k: Kit, s: Street, mouth: number, at: (t: number, off: number, lift?: number) => V3): void {
+function junction(k: Kit, s: Street, mouth: number, at: (t: number, off: number, lift?: number) => V3, stone = false): void {
   const { gb, road } = k;
   const len = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
   const ux = (s.x1 - s.x0) / len;
@@ -1085,9 +1098,38 @@ function junction(k: Kit, s: Street, mouth: number, at: (t: number, off: number,
     for (let c = 0; c < n; c++) {
       const u0 = offs[c] / (P + JUNCTION_FLARE);
       const u1 = offs[c + 1] / (P + JUNCTION_FLARE);
-      tarmacQuad(k, rows[r][c], rows[r][c + 1], rows[r + 1][c], rows[r + 1][c + 1], [u0, u1], [mouth + r, mouth + r + 1]);
+      if (stone) {
+        // (Old-town: the apron in the street's stone, on the ground under it.)
+        const g = (p: V3): V3 => [p[0], road.heightAt(p[0], p[2]) + STONE_UP + 0.03, p[2]];
+        stoneQuad(k, g(rows[r][c]), g(rows[r][c + 1]), g(rows[r + 1][c + 1]), g(rows[r + 1][c]), STONE_PAVE);
+      } else tarmacQuad(k, rows[r][c], rows[r][c + 1], rows[r + 1][c], rows[r + 1][c + 1], [u0, u1], [mouth + r, mouth + r + 1]);
     }
   void gb;
+}
+
+/** Old-town: how far a side street off a stone street stays stone (m), and its look. */
+const STONE_IN = 6;
+const STONE_UP = 0.012;
+const STONE_LIFT = 0.05;
+const STONE_PAVE = 0x9e998e;
+const STONE_BAND = 0x5e5a54;
+
+/** A level quad of the old quarters' flagstones (the world-laid stone texture), facing up. */
+function stoneQuad(k: Kit, a: V3, b: V3, c: V3, d: V3, hex: number): void {
+  // (With the road paint: drawn over the road's verge, which is laid over the ground.)
+  const gb = k.paint ?? k.gb;
+  gb.at(0, 0, 0, 0);
+  gb.surf = SURF.STONE;
+  // (In pieces of half a metre or so, each corner on the ground: it follows every fold of the grid.)
+  const nu = Math.max(1, Math.ceil(Math.max(Math.hypot(b[0] - a[0], b[2] - a[2]), Math.hypot(c[0] - d[0], c[2] - d[2])) / 0.6));
+  const nv = Math.max(1, Math.ceil(Math.max(Math.hypot(d[0] - a[0], d[2] - a[2]), Math.hypot(c[0] - b[0], c[2] - b[2])) / 0.6));
+  const at = (u: number, v: number): V3 => {
+    const w = [(1 - u) * (1 - v), u * (1 - v), u * v, (1 - u) * v];
+    const x = a[0] * w[0] + b[0] * w[1] + c[0] * w[2] + d[0] * w[3];
+    const z = a[2] * w[0] + b[2] * w[1] + c[2] * w[2] + d[2] * w[3];
+    return [x, k.road.heightAt(x, z) + STONE_LIFT, z];
+  };
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) gb.paveW(at(i / nu, j / nv), at((i + 1) / nu, j / nv), at((i + 1) / nu, (j + 1) / nv), at(i / nu, (j + 1) / nv), hex);
 }
 
 /** Temporary closure across a side street: two trestles with red and white boards, cones, a tape. */

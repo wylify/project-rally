@@ -26,12 +26,12 @@ import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness } from
 import { FabricIndex, layFabric } from './fabric';
 import { railJoins } from './railTrim';
 import { byShed, clearPoles, floorSets, gridKey, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
-import { CROWD_GROUND, crowdStand, evenGround, SIGN_GROUND, TAPE_GROUND } from './roadside';
+import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
 import type { Fullness } from './districts';
-import { streamBlocks, streamSetback, type StreamHost } from './nipponStream';
+import { noGrowth, FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, type StreamHost } from './nipponStream';
 import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
 import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, boxBlur, type RoadFeature } from './relief';
 import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm } from './levels';
@@ -319,20 +319,43 @@ export class EndlessTrack implements Track {
     }
     // Old-town: an onsen street's hot stream (nipponStream.ts, along the road) keeps plots off its banks.
     const sh: StreamHost = { road: this, districtAt: (i) => districtAt(this.fullnessAt(i), i), density: (i) => densityAt(this.fullnessAt(i), i), stage: false };
-    const onsenSt = b.family === 'japan' && [a, (a + e) >> 1, e].some((i) => districtAt(this.fullnessAt(i), i)?.kind === 'onsenstreet');
+    let onsenSt = false;
+    if (b.family === 'japan') for (let i = a; i <= e && !onsenSt; i += 10) onsenSt = districtAt(this.fullnessAt(i), i)?.kind === 'onsenstreet';
+    // (Its creek first, whole runs within these 250 m, from the ground as it is.)
+    const before = creekRuns(sh).length;
+    if (onsenSt) planCreeks(sh, a, e);
     const f = layFabric(this, b, (i) => this.fullnessAt(i), a, e, this.cfg.seed, {
       blocked: (x, z) => this.clearSpot(x, z, false) || this.yardBlocks(x, z) || (onsenSt && streamBlocks(sh, x, z)),
       footbridges: this.yards.footbridges,
       prior: this.fabricPrev,
+      priorPoles: this.fabrics.get(k - 1)?.poles,
+      taken: (q) => this.fabricIndex.hits(q),
       priorPole: this.fabrics.get(k - 1)?.poles.at(-1),
       open: e < this.final,
       firstId: this.fabricIndex.plots.length,
       setback: onsenSt ? (i, side) => streamSetback(sh, i, side) : undefined,
+      creek: onsenSt ? (x, z) => creekCovers(sh, x, z, 0.4) : undefined,
     });
+    if (b.family === 'japan' && !this.pavedAt) {
+      this.pavedAt = (i) => pavedAt(sh, i);
+      // An onsen street in winter is warmed and swept: wet and cold, but never icy.
+      this.warmAt = (i) => this.biomeAt(i).groundKind === 'snow' && sh.districtAt(i)?.kind === 'onsenstreet' && pavedAt(sh, i);
+    }
     // Town-layout-2: the side streets' own levels, and the ground under the streets, lots and
     // forecourts set to the surfaces drawn on it (townGround.ts); the tiles under them redone.
     planStreets(f, this);
-    const sets = floorSets(townFloors(f, this, b.family), CELL, (x, z) => {
+    const floors = townFloors(f, this, b.family);
+    const dug = creekRuns(sh).slice(before);
+    if (dug.length) {
+      floors.unshift(...streamFloors(sh, a, e));
+      floors.push(...streamFloors(sh, a, e, FLOOR_WIDE));
+      // The car feels the sunken bed, the tiles are drawn lowered round it (they are redone below).
+      this.creekHost = sh;
+      this.meshY ??= (x, z, y) => (creekNear(sh, x, z) ? creekMeshY(sh, x, z, y) : y);
+      this.creekFront ??= (x, z) => creekFront(sh, x, z);
+      for (const q of creekKeeps(sh, dug)) this.fabricIndex.keep(q);
+    }
+    const sets = floorSets(floors, CELL, (x, z) => {
       const i = this.nearestIndex(x, z);
       return (i >= 0 && this.distanceToRoad(x, z) < this.halfAt(i) + FLOOR_KEEP) || byShed(this.yards, this, x, z);
     });
@@ -2091,6 +2114,7 @@ export class EndlessTrack implements Track {
    *  (and era 2: plots and side streets, unless `fabric` is false). */
   clearSpot(x: number, z: number, fabric = true): boolean {
     if (fabric && this.fabricOn && this.fabricIndex.covers(x, z, 3)) return true;
+    if (fabric && noGrowth(this, x, z)) return true;
     if (this.nearTunnel(x, z) || (this.fords.length > 0 && this.inFord(x, z))) return true;
     if ((this.pads.length && padWeight(this.pads, this.base.seed, x, z) > 0) || (this.junctions.length && onJunctionOf(this.junctions, x, z, 2.5))) return true;
     if (this.skiRuns.length && this.pisteDist(x, z) < 34) {
@@ -2339,7 +2363,19 @@ export class EndlessTrack implements Track {
     return d + (c - d) * (1 - tx) + (b - d) * (1 - tz);
   }
 
+  /** Old-town (nipponStream.ts): the onsen street's creek, once one is laid; as stage.ts. */
+  creekHost: StreamHost | null = null;
+  meshY?: (x: number, z: number, y: number) => number;
+  pavedAt?: (i: number) => boolean;
+  /** Is the road at sample i kept free of ice (a winter onsen street)? */
+  warmAt?: (i: number) => boolean;
+  creekFront?: (x: number, z: number) => number;
+
   heightAt(x: number, z: number): number {
+    if (this.creekHost) {
+      const c = creekHeightAt(this.creekHost, x, z);
+      if (!Number.isNaN(c)) return c;
+    }
     const h = this.sample('height', x, z);
     return Number.isNaN(h) ? this.country(x, z) : h;
   }
@@ -2423,6 +2459,10 @@ export class EndlessTrack implements Track {
       const depth = this.fordDepth(x, z);
       if (depth > 0) return { surface: FORD_WATER, onRoad, dist: d, depth };
     }
+    if (this.creekHost) {
+      const w = creekWater(this.creekHost, x, z);
+      if (w) return { surface: FORD_WATER, onRoad: false, dist: d, depth: w.depth };
+    }
     if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06) return { surface: SURF_WATER, onRoad, dist: d };
     if (this.mud.count) {
       const m = this.mud.at(x, z);
@@ -2434,7 +2474,7 @@ export class EndlessTrack implements Track {
       if (padWeight(this.pads, this.base.seed, x, z) > 0.5) return { surface: this.gravel, onRoad: true, dist: d };
     }
     if (onRoad && this.yards.spills.length && onSpill(this.yards.spills, x, z)) return { surface: oilSurface(s.road), onRoad, dist: d };
-    if (onRoad && s.ice > 0 && iceAtFor(this.base.seed, s.ice, x, z)) {
+    if (onRoad && s.ice > 0 && iceAtFor(this.base.seed, s.ice, x, z) && !(idx >= 0 && this.warmAt?.(idx))) {
       const ice = this.iceSurface();
       if (ice) return { surface: ice, onRoad, dist: d };
     }
@@ -2443,7 +2483,7 @@ export class EndlessTrack implements Track {
   protected lastIdx = 0;
 
   iceAt(i: number, x: number, z: number): boolean {
-    return iceAtFor(this.base.seed, this.surfacesAt(i).ice, x, z);
+    return iceAtFor(this.base.seed, this.surfacesAt(i).ice, x, z) && !this.warmAt?.(i);
   }
 
   /** How wooded the land is here; `i` is the nearest road sample if known
@@ -2567,6 +2607,8 @@ export class EndlessTrack implements Track {
     });
     const headingTo = (fx: number, fz: number, tx: number, tz: number) => Math.atan2(tx - fx, tz - fz);
     const clearOf = (x: number, z: number, min: number) => this.distanceToRoad(x, z) >= min;
+    // (Old-town: nothing on an onsen street's creek or its walks; tested after any draws.)
+    const onCreek = (x: number, z: number) => !!this.creekHost && creekCovers(this.creekHost, x, z, 0.4);
     const crowd = (i: number, side: number, count: number) => {
       const span = 9 + count * 0.5;
       let tapeOff = this.halfAt(i) + 5.5;
@@ -2583,7 +2625,7 @@ export class EndlessTrack implements Track {
         const j = clamp(Math.round(i + k), 0, n - 1);
         const x = this.xs[j] - this.dzs[j] * side * tapeOff;
         const z = this.zs[j] + this.dxs[j] * side * tapeOff;
-        if (this.distanceToRoad(x, z) < tapeOff - 0.8 || this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z)) || (era2 && !evenGround(this, x, z, j, TAPE_GROUND))) {
+        if (this.distanceToRoad(x, z) < tapeOff - 0.8 || this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z)) || (era2 && !evenGround(this, x, z, j, TAPE_GROUND)) || onCreek(x, z)) {
           prev = null;
           continue;
         }
@@ -2599,7 +2641,8 @@ export class EndlessTrack implements Track {
         if (this.distanceToRoad(x, z) < tapeOff + 0.8) continue;
         if (this.waterLevel !== null && this.heightAt(x, z) < this.waterLevel + 0.3) continue;
         if (this.nearTunnel(x, z) || (this.fords.length && this.inFord(x, z))) continue;
-        if (era2 && !evenGround(this, x, z, j, CROWD_GROUND)) continue;
+        if ((era2 && !evenGround(this, x, z, j, CROWD_GROUND)) || onCreek(x, z)) continue;
+        if (era2 && this.obstaclesNear(x, z, this.tmpObs).some((o) => (o.kind === 'house' || o.kind === 'wall') && inObstacleBox(o, x, z, 0.8))) continue;
         const rot = Math.atan2(this.xs[j] - x, this.zs[j] - z) + (rng() - 0.5) * 0.8;
         piece.props.push({ kind: 'spectator', x, z, rot, seed: Math.floor(rng() * 1e6) });
         add({ x, z, r: 0.3, kind: 'person', scale: 1 });
@@ -2620,7 +2663,7 @@ export class EndlessTrack implements Track {
           for (const k of [-10, 0, 10]) {
             const i = clamp(mid + k, 0, n - 1);
             const pt = sideOf(i, outside, this.halfAt(i) + 2.4);
-            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.8)) continue;
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.8) || onCreek(pt.x, pt.z)) continue;
             if (this.biomeAt(i).family && !evenGround(this, pt.x, pt.z, i, SIGN_GROUND)) continue;
             const back = clamp(i - 28, 0, n - 1);
             piece.props.push({ kind: 'chevron', ...pt, rot: headingTo(pt.x, pt.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
@@ -2630,7 +2673,7 @@ export class EndlessTrack implements Track {
           for (let k = -12; k <= 12; k += 2.4) {
             const i = clamp(Math.round(mid + k), 0, n - 1);
             const pt = sideOf(i, outside, this.halfAt(i) + 1.5);
-            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.0)) continue;
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.0) || onCreek(pt.x, pt.z)) continue;
             piece.props.push({ kind: 'bale', ...pt, rot: Math.atan2(this.dxs[i], this.dzs[i]), seed: i });
             add({ ...pt, r: 0.6, kind: 'bale', scale: 1 });
           }
@@ -2653,7 +2696,7 @@ export class EndlessTrack implements Track {
         for (let i = START + 18; i < START + 70; i += 9)
           for (const side of [-1, 1]) {
             const pt = sideOf(i, side, this.halfAt(i) + 3.2);
-            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 2.5)) continue;
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 2.5) || onCreek(pt.x, pt.z)) continue;
             if (this.biomeAt(i).family && !evenGround(this, pt.x, pt.z, i, SIGN_GROUND)) continue;
             piece.props.push({ kind: 'board', ...pt, rot: Math.atan2(this.xs[i] - pt.x, this.zs[i] - pt.z), seed: i });
           }

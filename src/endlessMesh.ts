@@ -39,6 +39,7 @@ import type { CardInst, Inst } from './stageMesh';
 import { retroMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
+import { alongCreek, noGrowth } from './nipponStream';
 import { mapleCards, sakuraCards, setTreeRoad, sugiCards } from './nipponTrees';
 import { BLOCK, Drape, RUT, blockStep, blockTriangles, onGround, strip, vergeSection } from './ground';
 import type { DV } from './ground';
@@ -700,7 +701,7 @@ export class EndlessView {
         const idx = j * TV + i;
         const x = t.x0 + i * CELL;
         const z = t.z0 + j * CELL;
-        const y = t.height[idx];
+        const y = tr.meshY ? tr.meshY(x, z, t.height[idx]) : t.height[idx];
         const k = idx * 3;
         pos[k] = x;
         pos[k + 1] = y;
@@ -930,7 +931,7 @@ export class EndlessView {
         const into = rows[r] < cut ? drape : after;
         this.stripAt(into, verts.slice(r * C, (r + 1) * C), verts.slice((r + 1) * C, (r + 2) * C), rows[r], 'road');
         const bm = tr.biomeAt(rows[r]);
-        if (hasLines(bm) && bm.roadKind === 'tarmac' && this.drawRoadAt(rows[r]) && this.drawRoadAt(rows[r + 1])) lines.paint(into, bm, lineRow(r), lineRow(r + 1));
+        if (hasLines(bm) && bm.roadKind === 'tarmac' && !tr.pavedAt?.(rows[r]) && this.drawRoadAt(rows[r]) && this.drawRoadAt(rows[r + 1])) lines.paint(into, bm, lineRow(r), lineRow(r + 1));
       }
       if (after === drape) {
         if (drape.attr[0].length) group.add(new THREE.Mesh(drape.geometry(['color', 'uv']), kit.roadMat(midPal.sheen, mb.roadKind)));
@@ -965,7 +966,7 @@ export class EndlessView {
         for (let i = pc.a; i < pc.b; i += 2) {
           if ((i - pc.a) % 24 === 0) yield;
           const next = section(Math.min(pc.b, i + 2), side);
-          if (!tr.tunnelIdx(i) && (this.drawRoadAt(i) || this.drawRoadAt(Math.min(pc.b, i + 2)))) this.stripAt(drape, prev, next, i, 'verge');
+          if (!tr.tunnelIdx(i) && !alongCreek(tr, prev, next) && (this.drawRoadAt(i) || this.drawRoadAt(Math.min(pc.b, i + 2)))) this.stripAt(drape, prev, next, i, 'verge');
           prev = next;
         }
       }
@@ -989,6 +990,7 @@ export class EndlessView {
           if (tr.tunnelIdx(i, 4)) continue;
           const x = tr.xs[i] - tr.dzs[i] * side * (tr.halfAt(i) + 1.4);
           const z = tr.zs[i] + tr.dxs[i] * side * (tr.halfAt(i) + 1.4);
+          if (noGrowth(tr, x, z)) continue;
           list.push({ x, z, y: tr.heightAt(x, z), rot: 0, s: 1 });
         }
       if (list.length) {

@@ -22,12 +22,12 @@ import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span,
 import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { byShed, clearPoles, floorSets, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
-import { CROWD_GROUND, crowdStand, evenGround, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
+import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
 import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import type { Fullness } from './districts';
-import { streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
+import { FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { TimeOfDay, Weather } from './weather';
@@ -478,6 +478,8 @@ export interface SurfaceSample {
  *  (1 m apart). */
 export interface Track {
   readonly biome: Biome;
+  /** Old-town: the onsen street's creek, where there is one (nipponStream.ts). */
+  creekHost?: StreamHost | null;
   xs: number[];
   zs: number[];
   ys: number[];
@@ -937,18 +939,28 @@ export class Stage implements Track {
     // Old-town: an onsen street's hot stream (nipponStream.ts) keeps plots and streets off its banks.
     const sh: StreamHost = { road: this, districtAt: (i) => districtAt(full, i), density: (i) => densityAt(full, i), stage: true };
     const onsenSt = !!full?.districts.some((d) => d.kind === 'onsenstreet');
+    // (Its creek is planned whole first: everything laid next keeps off it.)
+    if (onsenSt) planCreeks(sh, this.startIndex - 40, this.finishIndex + 40);
     this.fabric = layFabric(this, this.biome, () => full, this.startIndex - 40, this.finishIndex + 40, this.spec.seed, {
       blocked: (x, z) => this.blockedByStructure(x, z) || this.yardBlocks(x, z) || (onsenSt && streamBlocks(sh, x, z)),
       footbridges: this.yards?.footbridges,
       setback: onsenSt ? (i, side) => streamSetback(sh, i, side) : undefined,
+      creek: onsenSt ? (x, z) => creekCovers(sh, x, z, 0.4) : undefined,
     });
+    // Old quarters: their road is paved in stone in whole runs (side streets and road lines follow it).
+    if (full?.districts.some((d) => d.kind === 'oldtown' || d.kind === 'matsuri' || d.kind === 'onsenstreet')) this.pavedAt = (i) => pavedAt(sh, i);
+    // An onsen street in winter is warmed and swept: wet and cold, but never icy.
+    if (onsenSt && this.biome.groundKind === 'snow') this.warmAt = (i) => districtAt(full, i)?.kind === 'onsenstreet' && pavedAt(sh, i);
     // Town-layout-2: the side streets' own levels, and the ground under the streets, lots and
     // forecourts set to the surfaces drawn on it (townGround.ts), so the car drives on what it sees.
     if (this.biome.family) {
       planStreets(this.fabric, this);
       const floors = townFloors(this.fabric, this, this.biome.family);
       // (The stream's banks first: they win over the forecourts.)
-      if (onsenSt) floors.unshift(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40));
+      if (onsenSt) {
+        floors.unshift(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40));
+        floors.push(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40, FLOOR_WIDE));
+      }
       const sets = floorSets(floors, CELL, (x, z) => {
         const i = this.nearestIndex(x, z);
         return (i >= 0 && this.distanceToRoad(x, z) < this.hw[i] + FLOOR_KEEP) || byShed(this.yards, this, x, z);
@@ -960,6 +972,14 @@ export class Stage implements Track {
         const j = (key % 2097152) - (1 << 20) - oj;
         if (i >= 0 && j >= 0 && i < this.nx && j < this.nz) this.height[j * this.nx + i] = y;
       }
+    }
+    // The creek: the car feels its sunken bed, the terrain mesh is drawn lowered round it, the
+    // forecourts behind it start at its far walk, and scenery keeps off it.
+    if (onsenSt && creekRuns(sh).length) {
+      this.creekHost = sh;
+      this.meshY = (x, z, y) => (creekNear(sh, x, z) ? creekMeshY(sh, x, z, y) : y);
+      this.creekFront = (x, z) => creekFront(sh, x, z);
+      for (const k of creekKeeps(sh)) this.fabricIndex.keep(k);
     }
     // Town-layout-4: the flights, gates and footbridge stairs keep their ground (rails, bales, chevrons
     // and scenery stay off it, the poles move along).
@@ -1181,7 +1201,7 @@ export class Stage implements Track {
 
   /** A house, wall or ravine is here. */
   private blockedByStructure(x: number, z: number): boolean {
-    for (const o of this.obstaclesNear(x, z, this.tmpObs)) if ((o.kind === 'house' || o.kind === 'wall') && (o.x - x) ** 2 + (o.z - z) ** 2 < (o.r + 0.8) ** 2) return true;
+    for (const o of this.obstaclesNear(x, z, this.tmpObs)) if ((o.kind === 'house' || o.kind === 'wall') && ((o.x - x) ** 2 + (o.z - z) ** 2 < (o.r + 0.8) ** 2 || (!!this.biome.family && inObstacleBox(o, x, z, 0.8)))) return true;
     for (const br of this.bridges) if ((x - br.cx) ** 2 + (z - br.cz) ** 2 < (br.half + 6) ** 2) return true;
     if (this.wetAt(x, z, 1.5)) return true;
     return this.nearTunnel(x, z) || (this.fords.length > 0 && this.inFord(x, z));
@@ -3396,6 +3416,10 @@ export class Stage implements Track {
   heightAt(x: number, z: number): number {
     let h = this.cellSample(this.height, x, z);
     if (Number.isNaN(h)) h = this.terrainRaw(x, z);
+    if (this.creekHost) {
+      const c = creekHeightAt(this.creekHost, x, z);
+      if (!Number.isNaN(c)) return c;
+    }
     if (this.bridges.length) {
       // The slab is drawn 0.45 m wider than the driving width (parapets stand on it).
       const d = this.deckAt(x, z, 0.45);
@@ -3409,9 +3433,24 @@ export class Stage implements Track {
 
   /** Height of the terrain only (under bridges too). */
   groundAt(x: number, z: number): number {
+    if (this.creekHost) {
+      const c = creekHeightAt(this.creekHost, x, z);
+      if (!Number.isNaN(c)) return c;
+    }
     const h = this.cellSample(this.height, x, z);
     return Number.isNaN(h) ? this.terrainRaw(x, z) : h;
   }
+
+  /** Old-town (nipponStream.ts): the onsen street's creek, when the stage has one. */
+  creekHost: StreamHost | null = null;
+  /** The terrain mesh's height at a vertex (lowered round a creek), when set. */
+  meshY?: (x: number, z: number, y: number) => number;
+  /** Is road sample i paved in stone (old quarters), when set. */
+  pavedAt?: (i: number) => boolean;
+  /** Is the road at sample i kept free of ice (a winter onsen street)? */
+  warmAt?: (i: number) => boolean;
+  /** Behind a creek: where a plot's forecourt starts, out from the road's edge (townKit.ts `setbackAt`). */
+  creekFront?: (x: number, z: number) => number;
 
   /** Height the wheels feel: ground plus small surface bumps. */
   physicsHeightAt(x: number, z: number, bumpiness: number): number {
@@ -3496,6 +3535,10 @@ export class Stage implements Track {
     if (this.fords.length) {
       const depth = this.fordDepth(x, z);
       if (depth > 0) return { surface: FORD_WATER, onRoad, dist: d, depth };
+    }
+    if (this.creekHost) {
+      const w = creekWater(this.creekHost, x, z);
+      if (w) return { surface: FORD_WATER, onRoad: false, dist: d, depth: w.depth };
     }
     if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06) return { surface: SURF_WATER, onRoad, dist: d };
     const br = this.bridges.length ? this.bridgeOn(x, z) : null;
@@ -3700,6 +3743,10 @@ export class Stage implements Track {
 
   /** Icy patch on the road here? (only when it freezes) */
   iceAt(x: number, z: number): boolean {
+    if (this.warmAt) {
+      const i = this.nearestIndex(x, z);
+      if (i >= 0 && this.warmAt(i)) return false;
+    }
     return iceAtFor(this.biome.seed, this.biome.ice?.amount ?? 0, x, z);
   }
 

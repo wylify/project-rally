@@ -255,6 +255,16 @@ function quarters(b: Biome, seed: number, list: District[]): District[] {
   return list;
 }
 
+const ONSEN_LOOK_SALT = 0x2b6e91eb;
+/** The three characters of an onsen street: grand ryokan, a willow-lined canal town, a small rocky village. */
+export type OnsenLook = 'grand' | 'willow' | 'village';
+
+/** Which of them a district is: a stream of its own from where it lies, so nothing else rolls differently. */
+export function onsenLook(d: { from: number; to: number }): OnsenLook {
+  const x = stream(Math.imul(d.from + 7, 0x9e3779b1) ^ d.to, ONSEN_LOOK_SALT)();
+  return x < 0.4 ? 'grand' : x < 0.72 ? 'willow' : 'village';
+}
+
 /** The fullness of a seeded or fixed stage over its driven part [from, to). */
 export function stageFullness(b: Biome, seed: number, shape: PaceShape | undefined, from: number, to: number): Fullness | null {
   if (!b.family) return null;
