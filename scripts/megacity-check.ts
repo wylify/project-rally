@@ -1,0 +1,278 @@
+// Measures the megacity trial stages: the raised road and its joints, the
+// parapets, what stands near the roads, a drive from start to finish, and the
+// camera. About a minute.
+//   deno run -A --unstable-sloppy-imports scripts/megacity-check.ts [quick]
+
+import * as THREE from 'three';
+import { ChaseCamera } from '../src/camera.ts';
+import { applySeason } from '../src/seasons.ts';
+import { Stage } from '../src/stage.ts';
+import { TRIAL_TRACKS, biomeById, withLevels } from '../src/tracks.ts';
+import { Vehicle } from '../src/vehicle.ts';
+
+const DT = 1 / 120;
+const quick = Deno.args[0] === 'quick';
+let faults = 0;
+const report = (name: string, bad: number, note: string) => {
+  faults += bad;
+  console.log(`${bad ? 'FAIL' : 'ok  '} ${name.padEnd(34)} ${bad ? `${bad} bad · ` : ''}${note}`);
+};
+const stages = TRIAL_TRACKS.map((t) => withLevels(t)).map((s) => new Stage(applySeason(biomeById(s.biome), s.season), s));
+
+/** Offset of (x, z) from sample i's centre line, + toward side +1. */
+const across = (st: Stage, i: number, x: number, z: number) => (x - st.xs[i]) * -st.dzs[i] + (z - st.zs[i]) * st.dxs[i];
+
+// ---------------------------------------------------------------- surface and layers
+for (const st of stages) {
+  console.log(`\n== ${st.spec.name}: ${st.length} m of road, ${st.finishIndex - st.startIndex} m driven ==`);
+  const W = st.walls!;
+  let gaps = 0;
+  let worst = 0;
+  let layer = 0;
+  // Along lines from wall to wall every quarter metre: no hole, no step.
+  for (let o = -1; o <= 1.0001; o += 0.125) {
+    let prev = NaN;
+    for (let s = W.from; s < W.to - 1; s += 0.25) {
+      const i = Math.floor(s);
+      const f = s - i;
+      const reach = Math.min(W.left[i], W.left[i + 1]) - 0.05;
+      const x = st.xs[i] + (st.xs[i + 1] - st.xs[i]) * f - (st.dzs[i] + (st.dzs[i + 1] - st.dzs[i]) * f) * o * reach;
+      const z = st.zs[i] + (st.zs[i + 1] - st.zs[i]) * f + (st.dxs[i] + (st.dxs[i + 1] - st.dxs[i]) * f) * o * reach;
+      const road = st.ys[i] + (st.ys[i + 1] - st.ys[i]) * f;
+      st.level = road + 0.5;
+      const h = st.heightAt(x, z);
+      if (!(Math.abs(h - road) < 0.8)) gaps++;
+      if (Math.abs(h - prev) > worst) worst = Math.abs(h - prev);
+      prev = h;
+      // The road asked about is the one stood on (square corners swap a few samples round).
+      const n = st.nearestIndex(x, z);
+      if (n < 0 || Math.abs(n - i) > 24) layer++;
+    }
+  }
+  report('holes in the road surface', gaps, 'height within 0.8 m of the road all the way across');
+  report('steps in the road surface', worst > 0.06 ? 1 : 0, `largest rise over 0.25 m along: ${(worst * 100).toFixed(1)} cm`);
+  report('wrong road level answered', layer, 'nearest sample asked at the car\'s height');
+
+  const d = st.express;
+  if (d) {
+    let kink = 0;
+    let grade = 0;
+    for (let i = d.a - 30; i < d.b + 30; i++) {
+      grade = Math.max(grade, Math.abs(st.ys[i + 1] - st.ys[i]));
+      kink = Math.max(kink, Math.abs(st.ys[i + 1] - 2 * st.ys[i] + st.ys[i - 1]));
+    }
+    report('ramps', grade > 0.1 || kink > 0.004 ? 1 : 0, `steepest ${(grade * 100).toFixed(1)} %, sharpest bend ${(kink * 1000).toFixed(1)} mm/m²`);
+    let low = Infinity;
+    let high = 0;
+    for (let i = d.upTo; i <= d.downFrom; i++) {
+      low = Math.min(low, st.ys[i] - st.city!.y);
+      high = Math.max(high, st.ys[i] - st.city!.y);
+    }
+    report('deck height', low < 8 || high > 12 || d.downFrom - d.upTo < 700 ? 1 : 0, `${low.toFixed(1)} to ${high.toFixed(1)} m over ${d.downFrom - d.upTo} m`);
+    // Where the road passes under its own deck.
+    let under = 0;
+    let room = Infinity;
+    let bad = 0;
+    for (let i = 0; i < st.length; i++) {
+      if (d.on(i)) continue;
+      st.level = st.ys[i] + 0.5;
+      if (Math.abs(st.heightAt(st.xs[i], st.zs[i]) - st.ys[i]) > 0.05) bad++;
+      const over = d.heightAt(st.xs[i], st.zs[i], 1);
+      if (Number.isNaN(over) || over - st.ys[i] < 1) continue;
+      under++;
+      room = Math.min(room, over - st.ys[i] - 1.4);
+      if (Math.abs(st.nearestIndex(st.xs[i], st.zs[i]) - i) > 2) bad++;
+    }
+    report('own road under the deck', bad + (room < 5 ? 1 : 0), under ? `${under} m, headroom ${room.toFixed(1)} m` : 'does not happen here');
+  }
+
+  // -------------------------------------------------------------- what stands near the roads
+  const c = st.city!;
+  let inRoad = 0;
+  let inDeck = 0;
+  let inStreet = 0;
+  const gapTo = (l: { x: number; z: number; hx: number; hz: number }, i: number) => Math.hypot(Math.max(0, Math.abs(st.xs[i] - l.x) - l.hx), Math.max(0, Math.abs(st.zs[i] - l.z) - l.hz));
+  const things = [...c.lots.map((l) => ({ ...l, top: c.y + l.h })), ...c.piers.map((p) => ({ x: p.x, z: p.z, hx: p.r * 0.85, hz: p.r * 0.85, top: p.top })), ...c.lamps.map((l) => ({ x: l.x, z: l.z, hx: 0.1, hz: 0.1, top: c.y + 5.3 })), ...c.cars.map((l) => ({ x: l.x, z: l.z, hx: 1, hz: 1, top: c.y + 1.5 }))];
+  for (const l of things) {
+    for (let i = 0; i < st.length; i++) {
+      const g = gapTo(l, i);
+      if (!d?.on(i)) {
+        if (g < W.left[i] - 0.12) {
+          inRoad++;
+          break;
+        }
+      } else if (g < st.hw[i] + 1 && 'h' in l && l.top > st.ys[i] - 1.8) {
+        inDeck++;
+        break;
+      }
+    }
+  }
+  if (d) for (const p of c.piers) if (d.at(p.x, p.z) && Math.abs(d.hit.perp) < st.hw[d.hit.i] + 1 && p.top > d.hit.y - 0.95) inDeck++;
+  for (const p of c.piers) if (c.streets.some((s) => Math.abs((s.axis === 'z' ? p.x : p.z) - s.at) < s.half + p.r * 0.85)) inStreet++;
+  for (const l of c.lots) if (c.streets.some((s) => Math.abs((s.axis === 'z' ? l.x : l.z) - s.at) < s.half + (s.axis === 'z' ? l.hx : l.hz))) inStreet++;
+  report('things on the driven road', inRoad, `${c.lots.length} boxes, ${c.piers.length} piers, ${c.lamps.length} lamps, ${c.cars.length} cars`);
+  report('things in the deck', inDeck, 'nothing reaches up into it or its parapets');
+  report('pillars or boxes in side streets', inStreet, `${c.streets.length} streets`);
+  const at = [...new Set(c.piers.map((p) => p.i))].sort((p, q) => p - q);
+  let span = 0;
+  for (let k = 1; k < at.length; k++) span = Math.max(span, at[k] - at[k - 1]);
+  if (at.length) report('longest span between piers', span > 48 ? 1 : 0, `${span} m`);
+}
+
+// ---------------------------------------------------------------- escapes
+type Look = { minGap: number; out: string | null; peak: number };
+const f = new THREE.Vector3();
+/** Watches a car on its road: still between the walls, and still on its level? */
+function watch(st: Stage, car: Vehicle, i: number, look: Look): number {
+  const W = st.walls!;
+  i = W.track(i, car.p.x, car.p.z);
+  const q = across(st, i, car.p.x, car.p.z);
+  const gap = Math.min(W.left[i] + q, W.right[i] - q);
+  look.minGap = Math.min(look.minGap, gap);
+  look.peak = Math.max(look.peak, car.p.y - st.ys[i]);
+  if (!Number.isFinite(car.p.x + car.p.y)) look.out ??= 'not a number';
+  else if (gap < 0) look.out ??= `outside by ${(-gap).toFixed(2)} m at sample ${i}`;
+  else if (car.p.y < st.ys[i] - 1.2) look.out ??= `fell through at sample ${i}`;
+  else if (i <= W.from - 2 || i >= W.to + 2) look.out ??= `past the end at ${i}`;
+  return i;
+}
+{
+  let runs = 0;
+  let escaped = 0;
+  let tight = Infinity;
+  let peak = 0;
+  let met = 0;
+  let loose = 0;
+  let tried = 0;
+  const t0 = performance.now();
+  const first: string[] = [];
+  for (const st of stages) {
+    const d = st.express;
+    const W = st.walls!;
+    const spots: number[] = [];
+    if (d) for (let i = d.a - 40; i < d.b + 45; i += quick ? 97 : 5) spots.push(i);
+    for (let i = 20; i < st.length - 20; i += quick ? 211 : 11) if (!d?.on(i)) spots.push(i);
+    let k = 0;
+    for (const i of spots)
+      for (const kmh of [60, 130, 200, 230, 260])
+        for (const turn of [8, 25, 50, 75, 90]) {
+          // Every way of coming at it in turn: nose first, sideways, tail first; on the ground, off a jump.
+          k++;
+          const side = k % 2 ? 1 : -1;
+          const spin = [0, 90, 180, 35, -90][k % 5];
+          const lift = [0, 0, 1.5, 3, 0, 6, 0][k % 7];
+          const car = new Vehicle();
+          car.reset(st, i);
+          const road = Math.atan2(st.dxs[i], st.dzs[i]);
+          // (Toward side +1 the heading falls: see sideOf.)
+          const way = road - (side * turn * Math.PI) / 180;
+          const off = side * (W.left[i] - 2.4) * ((k % 3) / 2);
+          car.p.x += -st.dzs[i] * off;
+          car.p.z += st.dxs[i] * off;
+          car.p.y += lift - st.bank[i] * off;
+          car.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), way + (spin * Math.PI) / 180);
+          if (k % 11 === 0) car.q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 1.2));
+          car.v.set(Math.sin(way) * (kmh / 3.6), lift ? 3 : 0, Math.cos(way) * (kmh / 3.6));
+          const start = car.p.clone();
+          const turned = car.q.clone();
+          const speed = car.v.clone();
+          const look: Look = { minGap: Infinity, out: null, peak: 0 };
+          let hard = 0;
+          let at = i;
+          for (let t = 0; t < 2.5; t += DT) {
+            // Flat out into the wall, steering at it.
+            car.step(DT, { steer: side * (k % 4 === 0 ? 0 : 0.6), throttle: 1, brake: 0, handbrake: 0 }, st as never);
+            hard = Math.max(hard, car.impact);
+            at = watch(st, car, at, look);
+            if (look.out) break;
+          }
+          runs++;
+          if (hard > 1) met++;
+          // The same shot with the walls away must get out, or this test proves nothing.
+          if (k % 8 === 0) {
+            tried++;
+            const free = new Vehicle();
+            free.reset(st, i);
+            free.p.copy(start);
+            free.q.copy(turned);
+            free.v.copy(speed);
+            const kept = st.walls;
+            const l2: Look = { minGap: Infinity, out: null, peak: 0 };
+            for (let t = 0, j = i; t < 2.5 && !l2.out; t += DT) {
+              st.walls = null;
+              free.step(DT, { steer: side * (k % 4 === 0 ? 0 : 0.6), throttle: 1, brake: 0, handbrake: 0 }, st as never);
+              st.walls = kept;
+              j = watch(st, free, j, l2);
+            }
+            if (l2.out) loose++;
+          }
+          tight = Math.min(tight, look.minGap);
+          peak = Math.max(peak, look.peak);
+          if (look.out) {
+            escaped++;
+            if (first.length < 6) first.push(`${st.spec.id} from ${i} at ${kmh} km/h, ${turn}°, spun ${spin}°, ${lift} m up: ${look.out}`);
+          }
+        }
+  }
+  console.log(`\n== walls ==`);
+  report('escapes', escaped, `${runs} hits at 60-260 km/h, 8-90°, sideways, backward, rolled and airborne; middle never nearer than ${tight.toFixed(2)} m to a wall, up to ${peak.toFixed(1)} m high (${((performance.now() - t0) / 1000).toFixed(0)} s)`);
+  report('the test itself', met < runs * 0.8 || loose < tried * 0.8 ? 1 : 0, `${met} of them hit something hard; without the walls ${loose} of ${tried} got out`);
+  for (const l of first) console.log('     ' + l);
+}
+
+// ---------------------------------------------------------------- a drive, and the camera on it
+console.log(`\n== driven ==`);
+for (const st of stages) {
+  for (const [name, grip, mode] of [['quick', 0.95, 'chase'], ['steady', 0.7, 'far'], ['late', 1.35, 'close'], ['much too fast', 2.6, 'chase']] as const) {
+    const car = new Vehicle();
+    car.reset(st, st.startIndex);
+    const chase = new ChaseCamera(16 / 9);
+    chase.mode = mode;
+    // Speed the road allows ahead, braking included.
+    const n = st.length;
+    const vmax = new Float64Array(n);
+    for (let i = 0; i < n; i++) vmax[i] = Math.min(62, Math.sqrt((grip * 9.81) / Math.max(1e-4, st.curvature(i, 5))));
+    for (let i = n - 2; i >= 0; i--) vmax[i] = Math.min(vmax[i], Math.sqrt(vmax[i + 1] ** 2 + 2 * 6.5 * Math.min(1, grip)));
+    const look: Look = { minGap: Infinity, out: null, peak: 0 };
+    let i = st.startIndex;
+    let t = 0;
+    let top = 0;
+    let topDeck = 0;
+    let hits = 0;
+    let air = 0;
+    let camBad = 0;
+    let camWhy = '';
+    for (; t < 240 && i < st.finishIndex && !look.out; t += DT) {
+      const ahead = Math.min(n - 1, i + Math.round(5 + car.speed * 0.42));
+      f.set(0, 0, 1).applyQuaternion(car.q);
+      const want = Math.atan2(st.xs[ahead] - car.p.x, st.zs[ahead] - car.p.z);
+      let e = want - Math.atan2(f.x, f.z);
+      e = Math.atan2(Math.sin(e), Math.cos(e));
+      const lim = vmax[Math.min(n - 1, i + 3)];
+      const over = car.speed - lim;
+      const was = car.impact;
+      car.step(DT, { steer: Math.max(-1, Math.min(1, -e * 2.6)), throttle: over < -0.5 ? 1 : over < 0.5 ? 0.4 : 0, brake: over > 1 ? Math.min(1, over / 5) : 0, handbrake: 0 }, st as never);
+      i = watch(st, car, i, look);
+      top = Math.max(top, car.speed);
+      if (st.express?.on(i)) topDeck = Math.max(topDeck, car.speed);
+      if (car.impact > was + 1.5) hits++;
+      if (car.wheelsDown() === 0) air += DT;
+      if (Math.round(t / DT) % 2) continue;
+      chase.update(DT * 2, car, st as never, 0);
+      const p = chase.camera.position;
+      const W = st.walls!;
+      const k = W.track(i, p.x, p.z);
+      const q = across(st, k, p.x, p.z);
+      st.level = car.p.y;
+      const why = Math.min(W.left[k] + q, W.right[k] - q) < 0.05 ? 'through a wall' : p.y < st.heightAt(p.x, p.z) + 0.2 ? 'under the road' : st.city!.lots.some((l) => Math.abs(p.x - l.x) < l.hx && Math.abs(p.z - l.z) < l.hz && p.y < st.city!.y + l.h) ? 'in a building' : '';
+      if (why) {
+        camBad++;
+        camWhy ||= `${why} at sample ${k}`;
+      }
+    }
+    const done = i >= st.finishIndex;
+    report(`${st.spec.name}, ${name}`, (done ? 0 : 1) + (look.out ? 1 : 0), `${done ? t.toFixed(1) + ' s' : `stopped at ${i}`}, top ${(top * 3.6).toFixed(0)} km/h${topDeck ? ` (deck ${(topDeck * 3.6).toFixed(0)})` : ''}, ${hits} hits, ${air.toFixed(1)} s off the ground${look.out ? ', ' + look.out : ''}`);
+    report('  camera', camBad, camWhy || 'always between the walls, over the road, out of buildings');
+  }
+}
+console.log(`\n${faults ? `${faults} FAULTS` : 'no faults'}`);

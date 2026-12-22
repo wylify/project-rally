@@ -9,6 +9,8 @@ import { addVistas } from './vistaMesh';
 import { addEnds } from './endsMesh';
 import * as THREE from 'three';
 import { addWarnings } from './warnSigns';
+import { addCity } from './cityMesh';
+import type { Elevated, RoadWalls } from './expressway';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, ROCKINESS, SHRUB_SOFT, Stage } from './stage';
 import { cacti } from './trail/cactus';
@@ -167,6 +169,9 @@ function roadDistance(stage: Stage): { d: Float32Array; at(x: number, z: number)
       const k = Math.min(bnz - 1, Math.floor(j / BLOCK)) * bnx + Math.min(bnx - 1, Math.floor(i / BLOCK));
       if (v < d[k]) d[k] = v;
     }
+  // (Under the raised road too: it is not in the ground's own distances.)
+  if (stage.express)
+    for (let i = stage.express.a; i <= stage.express.b; i += 5) d[Math.floor((stage.zs[i] - stage.oz) / CELL / BLOCK) * bnx + Math.floor((stage.xs[i] - stage.ox) / CELL / BLOCK)] = 0;
   // Two-pass chamfer: each block is at most a step (or a diagonal) further than its neighbour.
   const s = BLOCK * CELL;
   const s2 = s * Math.SQRT2;
@@ -552,6 +557,8 @@ interface GantryRoad {
   dzs: ArrayLike<number>;
   groundAt(x: number, z: number): number;
   bridges?: Bridge[];
+  walls?: RoadWalls | null;
+  express?: Elevated | null;
 }
 
 /** Puts a gantry across the road at `index`, knockable by its legs or its beam.
@@ -560,7 +567,9 @@ interface GantryRoad {
 export function placeGantry(root: THREE.Object3D, road: GantryRoad, index: number, color: number, label: string): THREE.Group {
   const br = road.bridges?.find((b) => Math.abs(b.i - index) <= b.half + 1);
   // Just outside the slab (which is 0.45 m wider than the driving width).
-  const width = br ? (br.deck + 0.65) * 2 : GANTRY_W;
+  // Between solid walls its legs stand against them; on a raised road, outside the parapets.
+  const up = !!road.express?.on(index);
+  const width = road.walls ? (road.walls.right[index] + (up ? 0.6 : -0.4)) * 2 : br ? (br.deck + 0.65) * 2 : GANTRY_W;
   const g = gantryGroup(color, label, width);
   g.position.set(road.xs[index], road.ys[index], road.zs[index]);
   g.rotation.y = Math.atan2(road.dxs[index], road.dzs[index]) + Math.PI;
@@ -575,7 +584,8 @@ export function placeGantry(root: THREE.Object3D, road: GantryRoad, index: numbe
   const footMat = retroMaterial({ spec: 0.1, gloss: 20 });
   for (const side of [-w, w]) {
     let depth: number;
-    if (br) {
+    if (up) depth = 1.2;
+    else if (br) {
       // A bracket down the side of the girder.
       depth = br.half > 100 ? 1.9 : br.half > 26 ? 1.35 : 0.9;
     } else {
@@ -587,8 +597,8 @@ export function placeGantry(root: THREE.Object3D, road: GantryRoad, index: numbe
       if (drop < 0.05) continue;
       depth = drop + 0.3;
     }
-    const size = br ? 0.5 : 0.6;
-    const foot = new THREE.Mesh(colorGeo(new THREE.BoxGeometry(size, depth, size).translate(0, -depth / 2, 0), br ? 0x333338 : 0x8a8884), footMat);
+    const size = br || up ? 0.5 : 0.6;
+    const foot = new THREE.Mesh(colorGeo(new THREE.BoxGeometry(size, depth, size).translate(0, -depth / 2, 0), br || up ? 0x333338 : 0x8a8884), footMat);
     foot.position.x = side;
     g.add(foot);
   }
@@ -969,6 +979,9 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const g = j * nx + i;
     const x = stage.ox + i * CELL;
     const z = stage.oz + j * CELL;
+    // (The ground under a raised road, wherever the car is just now.)
+    const was = stage.level;
+    if (stage.express) stage.level = NaN;
     stage.normalAt(x, z, cellNrm);
     // Normals are undefined past the outermost row.
     const ok = Number.isFinite(cellNrm.y);
@@ -982,6 +995,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     // Convexity over a few cells: + on crests and edges, - in hollows.
     const curv = i >= e && j >= e && i < nx - e && j < nz - e ? (4 * H[g] - H[g - e] - H[g + e] - H[g - e * nx] - H[g + e * nx]) / (e * CELL) ** 2 * 4 : 0;
     const [m0, m1] = groundAt(x, z, H[g], ny, stage.dist[g], lookTmp, ni >= 0 ? stage.hw[ni] : ROAD_HALF, curv);
+    stage.level = was;
     lookTmp.multiplyScalar(shade[g]);
     col[n * 3] = lookTmp.r;
     col[n * 3 + 1] = lookTmp.g;
@@ -1412,11 +1426,15 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     for (let r = piece; r < rows - 1; r += piece) cuts.add(r);
     for (const pv of stage.paving) cuts.add(Math.max(0, Math.min(rows - 1, Math.round(pv.from / step))));
     // ...and where it runs on to a bridge deck and off it again.
+    // ...and where it leaves the ground for a raised road, drawn apart (cityMesh.ts).
+    const raised = (r: number) => !!stage.express && r * step >= stage.express.a - 1 && (r + 1) * step <= stage.express.b + 1;
+    for (let r = 1; r < rows; r++) if (raised(r) !== raised(r - 1)) cuts.add(r);
     for (let r = 1; r < rows; r++) if (onBridge(r * step) !== onBridge((r - 1) * step)) cuts.add(onBridge(r * step) ? r : r - 1);
     const ends = [...cuts].sort((p, q) => p - q);
     for (let e = 0; e < ends.length - 1; e++) {
       const r0 = ends[e];
       const r1 = ends[e + 1];
+      if (raised(r0)) continue;
       const drape = new Drape(stage, ROAD_LIFT, [3, 2], 0.018);
       for (let r = r0; r < r1; r++) {
         // Over the gap the road rides the deck; at the ends the ground carries it.
@@ -1498,7 +1516,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
           const next = vergeRow(r + 1, side);
           const i = r * step;
           drape.level = stage.ys[i] + 0.5;
-          if (!onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next)) strip(drape, prev, next);
+          if (!raised(r) && !onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next)) strip(drape, prev, next);
           prev = next;
         }
         if (drape.idx.length) root.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), vergeMat));
@@ -1728,7 +1746,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     }
 
     // Warnings in towns and before side streets (warnSigns.ts).
-    addWarnings(root, { road: stage, lo: stage.startIndex + 20, hi: stage.finishIndex, notes: stage.notes, fabrics: stage.fabric ? [stage.fabric] : [], town: stage.town, props, rails: stage.rails });
+    if (!stage.city) addWarnings(root, { road: stage, lo: stage.startIndex + 20, hi: stage.finishIndex, notes: stage.notes, fabrics: stage.fabric ? [stage.fabric] : [], town: stage.town, props, rails: stage.rails });
 
     // Start-area boards
     const boards = props.filter((p) => p.kind === 'board').map((p) => at(p, 1.6));
@@ -1912,6 +1930,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   addArches(root, stage, stage.arches, rockGeometry, retroMaterial({ map: T.rockTexture(b.seed + 52), texGain: 1.6 }), b);
   // Things that move (windmill sails) are listed for the game loop to turn.
   root.userData.spinners = addLandmarks(root, stage, stage.landmarks);
+
+  addCity(root, stage);
 
   // ---------------------------------------------------------------- gantries
   const gantry = (index: number, color: number, label: string) => placeGantry(root, stage, index, color, label);

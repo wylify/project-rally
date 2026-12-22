@@ -77,6 +77,8 @@ const CANOPY_CLOSER = 0.14;
  *  ahead of them, WALL_SOFT (m) clear, and never nearer than WALL_HARD. */
 const WALL_SOFT = 1.1;
 const WALL_HARD = 0.35;
+/** From the solid sides of a road that has them (expressway.ts). */
+const WALL_GAP = 0.4;
 const TUCK_IN = 9;
 const TUCK_OUT = 2.6;
 /** Pulled right in, it stands this much higher (m), so the car stays in view. */
@@ -281,6 +283,7 @@ export class ChaseCamera {
   private upS = new THREE.Vector3(0, 1, 0);
   private tmp = new THREE.Vector3();
   private pu = new THREE.Vector3();
+  private kept = { x: 0, z: 0 };
   private shake = 0;
   private t = 0;
   private initialised = false;
@@ -531,6 +534,15 @@ export class ChaseCamera {
         }
         roof = this.roofOver(stage, sCam, sCar, cp.y + 0.45);
       }
+      // A road with solid sides keeps the camera between them.
+      if (stage.walls && sCam >= 0) {
+        const at = this.kept;
+        at.x = px;
+        at.z = pz;
+        stage.walls.keep(at, Math.round(sCam), WALL_GAP);
+        px = at.x;
+        pz = at.z;
+      }
       // Never inside a building: in towards the car instead, and a little up.
       let tucked = 0;
       if (stage.biome.family) {
@@ -697,6 +709,7 @@ export class ChaseCamera {
     off.applyAxisAngle(right, this.lookPitch);
     cam.rotateOnWorldAxis(right, this.lookPitch);
     cam.position.copy(cp).add(off);
+    if (stage.walls && this.roadS >= 0) stage.walls.keep(cam.position, Math.round(this.roadS), WALL_GAP);
     const floor = stage.heightAt(cam.position.x, cam.position.z) + 0.8;
     const roof = (stage.ceilingAt?.(cam.position.x, cam.position.z) ?? Infinity) - 0.5;
     let top = roof;

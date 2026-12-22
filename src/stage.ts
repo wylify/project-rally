@@ -42,6 +42,11 @@ import { RoadPlanner, bankProfile, wearAt } from './roadgen';
 import type { PlannedCorner, PlannedEvent } from './roadgen';
 import { asianSolids } from './asian';
 import { MudField, mudLandOf, mudSurface, mudWetness, placeMud } from './mud';
+import { deckBank, layRoute, rampShare } from './cityRoute';
+import type { CityRoute } from './cityRoute';
+import { cityBox, cityShare, planCity } from './cityBlocks';
+import type { CityPlan } from './cityBlocks';
+import { Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
 import { dressService, endsHeight, junctionHeights, onJunctionOf, padWeight } from './ends';
 
 export const ROAD_HALF = 3.7;
@@ -129,6 +134,9 @@ export interface TrackSpec {
   /** Driven the other way: built as usual, then run from its far end back
    *  (a summit-to-shore descent from a shore-to-summit climb). */
   reverse?: boolean;
+  /** A road laid by hand through a level city, perhaps up on a deck (cityRoute.ts): takes the
+   *  place of the road planner and of everything it places. */
+  route?: CityRoute;
   /** Fixed conditions (championships); otherwise the menu decides. */
   time?: TimeOfDay;
   weather?: Weather;
@@ -484,6 +492,9 @@ export interface Track {
   readonly biome: Biome;
   /** Old-town: the onsen street's creek, where there is one (nipponStream.ts). */
   creekHost?: StreamHost | null;
+  /** Route stages: solid sides, and the part up on a deck (expressway.ts). */
+  walls?: RoadWalls | null;
+  express?: Elevated | null;
   xs: number[];
   zs: number[];
   ys: number[];
@@ -735,6 +746,10 @@ export class Stage implements Track {
     this.townSurf = b.roadKind === 'snow' ? b.road : { ...TOWN_SURFACE, grip: TOWN_SURFACE.grip * ((b.wet ?? 0) > 0.5 ? 0.8 : 1) };
     this.apronSurf = b.roadKind === 'snow' ? b.road : roadSurface('gravel', b);
 
+    if (spec.route) {
+      this.buildRoute(spec.route);
+      return;
+    }
     // Era-2 lands: how full the road is, planned on the driven length the
     // road planner aims for (it starts 80 m in).
     this.fullness = stageFullness(b, spec.seed, spec.pace, 80, 80 + spec.length);
@@ -796,6 +811,75 @@ export class Stage implements Track {
     this.placePuddles(rng);
     this.placeMud();
     this.notes.sort((a, c) => a.index - c.index);
+    this.wearRoad();
+  }
+
+  /** The part of the road up on a deck, in a layer of its own over the ground (route stages). */
+  express: Elevated | null = null;
+  /** Solid sides the car cannot pass (route stages). */
+  walls: RoadWalls | null = null;
+  /** The city round a route stage: streets, buildings, piers (cityBlocks.ts). */
+  city: CityPlan | null = null;
+  /** The levelled ground the city stands on. */
+  private cityGround: { box: CityPlan['box']; y: number } | null = null;
+
+  /** Builds a route stage: the road as laid, its deck and walls, and the city plan. Nothing else
+   *  is placed, and nothing is rolled that another stage rolls. */
+  private buildRoute(route: CityRoute): void {
+    const laid = layRoute(route);
+    const n = laid.xs.length;
+    this.xs = laid.xs;
+    this.zs = laid.zs;
+    for (const h of laid.heads) {
+      this.dxs.push(Math.sin(h));
+      this.dzs.push(Math.cos(h));
+    }
+    this.hw = laid.hw;
+    this.ditchD = new Float32Array(n);
+    this.rough = new Float32Array(n);
+    this.notes = laid.notes;
+    this.finishIndex = laid.finish;
+    this.runOutAt = laid.finish - 50;
+    const span = this.finishIndex - this.startIndex;
+    this.checkpoints = [0.25, 0.5, 0.75].map((f) => Math.round(this.startIndex + span * f));
+    const y = Math.round(terrainRawFor(this.biome, this.xs[0], this.zs[0]));
+    this.cityGround = { box: cityBox(this.xs, this.zs), y };
+    const d = laid.deck;
+    this.bank = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const up = d ? rampShare(d, i) : 0;
+      this.ys.push(y + route.deck * up);
+      if (up > 0) this.bank[i] = deckBank(laid.heads, i) * up;
+    }
+    if (d) this.express = new Elevated(this, d.a, d.b, d.upTo, d.downFrom);
+    // The walls: building fronts along the streets, a little nearer round the corners,
+    // the parapets on the structure.
+    const edge = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let out = route.walk;
+      for (const c of laid.corners) out = Math.min(out, lerp(1.6, route.walk, smoothstep(6, 14, Math.max(c.a - i, i - c.b))));
+      if (d) out = lerp(out, PARAPET_IN, smoothstep(d.a - 26, d.a, i) * (1 - smoothstep(d.b, d.b + 26, i)));
+      edge[i] = this.hw[i] + out;
+    }
+    this.walls = new RoadWalls(this, edge, edge.slice(), 6, n - 6);
+    this.buildHeightfield();
+    this.computeWater();
+    this.city = planCity(this, laid, this.express, this.walls, route.walk, y, this.spec.seed);
+    // (The walls stop the car first: these are for the camera, and for whatever asks what stands here.)
+    for (const l of this.city.lots) {
+      if (!l.front) continue;
+      const box: ObstacleBox = { cx: l.x, cz: l.z, ux: 1, uz: 0, hw: l.hx, hd: l.hz };
+      for (let u = -l.hx + 4; u < l.hx + 4; u += 8)
+        for (let v = -l.hz + 4; v < l.hz + 4; v += 8) this.addObstacle({ x: l.x + Math.min(u, l.hx), z: l.z + Math.min(v, l.hz), r: 4, kind: 'house', scale: 1, h: l.h, box });
+    }
+    // Arrows on the outside of the square corners, against the barrier.
+    for (const c of laid.corners) {
+      const i = (c.a + c.b) >> 1;
+      for (const [k, back] of [[i - 4, c.a], [i, c.a + 3], [i + 4, c.a + 6]]) {
+        const p = this.sideOf(k, -c.dir, edge[k] - 0.6);
+        this.props.push({ kind: 'chevron', ...p, rot: Math.atan2(-this.dxs[back], -this.dzs[back]), dir: c.dir, seed: k });
+      }
+    }
     this.wearRoad();
   }
 
@@ -2685,6 +2769,7 @@ export class Stage implements Track {
   terrainRaw(x: number, z: number): number {
     const b = this.biome;
     let h = terrainRawFor(b, x, z);
+    if (this.cityGround) return lerp(h, this.cityGround.y, cityShare(this.cityGround.box, x, z));
     const sw = this.switchbacks;
     if (sw) {
       // An even slope where the hairpins climb it, the ground higher from there on.
@@ -3218,6 +3303,7 @@ export class Stage implements Track {
 
     const rc = Math.ceil(STAMP_RADIUS / CELL);
     for (let i = 0; i < this.length; i++) {
+      if (this.express?.on(i)) continue; // up on the deck: not on the ground
       const px = this.xs[i];
       const pz = this.zs[i];
       const ci = Math.round((px - this.ox) / CELL);
@@ -3530,6 +3616,11 @@ export class Stage implements Track {
       // Something well below a deck is under it, on the ground.
       if (d > h && !(this.level < d - 3.5)) return d;
     }
+    if (this.express) {
+      // (Asked at no height in particular: the ground, where everything is placed.)
+      const d = this.express.heightAt(x, z);
+      if (d > h && this.level > d - UNDER) return d;
+    }
     return h;
   }
   /** Height of whatever the next queries are about (NaN: the top surface). */
@@ -3585,8 +3676,9 @@ export class Stage implements Track {
   }
 
   distanceToRoad(x: number, z: number): number {
-    const d = this.cellSample(this.dist, x, z);
-    return Number.isNaN(d) || d > 1e8 ? 1e9 : d;
+    let d = this.cellSample(this.dist, x, z);
+    if (Number.isNaN(d) || d > 1e8) d = 1e9;
+    return this.express?.nearer(x, z, this.level, d, this.cityGround!.y) ? this.express.hit.d : d;
   }
 
   surfaceAt(x: number, z: number): SurfaceSample {
@@ -3860,6 +3952,10 @@ export class Stage implements Track {
     const j = Math.round((z - this.oz) / CELL);
     if (i < 0 || j < 0 || i >= this.nx || j >= this.nz) return -1;
     const n = this.nearest[j * this.nx + i];
+    if (this.express) {
+      const d = this.cellSample(this.dist, x, z);
+      return this.express.nearer(x, z, this.level, d < 1e8 ? d : 1e9, this.cityGround!.y) ? this.express.hit.i : n;
+    }
     if (n < 0 || !this.crossings.length) return n;
     // Where the road crosses itself the grid knows only one leg: take the
     // nearer, or (on both) the one at the height asked about.

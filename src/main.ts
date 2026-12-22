@@ -2,7 +2,7 @@
 // HUD, ghosts, co-driver calls and the tuning panel.
 
 import './channel'; // first: the dev build keeps its saves apart
-import { DEV, DEV_LABEL } from './channel';
+import { DEV, DEV_LABEL, TRIALS } from './channel';
 import './migrate'; // then: moves progress saved under the old name
 import * as THREE from 'three';
 import GUI from 'lil-gui';
@@ -11,7 +11,7 @@ import { creekWater } from './nipponStream';
 import { Stage } from './stage';
 import type { Obstacle, PaceNote, Track, TrackSpec } from './stage';
 import type { RailCrossing } from './yards';
-import { CHAMPIONSHIPS, RIVALS, STAGE_LEVELS, TRACKS, biomeById, describeSpec, referenceTime, rivalTime, specById, specFromSeed, withLevels } from './tracks';
+import { CHAMPIONSHIPS, RIVALS, STAGE_LEVELS, TRACKS, TRIAL_TRACKS, biomeById, describeSpec, isTrial, referenceTime, rivalTime, specById, specFromSeed, withLevels } from './tracks';
 import { HAIRPIN_LABEL, HAIRPIN_STYLES, HILL_LEVELS, LEVELS, TWIST_LEVELS, decodeLevels, encodeLevels, hillLabel, rangeLabel, rateRoad, twistLabel } from './levels';
 import type { Level } from './levels';
 import type { Championship } from './tracks';
@@ -733,7 +733,7 @@ function addSetPieces(road: ConstructorParameters<typeof Industry>[0], b: Biome,
   if (b.family === 'industrial' || changing) setPieces.push(new Industry(road, b, seed));
   if (b.family === 'japan' || changing) setPieces.push(new Nippon(road, b, seed));
   for (const s of setPieces) scene.add(s.root);
-  if (b.family || changing) {
+  if ((b.family && b.family !== 'megacity') || changing) {
     era2Life = new Era2Life(road, b, seed);
     scene.add(era2Life.root);
   }
@@ -966,7 +966,7 @@ function startRun(): void {
   lastOnsen = -1;
   onsenShown = 0;
   stuckTimer = tippedTimer = 0;
-  best = endless?.trail ? trail.loadTrailBest(endless.trail) : endless ? loadBest(endlessKey(endless.cfg)) : loadBest(currentSpec.id);
+  best = endless?.trail ? trail.loadTrailBest(endless.trail) : endless ? loadBest(endlessKey(endless.cfg)) : isTrial(currentSpec) ? null : loadBest(currentSpec.id);
   recorder.reset();
   chase.recentre();
   state = 'countdown';
@@ -1623,6 +1623,8 @@ function openStageList(sel: number | string = 0): void {
   });
   // Conditions first, then a heading before the stages themselves.
     items.forEach((it) => (it.group = 'STAGES'));
+  // Being tried out: never in a release build.
+  if (TRIALS) for (const t of TRIAL_TRACKS.map(onRoads)) items.push({ label: t.name.toUpperCase(), sub: `${biomeById(t.biome).name} · ${describeSpec(t)} · no times kept`, group: 'TEST', action: () => openStagePage(t) });
   items.unshift(...conditionItems((label) => openStageList(label), 'CONDITIONS'));
   items.push({ label: 'RATING GUIDE ▶', sub: 'what T1–T5 and E1–E5 mean', corner: true, action: () => openRatingGuide(() => openStageList(0)) });
   items.push({ label: 'BACK', action: () => openMainMenu('STAGES') });
@@ -1690,11 +1692,11 @@ function openStartPage(title: string, sub: string, body: string, start: { sub: s
 
 /** One stage before starting it: what it is like, and its map. */
 function openStagePage(t: TrackSpec, sel: number | string = 0): void {
-  const bst = loadBest(t.id);
+  const bst = isTrial(t) ? null : loadBest(t.id);
   const back = () => openStageList(t.name.toUpperCase());
-  openStartPage(t.name.toUpperCase(), `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : 'no record yet'}`, ratingSlot,
+  openStartPage(t.name.toUpperCase(), `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : isTrial(t) ? 'no times kept' : 'no record yet'}`, ratingSlot,
     { sub: forecast(seasoned(t)), action: () => startStage(t, undefined, () => openStagePage(t)) },
-    [resetTimeItem(t, () => openStagePage(t, 'RESET TIME'))], back, sel);
+    isTrial(t) ? [] : [resetTimeItem(t, () => openStagePage(t, 'RESET TIME'))], back, sel);
   showPreview(t);
 }
 
@@ -3095,7 +3097,9 @@ function finishRun(): void {
   const dist = Math.max(0, progress - (stage?.startIndex ?? 0));
   const key = endless ? endlessKey(endless.cfg) : currentSpec.id;
   // Forever runs keep the longest distance (stored in the time field).
-  const isRecord = forever ? !best || dist > best.time : !best || time < best.time;
+  // (A stage being tried out keeps no time and no ghost.)
+  const trial = !endless && isTrial(currentSpec);
+  const isRecord = trial ? false : forever ? !best || dist > best.time : !best || time < best.time;
   if (isRecord) saveBest(key, forever ? { time: dist, splits: [], frames: [] } : { time, splits: [...splits], frames: endless ? [] : recorder.frames });
   // Championship: bank the round.
   const cr = champRun;
