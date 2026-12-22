@@ -1,6 +1,8 @@
 // The fixed era-2 stages (WP6): prints their TRACKS lines and STAGE_LEVELS rows
 // from the picked seeds, and (with `verify`) checks that the fixed stage in TRACKS
-// builds the same road, pace and districts as its seed.
+// builds the same road, pace and districts as its seed. The six industrial ones no longer do: a seed
+// there lays its road through hand-made sites (src/sites.ts), the ready-made stages keep theirs until
+// they are made anew. They are held to the road recorded in ROADS instead.
 //   deno run -A --unstable-sloppy-imports scripts/era2-fixed.ts [verify]
 import { Stage } from '../src/stage.ts';
 import type { TrackSpec } from '../src/stage.ts';
@@ -27,6 +29,16 @@ export const PICKS: [string, string, string, Season, number][] = [
   ['sakura-yukiakari', 'Yukiakari Onsen', 'sakura', 'winter', 59],
   ['touge-kohaku', 'Kohaku Valley', 'touge', 'autumn', 3042],
 ];
+
+/** What the ready-made industrial stages build (docs/industry-handover/r1.md). Changed on purpose only. */
+const ROADS: Record<string, string> = {
+  'ironworks-sprint': 'ec53d96f 2962 29 compact steelworks/railyard/warehouses',
+  'ironworks-foundry': '3a0f228 4269 53 core scrapyard/steelworks/warehouses',
+  'ironworks-belt': '1e9a4750 4995 60 pearls railyard/estate/warehouses/steelworks',
+  'docks-dash': '3f4323ce 3082 47 compact gasstation/containers/railyard/drydock',
+  'docks-harbor': 'fd1a436b 4159 61 core railyard/quay/warehouses',
+  'docks-quay': 'b9f72ecc 4816 54 crescendo drydock/fishmarket/quay',
+};
 
 /** Stages always driven at one time of day. */
 const HOURS: Record<string, [string, string]> = { 'sakura-yukiakari': ['night', 'clear'], 'touge-kohaku': ['sunset', 'clear'] };
@@ -83,9 +95,10 @@ if (Deno.args[0] === 'verify') {
     }
     const a = withLevels(seeded(p));
     const b = withLevels(t);
-    const sa = new Stage(applySeason(biomeById(a.biome), a.season), a);
+    const own: string | undefined = ROADS[p[0]];
+    const sa = own !== undefined ? null : new Stage(applySeason(biomeById(a.biome), a.season), a);
     const sb = new Stage(applySeason(biomeById(b.biome), b.season), b);
-    const ha = hash(sa);
+    const ha = sa ? hash(sa) : own!;
     const hb = hash(sb);
     const l = defaultLevels(t);
     const y = sb.yards;
@@ -94,7 +107,7 @@ if (Deno.args[0] === 'verify') {
     console.log(`${ha === hb ? 'same' : 'DIFF'} ${p[0].padEnd(18)} T${l.twist}E${l.hills} ${hb}${ha === hb ? '' : `\n     seed: ${ha}`}`);
     if (ha !== hb) bad++;
   }
-  console.log(bad ? `${bad} differ` : 'all match their seeds');
+  console.log(bad ? `${bad} differ` : 'all match their seeds (industrial: their recorded roads)');
   if (bad) Deno.exit(1);
 } else {
   for (const p of PICKS) console.log(line(p));

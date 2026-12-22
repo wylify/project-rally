@@ -15,7 +15,7 @@
 import { BIOMES, ERA, eastAsian } from './biomes';
 import type { Biome, Surface } from './biomes';
 import { applySeason, nativeSeason } from './seasons';
-import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
+import { clamp, fbm, lerp, mulberry32, smoothstep, stream, valueNoise } from './noise';
 import { Coast, SEA_LEVEL, SHORE_KEEP } from './coast';
 import { CloudTrack, cloudDensity, cloudSurface, looseOver } from './cloud';
 import type { CloudLayer } from './cloud';
@@ -2841,7 +2841,18 @@ export class EndlessTrack implements Track {
             piece.props.push({ kind: 'chevron', ...pt, rot: headingTo(pt.x, pt.z, this.xs[back], this.zs[back]), dir: note.dir, seed: i });
           }
         }
-        if (note.severity <= 2) {
+        if (note.severity <= 2 && this.biomeAt(mid).family === 'industrial') {
+          // Tire stacks and concrete blocks, wherever nothing stands already.
+          const blocks = stream(this.cfg.seed ^ note.index, 0x7e55)() < 0.45;
+          for (let k = -12; k <= 12; k += blocks ? 2.7 : 2.4) {
+            const i = clamp(Math.round(mid + k), 0, n - 1);
+            const pt = sideOf(i, outside, this.halfAt(i) + 1.5);
+            if (!clearOf(pt.x, pt.z, this.halfAt(i) + 1.0) || onCreek(pt.x, pt.z) || !evenGround(this, pt.x, pt.z, i, SIGN_GROUND)) continue;
+            if (piece.obstacles.some((o) => (o.box ? inObstacleBox(o, pt.x, pt.z, 0.95) : (o.x - pt.x) ** 2 + (o.z - pt.z) ** 2 < (o.r + 0.9) ** 2))) continue;
+            piece.props.push({ kind: blocks ? 'block' : 'tires', ...pt, rot: Math.atan2(this.dxs[i], this.dzs[i]), seed: i });
+            add({ ...pt, r: 0.62, kind: 'bale', scale: 1, h: blocks ? 0.95 : 1.15 });
+          }
+        } else if (note.severity <= 2) {
           for (let k = -12; k <= 12; k += 2.4) {
             const i = clamp(Math.round(mid + k), 0, n - 1);
             const pt = sideOf(i, outside, this.halfAt(i) + 1.5);

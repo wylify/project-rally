@@ -11,7 +11,8 @@ export type SiteKind =
 export type BuildingLook = 'brick' | 'steel' | 'concrete' | 'modern' | 'ruin';
 export type SiteRoof = 'gable' | 'monitor' | 'saw' | 'flat';
 
-/** An opening in a wall. `side`: 0 front (+z), 1 right (+x), 2 back, 3 left; `at`: along that wall from its middle. */
+/** An opening in a wall. `side`: 0 front (+z), 1 right (+x), 2 back, 3 left; `at`: along that wall from its middle,
+ *  toward the building's +x on sides 0 and 2, toward its +z on sides 1 and 3. */
 export interface SiteDoor {
   side: 0 | 1 | 2 | 3;
   at: number;
@@ -63,5 +64,7 @@ export interface SiteBuilding {
   decks: SiteDeck[];
   /** The road's way through. Null: only seen from outside. */
   lane: SiteLane | null;
+  /** All the road's ways through, where it comes through more than once (the first is `lane`). */
+  lanes?: SiteLane[];
   seed: number;
 }
