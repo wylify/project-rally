@@ -1,4 +1,4 @@
-# Megacity landscapes: plan (v2, 2026-12-22; C0 and C1 done, on dev in 0.28.0-alpha12)
+# Megacity landscapes: plan (v2, 2026-12-22; C0-C2 done, on dev in 0.28.0-alpha14; paused)
 
 Two new landscapes sharing one city kit: one inspired by **Tokyo**, one by **Hong Kong**.
 Dense city streets and fast main roads in the same stage. Places are evoked, never copied:
@@ -151,3 +151,15 @@ C1 is done, so C2 may change the city and road files. C3 starts from C2.
 - Both cities in 0.29.0, or one first (decide after the C3 test).
 - Trail mode in the city (no).
 - Left-hand traffic for the moving cars, as in both cities (yes).
+
+## Paused on 2026-12-22
+
+The industrial and harbor landscapes are reworked first (`docs/industry-rework-plan.md`). To pick up afterwards:
+
+1. **Hong Kong nights:** give walls and pavement the colored street light Tokyo got in alpha14 (`streetGlow`, `cityMesh.ts`).
+2. **Wet roads:** a patch of colored light near the camera can end in a hard edge.
+3. **Minimap moved by the player:** signs dim only behind its default place.
+4. **Plain dark areas** remain on some walls beside the Tokyo ramp.
+5. **User's drive:** no feedback yet on lane widths (4.5 m), square corners, slope, ramps and highway width. Ask before C3 starts.
+6. **Not tested:** phones, medium and low graphics, snow and fog, sign texts by a native reader.
+7. Then C3, the two real test stages.
