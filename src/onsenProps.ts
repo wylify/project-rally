@@ -60,8 +60,8 @@ export function lampPost(k: Pick<Kit, 'gb' | 'win' | 'b'>, x: number, y: number,
   } else head(x, y + 3.1);
   if (ev >= 0.3) {
     const c = gb.world([x, y + 0.1, z]);
-    groundPool(c[0], c[1], c[2], 5.0, 0xffa850, 0.34);
-    groundPool(c[0], c[1] + 0.02, c[2], 2.4, 0xffb868, 0.16);
+    groundPool(c[0], c[1], c[2], 5.0, 0xff9a3c, 0.46);
+    groundPool(c[0], c[1] + 0.02, c[2], 2.4, 0xffb058, 0.2);
   }
 }
 
@@ -150,7 +150,7 @@ export function walkThing(k: Pick<Kit, 'gb' | 'win' | 'b'>, kind: WalkThing, r: 
       paperLamp(k, w / 2 - 0.2, 1.6, 0.7, true);
       if (ev >= 0.3) {
         const c = gb.world([0, 0.1, 1.1]);
-        groundPool(c[0], c[1], c[2], 2.6, 0xff9c44, 0.3);
+        groundPool(c[0], c[1], c[2], 2.6, 0xff9434, 0.38);
       }
       break;
     }

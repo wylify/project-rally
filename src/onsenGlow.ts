@@ -81,7 +81,7 @@ const vertex = /* glsl */ `
     if (aKind > 0.5) {
       // Light falls on whatever lies there: walks, steps, snow. So the card is tested as if it lay LIFT
       // higher (same place on the screen), and does not end in a line where it dips under a raised edge.
-      float lift = aKind > 1.5 ? 0.45 : 0.1;
+      float lift = aKind > 1.5 ? 0.18 : 0.1;
       float f = clamp(lift / max(cameraPosition.y - w.y, 0.01), 0.0, 0.7);
       vec4 q = projectionMatrix * viewMatrix * vec4(mix(w, cameraPosition, f), 1.0);
       if (gl_Position.w > 0.1 && q.w > 0.05) gl_Position.z = q.z / q.w * gl_Position.w;
@@ -175,8 +175,8 @@ export function glowMesh(b: Biome): THREE.Mesh | null {
     blendDst: THREE.OneMinusSrcColorFactor,
     side: THREE.DoubleSide,
     polygonOffset: true,
-    polygonOffsetFactor: -5,
-    polygonOffsetUnits: -20,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -4,
   });
   const mesh = new THREE.Mesh(g, mat);
   // After the water and the road, before the steam.

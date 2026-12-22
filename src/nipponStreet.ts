@@ -338,7 +338,7 @@ function creekRun(h: StreetHost, run: CreekRun): void {
         kerbLight(h, p[0], y, p[2]);
         if (lit) {
           const g = at(a, s * (S_EDGE + 0.35), 0, 1);
-          groundPool(g[0], G(g[0], g[2]) + 0.12, g[2], 1.3, 0xffa04a, 0.24);
+          groundPool(g[0], G(g[0], g[2]) + 0.12, g[2], 1.3, 0xff9638, 0.32);
           const w = at(a, s * (W - 0.1), wa + 0.03, 1);
           streak(w[0], w[1], w[2], 0.13, 2.4, 0xffa850, 0.6);
         }
@@ -873,7 +873,7 @@ function heap(h: StreetHost, x: number, z: number, rot: number, len: number, hal
   for (let j = 1; j <= n; j++) {
     const next = row(j);
     // (Its foot toward the street catches the lamps.)
-    for (let q = 0; q < 5; q++) gb.quadW(prev[q], next[q], next[q + 1], prev[q + 1], q === 0 ? S.lamp : q === 4 ? S.edge : S.top, q === 0 ? S.kl * 0.8 : q === 4 ? S.ke : S.k);
+    for (let q = 0; q < 5; q++) gb.quadW(prev[q], next[q], next[q + 1], prev[q + 1], q === 0 ? S.lamp : q === 4 ? S.edge : S.top, q === 0 ? S.kl * 0.8 : q === 4 ? S.ke : q === 2 ? S.k : S.k * 0.93);
     prev = next;
   }
 }

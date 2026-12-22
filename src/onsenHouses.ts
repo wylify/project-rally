@@ -72,10 +72,10 @@ export function snowOf(b: Biome): Snow | null {
   // (The night's light is a tenth of the day's and deep blue: snow keeps more of it than anything else, and
   // stays paler than the sky.)
   const n = Math.max(0, ev - 0.5) * 2;
-  const k = 1.16 + 1.0 * n;
+  const k = 1.1 + 0.86 * n;
   return {
-    top: mixc(0xfbfcff, 0xfff0d0, n),
-    edge: mixc(0xd6e4f8, 0xe4dcd0, n),
+    top: mixc(0xfbfcff, 0xffe6c0, n),
+    edge: mixc(0xd6e4f8, 0xf0dcc4, n),
     lamp: ev >= 0.3 ? 0xffb670 : 0xd6e4f8,
     k,
     ke: k * 0.94,
@@ -148,7 +148,7 @@ const lump = (u: number) => 1 + 0.13 * Math.sin(u * 2.3) + 0.08 * Math.sin(u * 5
  */
 function snowSlab(g: GB, S: Snow, f: Face, u0: number, u1: number, yIn: number, oIn: number, yOut: number, oOut: number, th: number, r: () => number, lamp = false): void {
   g.surf = SURF.SNOW;
-  const n = rich() ? Math.max(1, Math.round((u1 - u0) / 1.4)) : 1;
+  const n = rich() ? Math.max(1, Math.round((u1 - u0) / 2.1)) : 1;
   const prof = (u: number): V3[] => {
     const m = n > 1 ? lump(u + yOut * 3) : 1;
     return [f(u, yOut - th * 0.3 * m, oOut - 0.03), f(u, yOut + th * 0.12, oOut + th * 0.42 * m), f(u, yOut + th * 0.62, oOut + th * 0.4 * m), f(u, yOut + th * 1.02, oOut), f(u, yIn + th, oIn)];
@@ -157,7 +157,7 @@ function snowSlab(g: GB, S: Snow, f: Face, u0: number, u1: number, yIn: number, 
   const first = a;
   for (let i = 1; i <= n; i++) {
     const b = prof(u0 + ((u1 - u0) * i) / n);
-    for (let j = 0; j < 4; j++) g.quad(a[j], b[j], b[j + 1], a[j + 1], j === 0 && lamp ? S.lamp : j < 2 ? S.edge : S.top, j === 0 ? (lamp ? S.kl : S.ke * 0.92) : j === 1 ? S.ke : S.k);
+    for (let j = 0; j < 4; j++) g.quad(a[j], b[j], b[j + 1], a[j + 1], j < 2 && lamp ? S.lamp : j < 2 ? S.edge : S.top, j === 0 ? (lamp ? S.kl : S.ke * 0.92) : j === 1 ? (lamp ? S.ke + (S.kl - S.ke) * 0.35 : S.ke) : S.k);
     a = b;
   }
   for (const [e, u] of [[first, u0], [a, u1]] as const) {
@@ -495,7 +495,7 @@ function gableRoof(k: Kit, x0: number, x1: number, z0: number, z1: number, y: nu
       Q(P(-e, ye + th, s * O), P(e, ye + th, s * O), P(e, ys, s * sh), P(-e, ys, s * sh), T.top, T.k * kk);
       Q(P(-e, ys, s * sh), P(e, ys, s * sh), P(e, ys + 0.07, 0), P(-e, ys + 0.07, 0), T.top, T.k);
       // The lip: swelling out over the eave and hanging below it.
-      const n = rich() && ridgeX && s > 0 ? Math.max(1, Math.round(e / 0.8)) : 1;
+      const n = rich() && ridgeX && s > 0 ? Math.max(1, Math.round(e / 1.1)) : 1;
       const lip = (a: number): V3[] => {
         const m = n > 1 ? lump(a) : 1;
         return [P(a, ye - 0.16 * m, s * (O + 0.02)), P(a, ye + th * 0.12, s * (O + th * 0.38 * m)), P(a, ye + th * 0.62, s * (O + th * 0.36 * m)), P(a, ye + th, s * O)];
@@ -650,16 +650,18 @@ function plainWall(k: Kit, f: Face, L: number, floors: [number, number][], h: nu
     gb.surf = SURF.TIMBER;
     // A rail at sill height ties the frame.
     if (y1 - y0 > 2.2) rect(gb, f, -L / 2, y0 + 0.78, L / 2, y0 + 0.88, 0.03, wood);
+    // (One window on every floor at least.)
+    const must = Math.floor(r() * n);
     for (let i = 0; i < n; i++) {
       const x = r();
-      if (x < (seen === 1 ? 0.38 : 0.22) || y1 - y0 < 2.2) continue;
+      if ((i !== must && x < (seen === 1 ? 0.42 : 0.18)) || y1 - y0 < 2.2) continue;
       const u = -L / 2 + (L * (i + 0.5)) / n;
       const ww = Math.min(x < 0.45 ? 0.9 : 1.7, L / n - 0.6);
       if (ww < 0.5) continue;
       const a = y0 + 0.95;
       const b = y1 - 0.6;
       win.surf = SURF.PLASTER;
-      rect(win, f, u - ww / 2, a, u + ww / 2, b, 0.03, room(lamps, 0.5));
+      rect(win, f, u - ww / 2, a, u + ww / 2, b, 0.03, room(lamps, seen === 2 ? 0.62 : 0.5));
       gb.surf = SURF.TIMBER;
       rect(gb, f, u - 0.035, a, u + 0.035, b, 0.05, wood);
       if (!full) continue;
@@ -914,10 +916,10 @@ function warm(k: Kit, u: number, zf: number, w: number, g: number, porch: boolea
   if (evening(k.b) < 0.3) return;
   const { gb } = k;
   const c = gb.world([u, 0.1, zf + 1.5]);
-  groundPool(c[0], c[1], c[2], 3.2, 0xff9c40, porch ? 0.34 : 0.28);
+  groundPool(c[0], c[1], c[2], 3.2, 0xff9434, porch ? 0.44 : 0.36);
   const W = (a: number, y: number, o: number) => gb.world([a, y, zf + o]);
   const e = w / 2 + 1.7;
-  pool([W(u - e, 0, 0.12), W(u + e, 0, 0.12), W(u + e, g + 0.7, 0.12), W(u - e, g + 0.7, 0.12)], 0xff9a44, 0.24);
+  pool([W(u - e, 0, 0.12), W(u + e, 0, 0.12), W(u + e, g + 0.7, 0.12), W(u - e, g + 0.7, 0.12)], 0xff9434, 0.28);
 }
 
 /** A small shop: an open front with goods under an eave or a striped awning, living rooms above. */
