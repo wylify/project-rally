@@ -9,7 +9,7 @@
 
 import * as THREE from 'three';
 import { surfaceAtlas } from './atlas';
-import { people, type GroupSpec } from './peopleAside';
+import { people, type GroupSpec, type PeopleWorld } from './peopleAside';
 import { drawRange, keepForPeople } from './peopleDraw';
 import { retroMaterial } from './retro';
 
@@ -43,7 +43,7 @@ let mat: THREE.Material | null = null;
 /** The guests of one stretch of street. */
 export class Guests {
   private gb = new GB();
-  private made: { start: number; count: number; spec: Omit<GroupSpec, 'draw' | 'owner'> }[] = [];
+  readonly made: { start: number; count: number; spec: Omit<GroupSpec, 'draw' | 'owner'> }[] = [];
 
   /** One or two guests at (x, z) walking toward `yaw`; `ground` the floor under them. */
   add(b: Biome, x: number, z: number, yaw: number, ground: (x: number, z: number) => number, seed: number, deck?: GroupSpec['deck']): void {
@@ -73,7 +73,7 @@ export class Guests {
   }
 
   /** Puts them in the stretch's group and hands them to the ones who step aside. */
-  finish(group: THREE.Group): void {
+  finish(group: THREE.Group, world: PeopleWorld): void {
     const geo = this.gb.geometry();
     if (!geo) return;
     keepForPeople(geo);
@@ -83,7 +83,7 @@ export class Guests {
       const n = m.spec.members.length;
       const cx = m.spec.members.reduce((t, p) => t + p.x, 0) / n;
       const cz = m.spec.members.reduce((t, p) => t + p.z, 0) / n;
-      people.add({ ...m.spec, owner: group, draw: drawRange(geo, m.start, m.count, cx, cz) });
+      people.add({ ...m.spec, owner: group, draw: drawRange(geo, m.start, m.count, cx, cz) }, world);
     }
   }
 }
