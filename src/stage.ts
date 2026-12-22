@@ -1811,7 +1811,6 @@ export class Stage implements Track {
     this.jumpAt = this.jumpAt.filter((j) => !this.onStone(j) && !this.onStone(j + 26));
     for (const b of this.bridgeAt) {
       for (let k = Math.max(0, b - 34); k <= Math.min(this.length - 1, b + 34); k++) this.hw[k] = lerp(this.hw[k], Math.max(this.hw[k], 2.9), this.stone[k] * smoothstep(34, 14, Math.abs(k - b)));
-      this.stonePinches = this.stonePinches.filter((p) => Math.abs(p - b) > 60);
     }
   }
 
@@ -2658,7 +2657,7 @@ export class Stage implements Track {
   /** Calls where the road narrows a lot. */
   private callNarrows(): void {
     // (A stone street is narrow all along: only its pinches are called.)
-    for (const p of this.stonePinches) this.notes.push({ index: p - 24, dir: 1, severity: 0, length: 30, kind: 'narrows' });
+    for (const p of this.stonePinches) if (this.hw[p] < 1.9) this.notes.push({ index: p - 24, dir: 1, severity: 0, length: 30, kind: 'narrows' });
     let armed = false; // only after a stretch that was clearly wider
     for (let i = this.startIndex + 60; i < this.finishIndex - 100; i += 5) {
       if (this.onStone(i)) armed = false;
