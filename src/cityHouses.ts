@@ -9,8 +9,8 @@
 
 import * as THREE from 'three';
 import { SURF, type Surf } from './atlas';
-import { ART, BOARD, PLAIN_SIZE, SHOP_SIGNS, SHUT, TILE, bladeRect, boardRect, flatRect, shopRect, signLight, type City, type Rect, type Tile } from './cityArt';
-import { GROUND, WALK_CLEAR, type CityPart, type CitySign, type Face, verandah } from './cityKit';
+import { ART, BOARD, PLAIN_SIZE, WHITE, SHOP_SIGNS, SHUT, TILE, bladeRect, boardRect, flatRect, shopRect, signLight, type City, type Rect, type Tile } from './cityArt';
+import { GROUND, SCREEN_OUT, WALK_CLEAR, type CityPart, type CityScreen, type CitySign, type Face, verandah } from './cityKit';
 import { stream } from './noise';
 import { glowCard, pool, streak } from './onsenGlow';
 import type { GB } from './structures';
@@ -77,6 +77,8 @@ export interface Sink {
   ground: (x: number, z: number) => number;
   /** How wet the ground is, 0..1. */
   wet: number;
+  /** Tokyo after dark: everything that shines throws its colour on walls and ground, and more of it does. */
+  neon: boolean;
 }
 
 const WALLS: Record<string, number[]> = {
@@ -102,6 +104,10 @@ function wall(k: Sink, f: Frame, u0: number, u1: number, y0: number, y1: number,
 }
 function picture(k: Sink, f: Frame, u0: number, u1: number, y0: number, y1: number, o: number, r: Rect, hex = 0xffffff): void {
   k.art.quad([at(f, u0, y0, o), at(f, u1, y0, o), at(f, u1, y1, o), at(f, u0, y1, o)], [f.nx, 0, f.nz], r, hex);
+}
+/** A patch of plain light: a tube, a slot window. */
+function bright(k: Sink, f: Frame, u0: number, u1: number, y0: number, y1: number, o: number, hex: number): void {
+  picture(k, f, u0, u1, y0, y1, o, [WHITE[0], WHITE[1], WHITE[0], WHITE[1]], hex);
 }
 /** A box on the face: middle u, bottom y, how far out it begins and ends. */
 function solid(k: Sink, f: Frame, u: number, w: number, y0: number, y1: number, o0: number, o1: number, hex: number, surf: Surf = SURF.PLASTER): void {
@@ -196,10 +202,13 @@ export function drawPart(k: Sink, p: CityPart): void {
           wall(k, f, u - 1.3, u + 1.3, from, from + storeys * S, 0.02, TILE.BATH, hex, [hue, 7, 1, storeys], 0.9);
           // A bare flank the road or the deck looks at carries an advertisement.
           const w = Math.min(half * 1.7, 11);
-          if (face.near < 60 && w > 5 && roofY - from > w * 0.5 + 6 && r() < 0.55) {
+          const board = face.near < 60 && w > 5 && roofY - from > w * 0.5 + 6 && r() < 0.55;
+          if (board) {
             const y = roofY - 1.2 - w / 2;
             picture(k, f, -w / 2, w / 2, y, y + w / 2, 0.035, boardRect(Math.floor(r() * 4)), 0xe0ded8);
+            if (k.neon) halo(f, 0, y + w / 4, w * 0.8, w * 0.5, 0.05, 0xffe0b0, 0.2);
           }
+          if (k.neon && face.near < 60) flankLights(k, p, f, half, from, board ? roofY - 1.6 - w / 2 : roofY, S, u, hue);
         }
         return;
       }
@@ -278,7 +287,7 @@ function shops(k: Sink, p: CityPart, f: Frame, half: number, hex: number, plain:
     const m = 0.2;
     const lift = Math.min(top - 0.3, fl + H);
     // Opening: picture at the back, reveals, a step, the wall over it.
-    const kind = i === hall ? 9 : grand && roll < 0.18 ? 9 : roll2 < 0.17 ? SHUT[0] : k.city === 'tokyo' ? (roll2 < 0.25 ? 6 : face) : face === 6 ? 1 : face;
+    const kind = i === hall ? 9 : grand && roll < 0.18 ? 9 : roll2 < (k.neon ? 0.04 : 0.17) ? SHUT[0] : k.city === 'tokyo' ? (roll2 < 0.25 && !(k.neon && roll2 < 0.17) ? 6 : face) : face === 6 ? 1 : face;
     const shut = SHUT.includes(kind as 8);
     picture(k, f, u0 + m, u1 - m, fl, lift, -D, shopRect(kind), shut ? 0x7c8088 : 0xffffff);
     solid(k, f, (u0 + u1) / 2, u1 - u0, lo - 0.6, fl, -D, 0.03, 0x8e8a84, SURF.CONCRETE);
@@ -300,6 +309,7 @@ function shops(k: Sink, p: CityPart, f: Frame, half: number, hex: number, plain:
       solid(k, f, mid, sw + 0.08, lift + 0.06, lift + 0.1 + h, 0, 0.14, 0x3a3c40, SURF.STEEL);
       picture(k, f, mid - sw / 2, mid + sw / 2, lift + 0.08, lift + 0.08 + h, 0.15, flatRect(s), shut ? 0x8c9098 : 0xffffff);
       if (!shut) signGlow(k, f, mid, lift, signLight(k.city, 'flat', s), 0.3);
+      if (!shut && k.neon) neonShop(k, f, mid, w, lift + 0.6, signLight('tokyo', 'flat', s));
     }
     // An awning, high enough to walk under.
     if (kind !== 9 && kind !== 6 && roll < 0.5) {
@@ -344,8 +354,71 @@ function flatShops(k: Sink, p: CityPart, f: Frame, half: number, r: () => number
   }
 }
 
+/** A lit shop's colour on the front over it, and out across the pavement onto the road. */
+function neonShop(k: Sink, f: Frame, u: number, w: number, y: number, hex: number): void {
+  const c = vivid(hex);
+  halo(f, u, y + 0.5, w * 0.75, 2.6, 0.06, c, 0.3);
+  spill(k, f, u, w * 0.95, 7.5, c, 0.3);
+}
+/** Coloured light on the ground before a wall, reaching `out` m. */
+function spill(k: Sink, f: Frame, u: number, half: number, out: number, hex: number, a: number): void {
+  const p = (du: number, o: number): V3 => {
+    const q = at(f, u + du, 0, o);
+    return [q[0], k.ground(q[0], q[2]) + 0.05, q[2]];
+  };
+  glowCard([p(-half, out), p(half, out), p(half, -out * 0.35), p(-half, -out * 0.35)], hex, a);
+}
+const tone = new THREE.Color();
+const hsl = { h: 0, s: 0, l: 0 };
+/** A sign's light with its colour brought out: a white board stays nearly white, a yellow one glows amber. */
+function vivid(hex: number): number {
+  tone.setHex(hex).getHSL(hsl);
+  return tone.setHSL(hsl.h, hsl.s < 0.2 ? hsl.s : Math.max(0.85, hsl.s), hsl.s < 0.2 ? 0.75 : 0.5).getHex();
+}
+
+/** A bare flank after dark: a stair's lamps up one edge, more windows, a lit sign painted down the wall. `u0`: middle of its window column. */
+function flankLights(k: Sink, p: CityPart, f: Frame, half: number, from: number, top: number, S: number, u0: number, hue: number): void {
+  const r = stream(p.seed, 0x91);
+  const storeys = Math.floor((top - from) / S + 0.1);
+  if (storeys < 1) return;
+  const side = u0 > 0 ? -1 : 1;
+  // The wider side of the window column is free from here to the edge.
+  const [a, b] = side < 0 ? [-half + 0.4, u0 - 1.5] : [u0 + 1.5, half - 0.4];
+  const room = b - a;
+  const what = r();
+  const n = Math.floor(room / 2.7);
+  if (n > 0 && what < 0.6) {
+    const w = Math.min(n, 2) * 2.6;
+    const m = (a + b) / 2;
+    wall(k, f, m - w / 2, m + w / 2, from, from + storeys * S, 0.025, TILE.SLIDE, 0xc8c4bc, [hue + 31, 3, Math.min(n, 2), storeys], 0.9);
+  } else if (room > 2 && top - from > 9) {
+    const h = Math.min(top - from - 1.6, 9);
+    const w = h / 4;
+    const m = (a + b) / 2;
+    const s = Math.floor(r() * ART.blades);
+    const y = top - 0.8 - h;
+    picture(k, f, m - w / 2, m + w / 2, y, y + h, 0.035, bladeRect(s));
+    halo(f, m, y + h / 2, w * 1.5, h * 0.7, 0.06, vivid(signLight('tokyo', 'blade', s)), 0.3);
+  }
+  if (r() < 0.65) {
+    // The escape stair's landing lamps, one to a storey.
+    const u = -side * (half - 0.7);
+    const c = r() < 0.5 ? 0xffd9a0 : 0xbfe8dc;
+    if (Math.abs(u - u0) > 1.8)
+      for (let i = 0; i < storeys; i++) {
+        bright(k, f, u - 0.22, u + 0.22, from + i * S + 1.7, from + i * S + 2.3, 0.05, c);
+        halo(f, u, from + i * S + 1.6, 1.3, 1.6, 0.06, c, 0.3);
+      }
+  }
+}
+
 function signGlow(k: Sink, f: Frame, u: number, y: number, hex: number, a: number): void {
   if (k.wet < 0.2) return;
+  // (Tokyo's boards are mirrored out on the road too.)
+  if (k.neon) {
+    const m = at(f, u, y, 3.4);
+    streak(m[0], k.ground(m[0], m[2]) + 0.05, m[2], 0.9, 12, vivid(hex), 0.5 * k.wet, slopeAt(k.ground, m[0], m[2]));
+  }
   const q = at(f, u, y, 0.7);
   streak(q[0], k.ground(q[0], q[2]) + 0.05, q[2], 0.8, 7, hex, a * k.wet, slopeAt(k.ground, q[0], q[2]));
 }
@@ -510,7 +583,7 @@ function roof(k: Sink, p: CityPart, q: { x: number; z: number; hx: number; hz: n
   }
   // A billboard toward the road.
   const face = p.faces.filter((f) => f.near < 46 && f.half > 3.4).sort((s, t) => s.near - t.near)[0];
-  if (face && p.kind !== 'tower' && r() < (k.city === 'tokyo' ? 0.5 : 0.28) && p.h < 46) {
+  if (face && p.kind !== 'tower' && r() < (k.neon ? 0.8 : k.city === 'tokyo' ? 0.5 : 0.28) && p.h < 46) {
     const f = frameOf(p, face);
     const w = Math.min(face.half * 1.7, 10);
     const h = w / 2;
@@ -521,8 +594,31 @@ function roof(k: Sink, p: CityPart, q: { x: number; z: number; hx: number; hz: n
     picture(k, f, -w / 2, w / 2, y0, y0 + h, -0.43, boardRect(b));
     // Its back is a frame of struts.
     for (const u of [-w * 0.35, w * 0.35]) solid(k, f, u, 0.1, y, y0 + h * 0.6, -1.6, -1.5, STEEL, SURF.STEEL);
-    halo(f, 0, y0 + h / 2, w * 0.75, h * 0.8, -0.3, 0xffe8c0, 0.1);
+    halo(f, 0, y0 + h / 2, w * 0.75, h * 0.8, -0.3, 0xffe8c0, k.neon ? 0.2 : 0.1);
+    if (k.neon) tubes(k, f, 0, w / 2 + 0.12, y0 - 0.12, y0 + h + 0.12, -0.42, pick(TUBES, (p.seed % 97) / 97));
   }
+}
+
+const TUBES = [0xff4a8a, 0x4ad8ff, 0xffa030, 0x6aff9a];
+/** A neon tube round a board. */
+function tubes(k: Sink, f: Frame, u: number, half: number, y0: number, y1: number, o: number, hex: number): void {
+  const t = 0.16;
+  bright(k, f, u - half, u + half, y1 - t, y1, o, hex);
+  bright(k, f, u - half, u + half, y0, y0 + t, o, hex);
+  bright(k, f, u - half, u - half + t, y0, y1, o, hex);
+  bright(k, f, u + half - t, u + half, y0, y1, o, hex);
+}
+
+/** A lit screen in its frame on a facade. */
+export function drawScreen(k: Sink, s: CityScreen): void {
+  const f: Frame = { x: s.x, z: s.z, nx: s.nx, nz: s.nz };
+  const o1 = SCREEN_OUT;
+  solid(k, f, 0, s.half * 2 + 0.3, s.y0 - 0.15, s.y1 + 0.15, 0, o1, 0x24262c, SURF.STEEL);
+  picture(k, f, -s.half, s.half, s.y0, s.y1, o1 + 0.02, boardRect(s.k));
+  const c = [0x4ab0f0, 0xff7a50, 0xffc840, 0x5a78e0][s.k % 4];
+  tubes(k, f, 0, s.half + 0.14, s.y0 - 0.14, s.y1 + 0.14, o1 + 0.03, TUBES[(s.k + 1) % 4]);
+  halo(f, 0, (s.y0 + s.y1) / 2, s.half * 1.6, s.half * 1.1, o1 + 0.05, c, 0.22);
+  spill(k, f, 0, s.half * 1.3, 11, c, 0.3);
 }
 
 /** Soft light round something bright on a wall. */
@@ -604,6 +700,18 @@ export function drawSign(k: Sink, s: CitySign, roadY: number | null): void {
   if (k.wet > 0.15 && (s.over || s.y0 - k.ground(s.wx, s.wz) < 5)) {
     const q = at(f, 0, 0, Math.max(0.8, mid));
     streak(q[0], (roadY ?? k.ground(q[0], q[2])) + 0.05, q[2], s.over ? 0.75 : 0.5, s.over ? 12 : 8, hex, (s.over ? 0.6 : 0.4) * k.wet, slopeAt(k.ground, q[0], q[2]));
+  }
+  if (k.neon) {
+    // Its colour round it, on the wall behind it, and on the ground under the lowest of a stack.
+    const c = vivid(hex);
+    pool([at(f, 0, y - b, mid - a), at(f, 0, y - b, mid + a), at(f, 0, y + b, mid + a), at(f, 0, y + b, mid - a)], c, 0.26);
+    halo(f, 0, y, 1.9, b + 0.5, 0.06, c, 0.34);
+    const up = s.y0 - k.ground(s.wx, s.wz);
+    if (up < 6) spill(k, f, 0, 3.6, 9, c, 0.34);
+    if (k.wet > 0.15 && up < 12) {
+      const q = at(f, 0, 0, up < 6 ? 3.8 : 5);
+      streak(q[0], k.ground(q[0], q[2]) + 0.05, q[2], up < 6 ? 0.8 : 1.1, 15, c, 0.75 * k.wet, slopeAt(k.ground, q[0], q[2]));
+    }
   }
   // A blush of its colour on the wall behind.
   if (s.over && s.nx === f.nx) halo(f, 0, y, 1.6, b + 0.4, 0.05, hex, 0.12);

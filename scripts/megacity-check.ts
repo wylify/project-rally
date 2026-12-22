@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { ChaseCamera } from '../src/camera.ts';
 import { drawVehicle } from '../src/cityCars.ts';
-import { Sheet, drawPart, drawSign, type Sink } from '../src/cityHouses.ts';
+import { Sheet, drawPart, drawScreen, drawSign, type Sink } from '../src/cityHouses.ts';
 import { SIGN_CLEAR, WALK_CLEAR } from '../src/cityKit.ts';
 import { drawClosure, drawLamp, drawPole, drawSmall } from '../src/cityProps.ts';
 import { glowCards } from '../src/onsenGlow.ts';
@@ -203,7 +203,7 @@ for (const st of part('kit') ? stages : []) {
   let tris = 0;
   let lowest = Infinity;
   const test = (what: string, draw: (k: Sink, win: GB) => void, reach = 0.1, topMax = Infinity) => {
-    const k: Sink = { city: kit.city, walls: new Sheet(), art: new Sheet(), gb: new GB(), ground: c.ground, wet: 1 };
+    const k: Sink = { city: kit.city, walls: new Sheet(), art: new Sheet(), gb: new GB(), ground: c.ground, wet: 1, neon: kit.city === 'tokyo' };
     const win = new GB();
     draw(k, win);
     glowCards.length = 0;
@@ -235,6 +235,8 @@ for (const st of part('kit') ? stages : []) {
     test(p.kind, (k) => drawPart(k, p), 0.1, lot ? lot.y + lot.h : Infinity);
   }
   for (const s of kit.signs) test('sign', (k) => drawSign(k, s, s.over ? st.ys[s.i] : null));
+  for (const s of kit.evening.signs) test('evening sign', (k) => drawSign(k, s, null));
+  for (const s of kit.evening.screens) test('screen', (k) => drawScreen(k, s));
   for (const o of kit.closures) test('closure', (k) => drawClosure(k, st, o), 0.2);
   for (const v of kit.vehicles) test(v.model, (k, win) => drawVehicle(k.gb, win, true, kit.city, v));
   for (const l of kit.lamps) test('lamp', (k, win) => drawLamp(k, win, l, true, c.ground));
@@ -279,7 +281,9 @@ for (const st of part('kit') ? stages : []) {
   };
   const parts: Box[] = kit.parts.map((p) => ({ x: p.x, z: p.z, ax: 1, az: 0, l: p.hx, w: p.hz, y0: p.lo, y1: p.y + p.h, n: p.kind }));
   const cars: Box[] = kit.vehicles.map((v) => ({ x: v.x, z: v.z, ax: Math.sin(v.rot), az: Math.cos(v.rot), l: v.model === 'minibus' ? 3.2 : 2.3, w: 0.95, y0: v.y, y1: v.y + 2, n: v.model }));
-  const signs: Box[] = kit.signs.map((s) => ({ x: s.x, z: s.z, ax: s.nx, az: s.nz, l: (s.out[1] - s.out[0]) / 2, w: 0.13, y0: s.y0, y1: s.y1, n: 'sign' }));
+  const signs: Box[] = [...kit.signs, ...kit.evening.signs].map((s) => ({ x: s.x, z: s.z, ax: s.nx, az: s.nz, l: (s.out[1] - s.out[0]) / 2, w: 0.13, y0: s.y0, y1: s.y1, n: 'sign' }));
+  signs.push(...kit.evening.screens.map((s): Box => ({ x: s.x + s.nx * 0.2, z: s.z + s.nz * 0.2, ax: s.nx, az: s.nz, l: 0.18, w: s.half + 0.15, y0: s.y0 - 0.15, y1: s.y1 + 0.15, n: 'screen' })));
+  const lampHeads: Box[] = kit.lamps.map((l) => ({ x: l.x + (l.dx * l.arm) / 2, z: l.z + (l.dz * l.arm) / 2, ax: l.dx, az: l.dz, l: l.arm / 2 + 0.3, w: 0.35, y0: l.y + l.h - 0.2, y1: l.y + l.h + 0.1, n: 'lamp' }));
   const piers: Box[] = c.piers.map((p) => ({ x: p.x, z: p.z, ax: st.dxs[p.i], az: st.dzs[p.i], l: p.r * 0.85, w: p.r * 0.85, y0: c.ground(p.x, p.z), y1: p.top, n: 'pier' }));
   const posts: Box[] = [...kit.lamps.filter((l) => !l.wall), ...kit.poles].map((p) => ({ x: p.x, z: p.z, ax: 1, az: 0, l: 0.08, w: 0.08, y0: p.y, y1: p.y + p.h, n: 'post' }));
   let inside = 0;
@@ -311,6 +315,7 @@ for (const st of part('kit') ? stages : []) {
   against(signs, signs);
   against(signs, piers);
   against(signs, posts);
+  against(signs, lampHeads);
   report('things inside each other', inside, which || `${parts.length} buildings, ${cars.length} vehicles, ${signs.length} signs, ${posts.length} posts, ${trees.length} trees`);
 
   // Small things on the pavement: off the road, off the walls.

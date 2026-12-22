@@ -8,15 +8,15 @@ import { SURF, surfaceAtlas } from './atlas';
 import { WHITE, artSheet, facadeAtlas } from './cityArt';
 import { drawVehicle } from './cityCars';
 import { addCityGround } from './cityGround';
-import { Sheet, drawPart, drawSign, type Sink } from './cityHouses';
+import { Sheet, drawPart, drawScreen, drawSign, type Sink } from './cityHouses';
 import type { CityKit, SmallThing } from './cityKit';
 import { SMALL_KNOCK, drawClosure, drawLamp, drawPole, drawSmall } from './cityProps';
 import { UNDER } from './expressway';
 import { ROAD_LIFT, onGround } from './ground';
 import { knock } from './knock';
 import { mulberry32 } from './noise';
-import { evening, glowCard, glowMesh, streak } from './onsenGlow';
-import { cityNight, retroMaterial } from './retro';
+import { evening, glowMesh, glowPiece, marker, streak } from './onsenGlow';
+import { cityNight, retroMaterial, streetGlow } from './retro';
 import type { Stage } from './stage';
 import { GB } from './structures';
 import { broadleafCards, roadTexture } from './textures';
@@ -29,6 +29,8 @@ const SPAN = 120;
 const STEP = 2;
 const PARAPET = 1.05;
 const PARAPET_T = 0.3;
+/** How far a deck lamp's light runs along the road each way (samples); they stand 36 apart. */
+const REACH = 26;
 /** Depth of the deck's girder under the road. */
 const GIRDER = 1.4;
 
@@ -109,16 +111,19 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
   const night = lit > 0.3;
   const wet = b.wet ?? 0;
   const { city } = kit;
-  cityNight.value.set(lit * 1.25, 0.12 + 0.34 * Math.min(1, lit * 1.2));
+  /** Tokyo after dark (cityKit.ts `evening`); Hong Kong is bright enough as it is. */
+  const neon = night && city === 'tokyo';
+  cityNight.value.set(lit * 1.25, 0.12 + (neon ? 0.42 : 0.34) * Math.min(1, lit * 1.2));
+  streetGlow.value.set(neon ? 0.5 * lit * lit : 0, plan.y, 14);
   selfLit.value = night ? 0.45 + 0.5 * lit : 0.12;
   glowMesh(b); // (leaves none over from somewhere else)
 
-  addCityGround(root, stage, city === 'tokyo' ? { pave: 0xa09c96, pave2: 0x94908c, kerb: 0xb8b4ac, surf: SURF.CONCRETE, steps: 0xa8a49c } : { pave: 0xa8988a, pave2: 0x98908a, kerb: 0xb0aaa0, surf: SURF.CONCRETE, steps: 0xa89e92 });
+  addCityGround(root, stage, city === 'tokyo' ? { pave: 0xa09c96, pave2: 0x94908c, kerb: 0xb8b4ac, surf: SURF.CONCRETE, steps: 0xa8a49c, glow: neon } : { pave: 0xa8988a, pave2: 0x98908a, kerb: 0xb0aaa0, surf: SURF.CONCRETE, steps: 0xa89e92 });
 
   const { map, glow } = facadeAtlas();
-  const wallMat = retroMaterial({ atlas: map, city: glow, texGain: 1.6 });
-  const artMat = retroMaterial({ map: artSheet(city), texGain: 1, self: selfLit });
-  const solidMat = retroMaterial({ atlas: surfaceAtlas() });
+  const wallMat = retroMaterial({ atlas: map, city: glow, texGain: 1.6, street: neon });
+  const artMat = retroMaterial({ map: artSheet(city), texGain: 1, self: selfLit, selfTop: !night ? 0 : lit * (neon ? 0.5 : 0.72) });
+  const solidMat = retroMaterial({ atlas: surfaceAtlas(), street: neon });
   const groundY = plan.ground;
   const chunks = new Map<string, Chunk>();
   const chunk = (x: number, z: number, size: number): Chunk => {
@@ -133,10 +138,14 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
     const c = chunk(x, z, size);
     let l = work.get(c);
     if (!l) work.set(c, (l = []));
-    l.push(() => f(c, { city, walls: c.walls, art: c.art, gb: c.gb, ground: groundY, wet }));
+    l.push(() => f(c, { city, walls: c.walls, art: c.art, gb: c.gb, ground: groundY, wet, neon }));
   };
   for (const p of kit.parts) into(p.x, p.z, p.lod === 2 ? FAR_CHUNK : CHUNK, (_c, k) => drawPart(k, p));
   for (const s of kit.signs) into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, s.over ? stage.ys[s.i] + ROAD_LIFT : null));
+  if (neon) {
+    for (const s of kit.evening.signs) into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, null));
+    for (const s of kit.evening.screens) into(s.x, s.z, CHUNK, (_c, k) => drawScreen(k, s));
+  }
   for (const c of kit.closures) into(c.x, c.z, CHUNK, (_c, k) => drawClosure(k, stage, c));
   for (const v of kit.vehicles) into(v.x, v.z, CHUNK, (c) => drawVehicle(c.gb, c.win, night, city, v));
   for (const l of kit.lamps) into(l.x, l.z, CHUNK, (c, k) => drawLamp(k, c.win, l, night, groundY));
@@ -376,16 +385,44 @@ function addDeck(root: THREE.Object3D, stage: Stage, evening: number): void {
     heads.turned(x + ix * 1.7, z + iz * 1.7, ix, iz, 0.3, 1, y + 6.18, y + 6.3, lampCol);
     // Its light on the road: a pool that follows the deck, and its image when wet.
     const pt = (k: number, off: number): V => [stage.xs[k] - stage.dzs[k] * off, yAt(k, off) + ROAD_LIFT + 0.02, stage.zs[k] + stage.dxs[k] * off];
-    const [j, l] = [Math.max(E.a, i - 11), Math.min(E.b, i + 11)];
     const mid = side * (W(i) - 1.6);
-    const far = side * Math.max(-W(i) + 0.1, W(i) - 1.6 - 8);
-    glowCard([pt(j, side * W(i)), pt(l, side * W(i)), pt(l, far - side * 1), pt(j, far - side * 1)], 0xffb45c, 0.55);
+    // It runs into the next lamp's, so the road never goes black between them; in short pieces, to bend with it.
+    for (let j = Math.max(E.a, i - REACH); j < Math.min(E.b, i + REACH); j += 6) {
+      const l = Math.min(E.b, i + REACH, j + 6);
+      const [t0, t1] = [(j - i) / REACH, (l - i) / REACH];
+      // (Brightest a third of the way over from the lamp's side.)
+      glowPiece([pt(j, side * (W(j) - 0.25)), pt(l, side * (W(l) - 0.25)), pt(l, 0.25 * side - side * W(l)), pt(j, 0.25 * side - side * W(j))], [[t0, -0.5], [t1, -0.5], [t1, 0.8], [t0, 0.8]], 0xff9a3c, 0.4);
+      // And up the parapets' inner sides.
+      for (const s of [side, -side]) {
+        const up = (k: number, h: number): V => {
+          const o = s * (W(k) - 0.03);
+          return [stage.xs[k] - stage.dzs[k] * o, yAt(k, o) + h, stage.zs[k] + stage.dxs[k] * o];
+        };
+        glowPiece([up(j, 0.05), up(l, 0.05), up(l, PARAPET), up(j, PARAPET)], [[t0, -0.3], [t1, -0.3], [t1, 0.3], [t0, 0.3]], 0xff9a3c, s === side ? 0.3 : 0.42, false);
+      }
+    }
+    // Right under the lamp a brighter spot: the rhythm of the lamps going by.
+    for (let j = i - 10; j < i + 10; j += 5) {
+      const [t0, t1] = [(j - i) / 10, (j + 5 - i) / 10];
+      const far = side * (W(i) - 9.5);
+      glowPiece([pt(j, side * (W(j) - 0.25)), pt(j + 5, side * (W(j + 5) - 0.25)), pt(j + 5, far), pt(j, far)], [[t0, -0.7], [t1, -0.7], [t1, 1], [t0, 1]], 0xffb866, 0.5);
+    }
     if (wet > 0.15) {
       const c = pt(i, mid);
       const s = (stage.ys[i + 4] - stage.ys[i - 4]) / 8;
       streak(c[0], c[1], c[2], 0.6, 16, 0xffbe70, 0.6 * wet, [s * stage.dxs[i], s * stage.dzs[i]]);
     }
     if (k % 6 === 5) shine();
+  }
+  // Marker lights along the parapets' tops: white on the left, amber on the right, closer together in bends.
+  for (let i = E.a + 4, n = 0; i < E.b - 4; n++) {
+    for (const side of [-1, 1]) {
+      const o = side * (W(i) + 0.1);
+      marker(stage.xs[i] - stage.dzs[i] * o, yAt(i, o) + PARAPET + 0.12, stage.zs[i] + stage.dxs[i] * o, 0.32, side < 0 ? 0xf4f6ff : 0xffa030, 0.95);
+    }
+    const turn = Math.abs(stage.dxs[Math.min(E.b, i + 12)] - stage.dxs[i]) + Math.abs(stage.dzs[Math.min(E.b, i + 12)] - stage.dzs[i]);
+    i += turn > 0.06 ? 8 : 16;
+    if (n % 20 === 19) shine();
   }
   shine();
   const m = q.mesh(mat);
