@@ -66,12 +66,21 @@ only sakura-oldtown changed, in the scenery column.
 
 ### Endless mode
 
-Endless roads are laid in 250 m stretches, and a hole over the seam between two was never filled. Now the later
-stretch fills it, up to 40 m back (`SEAM`), keeping off the earlier one's plots, side streets, steps and poles
-(`FabricOptions.taken`, `priorPoles`). `scripts/endless-rows.ts <land> <seed>...` measures the rows and marks holes
-at a seam with `*`. On 14 roads (8 Sakura, 6 Touge) those went from 34 to 15; all but one of the rest are on onsen
-streets. Old town and festival rows are covered 76-95 % by plots on most streets; one is at 58 %.
-Seen in the game: Sakura seed 1 at 2.2 km (old town) and seed 2 at 10.2 km (festival), midday, no errors.
+Endless roads are laid in 250 m stretches, and two kinds of hole at a seam were never filled. Now a stretch also
+closes a hole that runs on to its own end, and the next one closes what is left over the seam, up to 40 m back
+(`SEAM`), keeping off the earlier one's plots, side streets, steps and poles (`FabricOptions.taken`, `priorPoles`).
+
+`scripts/endless-rows.ts <land> <seed>...` measures the rows and marks holes at a seam with `*`. On 14 roads
+(8 Sakura, 6 Touge) those went from 34 to 10, all on onsen streets. Plots cover 76-93 % of most old town and
+festival rows (one is at 56 %), 81-94 % of most Sakura onsen rows and 26-85 % of the Touge ones.
+
+The big holes left are the ground's: beside a lake or river (Sakura 7 at 4.3 km, 8 at 4.8 km: a promenade over the
+water) and steep slopes (Touge). The script uses twist 2, hills 2; the game takes both from its settings, and the
+same seed gives another road with others.
+
+Seen in the game at a seam, midday, no errors: with twist 2, hills 2 Sakura 4 at 2.2 km, Sakura 8 at 4.8 km in winter
+(onsen), Touge 3 at 6.5 km in autumn (onsen), Sakura 1 at 2.2 km (old town); with 0/0 also Sakura 2 at 10.2 km
+(festival). 586-873k triangles, up to 370 draw calls.
 
 ## Checks
 
@@ -83,7 +92,6 @@ differ in the last column only (scenery), their roads are the same. No console e
 ## Not verified
 
 - Frame rate; phones; the look on LOW (it builds and was counted, not judged).
-- Onsen streets in endless mode by eye (the old town and festival streets were looked at there).
 - Driving through at speed: all looks were taken from a standing car or a placed camera.
 - The snow's fade toward the town along the open road was not looked at closely.
 - The pictures were taken just before the last small fix (steps beside a pole), except picture 2; picture 5 also

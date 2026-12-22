@@ -740,6 +740,24 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
         pts.push(corner(c, -1));
         for (let j = 0; j < n; j++) place(pts[j], pts[j + 1], side, Math.round(s0 + (gap * (j + 0.5)) / n), seam);
       }
+      // Endless: a hole that runs on to the stretch's end has no plot after it yet: closed up to the end here,
+      // the rest over the seam by the next stretch.
+      if (!o.open || !quarter(to - 1)) continue;
+      const a = rowPlots[rowPlots.length - 1];
+      const joined = !!a && a.i + a.w / 2 > from;
+      let s0 = joined ? a.i + a.w / 2 : from;
+      while (s0 < to && !quarter(Math.round(s0))) s0++;
+      const gap = to - s0;
+      if (gap < 4) continue;
+      const onto = joined && s0 === a.i + a.w / 2;
+      const n = Math.max(1, Math.round(gap / (9 + rr() * 4)));
+      const pts: { x: number; z: number }[] = [];
+      for (let j = 0; j <= n; j++) {
+        const i = Math.round(s0 + (gap * j) / n);
+        const off = 1.3 + rr() * 0.5;
+        pts.push(j === 0 && onto ? corner(a, 1) : sideAt(i, side, road.halfAt(i) + off + (o.setback?.(i, side) ?? 0)));
+      }
+      for (let j = 0; j < n; j++) place(pts[j], pts[j + 1], side, Math.min(to - 1, Math.round(s0 + (gap * (j + 0.5)) / n)), false);
     }
     out.plots.push(...added);
     if (kinds[0] !== 'onsenstreet') return;
