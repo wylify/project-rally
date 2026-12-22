@@ -129,10 +129,25 @@ export interface CityLamp {
   wall: boolean;
 }
 
+/** A lit billboard standing just off a facade. */
+export interface CityScreen {
+  /** Its middle on the wall, the way it looks, half its width, bottom and top. */
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+  half: number;
+  y0: number;
+  y1: number;
+  k: number;
+}
+
 export interface CityKit {
   city: City;
   parts: CityPart[];
   signs: CitySign[];
+  /** Tokyo after dark: more and larger signs, and screens on the facades. Not put up by day. */
+  evening: { signs: CitySign[]; screens: CityScreen[] };
   closures: Closure[];
   vehicles: CityVehicle[];
   small: SmallThing[];
@@ -550,5 +565,92 @@ export function planKit(road: KitRoad, plan: CityPlan, city: City, stairs: (s: C
           }
         }
     }
-  return { city, parts, signs, closures, vehicles, small, lamps, poles, trees, zebras };
+  const evening = hk ? { signs: [], screens: [] } : eveningSigns(parts, signs, plan, lamps, poles, seed);
+  return { city, parts, signs, evening, closures, vehicles, small, lamps, poles, trees, zebras };
+}
+
+const EVENING_SALT = 0xc2b1;
+/** A screen's face stands this far off the wall (m). */
+export const SCREEN_OUT = 0.36;
+
+/**
+ * What Tokyo lights up after dark, on top of its daytime signs: a second stack up the other edge of a front,
+ * large upright signs high over the pavement, screens on the broad facades. Own stream, own list: the day stays
+ * as it was.
+ */
+function eveningSigns(parts: CityPart[], day: CitySign[], plan: CityPlan, lamps: CityLamp[], poles: CityKit['poles'], seed: number): CityKit['evening'] {
+  const r = stream(seed, EVENING_SALT);
+  const signs: CitySign[] = [];
+  const screens: CityScreen[] = [];
+  let recent: number[] = [];
+  const pickArt = (): number => {
+    let k = Math.floor(r() * ART.blades);
+    while (recent.includes(k)) k = (k + 5) % ART.blades;
+    recent = [k, ...recent].slice(0, 6);
+    return k;
+  };
+  /** Is a box round (x, z), reaching rx and rz, from y0 to y1, in anything's way? */
+  const taken = (own: CityPart, x: number, z: number, rx: number, rz: number, y0: number, y1: number): boolean => {
+    const hit = (ox: number, oz: number, ax: number, az: number, a: number, b: number) => Math.abs(ox - x) < ax + rx && Math.abs(oz - z) < az + rz && y0 < b && y1 > a;
+    if (parts.some((o) => o !== own && hit(o.x, o.z, o.hx, o.hz, o.lo, o.y + o.h + 0.1))) return true;
+    if (plan.piers.some((o) => hit(o.x, o.z, o.r * 1.2, o.r * 1.2, -1e9, o.top + 0.3))) return true;
+    for (const s of day) if (hit(s.x, s.z, Math.abs(s.nx) * (s.out[1] - s.out[0]) * 0.5 + 0.3, Math.abs(s.nz) * (s.out[1] - s.out[0]) * 0.5 + 0.3, s.y0 - 0.15, s.y1 + 0.15)) return true;
+    for (const s of signs) if (hit(s.x, s.z, Math.abs(s.nx) * (s.out[1] - s.out[0]) * 0.5 + 0.3, Math.abs(s.nz) * (s.out[1] - s.out[0]) * 0.5 + 0.3, s.y0 - 0.1, s.y1 + 0.1)) return true;
+    for (const s of screens) if (hit(s.x + s.nx * 0.3, s.z + s.nz * 0.3, Math.abs(s.nz) * s.half + 0.35, Math.abs(s.nx) * s.half + 0.35, s.y0 - 0.3, s.y1 + 0.3)) return true;
+    if (lamps.some((l) => hit(l.x + l.dx * l.arm * 0.5, l.z + l.dz * l.arm * 0.5, Math.abs(l.dx) * l.arm * 0.5 + 0.7, Math.abs(l.dz) * l.arm * 0.5 + 0.7, l.y - 1, l.y + l.h + 0.6))) return true;
+    // Poles, and the wires from each to the next.
+    return poles.some((p) => {
+      if (hit(p.x, p.z, 0.7, 0.7, p.y - 1, p.y + p.h + 0.4)) return true;
+      const q = p.next >= 0 ? poles[p.next] : null;
+      if (!q || y0 > p.y + p.h + 0.4) return false;
+      for (let t = 0; t <= 1; t += 0.04) if (Math.abs(p.x + (q.x - p.x) * t - x) < rx + 0.85 && Math.abs(p.z + (q.z - p.z) * t - z) < rz + 0.85) return true;
+      return false;
+    });
+  };
+  for (const p of parts) {
+    if (p.lod || p.low || p.kind === 'terrace') continue;
+    for (const f of p.faces) {
+      if (f.role === 'blind') continue;
+      const road = f.role === 'road';
+      const rolls = [r(), r(), r(), r(), r(), r()];
+      if (!road && f.near > 40) continue;
+      const D = f.nx ? p.hx : p.hz;
+      const wall = (u: number) => ({ x: p.x + f.nx * D + f.nz * u, z: p.z + f.nz * D - f.nx * u });
+      const top = p.y + p.h - 0.4;
+      /** One upright sign at `u`, or false if something is there. */
+      const blade = (u: number, y0: number, w: number, from: number): boolean => {
+        const h = w * 4;
+        if (y0 + h > top) return false;
+        const q = wall(u);
+        const mid = from + w / 2;
+        const [x, z] = [q.x + f.nx * mid, q.z + f.nz * mid];
+        if (taken(p, x, z, Math.abs(f.nx) * (w / 2) + 0.15, Math.abs(f.nz) * (w / 2) + 0.15, y0, y0 + h)) return false;
+        signs.push({ x, z, nx: f.nx, nz: f.nz, out: [from, from + w], wx: q.x, wz: q.z, y0, y1: y0 + h, art: 'blade', k: pickArt(), over: false, i: -1 });
+        return true;
+      };
+      // A screen on a broad facade, two storeys or more up.
+      if ((p.kind === 'office' || p.kind === 'tower' || p.kind === 'mansion') && f.half > 3.2 && rolls[0] < 0.6) {
+        const half = Math.min(f.half - 0.9, 5.5);
+        const S = p.kind === 'mansion' ? 3 : 3.75;
+        const y0 = p.y + GROUND + S * (1 + Math.floor(rolls[1] * 2)) + 0.4;
+        const q = wall(0);
+        if (y0 + half < top && !taken(p, q.x + f.nx * 0.3, q.z + f.nz * 0.3, Math.abs(f.nz) * half + 0.2, Math.abs(f.nx) * half + 0.2, y0, y0 + half)) screens.push({ x: q.x, z: q.z, nx: f.nx, nz: f.nz, half, y0, y1: y0 + half, k: Math.floor(rolls[2] * 4) });
+      }
+      // One large sign high over the pavement.
+      if (f.half > 2.2 && rolls[3] < (road ? 0.6 : 0.3)) {
+        const w = 1.35 + rolls[4] * 0.45;
+        for (const u of [f.half - 1.1, 1.1 - f.half, 0]) if (blade(u, p.y + 9.4 + Math.floor(rolls[5] * 3) * 1.4, w, 0.2)) break;
+      }
+      // A stack up whichever edge is free, a board to every floor and a bit.
+      if (rolls[4] < (road ? 0.85 : 0.4)) {
+        const n = 1 + Math.floor(rolls[1] * 4);
+        for (const u of [f.half - 0.4, 0.4 - f.half]) {
+          let any = false;
+          for (let k = 0; k < n; k++) any = blade(u, p.y + GROUND + 0.3 + k * 4.05, 0.96, 0.14) || any;
+          if (any) break;
+        }
+      }
+    }
+  }
+  return { signs, screens };
 }

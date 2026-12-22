@@ -17,8 +17,11 @@ interface Card {
   hex: number;
   /** Strength at full evening, about 0..1. */
   a: number;
-  /** 0: a round pool on a wall; 1: a streak standing in water or wet stone (wobbles, breaks up); 2: a pool on the ground. */
-  kind: 0 | 1 | 2;
+  /** 0: a round pool on a wall; 1: a streak standing in water or wet stone (wobbles, breaks up); 2: a pool on the ground;
+   *  3: a small lamp or reflector facing the eye, never smaller than a pixel or two, so it does not flicker far off. */
+  kind: 0 | 1 | 2 | 3;
+  /** Which part of the soft picture the corners show (default: all of it, -1..1). */
+  at?: [number, number][];
 }
 
 /** The stretch being built collects them here. */
@@ -39,6 +42,18 @@ export function groundPool(x: number, y: number, z: number, r: number, hex: numb
 /** The same on ground that slopes, by its corners in turn. */
 export function glowCard(p: [V3, V3, V3, V3], hex: number, a: number): void {
   glowCards.push({ p, hex, a, kind: 2 });
+}
+
+/** One piece of a pool that bends with the road: its corners, and their places in the soft picture (-1..1). */
+export function glowPiece(p: [V3, V3, V3, V3], at: [number, number][], hex: number, a: number, ground = true): void {
+  glowCards.push({ p, hex, a, kind: ground ? 2 : 0, at });
+}
+
+/** A marker light, `r` m across the glow. */
+export function marker(x: number, y: number, z: number, r: number, hex: number, a: number): void {
+  glowCards.push({ p: [[-r, 0, r], [r, 0, r], [r, 0, r], [-r, 0, r]], hex, a, kind: 3 });
+  streakAt.push([x, y, z]);
+  streakSlope.push(LEVEL);
 }
 
 /** A pool on any plane, by its corners in turn. */
@@ -88,9 +103,18 @@ const vertex = /* glsl */ `
       w = vec3(aRoot.x + d.x * len * t - d.y * aAt.x * aSize.x * (1.0 + t * 0.7), aRoot.y, aRoot.z + d.y * len * t + d.x * aAt.x * aSize.x * (1.0 + t * 0.7));
       w.y += dot(w.xz - aRoot.xz, aSlope);
     }
+    if (aKind > 2.5) {
+      vec3 e = cameraPosition - aRoot;
+      float l = max(length(e), 0.01);
+      vec3 side = normalize(vec3(e.z, 0.0, -e.x) + vec3(1e-4, 0.0, 0.0));
+      vec3 up = cross(e / l, side);
+      // At least two pixels each way (the picture is some 240 or more high), a touch nearer than what it is fixed to.
+      float r = max(aSize.x, l * 0.0075);
+      w = aRoot + side * aAt.x * r + up * aAt.y * r + e / l * 0.15;
+    }
     vWorld = w;
     gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
-    if (aKind > 0.5) {
+    if (aKind > 0.5 && aKind < 2.5) {
       // Light falls on whatever lies there: walks, steps, snow. So the card is tested as if it lay LIFT
       // higher (same place on the screen), and does not end in a line where it dips under a raised edge.
       float lift = aKind > 1.5 ? 0.18 : 0.1;
@@ -116,6 +140,9 @@ const fragment = /* glsl */ `
       float bars = 0.62 + 0.38 * sin((vWorld.x + vWorld.z) * 6.0 + uTime * 2.2 + sin(vWorld.x * 2.1 - uTime) * 1.5);
       a = max(0.0, 1.0 - x * x * 1.6);
       a *= a * smoothstep(0.0, 0.06, t) * pow(1.0 - t, 1.3) * bars * 1.3;
+    } else if (vKind > 2.5) {
+      float d = min(1.0, dot(vAt, vAt));
+      a = (1.0 - d) * (1.0 - d) * 0.6 + exp(-d * 14.0);
     } else {
       // Bright in the middle without a core, running out softly to nothing.
       float d = min(1.0, dot(vAt, vAt));
@@ -152,14 +179,15 @@ export function glowMesh(b: Biome): THREE.Mesh | null {
   let s = 0;
   cards.forEach((q, i) => {
     c.setHex(q.hex).multiplyScalar(q.a);
-    const g = q.kind === 1 ? slopes[s] : null;
-    const r = q.kind === 1 ? roots[s++] : null;
+    const rooted = q.kind === 1 || q.kind === 3;
+    const g = rooted ? slopes[s] : null;
+    const r = rooted ? roots[s++] : null;
     for (let k = 0; k < 4; k++) {
       const o = i * 4 + k;
       // (A streak's corners are only known in the shader: its root stands for them in the bounds.)
       pos.set(r ?? q.p[k], o * 3);
       col.set([c.r, c.g, c.b], o * 3);
-      at.set(Q[k], o * 2);
+      at.set(q.at?.[k] ?? Q[k], o * 2);
       kind[o] = q.kind;
       if (r) {
         root.set(r, o * 3);

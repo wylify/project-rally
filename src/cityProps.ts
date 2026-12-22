@@ -123,7 +123,9 @@ export function drawLamp(k: Sink, win: GB, l: CityLamp, lit: boolean, groundY: (
   win.box(0, l.h - 0.07, l.arm + 0.1, 0.24, 0.07, 0.74, lit ? warm : 0xd0d0cc);
   const [cx, cz] = [l.x + l.dx * (l.arm + 0.1), l.z + l.dz * (l.arm + 0.1)];
   const R = l.wall ? 4 : 5.5;
-  lightOn(k, cx, cz, R, warm, l.wall ? 0.3 : 0.4, groundY);
+  // (Tokyo's lamps light the street from side to side; their pools meet.)
+  if (k.neon) lightOn(k, cx, cz, 10.5, 0xffb468, 0.3, groundY);
+  else lightOn(k, cx, cz, R, warm, l.wall ? 0.3 : 0.4, groundY);
 }
 
 /** A lamp's pool on whatever slope lies under it, and its image if that is wet. */

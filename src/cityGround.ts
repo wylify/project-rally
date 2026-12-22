@@ -27,6 +27,8 @@ export interface CityPaving {
   kerb: number;
   surf: Surf;
   steps: number;
+  /** Lit by a street full of signs (retro.ts `streetGlow`). */
+  glow?: boolean;
 }
 
 export function addCityGround(root: THREE.Object3D, stage: Stage, look: CityPaving): void {
@@ -116,13 +118,13 @@ export function addCityGround(root: THREE.Object3D, stage: Stage, look: CityPavi
       }
     }
   }
-  const roadMat = onGround(retroMaterial({ map: roadTexture(b.seed + 1, 'tarmac'), texGain: 1.65, reflect: Math.max(0.05, wet * 0.5), spec: 0.1 + wet * 0.7, gloss: 40 }), 1);
-  const paveMat = (layer: number) => onGround(retroMaterial({ atlas: surfaceAtlas(), reflect: Math.max(0.03, wet * 0.4), spec: 0.05 + wet * 0.6, gloss: 40 }), layer);
+  const roadMat = onGround(retroMaterial({ map: roadTexture(b.seed + 1, 'tarmac'), street: look.glow, texGain: 1.65, reflect: Math.max(0.05, wet * 0.5), spec: 0.1 + wet * 0.7, gloss: 40 }), 1);
+  const paveMat = (layer: number) => onGround(retroMaterial({ atlas: surfaceAtlas(), street: look.glow, reflect: Math.max(0.03, wet * 0.4), spec: 0.05 + wet * 0.6, gloss: 40 }), layer);
   root.add(new THREE.Mesh(tar.geometry(['color', 'uv']), roadMat));
   root.add(new THREE.Mesh(pave.geometry(['color', 'uv', 'aCell']), paveMat(1.5)));
   root.add(new THREE.Mesh(walk.geometry(['color', 'uv', 'aCell']), paveMat(3)));
   const g = steps.geometry();
-  if (g) root.add(new THREE.Mesh(g, retroMaterial({ atlas: surfaceAtlas() })));
+  if (g) root.add(new THREE.Mesh(g, retroMaterial({ atlas: surfaceAtlas(), street: look.glow })));
 }
 
 /** A street as steps from a to b along it: treads as deep as the slope asks, a landing now and then, rails. */

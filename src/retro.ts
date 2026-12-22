@@ -282,6 +282,12 @@ const fragment = /* glsl */ `
   varying vec3 vUvw;
   #ifdef SELF
     uniform float uSelf;
+    // How far it dims behind the HUD, and the picture's size in pixels.
+    uniform float uSelfTop;
+    uniform vec2 uSnapRes;
+  #endif
+  #ifdef STREET
+    uniform vec3 uStreet;
   #endif
   #ifdef CITY
     // Windows of the megacities (cityArt.ts): uMap2 holds [light behind it, glass] per texel,
@@ -512,6 +518,15 @@ const fragment = /* glsl */ `
           // A cool self-light that grows as the sun goes: none at noon (sun luminance 0.85), full at night.
           c += base * uLift * (1.0 - smoothstep(0.3, 0.75, dot(uSunColor, vec3(0.33)))) * vec3(0.55, 0.62, 0.8);
         #endif
+        #ifdef STREET
+          // Light thrown back by a street full of signs: strongest at its foot, gone some storeys up, its colour
+          // drifting from amber to pink to blue along the way.
+          float s1 = sin(vWorld.x * 0.061 + sin(vWorld.z * 0.043) * 1.7);
+          float s2 = sin(vWorld.z * 0.071 + vWorld.x * 0.029);
+          vec3 tint = mix(vec3(1.0, 0.64, 0.36), vec3(1.0, 0.38, 0.62), smoothstep(0.1, 0.9, s1));
+          tint = mix(tint, vec3(0.36, 0.72, 1.0), smoothstep(0.3, 1.0, s2) * 0.7);
+          c += base * tint * (uStreet.x * exp(-max(vWorld.y - uStreet.y, 0.0) / uStreet.z));
+        #endif
       #endif
       #ifdef REFLECT
         vec3 R = reflect(V, N);
@@ -536,6 +551,8 @@ const fragment = /* glsl */ `
     #endif
     #ifdef SELF
       c = mix(c, base, uSelf);
+      vec2 onScreen = gl_FragCoord.xy / uSnapRes;
+      c *= 1.0 - uSelfTop * smoothstep(0.8, 0.89, onScreen.y) * smoothstep(0.34, 0.42, onScreen.x);
     #endif
 
     #ifndef NOFOG
@@ -583,6 +600,11 @@ export interface RetroOptions {
   city?: THREE.Texture;
   /** Gives off its own colour, 0..1 of it (signs and shop windows at night), lit like anything else for the rest. */
   self?: { value: number };
+  /** With `self`: how much of its light it loses at the top of the picture from the middle to the right,
+   *  behind the map and the stage's name (0: none). */
+  selfTop?: number;
+  /** Stands in a street full of lit signs: `streetGlow`. */
+  street?: boolean;
   /** Tree cards from one shared texture: instances carry `aCard` and `aDim` (sway is wind × aDim.z). */
   cards?: boolean;
   /** Dirt laid over the colour (the trail bug): geometry carries `aGrime`, the
@@ -602,6 +624,9 @@ export const mudUniforms = {
 
 /** Megacity windows: how brightly they are lit (0 by day), and what share has a light on. */
 export const cityNight = { value: new THREE.Vector2(0, 0.4) };
+
+/** Light a street full of signs throws back: strength, street level, metres it takes to fade upward. */
+export const streetGlow = { value: new THREE.Vector3(0, 0, 10) };
 
 export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   const defines: Record<string, string> = {};
@@ -630,6 +655,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   }
   if (opts.city) defines.CITY = '';
   if (opts.self) defines.SELF = '';
+  if (opts.street) defines.STREET = '';
   if (opts.side === THREE.DoubleSide) defines.DOUBLE_SIDED = '';
   const opacity = opts.opacity ?? 1;
   return new THREE.ShaderMaterial({
@@ -651,7 +677,8 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
       ...(opts.grime ? { uGrime: { value: opts.grime } } : {}),
       ...(opts.mud ? mudUniforms : {}),
       ...(opts.city ? { uCityNight: cityNight } : {}),
-      ...(opts.self ? { uSelf: opts.self } : {}),
+      ...(opts.self ? { uSelf: opts.self, uSelfTop: { value: opts.selfTop ?? 0 } } : {}),
+      ...(opts.street ? { uStreet: streetGlow } : {}),
     },
     defines,
     vertexShader: retroCommon + vertex,
