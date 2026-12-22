@@ -107,6 +107,30 @@ from 0.90 to 0.74, so "VERY SLIPPERY" holds there too.
 
 All checks below run again and pass; `fingerprint 120` is identical to the commit before.
 
+## Round 4: winter trees, back rows
+
+- The bright green trees were bamboo: its card had no winter. In snowy Japan (`japanSnow(b)`) bamboo and bushes now
+  have winter cards (`snowBamboo`, `snowBushes`): dull, bowed, snow on them. Cedar is duller with snow along its
+  boughs; hedges and pots take dark leaf colours (`lightSnow` in seasons.ts). Fixed stages and endless alike.
+  Where the ground is only lightly snowed (touge-snow, endless), the trees now carry more snow than the ground.
+- Rows behind (`behind`, `dressBehind`): framing and windows on all four sides and every floor, a boarded foot, a door
+  and a small eave on the street side, lit in the evening. Also koshiya, ochaya and sakaya in old town and matsuri.
+  Tall party walls get one window at the top.
+- Paid for by: three-sided lattice bars (`slat3`), coarser small snow rolls and slabs, fewer icicles, and one limb
+  fewer on sakura over 24 m from the road (all seasons).
+
+Triangles (HIGH), yukiakari night sample 796: 1386k before this round, 1328k after. **Still over the 1.28M asked for**;
+of the rest about 286k is terrain. Kohaku 760 834k, 1000 819k; oldtown 310 at sunset 1199k.
+`scripts/house-tris.ts` counts triangles per house, front and behind.
+
+Checks: tsc clean; `fingerprint 120` (237 lines) and `town-audit 2 touge` identical to 86c624f; `crash-bench`,
+`trail-fingerprint` as the baselines; `era-check` bad 0, moved 0; `era2-check 6` fails 0; `era2-fixed` all match.
+The audit's one creek fault (`seed:28`, pit 0.44 m at sample 2828) was there before this round.
+
+Not verified: a built winter valley (the same `snowedIn` look was seen on yukiakari at noon); matsuri back rows;
+LOW graphics; rain and snowfall; frame rate; driving through at speed. Pictures 11 and 13 were taken before the
+triangle savings.
+
 ## Checks
 
 tsc clean. `era2-check 6` fails 0, `era2-fixed verify` all match, `crash-bench` and `trail-fingerprint` identical
@@ -133,3 +157,4 @@ differ in the last column only (scenery), their roads are the same. No console e
 5 grand, snowy winter dusk. 6 grand, rainy night.
 Round 3: 7 side walls, spring night. 8 deep snow, winter noon. 9 deep snow, winter night. 10 side walls, autumn dusk.
 (1 to 6 are from before round 3.)
+Round 4: 11 winter trees, noon. 12 winter trees, night. 13 back row, autumn dusk.
