@@ -159,6 +159,11 @@ function lightSnow(o: Biome, b: Biome): void {
   o.groundColor3 = 0xe6eaee;
   o.grassColor = 0x8c7c58;
   o.grass = b.grass * 0.7;
+  // Hedges, clipped bushes and potted plants: evergreens, dark and dull.
+  o.leafColor = 0x3e4c3a;
+  o.leafColor2 = 0x4c5442;
+  o.treeColor = mix(b.treeColor, 0x36463c, 0.75);
+  o.treeColor2 = mix(b.treeColor2, 0x2c3a34, 0.75);
   o.fieldColor = 0x8a7c5e; // stubble in the paddies
   o.fieldColor2 = 0x6c604a;
   o.snowLine = b.id === 'touge' ? 85 : 400; // a white cap on the high ground of the pass only

@@ -42,7 +42,7 @@ import { retroMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
 import { alongCreek, noGrowth } from './nipponStream';
-import { mapleCards, sakuraCards, setTreeRoad, sugiCards } from './nipponTrees';
+import { japanSnow, mapleCards, sakuraCards, setTreeRoad, snowBamboo, snowBushes, sugiCards } from './nipponTrees';
 import { BLOCK, Drape, RUT, blockStep, blockTriangles, onGround, strip, vergeSection } from './ground';
 import type { DV } from './ground';
 
@@ -352,10 +352,10 @@ class Kit {
               : sp === 'jungle'
                 ? [T.jungleCard(b.seed + 14, b.leafColor, b.leafColor2, b.trunkColor), T.jungleCard(b.seed + 15, b.leafColor2, b.leafColor, b.trunkColor)]
               : sp === 'bamboo'
-                ? [T.bambooCard(b.seed + 16, BAMBOO[0], BAMBOO[1]), T.bambooCard(b.seed + 17, BAMBOO[1], BAMBOO[0])]
+                ? japanSnow(b) ? snowBamboo(b) : [T.bambooCard(b.seed + 16, BAMBOO[0], BAMBOO[1]), T.bambooCard(b.seed + 17, BAMBOO[1], BAMBOO[0])]
               : sp === 'cactus'
                 ? [T.cactusCard(b.seed + 6)]
-                : [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)];
+                : japanSnow(b) ? snowBushes(b) : [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)];
       return texs;
     }
   }

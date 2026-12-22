@@ -33,7 +33,7 @@ import { addLandmarks } from './landmarkMesh';
 import { addDecor } from './asianMesh';
 import { GB, addBridge, addBuilding, addPuddle, addRail, footing, paletteFor } from './structures';
 import { surfaceAtlas } from './atlas';
-import { mapleCards, roadSide, sakuraCards, sakuraShape, setTreeRoad, sugiCards, willowShape, type SakuraKind } from './nipponTrees';
+import { japanSnow, mapleCards, roadSide, sakuraCards, sakuraShape, setTreeRoad, snowBamboo, snowBushes, sugiCards, willowShape, type SakuraKind } from './nipponTrees';
 import { alongCreek, noGrowth } from './nipponStream';
 import { settings } from './settings';
 import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
@@ -493,8 +493,8 @@ export function treeCardTextures(b: Biome, sp: Species): THREE.Texture[] {
     palm: () => [T.palmCard(b.seed + 10, b.treeColor, b.trunkColor), T.palmCard(b.seed + 11, b.treeColor2, b.trunkColor)],
     cypress: () => [T.cypressCard(b.seed + 12, b.treeColor, b.treeColor2, b.trunkColor, !!b.snowCaps), T.cypressCard(b.seed + 13, b.treeColor2, b.treeColor, b.trunkColor, !!b.snowCaps)],
     jungle: () => [T.jungleCard(b.seed + 14, b.leafColor, b.leafColor2, b.trunkColor), T.jungleCard(b.seed + 15, b.leafColor2, b.leafColor, b.trunkColor)],
-    bamboo: () => [T.bambooCard(b.seed + 16, BAMBOO[0], BAMBOO[1]), T.bambooCard(b.seed + 17, BAMBOO[1], BAMBOO[0])],
-    shrub: () => [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)],
+    bamboo: () => japanSnow(b) ? snowBamboo(b) : [T.bambooCard(b.seed + 16, BAMBOO[0], BAMBOO[1]), T.bambooCard(b.seed + 17, BAMBOO[1], BAMBOO[0])],
+    shrub: () => japanSnow(b) ? snowBushes(b) : [T.shrubCard(b.seed + 7, 0x6a7040, true), T.shrubCard(b.seed + 8, 0x7a7a48, true)],
   };
   return cards[sp]();
 }
@@ -1492,7 +1492,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       texs.push(...own);
     }
     const bushCard = texs.length;
-    texs.push(T.shrubCard(b.seed + 9, b.groundKind === 'snow' ? 0x3a4a3a : b.season === 'autumn' ? 0x7a6a2a : 0x46682a, false));
+    texs.push(japanSnow(b) ? snowBushes(b)[0] : T.shrubCard(b.seed + 9, b.groundKind === 'snow' ? 0x3a4a3a : b.season === 'autumn' ? 0x7a6a2a : 0x46682a, false));
     const atlas = T.packCards(texs);
     for (const t of texs) t.dispose();
     const cardMat = retroMaterial({ map: atlas.tex, cards: true, alphaTest: true, foliage: true, side: THREE.DoubleSide, texGain: 1, wind: 1 });

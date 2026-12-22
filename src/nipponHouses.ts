@@ -70,6 +70,14 @@ export function window(k: Kit, x: number, y: number, zf: number, w: number, h: n
   if (sill) gb.box(x, y - h / 2 - 0.04, zf + 0.08, w + 0.14, 0.07, 0.12, frame);
 }
 
+/** A bar standing on a wall face: front and two sides, none of the faces nobody sees. */
+export function slat3(gb: GB, x: number, y: number, z: number, w: number, h: number, d: number, hex: number): void {
+  const [x0, x1, y0, y1, z0, z1] = [x - w / 2, x + w / 2, y - h / 2, y + h / 2, z - d / 2, z + d / 2];
+  gb.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], hex);
+  gb.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], hex, 0.96);
+  gb.quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], hex, 0.96);
+}
+
 /** Vertical timber slats (koshi) over a lit or dark opening: the face of a machiya. */
 export function koshi(k: Kit, x: number, y: number, zf: number, w: number, h: number, glow: number, slat = TIMBER): void {
   const { gb, win } = k;
@@ -77,7 +85,7 @@ export function koshi(k: Kit, x: number, y: number, zf: number, w: number, h: nu
   win.box(x, y, zf + 0.04, w, h, 0.04, glow);
   gb.surf = SURF.TIMBER;
   const n = Math.max(3, Math.round(w / 0.16));
-  for (let i = 0; i <= n; i++) gb.box(x - w / 2 + (i * w) / n, y, zf + 0.1, 0.05, h, 0.06, slat);
+  for (let i = 0; i <= n; i++) slat3(gb, x - w / 2 + (i * w) / n, y, zf + 0.1, 0.05, h, 0.06, slat);
   gb.box(x, y + h / 2 + 0.05, zf + 0.1, w + 0.12, 0.1, 0.1, slat);
   gb.box(x, y - h / 2 - 0.05, zf + 0.1, w + 0.12, 0.1, 0.1, slat);
 }
