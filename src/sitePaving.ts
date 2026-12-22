@@ -282,6 +282,8 @@ export function addPaving(root: THREE.Object3D, stage: Stage, s: SitePlan, env: 
       // Snow lies where nobody drives.
       if (env.snow) e = Math.max(e, smoothstep(2, 9, q.away + big * 8) * 0.62);
       e *= smoothstep(0.2, 3.5, q.away);
+      // By the road too it crumbles away at the very border.
+      e = Math.max(e, smoothstep(5.5, 0.5, inset + big * 5) * 0.95);
       // Dirt trodden and rusted in: by the piles, and in broad patches.
       let red = 0;
       for (const g of hot) red = Math.max(red, smoothstep(9, 2, Math.hypot(g.x - p.x, g.z - p.z)));

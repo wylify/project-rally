@@ -364,7 +364,10 @@ function steelworks(o: SiteOptions): Draft {
   const back = front + D;
 
   // Round behind it, and up.
-  p.set({ hw: 4.4, l: 2, r: 2, edge: 'barrier' }).go(56);
+  // (A quick kink out and back, or this is the one dull straight of the site.)
+  const behind = p.z + 56;
+  p.set({ hw: 4.4, l: 2, r: 2, edge: 'barrier' }).go(5).jog(-3.6, 24, 17).jog(3.6, 24, 17);
+  p.go(Math.max(2, behind - p.z));
   p.set({ hw: 5.4, l: 3, r: 2.6 }).turn(180, 12.5, 6);
   p.set({ hw: 4, l: 0.45, r: 0.45, edge: 'rail' });
   p.climb(p.z - back - 5, H);
