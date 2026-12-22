@@ -81,6 +81,9 @@ const TUCK_IN = 9;
 const TUCK_OUT = 2.6;
 /** Pulled right in, it stands this much higher (m), so the car stays in view. */
 const TUCK_RISE = 1.3;
+/** A lamp post or pole between it and a slow car: it swings aside, by at most this much (m). */
+const ASIDE_MAX = 3.2;
+const ASIDE_RATE = 4;
 /** Beyond a portal the roof limit rises this much per metre, for this far. */
 const ROOF_SLOPE = 0.45;
 const ROOF_RAMP = 30;
@@ -270,6 +273,10 @@ export class ChaseCamera {
   /** 0..1: how far a building behind the car pulls the camera in. */
   private tuckS = new Spring();
   private near: Obstacle[] = [];
+  /** How far it stands aside of a post in the way (m, to its right). */
+  private asideS = new Spring();
+  private asideLo = new Float64Array(8);
+  private asideHi = new Float64Array(8);
   private look = new THREE.Vector3();
   private upS = new THREE.Vector3(0, 1, 0);
   private tmp = new THREE.Vector3();
@@ -528,6 +535,18 @@ export class ChaseCamera {
       let tucked = 0;
       if (stage.biome.family) {
         const top = this.height + this.rise;
+        // (At speed the posts are beside the road and gone at once: no swinging then.)
+        const slow = 1 - smoothstep(6, 11, car.speed);
+        const aside = slow > 0 ? slow * this.asideFor(stage, cp, px, pz) : 0;
+        if (snap) this.asideS.snap(aside);
+        const s = this.asideS.to(aside, dt, ASIDE_RATE);
+        if (Math.abs(s) > 0.001) {
+          const ex = px - cp.x;
+          const ez = pz - cp.z;
+          const l = Math.hypot(ex, ez) || 1;
+          px += (ez / l) * s;
+          pz -= (ex / l) * s;
+        }
         const soft = 1 - this.clearWay(stage, cp, px, pz, top, WALL_SOFT);
         const hard = 1 - this.clearWay(stage, cp, px, pz, top, WALL_HARD);
         if (snap) this.tuckS.snap(soft);
@@ -589,6 +608,44 @@ export class ChaseCamera {
       cam.near = near;
       cam.updateProjectionMatrix();
     }
+  }
+
+  /** How far aside the camera at (x, z) has to go so that no post stands before the car (m, 0 when none does). */
+  private asideFor(stage: Stage, cp: THREE.Vector3, x: number, z: number): number {
+    const D = Math.hypot(x - cp.x, z - cp.z);
+    if (D < 2) return 0;
+    const ux = (x - cp.x) / D;
+    const uz = (z - cp.z) / D;
+    const lo = this.asideLo;
+    const hi = this.asideHi;
+    let n = 0;
+    for (const o of stage.obstaclesNear(cp.x + ux * D * 0.6, cp.z + uz * D * 0.6, this.near)) {
+      // Thin and taller than the car: lamp posts, poles, gate posts.
+      if (n >= lo.length || o.box || o.kind !== 'wall' || o.r > 0.45 || (o.y1 === undefined ? (o.h ?? 0) < 2 : o.y1 < cp.y + 1.3)) continue;
+      const a = (o.x - cp.x) * ux + (o.z - cp.z) * uz;
+      if (a < 1.2 || a > D + 0.6) continue;
+      const d = (o.x - cp.x) * uz - (o.z - cp.z) * ux;
+      const gap = o.r + 0.3 + Math.max(0, 1 - a / D) + 0.5 * smoothstep(0.6, 0.9, a / D);
+      // (It turns about the car: a post near the car takes a longer swing.)
+      lo[n] = ((d - gap) * D) / a;
+      hi[n++] = ((d + gap) * D) / a;
+    }
+    let best = 0;
+    let cost = Infinity;
+    const now = this.asideS.x;
+    for (let k = -1; k < 2 * n; k++) {
+      const s = k < 0 ? 0 : k % 2 ? hi[k >> 1] : lo[k >> 1];
+      if (Math.abs(s) > ASIDE_MAX) continue;
+      let ok = true;
+      for (let j = 0; ok && j < n; j++) ok = s <= lo[j] + 1e-6 || s >= hi[j] - 1e-6;
+      // (Staying on the side it is on already, unless the other one is much nearer.)
+      const c = Math.abs(s) + 0.8 * Math.abs(s - now);
+      if (ok && c < cost) {
+        cost = c;
+        best = s;
+      }
+    }
+    return best;
   }
 
   /** How much of the way from the car to (x, z) at height y is clear of buildings (0..1). */
