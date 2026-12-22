@@ -24,8 +24,8 @@ export const PICKS: [string, string, string, Season, number][] = [
   ['sakura-lanes', 'Lantern Lanes', 'sakura', 'autumn', 3015628],
   ['sakura-paddies', 'Paddy Terraces', 'sakura', 'summer', 3010152],
   ['sakura-oldtown', 'Yukemuri Old Town', 'sakura', 'spring', 167],
-  ['sakura-yukiakari', 'Yukiakari Onsen', 'sakura', 'winter', 377],
-  ['touge-kohaku', 'Kohaku Valley', 'touge', 'autumn', 337],
+  ['sakura-yukiakari', 'Yukiakari Onsen', 'sakura', 'winter', 59],
+  ['touge-kohaku', 'Kohaku Valley', 'touge', 'autumn', 3042],
 ];
 
 /** Stages always driven at one time of day. */

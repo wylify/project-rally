@@ -180,10 +180,10 @@ export const PARAMS: Param[] = [
       if (roll[1] < p * 0.8) s.tunnels = 1;
       if (roll[2] < p * 0.7 && !s.arches) s.arches = 1;
       if (roll[3] < p) s.viaducts = 1;
-      if (roll[4] < p * 0.8 && s.length >= 2800 && !s.coast?.until) s.crossings = 1;
+      if (roll[4] < p * 0.8 && s.length >= 2800 && !s.coast?.until && s.pace !== 'onsen') s.crossings = 1;
       if (roll[5] < p * 0.6) s.aqueducts = 1;
       if (roll[6] < p) s.hilltop = true;
-      if (roll[7] < p && snowy && s.elevation > 0.3) s.ski = 1;
+      if (roll[7] < p && snowy && s.pace !== 'onsen' && s.elevation > 0.3) s.ski = 1;
     },
     show: () => 'NORMAL',
   },
@@ -214,7 +214,7 @@ export const PARAMS: Param[] = [
   {
     code: 'X', label: 'CROSSOVER', group: 'SET PIECES', hint: 'the road loops back over itself on a bridge (2.8 km or longer)',
     options: onOff,
-    apply: (s, v) => (v && s.length >= 2800 && !s.coast?.until ? (s.crossings = 1) : delete s.crossings),
+    apply: (s, v) => (v && s.length >= 2800 && !s.coast?.until && s.pace !== 'onsen' ? (s.crossings = 1) : delete s.crossings),
     show: (s) => yesNo(!!s.crossings),
   },
   {

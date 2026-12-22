@@ -2,13 +2,15 @@
 // of them, where the side streets meet the road, and the parked cars.
 //   deno run -A --unstable-sloppy-imports scripts/town-audit.ts [seeds per land] [land ids...]
 import { Stage } from '../src/stage.ts';
-import { specFromSeed, withLevels, biomeById } from '../src/tracks.ts';
+import { specById, specFromSeed, withLevels, biomeById } from '../src/tracks.ts';
 import { applySeason } from '../src/seasons.ts';
 import { BIOMES, ERA } from '../src/biomes.ts';
 import { hasFront, placeSlots, toWorld } from '../src/townKit.ts';
 
 const n = Number(Deno.args[0] ?? 4);
-const only = Deno.args.slice(1);
+const only = Deno.args.slice(1).filter((a) => !a.startsWith('ids='));
+/** `ids=seed:12+B19H1,...`: the flights, streets and creeks of these stages only. */
+const IDS = Deno.args.find((a) => a.startsWith('ids='))?.slice(4).split(',');
 const lands = BIOMES.filter((b) => b.era === 2 && (!only.length || only.includes(b.id)));
 for (const b of lands) {
   let plots = 0, high = 0, tall = 0, back = 0, cars = 0, km = 0, streets = 0, lift = 0;
@@ -102,6 +104,13 @@ import { TRACKS } from '../src/tracks.ts';
 
 /** Every stage to audit: the seeds per land and the fixed era-2 stages. */
 function* auditStages(): Generator<{ id: string; land: string; st: Stage }> {
+  if (IDS) {
+    for (const id of IDS) {
+      const spec = withLevels(specById(id));
+      yield { id, land: spec.biome, st: new Stage(applySeason(biomeById(spec.biome), spec.season), spec) };
+    }
+    return;
+  }
   for (const b of lands) {
     for (let k = 0; k < n; k++) {
       const spec = withLevels(specFromSeed(100 + k * 7919, { biome: b.id }, ERA));
@@ -304,6 +313,7 @@ if (creekLands.length) {
     }
     for (const t of TRACKS) if (t.biome === b.id) specs.push(withLevels(t));
   }
+  if (IDS) specs.splice(0, Infinity, ...IDS.map((id) => withLevels(specById(id))));
   let bad = 0;
   for (const sp of specs) {
     const st = new Stage(applySeason(biomeById(sp.biome), sp.season), sp);
