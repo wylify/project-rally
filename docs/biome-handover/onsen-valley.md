@@ -14,8 +14,8 @@ Round 4 (endless valleys, the last ground faults) comes first; round 3 follows a
   The hills stand well before they come in sight: over two drives no point of land within 90 % of the view distance moved.
 - **How it works:** `valleyShare` (districts.ts) says how much of a valley each metre of road is, from the seed alone.
   `RoadValley` (valley.ts) is fed the settled road in order, so the land is the same however it is reached
-  (`endless-valley.ts check` compares a road made step by step with one made at once: 0 differences on 7 roads).
-- Other parts of the road keep 420 m away from a valley's. Tunnels, fords, arches, switchbacks, aqueducts, hilltop towns and ski
+  (`endless-valley.ts check` compares a road made step by step with one made at once).
+- Other parts of the road keep 420 m away from a valley's, also when they come back that way long after. Tunnels, fords, arches, switchbacks, aqueducts, hilltop towns and ski
   runs stay out of it.
 - On hilly levels one side can still open up for a short way where the street itself climbs or drops fast.
 - Seeds to look at (endless, 12 km or more): sakura 23 (5.1-7.1 km), touge 39 (5.2-7.3), sakura 31 (9.0-10.8), sakura 47 (9.0-11.1).
@@ -25,7 +25,18 @@ Round 4 (endless valleys, the last ground faults) comes first; round 3 follows a
 `FineGround` (stonePaving.ts) now lays the very pieces that are drawn (forecourts, lanes, creek walks) over a finer grid
 and lowers each point only as far as it needs. Drawing only: the car's ground is untouched.
 
-@@GROUND@@
+Sampled with `stone-ground.ts` over 121 km of stone streets (63 km on random valley stages, 58 km on endless roads incl. valleys):
+
+| | before (82 km) | now (121 km) |
+|---|---|---|
+| Slivers of ground over paving | 183 | 1 (3 cm, endless sakura 23, sample 6164) |
+| Dips | about 6,800 places | 2, both 0.35 m, right at the limit that counts |
+
+The audit was corrected too where it cried wolf: undersides of steps, slabs and slopes inside houses are no longer counted.
+Touge seed 28, sample 2828, is gone.
+
+Found and fixed on the way: a row of market stalls and a house standing in the creek of an endless street, and
+town laid out past the finish that is never drawn.
 
 ### What it costs
 
@@ -36,7 +47,7 @@ Worst single step of work in ms, alpha8 (86c624f) against now, deno on the same 
 | Valley hills, per step | - | 0.2 |
 | One ground tile of a stone street, longest step | 40-43 | 14-21 |
 | One ground tile of a stone street, in all | 42-43 | 177-185, spread over frames |
-| Houses of 250 m of street, longest step | 23-36 (all in one frame) | about 10, one of 19 |
+| Houses of 250 m of street, longest step | 23-36 (all in one frame) | 11-14 |
 | Houses of 250 m of street, in all | 23-36 | 37-58, longer and fuller streets |
 | Whole frame of road making, worst | 40-45 | 17-25 |
 
@@ -49,12 +60,25 @@ houses can be built in steps; what is built is the same to the last number).
 
 ### Checks
 
-@@CHECKS@@
+| Check, on the final code | Result |
+|---|---|
+| tsc | clean |
+| town-audit 2: sakura, touge, ironworks, docks | 0 faults |
+| era2-check 6 | 0 fails |
+| era2-fixed verify | all match, no fixed stage moved |
+| crash-bench, trail-fingerprint | identical to `docs/baselines` |
+| era-check, fingerprint 120 (stages, and endless roads of the other lands) | identical to alpha8 |
+| endless-valley check, 7 roads made step by step and at once | same road and land, but for 3 points |
+
+The last line in full: 3 of about 33,000 points differ, by 0.2 m at most. Alpha8 has such points too (17 on sakura 1, up to 1.0 m).
+The town audits of ironworks and docks and the stage half of the ground sample ran before the last commit, which touches
+only endless Japan.
 
 ### Looked at, and not
 
 - Driven in the browser from open road through the street and out again: sakura 23 in winter, touge 39 in autumn. The car never
   left the road.
+- The browser drives were made before the last fixes to stalls, creek ends and the road past the finish.
 - Not looked at: spring and summer, night and rain, a valley with changing landscapes, a phone, low graphics.
 - The new ground was looked at in those two valleys only, not on the fixed stages.
 
