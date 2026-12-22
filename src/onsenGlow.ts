@@ -2,7 +2,7 @@
 // paving and the walls under lamps and porches, and the glow streaks of lamps
 // and lit windows mirrored in the creek and on wet stone. The houses and the
 // street (onsenHouses.ts, nipponStreet.ts) collect them while a stretch is
-// built; nippon.ts draws them as one additive mesh, one draw call per stretch.
+// built; nippon.ts draws them as one see-through mesh, one draw call per stretch.
 // Nothing here costs a light or a second look at the scene: every card is a
 // quad with a soft picture made in the shader.
 
@@ -17,8 +17,8 @@ interface Card {
   hex: number;
   /** Strength at full evening, about 0..1. */
   a: number;
-  /** 0: a round pool; 1: a streak standing in water or wet stone (wobbles, breaks up). */
-  kind: 0 | 1;
+  /** 0: a round pool on a wall; 1: a streak standing in water or wet stone (wobbles, breaks up); 2: a pool on the ground. */
+  kind: 0 | 1 | 2;
 }
 
 /** The stretch being built collects them here. */
@@ -31,7 +31,7 @@ export function evening(b: Biome): number {
 
 /** A pool of light lying on the ground round (x, y, z), `r` m wide each way. */
 export function groundPool(x: number, y: number, z: number, r: number, hex: number, a: number): void {
-  glowCards.push({ p: [[x - r, y, z + r], [x + r, y, z + r], [x + r, y, z - r], [x - r, y, z - r]], hex, a, kind: 0 });
+  glowCards.push({ p: [[x - r, y, z + r], [x + r, y, z + r], [x + r, y, z - r], [x - r, y, z - r]], hex, a, kind: 2 });
 }
 
 /** A pool on any plane, by its corners in turn. */
@@ -67,7 +67,7 @@ const vertex = /* glsl */ `
     vAt = aAt;
     vKind = aKind;
     vec3 w = position;
-    if (aKind > 0.5) {
+    if (aKind > 0.5 && aKind < 1.5) {
       // Laid out on the surface from under the light toward the eye.
       vec2 d = cameraPosition.xz - aRoot.xz;
       float l = max(length(d), 0.01);
@@ -78,6 +78,14 @@ const vertex = /* glsl */ `
     }
     vWorld = w;
     gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+    if (aKind > 0.5) {
+      // Light falls on whatever lies there: walks, steps, snow. So the card is tested as if it lay LIFT
+      // higher (same place on the screen), and does not end in a line where it dips under a raised edge.
+      float lift = aKind > 1.5 ? 0.45 : 0.1;
+      float f = clamp(lift / max(cameraPosition.y - w.y, 0.01), 0.0, 0.7);
+      vec4 q = projectionMatrix * viewMatrix * vec4(mix(w, cameraPosition, f), 1.0);
+      if (gl_Position.w > 0.1 && q.w > 0.05) gl_Position.z = q.z / q.w * gl_Position.w;
+    }
   }
 `;
 const fragment = /* glsl */ `
@@ -89,16 +97,17 @@ const fragment = /* glsl */ `
   varying vec3 vWorld;
   void main() {
     float a;
-    if (vKind > 0.5) {
+    if (vKind > 0.5 && vKind < 1.5) {
       float t = vAt.y * 0.5 + 0.5;
       // Ripples bend the streak and break it into bars.
       float x = vAt.x + 0.22 * sin(vWorld.x * 3.1 + vWorld.z * 2.3 + uTime * 1.7) + 0.13 * sin(vWorld.z * 7.3 - vWorld.x * 5.1 - uTime * 2.6);
       float bars = 0.62 + 0.38 * sin((vWorld.x + vWorld.z) * 6.0 + uTime * 2.2 + sin(vWorld.x * 2.1 - uTime) * 1.5);
       a = max(0.0, 1.0 - x * x * 1.6);
-      a *= a * smoothstep(0.0, 0.06, t) * pow(1.0 - t, 1.3) * bars * 1.7;
+      a *= a * smoothstep(0.0, 0.06, t) * pow(1.0 - t, 1.3) * bars * 1.3;
     } else {
-      a = max(0.0, 1.0 - dot(vAt, vAt));
-      a *= a;
+      // Bright in the middle without a core, running out softly to nothing.
+      float d = min(1.0, dot(vAt, vAt));
+      a = (1.0 - d) * (1.0 - d) * (1.0 - 0.35 * exp(-d * 9.0));
     }
     float dist = length(vWorld - cameraPosition);
     a *= (1.0 - fogAmount(dist, vWorld.y)) * uPower;
@@ -129,7 +138,7 @@ export function glowMesh(b: Biome): THREE.Mesh | null {
   let s = 0;
   cards.forEach((q, i) => {
     c.setHex(q.hex).multiplyScalar(q.a);
-    const r = q.kind ? roots[s++] : null;
+    const r = q.kind === 1 ? roots[s++] : null;
     for (let k = 0; k < 4; k++) {
       const o = i * 4 + k;
       // (A streak's corners are only known in the shader: its root stands for them in the bounds.)
@@ -160,7 +169,10 @@ export function glowMesh(b: Biome): THREE.Mesh | null {
     fragmentShader: retroCommon + fragment,
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    // ("Screen": light adds up toward white but never blows out, however many pools overlap.)
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcColorFactor,
     side: THREE.DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -5,
