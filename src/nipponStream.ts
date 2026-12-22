@@ -429,7 +429,8 @@ function between(h: StreamHost, apex: number): { plan: NonNullable<StreamPlan['h
       continue;
     }
     started = true;
-    mids.push({ x: mx, z: mz, y, i: a, under: false, room });
+    // (A walk on each bank, no wider than beside a street: past it a bank down or up to the road.)
+    mids.push({ x: mx, z: mz, y, i: a, under: false, room: Math.min(room, S_EDGE + S_FAR) });
     aEnd = a;
     bEnd = j;
   }
