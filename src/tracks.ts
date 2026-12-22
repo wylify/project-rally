@@ -468,6 +468,8 @@ export function referenceTime(st: Stage): number {
     vmax[i] = Math.min(47, k > 1e-4 ? Math.sqrt(lat / k) : 47);
     // Narrow bits and jumps are taken a little slower.
     if (st.hw[i] < 3) vmax[i] *= 0.95;
+    // (A stone street's pinch: 3 m between walls.)
+    if (st.hw[i] < 2 && st.pavedAt?.(i)) vmax[i] = Math.min(vmax[i], 30);
   }
   for (const j of st.jumpAt) for (let i = j - 20; i < j + 10; i++) if (i >= 0 && i < n) vmax[i] = Math.min(vmax[i], 31);
   for (const f of st.fords) for (let i = f.i - 12; i < f.i + 12; i++) if (i >= 0 && i < n) vmax[i] = Math.min(vmax[i], 22);

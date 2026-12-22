@@ -13,7 +13,7 @@
 //
 // Cross-section of the along layout, from the road's edge outwards on the creek's side (m):
 //
-//   road | walk 1.4 | kerb 0.35 | bank 1.0 \ water 2.6 / bank 1.0 | kerb 0.35 | far walk 4.0 | plots
+//   road | walk 1.0 | kerb 0.3 | bank 0.85 \ water 2.1 / bank 0.85 | kerb 0.3 | far walk 2.3 | plots
 //        |__________|__________|           \_______/           |__________|______________|
 //                               walks' level - 1.6: water, - 1.85: bed
 //
@@ -30,11 +30,11 @@ import type { FabricRoad } from './fabric';
 import type { Floor } from './townGround';
 
 /** Cross-section (m). */
-export const S_WALK = 1.4;
-export const S_KERB = 0.35;
-export const S_BANK = 1.0;
-export const S_WATER = 2.6;
-export const S_FAR = 4.0;
+export const S_WALK = 1.0;
+export const S_KERB = 0.3;
+export const S_BANK = 0.85;
+export const S_WATER = 2.1;
+export const S_FAR = 2.3;
 /** Half width of the sunken part at the walks' level (the kerbs' inner faces). */
 export const S_HALF = S_WATER / 2 + S_BANK;
 /** Centre line to the kerb's outer side. */
@@ -43,6 +43,8 @@ export const S_EDGE = S_HALF + S_KERB;
 export const S_OFF = S_WALK + S_EDGE;
 /** How much further back the plots on the creek's side stand: out to the far walk's back edge. */
 export const S_SETBACK = S_WALK + 2 * S_EDGE + S_FAR;
+/** The houses behind the far walk stand this much closer to it than others do to the road (their porches meet the walk). */
+export const S_CLOSE = 0.8;
 /** Below the walks: the water's surface and the bed. */
 export const S_DROP = 1.6;
 export const S_BED = 1.85;
@@ -54,7 +56,7 @@ export const S_FLOOR_UP = 0.12;
 export const S_CAP = 4.0;
 
 /** The strip of verge drawn behind the far walk and the caps: it covers where the drawn ground is lowered. */
-export const S_VERGE = 2.0;
+export const S_VERGE = 3.4;
 /** The same beyond a cap (a lowered grid point there reaches 7 m from the face). */
 export const S_CAP_VERGE = 3.1;
 
@@ -599,6 +601,23 @@ export function creekCovers(h: StreamHost, x: number, z: number, margin = 0): bo
   return hit;
 }
 
+/** The level of a creek's walks and caps at (x, z) (NaN off them). */
+export function creekWalkY(h: StreamHost, x: number, z: number): number {
+  const c = cacheOf(h.road);
+  let y = NaN;
+  if (!c.all.length) return y;
+  near(c, x, z, (s, t, lat) => {
+    const far = S_CAP;
+    if (t < (s.first ? -far : -0.3) || t > s.len + (s.last ? far : 0.3)) return;
+    const [left, right] = creekReach(s.run, s.k);
+    if (Math.abs(lat) < S_HALF && t >= 0 && t <= s.len) return;
+    if (lat < -right || lat > left) return;
+    const v = s.ya + ((s.yb - s.ya) * t) / s.len;
+    if (!(v >= y)) y = v;
+  });
+  return y;
+}
+
 /** Is (x, z) in the creek's channel itself (kerb to kerb, end faces to end faces), grown by `margin`? */
 export function inChannel(h: StreamHost, x: number, z: number, margin = 0): boolean {
   const c = cacheOf(h.road);
@@ -614,7 +633,7 @@ export function inChannel(h: StreamHost, x: number, z: number, margin = 0): bool
 
 /** Same as `creekCovers` (fabric.ts `blocked`: no plot, street or lane on it). */
 export function streamBlocks(h: StreamHost, x: number, z: number): boolean {
-  return creekCovers(h, x, z, 0.6);
+  return creekCovers(h, x, z, 0.3);
 }
 
 /** Extra setback for a plot facing sample i on `side` (fabric.ts). */
@@ -624,7 +643,7 @@ export function streamSetback(h: StreamHost, i: number, side: number): number {
   // Where the along creek runs, or within reach of it, the plots stand behind its far walk.
   // (Runs stay 16 m clear of the 250 m marks: never the next stretch's, not planned yet.)
   const w = Math.floor(i / SPLIT);
-  for (const k of [0, -6, 6, -12, 12]) if (Math.floor((i + k) / SPLIT) === w && alongRunAt(h, i + k)) return S_SETBACK;
+  for (const k of [0, -6, 6, -12, 12]) if (Math.floor((i + k) / SPLIT) === w && alongRunAt(h, i + k)) return S_SETBACK - S_CLOSE;
   return 0;
 }
 
@@ -690,7 +709,7 @@ export const h32 = (n: number): number => {
 };
 
 /** A footbridge's half length: from the centre line to where its deck lands on the walk. */
-export const S_BRIDGE = S_EDGE + 0.7;
+export const S_BRIDGE = S_EDGE + 0.6;
 
 /** Points of the run with a footbridge: 32 m apart at least, clear of the ends and of the kerb that gives. */
 export function creekBridges(run: CreekRun): Set<number> {

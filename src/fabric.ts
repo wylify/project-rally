@@ -820,6 +820,17 @@ export class FabricIndex {
     return false;
   }
 
+  /** The front-row plots within `margin` m of (x, z). */
+  frontsNear(x: number, z: number, margin: number): Plot[] {
+    const out: Plot[] = [];
+    if (!this.plots.length) return out;
+    for (const id of this.grid.ids({ x, z, rot: 0, hw: 0, hd: 0 }, margin)) {
+      const o = this.owners[id];
+      if (o && !('half' in o) && o.row === 0) out.push(o);
+    }
+    return out;
+  }
+
   /** Does box `b` lie on a plot, a side street or ground kept clear? */
   hits(b: Box): boolean {
     return this.grid.hits(b, 0.02);

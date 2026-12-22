@@ -100,28 +100,28 @@ export function stoneWidths(r: StoneLine, a: number, b: number, seed: number, pa
   };
   const pinchAt = (cell: number): number => {
     const c0 = cell * PINCH_EVERY;
-    if (h32(cell * 31 + seed) > 0.8) return -1;
+    if (h32(cell * 31 + seed) > 0.9) return -1;
     let best = -1;
     let score = Infinity;
     for (let i = c0 + 10; i < c0 + PINCH_EVERY - 30; i += 4) {
       if (i < 60 || i > len - 140 || keep(i)) continue;
       let ok = true;
       for (let k = i - 40; ok && k <= i + 40; k += 10) ok = paved(k);
-      for (let k = i - 28; ok && k <= i + 52; k += 4) ok = turn(k) < 0.14;
-      if (!ok || Math.abs(turnOf(r, i + 12, 44)) > 0.3) continue;
+      for (let k = i - 28; ok && k <= i + 44; k += 4) ok = turn(k) < 0.16;
+      if (!ok || Math.abs(turnOf(r, i + 8, 40)) > 0.3) continue;
       // The next bend: a slow one is braked for well before; a fast one must not follow.
-      for (let k = i + 52; k <= i + 120; k += 4) {
+      for (let k = i + 44; k <= i + 84; k += 4) {
         const t = turn(k);
         if (t < 0.22) continue;
         let most = t;
         for (let q = k; q < k + 24; q += 4) most = Math.max(most, turn(q));
-        ok = most > 0.95;
+        ok = most > 0.9;
         break;
       }
       if (!ok) continue;
       // The slow turn behind it, that the car is still picking up speed from.
       let back = -1;
-      for (let k = i - 28; k >= i - 150; k -= 4) if (turn(k) > 0.85) {
+      for (let k = i - 28; k >= i - 220; k -= 4) if (turn(k) > 0.5) {
         back = i - k;
         break;
       }
@@ -191,6 +191,9 @@ export interface StoneRoad extends StoneLine {
 /** The ground grid's points this far beyond the road's edge can still be a corner of a triangle under it. */
 const GRID_REACH = 3.6;
 
+/** How far under the street its own grid points are drawn (m). */
+const SINK = 0.25;
+
 const at = { y: 0, out: 0 };
 /** The road under (x, z) near sample i0: its height there, and how far beyond its edge the point lies. */
 function under(r: StoneRoad, i0: number, x: number, z: number): typeof at {
@@ -223,9 +226,13 @@ export function stoneGround(r: StoneRoad, i: number, k: number, x: number, z: nu
   return lerp(h, q.y, k * (1 - smoothstep(0.1, 0.5, q.out)));
 }
 
-/** The drawn terrain's height at a grid point there: never higher than the street, so no triangle rises through it. */
+/**
+ * The drawn terrain's height at a grid point there, so that no triangle rises through the street: well under it on
+ * the road (its stone covers that), and beside it no higher than leaves the triangle's edge below the road's.
+ */
 export function stoneMeshY(r: StoneRoad, i: number, k: number, x: number, z: number, y: number): number {
   const q = under(r, i, x, z);
   if (q.out > GRID_REACH) return y;
-  return lerp(y, Math.min(y, q.y - 0.03), k);
+  const most = q.out <= 0 ? -SINK : (SINK * q.out) / Math.max(0.05, GRID_REACH - q.out) - 0.03;
+  return lerp(y, Math.min(y, q.y + most), k);
 }

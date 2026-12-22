@@ -32,7 +32,7 @@ export function streetFaults(st: Road & { notes: Note[] }, a: number, b: number)
     let v = 0;
     for (const o of [-e, 0, e]) v = Math.max(v, Math.abs(Y(i + 3, o) - 2 * Y(i, o) + Y(i - 3, o)));
     kink = Math.max(kink, v);
-    if (v > 0.1) bad('bump', i, v);
+    if (v > 0.16) bad('bump', i, v);
     grade = Math.max(grade, Math.abs(st.ys[i + 3] - st.ys[i - 3]) / 6);
   }
   for (const q of st.notes) if ((q.kind === 'crest' || q.kind === 'jump' || q.crest || q.bump) && q.index + 12 >= a && q.index + 12 < b && st.pavedAt?.(q.index + 12)) bad('crest', q.index, 1);

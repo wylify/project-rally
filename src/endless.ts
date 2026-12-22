@@ -45,6 +45,7 @@ import type { MudLand, MudRoad, MudSpots } from './mud';
 import type { Aqueduct, EndProp, Junction, Pad, SkiRun } from './stage';
 import type { Hilltop } from './vistaMesh';
 import { isOld } from './nipponOld';
+import { byStone, PavedGround } from './stonePaving';
 import { levelStone, stoneGround, stoneMeshY, stoneWeights, stoneWidths } from './stoneStreet';
 import { easeFromStart, easeToGantry, forestEdgeAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { Obstacle, PaceNote, Prop, Rail, SurfaceSample, Track } from './stage';
@@ -340,7 +341,7 @@ export class EndlessTrack implements Track {
     });
     if (b.family === 'japan' && !this.pavedAt) {
       this.meshY = (x, z, y) => {
-        const s = this.stoneMesh(x, z, y);
+        const s = this.stoneMesh(x, z, y) - this.overPaving(x, z);
         return this.creekHost && creekNear(sh, x, z) ? creekMeshY(sh, x, z, s) : s;
       };
       this.pavedAt = (i) => pavedAt(sh, i);
@@ -382,6 +383,7 @@ export class EndlessTrack implements Track {
     for (const q of keeps) this.fabricIndex.keep(q);
     this.fabrics.set(k, f);
     this.fabricIndex.add(f);
+    this.paved?.forget();
     this.fabricPrev = f.plots;
     for (const n of gateCalls(f.links, (x, z) => this.nearestIndex(x, z), (i) => i < START + 60 || this.featureNotes.some((m) => m.index > i - 70 && m.index < i + 20))) this.addCall(n);
     // What the car can hit of it (townKit.ts draws the same layouts). Straight into
@@ -2434,6 +2436,15 @@ export class EndlessTrack implements Track {
     const k = i < 0 ? 0 : (this.stoneK.get(i) ?? 0);
     return k > 0 ? stoneGround(this, i, k, x, z, h) : h;
   }
+
+  /** As on stages: how far the drawn terrain would rise through the paving beside a stone street. */
+  private overPaving(x: number, z: number): number {
+    const i = this.stoneK.size ? this.nearestIndex(x, z) : -1;
+    if (i < 0 || !byStone(this, i) || this.distanceToRoad(x, z) > this.halfAt(i) + 20) return 0;
+    this.paved ??= new PavedGround(this, (px, pz) => this.stoneMesh(px, pz, this.sample('height', px, pz)));
+    return this.paved.drop(x, z);
+  }
+  private paved: PavedGround | null = null;
 
   private stoneMesh(x: number, z: number, y: number): number {
     const i = this.stoneK.size ? this.nearestIndex(x, z) : -1;
