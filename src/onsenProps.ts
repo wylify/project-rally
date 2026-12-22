@@ -8,7 +8,7 @@ import type { Plot } from './fabric';
 import { mul } from './nipponHouses';
 import { stream } from './noise';
 import { evening, groundPool, pool } from './onsenGlow';
-import { deepSnow, paperLamp, SNOW_EDGE, SNOW_TOP } from './onsenHouses';
+import { paperLamp, snowCap, snowOf } from './onsenHouses';
 import { settings } from './settings';
 import type { PropPart } from './townKit';
 import type { Kit } from './townKitMesh';
@@ -21,6 +21,7 @@ const rich = () => settings.graphics === 'high';
 export function lampPost(k: Pick<Kit, 'gb' | 'win' | 'b'>, x: number, y: number, z: number, twin: boolean): void {
   const { gb, win } = k;
   const ev = evening(k.b);
+  const snow = snowOf(k.b);
   gb.surf = SURF.STEEL;
   gb.cylinder(x, z, 0.075, y, y + 3.1, IRON, 0, 0, 5);
   gb.box(x, y + 0.22, z, 0.32, 0.44, 0.32, IRON);
@@ -34,11 +35,17 @@ export function lampPost(k: Pick<Kit, 'gb' | 'win' | 'b'>, x: number, y: number,
     for (let i = 0; i < 4; i++) {
       const [px, pz] = P[i];
       const [qx, qz] = P[(i + 1) % 4];
-      win.quad([hx + px * a, hy, z + pz * a], [hx + qx * a, hy, z + qz * a], [hx + qx * b, hy + 0.46, z + qz * b], [hx + px * b, hy + 0.46, z + pz * b], ev >= 0.3 ? 0xffdc9a : 0xe8e4d8);
+      win.quad([hx + px * a, hy, z + pz * a], [hx + qx * a, hy, z + qz * a], [hx + qx * b, hy + 0.46, z + qz * b], [hx + px * b, hy + 0.46, z + pz * b], ev >= 0.3 ? 0xf2be74 : 0xb4b2a6);
+      // The mantle in it, a small bright heart.
+      if (ev >= 0.3) win.quad([hx + px * 0.17, hy + 0.12, z + pz * 0.17], [hx + qx * 0.17, hy + 0.12, z + qz * 0.17], [hx + qx * 0.19, hy + 0.27, z + qz * 0.19], [hx + px * 0.19, hy + 0.27, z + pz * 0.19], 0xffe6b4);
       gb.tri([hx + px * 0.27, hy + 0.46, z + pz * 0.27], [hx + qx * 0.27, hy + 0.46, z + qz * 0.27], [hx, hy + 0.76, z], IRON);
-      if (deepSnow(k.b)) {
+      if (snow) {
+        // A round cap sitting on the hood.
         gb.surf = SURF.SNOW;
-        gb.tri([hx + px * 0.3, hy + 0.54, z + pz * 0.3], [hx + qx * 0.3, hy + 0.54, z + qz * 0.3], [hx, hy + 0.92, z], SNOW_TOP);
+        const R = (r: number, y: number, sx: number, sz: number): [number, number, number] => [hx + sx * r, hy + y, z + sz * r];
+        gb.quad(R(0.27, 0.47, px, pz), R(0.27, 0.47, qx, qz), R(0.31, 0.62, qx, qz), R(0.31, 0.62, px, pz), snow.lamp, snow.kl);
+        gb.quad(R(0.31, 0.62, px, pz), R(0.31, 0.62, qx, qz), R(0.17, 0.86, qx, qz), R(0.17, 0.86, px, pz), snow.top, snow.k);
+        gb.tri(R(0.17, 0.86, px, pz), R(0.17, 0.86, qx, qz), [hx, hy + 0.95, z], snow.top, snow.k);
         gb.surf = SURF.STEEL;
       }
     }
@@ -53,8 +60,8 @@ export function lampPost(k: Pick<Kit, 'gb' | 'win' | 'b'>, x: number, y: number,
   } else head(x, y + 3.1);
   if (ev >= 0.3) {
     const c = gb.world([x, y + 0.1, z]);
-    groundPool(c[0], c[1], c[2], 4.6, 0xffa850, 0.4);
-    groundPool(c[0], c[1] + 0.02, c[2], 1.9, 0xffc070, 0.35);
+    groundPool(c[0], c[1], c[2], 5.0, 0xff9a3c, 0.46);
+    groundPool(c[0], c[1] + 0.02, c[2], 2.4, 0xffb058, 0.2);
   }
 }
 
@@ -73,10 +80,8 @@ export function kerbLight(k: Pick<Kit, 'gb' | 'win' | 'b'>, x: number, y: number
     win.quad([x + ax, y + 0.14, z + az], [x + bx, y + 0.14, z + bz], [x + bx, y + 0.34, z + bz], [x + ax, y + 0.34, z + az], on ? 0xe8a050 : 0xb8b0a0);
   }
   gb.quad([x - 0.19, y + 0.35, z + 0.19], [x + 0.19, y + 0.35, z + 0.19], [x + 0.19, y + 0.35, z - 0.19], [x - 0.19, y + 0.35, z - 0.19], 0x7a746a);
-  if (deepSnow(k.b)) {
-    gb.surf = SURF.SNOW;
-    gb.box(x, y + 0.43, z, 0.34, 0.16, 0.34, SNOW_EDGE, SNOW_TOP);
-  }
+  const snow = snowOf(k.b);
+  if (snow) snowCap(gb, snow, x, y + 0.35, z, 0.38, 0.38, 0.24);
 }
 
 export type WalkThing = 'bench' | 'barrels' | 'planter' | 'stall' | 'steambox';
@@ -87,18 +92,16 @@ export const WALK_LEN: Record<WalkThing, number> = { bench: 1.7, barrels: 1.8, p
 export function walkThing(k: Pick<Kit, 'gb' | 'win' | 'b'>, kind: WalkThing, r: () => number): void {
   const { gb, win } = k;
   const ev = evening(k.b);
-  const snow = deepSnow(k.b);
-  const cap = (x: number, y: number, z: number, w: number, d: number, h = 0.16) => {
-    if (!snow) return;
-    gb.surf = SURF.SNOW;
-    gb.box(x, y + h / 2, z, w, h, d, SNOW_EDGE, SNOW_TOP);
+  const snow = snowOf(k.b);
+  const cap = (x: number, y: number, z: number, w: number, d: number, h = 0.28) => {
+    if (snow) snowCap(gb, snow, x, y, z, w, d, h);
   };
   switch (kind) {
     case 'bench':
       gb.surf = SURF.BOARDS;
       gb.box(0, 0.42, 0, 1.6, 0.08, 0.5, 0x6a4a30);
       for (const s of [-1, 1]) gb.box(s * 0.65, 0.19, 0, 0.1, 0.38, 0.42, 0x3a2a20);
-      if (snow) cap(0, 0.46, 0, 1.62, 0.52, 0.2);
+      if (snow) cap(0, 0.46, 0, 1.64, 0.54, 0.32);
       else {
         gb.surf = SURF.PLASTER;
         gb.box(0, 0.475, 0, 1.2, 0.03, 0.52, 0xb0302a);
@@ -138,14 +141,16 @@ export function walkThing(k: Pick<Kit, 'gb' | 'win' | 'b'>, kind: WalkThing, r: 
       }
       if (snow) {
         gb.surf = SURF.SNOW;
-        gb.quad([-w / 2 - 0.12, 2.18, 0.72], [w / 2 + 0.12, 2.18, 0.72], [w / 2 + 0.12, 2.6, -0.5], [-w / 2 - 0.12, 2.6, -0.5], SNOW_TOP);
-        gb.quad([-w / 2 - 0.12, 1.98, 0.8], [w / 2 + 0.12, 1.98, 0.8], [w / 2 + 0.12, 2.18, 0.72], [-w / 2 - 0.12, 2.18, 0.72], SNOW_EDGE);
+        const e = w / 2 + 0.14;
+        const L: [number, number][] = [[1.94, 0.78], [2.1, 0.92], [2.28, 0.9], [2.38, 0.72], [2.72, -0.5]];
+        for (let i = 0; i < 4; i++) gb.quad([-e, ...L[i]], [e, ...L[i]], [e, ...L[i + 1]], [-e, ...L[i + 1]], i > 1 ? snow.top : i ? snow.edge : snow.lamp, i > 1 ? snow.k : i ? snow.ke : snow.kl);
+        for (const s of [-1, 1]) gb.quad([s * e, 1.94, 0.78], [s * e, 2.38, 0.72], [s * e, 2.72, -0.5], [s * e, 2.36, -0.5], snow.edge, snow.ke);
       }
       paperLamp(k, -w / 2 + 0.2, 1.6, 0.7, true);
       paperLamp(k, w / 2 - 0.2, 1.6, 0.7, true);
       if (ev >= 0.3) {
         const c = gb.world([0, 0.1, 1.1]);
-        groundPool(c[0], c[1], c[2], 2.4, 0xff9c44, 0.4);
+        groundPool(c[0], c[1], c[2], 2.6, 0xff9434, 0.38);
       }
       break;
     }
@@ -157,7 +162,7 @@ export function drawOnsenProp(k: Kit, p: Plot, q: PropPart): boolean {
   const { gb, win } = k;
   const r = stream(q.seed, PROP_SALT);
   const ev = evening(k.b);
-  const snow = deepSnow(k.b);
+  const snow = snowOf(k.b);
   void p;
   switch (q.kind as string) {
     case 'gaslamp':
@@ -171,15 +176,12 @@ export function drawOnsenProp(k: Kit, p: Plot, q: PropPart): boolean {
       for (const y of [0.45, h * 0.55, h - 0.2]) gb.box(0, y, 0.06, q.w, 0.08, 0.06, 0x4a3a24);
       gb.surf = SURF.TILES;
       gb.box(0, h + 0.08, 0, q.w, 0.14, 0.5, 0x3a3e44);
-      if (snow) {
-        gb.surf = SURF.SNOW;
-        gb.box(0, h + 0.32, 0, q.w, 0.36, 0.62, SNOW_EDGE, SNOW_TOP);
-      }
+      if (snow) snowCap(gb, snow, 0, h + 0.14, 0, q.w, 0.6, 0.42);
       win.surf = SURF.PLASTER;
       win.box(0, 0.16, 0.35, 0.3, 0.2, 0.16, ev >= 0.3 ? 0xffcc80 : 0xd8d0bc);
       if (ev >= 0.3) {
         const e = Math.max(q.w / 2, 0.8);
-        pool([gb.world([-e, -0.9, 0.12]), gb.world([e, -0.9, 0.12]), gb.world([e, h * 0.95, 0.12]), gb.world([-e, h * 0.95, 0.12])], 0xffa850, 0.7);
+        pool([gb.world([-e, -0.9, 0.12]), gb.world([e, -0.9, 0.12]), gb.world([e, h * 0.95, 0.12]), gb.world([-e, h * 0.95, 0.12])], 0xffa850, 0.5);
       }
       return true;
     }
@@ -209,15 +211,17 @@ function drawSteamBox(k: Pick<Kit, 'gb'>, w: number, d: number): void {
 
 function drawPlanter(k: Pick<Kit, 'gb' | 'b'>, w: number, d: number, r: () => number): void {
   const { gb } = k;
-  const snow = deepSnow(k.b);
+  const snow = snowOf(k.b);
   gb.surf = SURF.BOARDS;
   gb.box(0, 0.2, 0, w, 0.4, d, 0x5a4230);
-  gb.surf = snow ? SURF.SNOW : SURF.GRAIN;
   const leaf = k.b.season === 'autumn' ? 0x9a5a2a : k.b.season === 'winter' ? 0x3a5a3a : 0x4a7a36;
   const n = rich() ? 3 : 1;
   for (let i = 0; i < n; i++) {
     const x = (i - (n - 1) / 2) * (w / n);
     const s = 0.3 + r() * 0.22;
-    gb.box(x, 0.4 + s * 0.6, 0, s, s * 1.2, s * 0.9, mul(leaf, 0.85 + r() * 0.3), snow ? SNOW_TOP : leaf);
+    const c = mul(leaf, 0.85 + r() * 0.3);
+    gb.surf = SURF.GRAIN;
+    gb.box(x, 0.4 + s * 0.6, 0, s, s * 1.2, s * 0.9, c, leaf);
+    if (snow) snowCap(gb, snow, x, 0.4 + s * 1.15, 0, s * 1.15, s * 1.05, 0.2);
   }
 }

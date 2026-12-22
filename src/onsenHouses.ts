@@ -29,6 +29,8 @@ import type { Kit } from './townKitMesh';
 
 const SHAPE_SALT = 0x3f27a9c1;
 const LIGHT_SALT = 0x61d80b57;
+/** What was added later (blinds, wall finishes, dressed sides), so the shapes stay as they were. */
+const DRESS_SALT = 0x4be2917d;
 
 type V3 = [number, number, number];
 /** A wall as a plane: u along it (from its middle), y up, o out of it. */
@@ -54,6 +56,71 @@ export function deepSnow(b: Biome): boolean {
   return b.groundKind === 'snow';
 }
 
+/** The deep snow's colours: white on top, blue in its shade; its lips warm over the lamps in the evening. */
+export interface Snow {
+  top: number;
+  edge: number;
+  /** Lips and heaps right by the lamps. */
+  lamp: number;
+  k: number;
+  ke: number;
+  kl: number;
+}
+export function snowOf(b: Biome): Snow | null {
+  if (!deepSnow(b)) return null;
+  const ev = evening(b);
+  // (The night's light is a tenth of the day's and deep blue: snow keeps more of it than anything else, and
+  // stays paler than the sky.)
+  const n = Math.max(0, ev - 0.5) * 2;
+  const k = 1.1 + 0.86 * n;
+  return {
+    top: mixc(0xfbfcff, 0xffe6c0, n),
+    edge: mixc(0xd6e4f8, 0xf0dcc4, n),
+    lamp: ev >= 0.3 ? 0xffb670 : 0xd6e4f8,
+    k,
+    ke: k * 0.94,
+    kl: ev >= 0.3 ? 1 + 4.2 * n + 0.8 * ev : k * 0.94,
+  };
+}
+
+/**
+ * Snow lying along a line from A to B (rails, posts, kerbs, parapets, benches), `half` wide each way and
+ * `th` deep: bulging a little over what carries it, round on top and at the ends. `world`: the points
+ * are the world's, not the builder's frame's.
+ */
+export function snowRoll(g: GB, S: Snow, A: V3, B: V3, half: number, th: number, world = false, ends = true): void {
+  g.surf = SURF.SNOW;
+  const dx = B[0] - A[0];
+  const dz = B[2] - A[2];
+  const l = Math.hypot(dx, dz) || 1;
+  const ux = dx / l;
+  const uz = dz / l;
+  const cut = ends ? Math.min(half * 0.55, l * 0.3) : 0;
+  const prof = rich()
+    ? [[1, 0, 0], [1.14, 0.42, 0], [0.62, 1, 1], [-0.62, 1, 1], [-1.14, 0.42, 0], [-1, 0, 0]]
+    : [[1.08, 0, 0], [0.62, 1, 1], [-0.62, 1, 1], [-1.08, 0, 0]];
+  const at = (P: V3, s: number) => prof.map(([a, y, c]): V3 => [P[0] - uz * a * half + ux * s * c * cut, P[1] + y * th, P[2] + ux * a * half + uz * s * c * cut]);
+  const a = at(A, 1);
+  const b = at(B, -1);
+  const q = (p0: V3, p1: V3, p2: V3, p3: V3, hex: number, k: number) => (world ? g.quadW(p0, p1, p2, p3, hex, k) : g.quad(p0, p1, p2, p3, hex, k));
+  const n = prof.length;
+  for (let i = 0; i + 1 < n; i++) {
+    const low = i === 0 || i === n - 2;
+    q(a[i], b[i], b[i + 1], a[i + 1], low ? S.edge : S.top, low ? S.ke : S.k);
+  }
+  if (!ends) return;
+  for (let i = 0; i < n / 2 - 1; i++) {
+    const j = n - 1 - i;
+    q(b[i], b[j], b[j - 1], b[i + 1], i ? S.top : S.edge, i ? S.k : S.ke);
+    q(a[j], a[i], a[i + 1], a[j - 1], i ? S.top : S.edge, i ? S.k : S.ke);
+  }
+}
+/** A round cap of snow on something `w` × `d` whose top is at y. */
+export function snowCap(g: GB, S: Snow, x: number, y: number, z: number, w: number, d: number, th: number): void {
+  if (w >= d) snowRoll(g, S, [x - w / 2, y, z], [x + w / 2, y, z], d / 2, th);
+  else snowRoll(g, S, [x, y, z - d / 2], [x, y, z + d / 2], w / 2, th);
+}
+
 // ------------------------------------------------------------------ pieces on a wall
 
 function rect(g: GB, f: Face, u0: number, y0: number, u1: number, y1: number, o: number, hex: number, k = 1): void {
@@ -72,16 +139,30 @@ function vbar(g: GB, f: Face, u0: number, u1: number, y0: number, y1: number, o0
   g.quad(f(u1, y0, o1), f(u1, y0, o0), f(u1, y1, o0), f(u1, y1, o1), hex, 0.88);
 }
 
-/** Snow lying on a slope from (yIn, oIn) down to (yOut, oOut): thick, its edge rounded over the eave, icicles under it. */
-function snowSlab(g: GB, f: Face, u0: number, u1: number, yIn: number, oIn: number, yOut: number, oOut: number, th: number, r: () => number): void {
+/** How the edge of a snow sheet swells and thins along the eave (about 0.8 to 1.2). */
+const lump = (u: number) => 1 + 0.13 * Math.sin(u * 2.3) + 0.08 * Math.sin(u * 5.1 + 1);
+
+/**
+ * Snow lying on a slope from (yIn, oIn) down to (yOut, oOut): thick, its edge swelling over the eave and
+ * hanging a little below it, icicles under it. `lamp`: lanterns hang right under it.
+ */
+function snowSlab(g: GB, S: Snow, f: Face, u0: number, u1: number, yIn: number, oIn: number, yOut: number, oOut: number, th: number, r: () => number, lamp = false): void {
   g.surf = SURF.SNOW;
-  const o1 = oOut + th * 0.45;
-  g.quad(f(u0, yOut + th * 0.8, oOut), f(u1, yOut + th * 0.8, oOut), f(u1, yIn + th, oIn), f(u0, yIn + th, oIn), SNOW_TOP);
-  g.quad(f(u0, yOut + th * 0.25, o1), f(u1, yOut + th * 0.25, o1), f(u1, yOut + th * 0.8, oOut), f(u0, yOut + th * 0.8, oOut), SNOW_TOP, 0.97);
-  g.quad(f(u0, yOut - th * 0.22, oOut), f(u1, yOut - th * 0.22, oOut), f(u1, yOut + th * 0.25, o1), f(u0, yOut + th * 0.25, o1), SNOW_EDGE, 0.86);
-  for (const [u, s] of [[u0, -1], [u1, 1]] as const) {
-    void s;
-    g.quad(f(u, yOut - th * 0.22, oOut), f(u, yOut + th * 0.8, oOut), f(u, yIn + th, oIn), f(u, yIn, oIn), SNOW_EDGE, 0.92);
+  const n = rich() ? Math.max(1, Math.round((u1 - u0) / 2.1)) : 1;
+  const prof = (u: number): V3[] => {
+    const m = n > 1 ? lump(u + yOut * 3) : 1;
+    return [f(u, yOut - th * 0.3 * m, oOut - 0.03), f(u, yOut + th * 0.12, oOut + th * 0.42 * m), f(u, yOut + th * 0.62, oOut + th * 0.4 * m), f(u, yOut + th * 1.02, oOut), f(u, yIn + th, oIn)];
+  };
+  let a = prof(u0);
+  const first = a;
+  for (let i = 1; i <= n; i++) {
+    const b = prof(u0 + ((u1 - u0) * i) / n);
+    for (let j = 0; j < 4; j++) g.quad(a[j], b[j], b[j + 1], a[j + 1], j < 2 && lamp ? S.lamp : j < 2 ? S.edge : S.top, j === 0 ? (lamp ? S.kl : S.ke * 0.92) : j === 1 ? (lamp ? S.ke + (S.kl - S.ke) * 0.35 : S.ke) : S.k);
+    a = b;
+  }
+  for (const [e, u] of [[first, u0], [a, u1]] as const) {
+    g.quad(e[0], e[3], e[4], f(u, yIn, oIn), S.edge, S.ke);
+    g.quad(e[0], e[1], e[2], e[3], S.edge, S.ke);
   }
   if (!rich()) return;
   // Icicles: a few long, most short, in bunches.
@@ -93,14 +174,14 @@ function snowSlab(g: GB, f: Face, u0: number, u1: number, yIn: number, oIn: numb
 }
 
 /** A tiled eave over a floor, sloping out from (y, 0) to `out`, its rafters' dark underside showing. */
-function eave(k: Kit, f: Face, u0: number, u1: number, y: number, out: number, drop: number, roof: number, snow: boolean, r: () => number): void {
+function eave(k: Kit, f: Face, u0: number, u1: number, y: number, out: number, drop: number, roof: number, snow: Snow | null, r: () => number, lamp = false): void {
   const { gb } = k;
   gb.surf = SURF.TILES;
   gb.quad(f(u0, y - drop, out), f(u1, y - drop, out), f(u1, y, 0), f(u0, y, 0), roof);
   gb.surf = SURF.TIMBER;
   gb.quad(f(u0, y - 0.1, 0), f(u1, y - 0.1, 0), f(u1, y - drop - 0.1, out), f(u0, y - drop - 0.1, out), 0x2c201a);
   rect(gb, f, u0, y - drop - 0.1, u1, y - drop + 0.02, out, mul(roof, 0.55));
-  if (snow) snowSlab(gb, f, u0, u1, y, 0, y - drop, out, 0.24, r);
+  if (snow) snowSlab(gb, snow, f, u0, u1, y, 0, y - drop, out, 0.4, r, lamp);
 }
 
 /** Which windows are lit: rooms of two or three bays together, not each pane for itself. */
@@ -155,15 +236,15 @@ function slats(k: Kit, f: Face, u0: number, u1: number, y0: number, y1: number, 
 }
 
 /** A balcony: deck, rail, balusters (or a boarded parapet), posts up to the eave over it. */
-function gallery(k: Kit, f: Face, u0: number, u1: number, y: number, out: number, up: number, wood: number, boarded: boolean, snow: boolean): void {
+function gallery(k: Kit, f: Face, u0: number, u1: number, y: number, out: number, up: number, wood: number, boarded: boolean, snow: Snow | null): void {
   const { gb } = k;
   gb.surf = SURF.BOARDS;
   hbar(gb, f, u0, u1, y - 0.1, y + 0.04, 0, out, mul(wood, 1.15));
   gb.surf = SURF.TIMBER;
   hbar(gb, f, u0, u1, y + 0.88, y + 0.96, out - 0.09, out, wood);
   if (snow) {
-    gb.surf = SURF.SNOW;
-    hbar(gb, f, u0, u1, y + 0.96, y + 1.07, out - 0.12, out + 0.03, SNOW_EDGE, SNOW_TOP);
+    // (f may be any wall of the house: A and B in the order that keeps the roll the right way round.)
+    snowRoll(gb, snow, f(u0, y + 0.95, out - 0.045), f(u1, y + 0.95, out - 0.045), 0.1, 0.2);
     gb.surf = SURF.TIMBER;
   }
   if (boarded) {
@@ -210,7 +291,7 @@ function bladeSign(k: Kit, f: Face, u: number, y0: number, y1: number, o: number
   const w = 0.62;
   const t = 0.13;
   const hex = pick(r, SIGN);
-  const lit = ev >= 0.3 ? hex : mixc(hex, 0x9a9282, 0.6);
+  const lit = ev >= 0.3 ? mixc(hex, 0xe0a050, 0.45) : mixc(hex, 0x9a9282, 0.6);
   win.surf = SURF.PLASTER;
   const c = o + 0.12 + w / 2;
   // The two broad sides face up and down the street.
@@ -230,7 +311,7 @@ function bladeSign(k: Kit, f: Face, u: number, y0: number, y1: number, o: number
 export function paperLamp(k: Pick<Kit, 'gb' | 'win' | 'b'>, x: number, y: number, z: number, red: boolean, s = 1): void {
   const { gb, win } = k;
   const on = evening(k.b) >= 0.3;
-  const hex = red ? (on ? 0xff6432 : 0xc83a2a) : on ? 0xffd694 : 0xece2cc;
+  const hex = red ? (on ? 0xf0582c : 0xc83a2a) : on ? 0xf4bc6e : 0xc8bca4;
   win.surf = SURF.PLASTER;
   const w = 0.17 * s;
   const h = 0.27 * s;
@@ -238,7 +319,11 @@ export function paperLamp(k: Pick<Kit, 'gb' | 'win' | 'b'>, x: number, y: number
   for (let i = 0; i < 4; i++) {
     const [ax, az] = P[i];
     const [bx, bz] = P[(i + 1) % 4];
-    win.quad([x + ax, y - h, z + az], [x + bx, y - h, z + bz], [x + bx, y + h, z + bz], [x + ax, y + h, z + az], hex, i % 2 ? 1 : 0.92);
+    // Brightest low, where the flame is, fading up the paper.
+    const kk = i % 2 ? 1 : 0.92;
+    const m = y - h * 0.1;
+    win.quad([x + ax, y - h, z + az], [x + bx, y - h, z + bz], [x + bx, m, z + bz], [x + ax, m, z + az], hex, kk);
+    win.quad([x + ax, m, z + az], [x + bx, m, z + bz], [x + bx, y + h, z + bz], [x + ax, y + h, z + az], hex, kk * (on ? 0.68 : 0.94));
   }
   gb.surf = SURF.GRAIN;
   for (const s1 of [-1, 1]) gb.quad([x - w * 0.8, y + s1 * h * 1.02, z + w * 0.8], [x + w * 0.8, y + s1 * h * 1.02, z + w * 0.8], [x + w * 0.8, y + s1 * h * 1.02, z - w * 0.8], [x - w * 0.8, y + s1 * h * 1.02, z - w * 0.8], 0x1e1a18);
@@ -247,7 +332,7 @@ export function paperLamp(k: Pick<Kit, 'gb' | 'win' | 'b'>, x: number, y: number
 // ------------------------------------------------------------------ roofs
 
 /** A roof over [x0, x1] × [z0, z1] with its eaves at y: hipped, sagging slopes, corners turned up a little. */
-function hip(g: GB, x0: number, x1: number, z0: number, z1: number, y: number, rise: number, curl: number, hex: number, surf: Surf, lift = 0): void {
+function hip(g: GB, x0: number, x1: number, z0: number, z1: number, y: number, rise: number, curl: number, hex: number, surf: Surf, lift = 0, k = 1): void {
   g.surf = surf;
   const cx = (x0 + x1) / 2;
   const cz = (z0 + z1) / 2;
@@ -273,14 +358,14 @@ function hip(g: GB, x0: number, x1: number, z0: number, z1: number, y: number, r
   for (let j = 0; j < 2; j++)
     for (let i = 0; i < 12; i++) {
       const n = (i + 1) % 12;
-      g.quad(R[j][i], R[j][n], R[j + 1][n], R[j + 1][i], hex, Math.floor(i / 3) % 2 ? 0.88 : 1);
+      g.quad(R[j][i], R[j][n], R[j + 1][n], R[j + 1][i], hex, Math.floor(i / 3) % 2 ? 0.88 * k : k);
     }
 }
 
 interface RoofLook {
   tile: number;
   soffit: number;
-  snow: boolean;
+  snow: Snow | null;
   r: () => number;
 }
 
@@ -295,8 +380,9 @@ function hipRoof(g: GB, x0: number, x1: number, z0: number, z1: number, y: numbe
   const hz = (a[3] - a[2]) / 2;
   const len = Math.abs(hx - hz);
   if (L.snow) {
-    snowRim(g, a[0], a[1], a[2], a[3], y, 0.42, L.r);
-    hip(g, ...a, y, rise * 0.96, 0.1, SNOW_TOP, SURF.SNOW, 0.36);
+    const th = Math.min(0.62, 0.3 + rise * 0.16);
+    snowRim(g, L.snow, a[0], a[1], a[2], a[3], y, th, L.r);
+    hip(g, ...a, y, rise * 0.94, 0, L.snow.top, SURF.SNOW, th, L.snow.k);
     return;
   }
   g.surf = SURF.TILES;
@@ -322,17 +408,14 @@ function rim(g: GB, x0: number, x1: number, z0: number, z1: number, y0: number, 
 }
 
 /** The soft edge of the snow round an eave, and icicles along the front. */
-function snowRim(g: GB, x0: number, x1: number, z0: number, z1: number, y: number, th: number, r: () => number): void {
+function snowRim(g: GB, S: Snow, x0: number, x1: number, z0: number, z1: number, y: number, th: number, r: () => number): void {
   g.surf = SURF.SNOW;
-  rim(g, x0, x1, z0, z1, y - 0.06, y + th * 0.55, 0.12, SNOW_EDGE);
-  // From the bulge back up to the sheet over it.
-  const a = [x0 - 0.12, x1 + 0.12, z0 - 0.12, z1 + 0.12];
-  const y0 = y + th * 0.55;
-  const y1 = y + th * 0.9;
-  g.quad([a[0], y0, a[3]], [a[1], y0, a[3]], [x1, y1, z1], [x0, y1, z1], SNOW_TOP, 0.97);
-  g.quad([a[1], y0, a[3]], [a[1], y0, a[2]], [x1, y1, z0], [x1, y1, z1], SNOW_TOP, 0.94);
-  g.quad([a[1], y0, a[2]], [a[0], y0, a[2]], [x0, y1, z0], [x1, y1, z0], SNOW_TOP, 0.9);
-  g.quad([a[0], y0, a[2]], [a[0], y0, a[3]], [x0, y1, z1], [x0, y1, z0], SNOW_TOP, 0.94);
+  const R = ([[-0.12, 0], [0.12 * th, 0.36 * th], [0.62 * th, 0.36 * th], [th, 0]] as const).map(([dy, o]): V3[] => [[x0 - o, y + dy, z1 + o], [x1 + o, y + dy, z1 + o], [x1 + o, y + dy, z0 - o], [x0 - o, y + dy, z0 - o]]);
+  for (let j = 0; j < 3; j++)
+    for (let i = 0; i < 4; i++) {
+      const n = (i + 1) % 4;
+      g.quad(R[j][i], R[j][n], R[j + 1][n], R[j + 1][i], j === 2 ? S.top : S.edge, (j === 2 ? S.k : S.ke * (j ? 1 : 0.92)) * (i ? 0.95 : 1));
+    }
   if (!rich()) return;
   g.surf = SURF.GRAIN;
   for (let x = x0 + 0.2; x < x1; x += 0.25 + r() * 0.6) {
@@ -374,6 +457,16 @@ function gableRoof(k: Kit, x0: number, x1: number, z0: number, z1: number, y: nu
     }
   g.surf = SURF.PLASTER;
   for (const s of [-1, 1]) g.tri(P(s * A, y, S), P(s * A, y, -S), P(s * A, top, 0), wall, 0.96);
+  if (ridgeX && rise > 1) {
+    // The side gables: a beam at their foot, a post and struts.
+    g.surf = SURF.TIMBER;
+    for (const s of [-1, 1]) {
+      const f: Face = (u, yy, o) => [cx + s * (A + o), yy, cz - s * u];
+      rect(g, f, -S, y - 0.1, S, y + 0.08, 0.04, wood);
+      rect(g, f, -0.08, y, 0.08, top - 0.12, 0.04, wood);
+      rect(g, f, -S * 0.5, y + rise * 0.42, S * 0.5, y + rise * 0.5, 0.035, wood);
+    }
+  }
   if (!ridgeX) {
     // The gable to the street: tie beam, king post, struts, a lit lattice window.
     const f: Face = (u, yy, o) => [cx + u, yy, z1 + o];
@@ -388,17 +481,37 @@ function gableRoof(k: Kit, x0: number, x1: number, z0: number, z1: number, y: nu
     for (const u of [-0.3, -0.15, 0.15, 0.3]) rect(g, f, u * S - 0.03, y + 0.3, u * S + 0.03, m - 0.16, 0.055, wood);
   }
   if (L.snow) {
-    const th = 0.4;
+    const th = Math.min(0.6, 0.3 + S * 0.09);
+    const T = L.snow;
     g.surf = SURF.SNOW;
-    const o1 = S + over + 0.14;
+    const e = E + 0.1;
+    // The ridge is rounded off: a shoulder either side of it.
+    const sh = Math.min(0.5, S * 0.3);
+    const ys = top - (sh * (top - ye)) / (S + over) + th;
     for (const s of [-1, 1]) {
-      const kk = s > 0 ? 1 : 0.92;
+      const kk = s > 0 ? 1 : 0.93;
       const Q = (a: V3, b: V3, c: V3, d: V3, hex: number, m: number) => (s > 0 ? q(a, b, c, d, hex, m) : q(b, a, d, c, hex, m));
-      const e = E + 0.05;
-      Q(P(-e, ye + th * 0.85, s * (S + over)), P(e, ye + th * 0.85, s * (S + over)), P(e, top + th * 0.9, 0), P(-e, top + th * 0.9, 0), SNOW_TOP, kk);
-      Q(P(-e, ye + th * 0.4, s * o1), P(e, ye + th * 0.4, s * o1), P(e, ye + th * 0.85, s * (S + over)), P(-e, ye + th * 0.85, s * (S + over)), SNOW_TOP, 0.97 * kk);
-      Q(P(-e, ye - 0.06, s * (S + over + 0.04)), P(e, ye - 0.06, s * (S + over + 0.04)), P(e, ye + th * 0.4, s * o1), P(-e, ye + th * 0.4, s * o1), SNOW_EDGE, 0.88 * kk);
-      for (const t of [-1, 1]) g.quad(P(t * e, ye - 0.04, s * (S + over)), P(t * e, ye + th * 0.85, s * (S + over)), P(t * e, top + th * 0.9, 0), P(t * e, top - 0.02, 0), SNOW_EDGE, 0.94);
+      const O = S + over;
+      Q(P(-e, ye + th, s * O), P(e, ye + th, s * O), P(e, ys, s * sh), P(-e, ys, s * sh), T.top, T.k * kk);
+      Q(P(-e, ys, s * sh), P(e, ys, s * sh), P(e, ys + 0.07, 0), P(-e, ys + 0.07, 0), T.top, T.k);
+      // The lip: swelling out over the eave and hanging below it.
+      const n = rich() && ridgeX && s > 0 ? Math.max(1, Math.round(e / 1.1)) : 1;
+      const lip = (a: number): V3[] => {
+        const m = n > 1 ? lump(a) : 1;
+        return [P(a, ye - 0.16 * m, s * (O + 0.02)), P(a, ye + th * 0.12, s * (O + th * 0.38 * m)), P(a, ye + th * 0.62, s * (O + th * 0.36 * m)), P(a, ye + th, s * O)];
+      };
+      let a = lip(-e);
+      for (let i = 1; i <= n; i++) {
+        const b = lip(-e + (2 * e * i) / n);
+        for (let j = 0; j < 3; j++) Q(a[j], b[j], b[j + 1], a[j + 1], j === 2 ? T.top : T.edge, (j === 2 ? T.k : T.ke * (j ? 1 : 0.92)) * kk);
+        a = b;
+      }
+      for (const t of [-1, 1]) {
+        const c = lip(t * e);
+        g.quad(c[0], c[3], P(t * e, ys, s * sh), P(t * e, top - 0.1, 0), T.edge, T.ke);
+        g.quad(c[0], c[1], c[2], c[3], T.edge, T.ke);
+        g.tri(P(t * e, ys, s * sh), P(t * e, ys + 0.07, 0), P(t * e, top - 0.1, 0), T.edge, T.ke);
+      }
     }
     if (rich() && ridgeX) {
       g.surf = SURF.GRAIN;
@@ -419,7 +532,7 @@ function gableRoof(k: Kit, x0: number, x1: number, z0: number, z1: number, y: nu
 }
 
 /** A curved porch roof (karahafu) over the door: bell-shaped to the street, on two posts. */
-function karahafu(k: Kit, u: number, zf: number, w: number, out: number, y: number, wood: number, tile: number, snow: boolean, r: () => number): void {
+function karahafu(k: Kit, u: number, zf: number, w: number, out: number, y: number, wood: number, tile: number, snow: Snow | null, r: () => number): void {
   const { gb: g } = k;
   const n = rich() ? 10 : 6;
   const prof = (t: number) => y + 0.62 * Math.pow(0.5 + 0.5 * Math.cos(Math.PI * t), 0.8) + 0.16 * Math.pow(Math.abs(t), 5);
@@ -438,8 +551,11 @@ function karahafu(k: Kit, u: number, zf: number, w: number, out: number, y: numb
     g.quad([X(a), ya - 0.1, zf], [X(b), yb - 0.1, zf], [X(b), yb - 0.1, zf + out], [X(a), ya - 0.1, zf + out], mul(wood, 1.2));
     if (snow) {
       g.surf = SURF.SNOW;
-      g.quad([X(a), ya + 0.42, zf + out], [X(b), yb + 0.42, zf + out], [X(b), yb + 0.46, zf], [X(a), ya + 0.46, zf], SNOW_TOP);
-      g.quad([X(a), ya + 0.08, zf + out + 0.1], [X(b), yb + 0.08, zf + out + 0.1], [X(b), yb + 0.42, zf + out], [X(a), ya + 0.42, zf + out], SNOW_EDGE, 0.95);
+      const m = (o: number, h: number, t: number, yy: number): V3 => [X(t) + t * 0.06, yy + h, zf + out + o];
+      const lip: [number, number][] = [[0.04, 0.02], [0.2, 0.2], [0.16, 0.44], [-0.04, 0.6]];
+      for (let j = 0; j < 3; j++) g.quad(m(...lip[j], a, ya), m(...lip[j], b, yb), m(...lip[j + 1], b, yb), m(...lip[j + 1], a, ya), j === 2 ? snow.top : j ? snow.edge : snow.lamp, j === 2 ? snow.k : j ? snow.ke : snow.kl);
+      g.quad(m(-0.04, 0.6, a, ya), m(-0.04, 0.6, b, yb), [X(b), yb + 0.62, zf], [X(a), ya + 0.62, zf], snow.top, snow.k);
+      for (const [t, yy, i0] of [[a, ya, 0], [b, yb, n - 1]] as const) if (i === i0) g.quad(m(0.04, 0.02, t, yy), m(-0.04, 0.6, t, yy), [X(t), yy + 0.62, zf], [X(t), yy, zf], snow.edge, snow.ke);
     }
   }
   void r;
@@ -475,38 +591,49 @@ function entrance(k: Kit, f: Face, u: number, w: number, noren: number, light: n
 
 // ------------------------------------------------------------------ the houses
 
-/** The two streams of a house, its lamps and its colours. */
-function setUp(k: Kit, bp: BuildingPart, look: OnsenLook) {
+/** Wall finishes: the house's own plaster (0 here), dark boards, ochre, clay red, tea green. */
+const FINISH: ('own' | 'boards' | number)[] = ['own', 'boards', 0xd8b880, 'own', 0xb87a5c, 'boards', 'own', 0xb4b496];
+
+/** The streams of a house, its lamps and its colours. */
+function setUp(k: Kit, p: Plot, bp: BuildingPart, look: OnsenLook) {
   const r = stream(bp.seed, SHAPE_SALT);
   const lamps: Lamps = { ev: evening(k.b), l: stream(bp.seed, LIGHT_SALT) };
   const wood = pick(r, WOOD);
   const plaster = look === 'village' && r() < 0.4 ? 0xd8c8a4 : pick(r, PLASTER);
   const tile = look === 'village' && r() < 0.55 ? pick(r, RUST) : pick(r, TILE);
-  return { r, lamps, wood, plaster, tile, snow: deepSnow(k.b) };
+  // The walls' finish goes round by turns along the row, so neighbours differ.
+  const dress = stream(bp.seed, DRESS_SALT);
+  const f = FINISH[(p.id + Math.floor((bp.lx + p.w / 2) / 4.2)) % FINISH.length];
+  const boards = f === 'boards';
+  return { r, dress, lamps, wood, plaster: boards ? mul(wood, 1.55) : typeof f === 'number' ? f : plaster, boards, tile, snow: snowOf(k.b) };
 }
 
 /** The bare box of a house: plaster to the street, boards behind and low on the sides, a stone foot. */
-function shell(k: Kit, w: number, d: number, h: number, plaster: number, wood: number, low: number): void {
+function shell(k: Kit, w: number, d: number, h: number, plaster: number, wood: number, low: number, boards: boolean): void {
   const { gb } = k;
   const F: [Face, number][] = [
     [(u, y, o) => [w / 2 + o, y, -u], d],
     [(u, y, o) => [-w / 2 - o, y, u], d],
     [(u, y, o) => [-u, y, -d / 2 - o], w],
   ];
-  gb.surf = SURF.PLASTER;
+  gb.surf = boards ? SURF.BOARDS : SURF.PLASTER;
   rect(gb, (u, y, o) => [u, y, d / 2 + o], -w / 2, 0, w / 2, h, 0, plaster);
   for (const [f, L] of F) {
     gb.surf = SURF.BOARDS;
     rect(gb, f, -L / 2, 0, L / 2, low, 0, mul(wood, 1.25));
-    gb.surf = SURF.PLASTER;
+    gb.surf = boards ? SURF.BOARDS : SURF.PLASTER;
     rect(gb, f, -L / 2, low, L / 2, h, 0, mul(plaster, 0.92));
   }
   gb.surf = SURF.STONE;
   rect(gb, (u, y, o) => [u, y, d / 2 + o], -w / 2, 0, w / 2, 0.32, 0.05, 0x8a857a);
 }
 
-/** Side and back walls: storey beams, posts, and windows where the wall is seen. */
-function plainWall(k: Kit, f: Face, L: number, floors: [number, number][], h: number, wood: number, windows: boolean, lamps: Lamps): void {
+/**
+ * Side and back walls: storey beams and posts always. `seen` 1: windows too, drawn flat (houses behind, party
+ * walls that look out over a lower neighbour). 2: a wall beside open ground: windows under their own little
+ * roofs, some shuttered or with blinds, an eave over the ground floor, a downpipe, firewood or a rack below.
+ */
+function plainWall(k: Kit, f: Face, L: number, floors: [number, number][], h: number, wood: number, seen: 0 | 1 | 2, lamps: Lamps, tile: number, snow: Snow | null, r: () => number): void {
   const { gb, win } = k;
   gb.surf = SURF.TIMBER;
   for (const [, y1] of floors) rect(gb, f, -L / 2, y1 - 0.12, L / 2, y1 + 0.08, 0.03, wood);
@@ -515,27 +642,72 @@ function plainWall(k: Kit, f: Face, L: number, floors: [number, number][], h: nu
     const u = -L / 2 + 0.08 + ((L - 0.16) * i) / n;
     rect(gb, f, u - 0.08, 0, u + 0.08, h, 0.035, wood);
   }
-  if (!windows) return;
-  for (const [y0, y1] of floors)
+  if (!seen) return;
+  const full = seen === 2 && rich();
+  floors.forEach(([y0, y1], j) => {
+    // (Between the houses the ground floor is hidden.)
+    if (seen === 1 && j === 0) return;
+    gb.surf = SURF.TIMBER;
+    // A rail at sill height ties the frame.
+    if (y1 - y0 > 2.2) rect(gb, f, -L / 2, y0 + 0.78, L / 2, y0 + 0.88, 0.03, wood);
+    // (One window on every floor at least.)
+    const must = Math.floor(r() * n);
     for (let i = 0; i < n; i++) {
-      if (lamps.l() < 0.3) continue;
+      const x = r();
+      if ((i !== must && x < (seen === 1 ? 0.42 : 0.18)) || y1 - y0 < 2.2) continue;
       const u = -L / 2 + (L * (i + 0.5)) / n;
-      const ww = Math.min(1.5, L / n - 0.7);
+      const ww = Math.min(x < 0.45 ? 0.9 : 1.7, L / n - 0.6);
       if (ww < 0.5) continue;
+      const a = y0 + 0.95;
+      const b = y1 - 0.6;
       win.surf = SURF.PLASTER;
-      rect(win, f, u - ww / 2, y0 + 0.95, u + ww / 2, y1 - 0.65, 0.03, room(lamps, 0.45));
+      rect(win, f, u - ww / 2, a, u + ww / 2, b, 0.03, room(lamps, seen === 2 ? 0.62 : 0.5));
       gb.surf = SURF.TIMBER;
-      rect(gb, f, u - 0.04, y0 + 0.95, u + 0.04, y1 - 0.65, 0.05, wood);
-      hbar(gb, f, u - ww / 2 - 0.1, u + ww / 2 + 0.1, y1 - 0.65, y1 - 0.55, 0, 0.22, wood);
-      hbar(gb, f, u - ww / 2 - 0.08, u + ww / 2 + 0.08, y0 + 0.86, y0 + 0.95, 0, 0.1, wood);
+      rect(gb, f, u - 0.035, a, u + 0.035, b, 0.05, wood);
+      if (!full) continue;
+      const m = (a + b) / 2;
+      rect(gb, f, u - ww / 2, m - 0.03, u + ww / 2, m + 0.03, 0.045, wood);
+      hbar(gb, f, u - ww / 2 - 0.14, u + ww / 2 + 0.14, b, b + 0.09, 0, 0.3, wood);
+      hbar(gb, f, u - ww / 2 - 0.08, u + ww / 2 + 0.08, a - 0.09, a, 0, 0.12, wood);
+      if (snow) snowRoll(gb, snow, f(u - ww / 2 - 0.14, b + 0.08, 0.16), f(u + ww / 2 + 0.14, b + 0.08, 0.16), 0.15, 0.16);
+      const y = r();
+      if (y < 0.3) {
+        // A blind, half let down.
+        gb.surf = SURF.GRAIN;
+        rect(gb, f, u - ww / 2, b - (b - a) * (0.35 + 0.3 * r()), u + ww / 2, b, 0.14, 0xb09a62);
+      } else if (y < 0.6 && L / n - ww > 1.2) {
+        // The box its shutters slide into.
+        gb.surf = SURF.BOARDS;
+        vbar(gb, f, u + ww / 2 + 0.03, u + ww / 2 + 0.55, a, b, 0, 0.14, mul(wood, 1.4));
+      }
     }
+  });
+  if (seen !== 2) return;
+  if (floors.length > 1) eave(k, f, -L / 2 + 0.05, L / 2 - 0.05, floors[0][1] + 0.02, 0.75, 0.3, tile, snow, r);
+  // The downpipe, from the roof's gutter.
+  gb.surf = SURF.METAL;
+  vbar(gb, f, -L / 2 + 0.3, -L / 2 + 0.4, 0, h, 0.02, 0.13, 0x6a4a38);
+  if (!rich()) return;
+  // Along the foot: firewood under its board, or a bamboo rack.
+  const w = Math.min(L * 0.3, 2.6);
+  const u = (r() - 0.5) * (L - w - 1.4);
+  if (r() < 0.55) {
+    gb.surf = SURF.GRAIN;
+    hbar(gb, f, u - w / 2, u + w / 2, 0.1, 1.15, 0, 0.42, 0x8a6a48);
+    for (let y = 0.3; y < 1.1; y += 0.22) rect(gb, f, u - w / 2, y, u + w / 2, y + 0.05, 0.43, 0x4a3626);
+    if (snow) snowRoll(gb, snow, f(u - w / 2, 1.14, 0.22), f(u + w / 2, 1.14, 0.22), 0.24, 0.24);
+  } else {
+    gb.surf = SURF.TIMBER;
+    rect(gb, f, u - w / 2, 0.1, u + w / 2, 1.75, 0.16, 0xb09a5e);
+    for (const y of [0.45, 1.4]) rect(gb, f, u - w / 2, y, u + w / 2, y + 0.08, 0.18, 0x4a3a24);
+  }
 }
 
 /** A ryokan. `full`: in the front row; else a plain house with lit windows. */
 function yado(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   const { gb, win } = k;
   const look = p.look ?? 'grand';
-  const { r, lamps, wood, plaster, tile, snow } = setUp(k, bp, look);
+  const { r, dress, lamps, wood, plaster, boards, tile, snow } = setUp(k, p, bp, look);
   const { w, d, h } = bp;
   const n = Math.max(2, Math.round(h / 3.05));
   const g = Math.min(3.3, h / n + 0.25);
@@ -543,7 +715,7 @@ function yado(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   const floors: [number, number][] = Array.from({ length: n }, (_, i) => (i ? [g + (i - 1) * fh, g + i * fh] : [0, g]));
   const front: Face = (u, y, o) => [u, y, d / 2 + o];
   const L: RoofLook = { tile, soffit: 0x2c201a, snow, r };
-  shell(k, w, d, h, plaster, wood, g * 0.9);
+  shell(k, w, d, h, plaster, wood, g * 0.9, boards);
   const roofKind = r();
   const light = room(lamps, 0.7);
   if (!full) {
@@ -556,6 +728,7 @@ function yado(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
       rect(gb, front, -w / 2, y1 - 0.14, w / 2, y1 + 0.06, 0.05, wood);
       for (let i = 0; i <= m; i++) rect(gb, front, -w / 2 + ((w - 0.2) * i) / m, 0, -w / 2 + ((w - 0.2) * i) / m + 0.2, h, 0.04, wood);
     }
+    behind(k, w, d, h, floors, wood, lamps, tile, snow, dress);
     if (roofKind < 0.6) gableRoof(k, -w / 2, w / 2, -d / 2, d / 2, h, Math.min(2.2, d * 0.2), 0.7, 0.25, true, plaster, wood, light, L);
     else hipRoof(gb, -w / 2, w / 2, -d / 2, d / 2, h, Math.min(w, d) * 0.3, 0.7, L);
     return;
@@ -593,6 +766,9 @@ function yado(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   // ---- the floors above
   const style = r();
   const boarded = r() < 0.3;
+  // Bamboo blinds hung between the balcony's posts, on some houses; a red rail on a few.
+  const blinds = dress() < 0.35;
+  const rail = dress() < 0.14 ? 0x8a3626 : wood;
   for (let j = 1; j < n; j++) {
     const [y0, y1] = floors[j];
     const top = j === n - 1;
@@ -623,8 +799,12 @@ function yado(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
       i += m;
     }
     // The eave under this floor, the balcony on it.
-    if (has) gallery(k, front, u0 + inset + 0.02, u1 - inset - 0.02, y0 + 0.02, deck, top ? y1 - y0 + 0.1 : y1 - y0 - 0.42, wood, boarded, snow);
-    eave(k, front, u0 - (turret < 0 ? 0 : 0.02), u1 + (turret > 0 ? 0 : 0.02), y0 - 0.14, has ? (j === 1 ? 1.3 : 0.55) : 0.8, j === 1 ? 0.42 : 0.24, tile, snow, r);
+    if (has) gallery(k, front, u0 + inset + 0.02, u1 - inset - 0.02, y0 + 0.02, deck, top ? y1 - y0 + 0.1 : y1 - y0 - 0.42, rail, boarded, snow);
+    if (has && blinds) {
+      gb.surf = SURF.GRAIN;
+      for (let q = Math.round(inset / bw); q < bays - Math.round(inset / bw); q++) if (dress() < 0.4) rect(gb, front, u0 + q * bw + 0.1, y1 - 0.45 - 0.5 - 0.7 * dress(), u0 + (q + 1) * bw - 0.1, y1 - 0.45, deck - 0.12, 0xb09a62);
+    }
+    eave(k, front, u0 - (turret < 0 ? 0 : 0.02), u1 + (turret > 0 ? 0 : 0.02), y0 - 0.14, has ? (j === 1 ? 1.3 : 0.55) : 0.8, j === 1 ? 0.42 : 0.24, tile, snow, r, j === 1);
     // Lanterns under the first eave.
     if (j === 1 && rich()) {
       const red = r() < 0.3;
@@ -699,9 +879,9 @@ function yado(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   const right: Face = (u, y, o) => [w / 2 + o, y, -u];
   const left: Face = (u, y, o) => [-w / 2 - o, y, u];
   const free = freeEnds(p, bp);
-  plainWall(k, right, d, floors, h, wood, free.right, lamps);
-  plainWall(k, left, d, floors, h, wood, free.left, lamps);
-  plainWall(k, (u, y, o) => [-u, y, -d / 2 - o], w, floors, h, wood, r() < 0.5, lamps);
+  plainWall(k, right, d, floors, h, wood, free.right ? 2 : 0, lamps, tile, snow, dress);
+  plainWall(k, left, d, floors, h, wood, free.left ? 2 : 0, lamps, tile, snow, dress);
+  plainWall(k, (u, y, o) => [-u, y, -d / 2 - o], w, floors, h, wood, 1, lamps, tile, snow, dress);
   // ---- porch, signs, light on the step
   const porch = look !== 'village' && r() < (look === 'grand' ? 0.75 : 0.4);
   const zd = d / 2;
@@ -713,6 +893,13 @@ function yado(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
     bladeSign(k, front, su, y, Math.min(h - 0.5, y + range(r, 2.2, 3.4)), 1.0, r);
   }
   warm(k, du, zd, dw, g, porch);
+}
+
+/** The sides and the back of a house in the rows behind: seen over the front row, across the creek or a hairpin. */
+function behind(k: Kit, w: number, d: number, h: number, floors: [number, number][], wood: number, lamps: Lamps, tile: number, snow: Snow | null, r: () => number): void {
+  plainWall(k, (u, y, o) => [w / 2 + o, y, -u], d, floors, h, wood, 1, lamps, tile, snow, r);
+  plainWall(k, (u, y, o) => [-w / 2 - o, y, u], d, floors, h, wood, 1, lamps, tile, snow, r);
+  plainWall(k, (u, y, o) => [-u, y, -d / 2 - o], w, floors, h, wood, 1, lamps, tile, snow, r);
 }
 
 /** Which side walls of a house are seen: the plot's free ends, for its outermost houses. */
@@ -729,24 +916,24 @@ function warm(k: Kit, u: number, zf: number, w: number, g: number, porch: boolea
   if (evening(k.b) < 0.3) return;
   const { gb } = k;
   const c = gb.world([u, 0.1, zf + 1.5]);
-  groundPool(c[0], c[1], c[2], 3.0, 0xff9c40, porch ? 0.42 : 0.34);
+  groundPool(c[0], c[1], c[2], 3.2, 0xff9434, porch ? 0.44 : 0.36);
   const W = (a: number, y: number, o: number) => gb.world([a, y, zf + o]);
   const e = w / 2 + 1.7;
-  pool([W(u - e, 0, 0.12), W(u + e, 0, 0.12), W(u + e, g + 0.7, 0.12), W(u - e, g + 0.7, 0.12)], 0xff9a44, 0.3);
+  pool([W(u - e, 0, 0.12), W(u + e, 0, 0.12), W(u + e, g + 0.7, 0.12), W(u - e, g + 0.7, 0.12)], 0xff9434, 0.28);
 }
 
 /** A small shop: an open front with goods under an eave or a striped awning, living rooms above. */
 function mise(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   const { gb, win } = k;
   const look = p.look ?? 'grand';
-  const { r, lamps, wood, plaster, tile, snow } = setUp(k, bp, look);
+  const { r, dress, lamps, wood, plaster, boards, tile, snow } = setUp(k, p, bp, look);
   const { w, d, h } = bp;
   const one = h < 4.6;
   const g = one ? h : 3.0;
   const floors: [number, number][] = one ? [[0, h]] : [[0, g], [g, h]];
   const front: Face = (u, y, o) => [u, y, d / 2 + o];
   const L: RoofLook = { tile, soffit: 0x2c201a, snow, r };
-  shell(k, w, d, h, plaster, wood, g * 0.9);
+  shell(k, w, d, h, plaster, wood, g * 0.9, boards);
   const light = room(lamps, 0.7);
   const ridgeX = r() < 0.55;
   if (full) {
@@ -780,8 +967,8 @@ function mise(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
         gb.quad(front(x0, 2.25, 1.15), front(x1, 2.25, 1.15), front(x1, 2.75, 0.1), front(x0, 2.75, 0.1), i % 2 ? a : 0xeee6d6);
         rect(gb, front, x0, 2.05, x1, 2.25, 1.15, i % 2 ? a : 0xeee6d6, 0.92);
       }
-      if (snow) snowSlab(gb, front, -w / 2 + 0.1, w / 2 - 0.1, 2.75, 0.1, 2.25, 1.15, 0.2, r);
-    } else if (!one) eave(k, front, -w / 2, w / 2, 2.95, 1.05, 0.4, tile, snow, r);
+      if (snow) snowSlab(gb, snow, front, -w / 2 + 0.1, w / 2 - 0.1, 2.75, 0.1, 2.25, 1.15, 0.34, r, true);
+    } else if (!one) eave(k, front, -w / 2, w / 2, 2.95, 1.05, 0.4, tile, snow, r, true);
     for (const s of [-1, 1]) paperLamp(k, s * (w / 2 - 0.45), 1.95, d / 2 + 0.9, r() < 0.5);
     if (!one) {
       // Upstairs: a band of windows, a flower rail now and then.
@@ -797,11 +984,13 @@ function mise(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
     }
     warm(k, 0, d / 2, w - 1.4, g, false);
     const free = freeEnds(p, bp);
-    plainWall(k, (u, y, o) => [w / 2 + o, y, -u], d, floors, h, wood, free.right, lamps);
-    plainWall(k, (u, y, o) => [-w / 2 - o, y, u], d, floors, h, wood, free.left, lamps);
+    plainWall(k, (u, y, o) => [w / 2 + o, y, -u], d, floors, h, wood, free.right ? 2 : 0, lamps, tile, snow, dress);
+    plainWall(k, (u, y, o) => [-w / 2 - o, y, u], d, floors, h, wood, free.left ? 2 : 0, lamps, tile, snow, dress);
+    plainWall(k, (u, y, o) => [-u, y, -d / 2 - o], w, floors, h, wood, 1, lamps, tile, snow, dress);
   } else {
     win.surf = SURF.PLASTER;
     rect(win, front, -w / 2 + 0.5, h - 1.9, w / 2 - 0.5, h - 0.8, 0.03, light);
+    behind(k, w, d, h, floors, wood, lamps, tile, snow, dress);
   }
   if (ridgeX) gableRoof(k, -w / 2, w / 2, -d / 2, d / 2, h, Math.min(1.9, d * 0.18), 0.75, 0.1, true, plaster, wood, light, L);
   else gableRoof(k, -w / 2, w / 2, -d / 2, d / 2, h, w * 0.32, 0.25, 0.75, false, plaster, wood, light, L);
