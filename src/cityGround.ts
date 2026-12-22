@@ -5,15 +5,13 @@
 
 import * as THREE from 'three';
 import { SURF, SURF_SIZE, surfaceAtlas, type Surf } from './atlas';
-import type { CityPlan, CityStreet } from './cityBlocks';
+import { stairRuns, type CityPlan, type CityStreet } from './cityBlocks';
 import { Drape, onGround, type DV } from './ground';
 import { retroMaterial } from './retro';
 import type { Stage } from './stage';
 import { GB } from './structures';
 import { roadTexture } from './textures';
 
-/** Steeper than this a side street is a flight of steps. */
-export const STAIR_GRADE = 0.13;
 const RISER = 0.17;
 /** Tiles the sheets are laid in on a slope (m). */
 const TILE = 10;
@@ -29,25 +27,6 @@ export interface CityPaving {
   kerb: number;
   surf: Surf;
   steps: number;
-}
-
-/** Runs of a street as steps or tarmac: [from, to] along it. */
-export function stairRuns(plan: CityPlan, s: CityStreet): [number, number][] {
-  if (plan.flat) return [];
-  const [lo, hi] = s.axis === 'z' ? [plan.box[2], plan.box[3]] : [plan.box[0], plan.box[1]];
-  const at = (t: number) => (s.axis === 'z' ? plan.ground(s.at, t) : plan.ground(t, s.at));
-  const cross = plan.streets.filter((o) => o.axis !== s.axis).sort((a, b) => a.at - b.at);
-  const out: [number, number][] = [];
-  // Block by block: from pavement to pavement of the streets it joins.
-  for (let k = 0; k + 1 < cross.length; k++) {
-    const a = Math.max(lo, cross[k].at + cross[k].half + plan.walk + 0.5);
-    const b = Math.min(hi, cross[k + 1].at - cross[k + 1].half - plan.walk - 0.5);
-    if (b - a < 12 || plan.driven(s, a, b)) continue;
-    let steep = 0;
-    for (let t = a; t + 6 <= b; t += 3) steep = Math.max(steep, Math.abs(at(t + 6) - at(t)) / 6);
-    if (steep > STAIR_GRADE) out.push([a, b]);
-  }
-  return out;
 }
 
 export function addCityGround(root: THREE.Object3D, stage: Stage, look: CityPaving): void {

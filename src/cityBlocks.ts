@@ -5,6 +5,7 @@
 
 import type { Elevated, RoadWalls } from './expressway';
 import type { LaidRoute } from './cityRoute';
+import type { CityKit } from './cityKit';
 import { clamp, lerp, stream } from './noise';
 
 /** One building's ground, square to the streets. */
@@ -65,6 +66,8 @@ export interface CityPlan {
   cars: { x: number; z: number; rot: number; seed: number }[];
   /** Barrier runs along the wall line where no building stands on it: side and samples. */
   barriers: { side: -1 | 1; a: number; b: number }[];
+  /** What stands there (cityKit.ts). */
+  kit: CityKit | null;
   /** Usual pavement width (m), building line to road edge. */
   walk: number;
 }
@@ -371,7 +374,7 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
     for (let i = 0; i < road.length; i++) if (Math.abs(across[i] - s.at) < 3 && along[i] > from && along[i] < to) return true;
     return false;
   };
-  return { y, ground, flat: !laid.rise.some((v) => v), driven, box, streets, lots: clear, piers, lamps, cars, barriers, walk };
+  return { y, ground, flat: !laid.rise.some((v) => v), driven, box, streets, lots: clear, piers, lamps, cars, barriers, kit: null, walk };
 }
 
 /** The world box the city round a road fills. */
@@ -468,4 +471,26 @@ export function landUnder(plan: CityPlan): (x: number, z: number, y: number) => 
   const [X, Z] = [line('z'), line('x')];
   const [x0, x1, z0, z1] = [Math.min(...X) + 3, Math.max(...X) - 3, Math.min(...Z) + 3, Math.max(...Z) - 3];
   return (x, z, y) => (x > x0 && x < x1 && z > z0 && z < z1 ? y - SUNK : y);
+}
+
+/** Steeper than this a side street is a flight of steps. */
+export const STAIR_GRADE = 0.13;
+
+/** Runs of a street as steps or tarmac: [from, to] along it. */
+export function stairRuns(plan: CityPlan, s: CityStreet): [number, number][] {
+  if (plan.flat) return [];
+  const [lo, hi] = s.axis === 'z' ? [plan.box[2], plan.box[3]] : [plan.box[0], plan.box[1]];
+  const at = (t: number) => (s.axis === 'z' ? plan.ground(s.at, t) : plan.ground(t, s.at));
+  const cross = plan.streets.filter((o) => o.axis !== s.axis).sort((a, b) => a.at - b.at);
+  const out: [number, number][] = [];
+  // Block by block: from pavement to pavement of the streets it joins.
+  for (let k = 0; k + 1 < cross.length; k++) {
+    const a = Math.max(lo, cross[k].at + cross[k].half + plan.walk + 0.5);
+    const b = Math.min(hi, cross[k + 1].at - cross[k + 1].half - plan.walk - 0.5);
+    if (b - a < 12 || plan.driven(s, a, b)) continue;
+    let steep = 0;
+    for (let t = a; t + 6 <= b; t += 3) steep = Math.max(steep, Math.abs(at(t + 6) - at(t)) / 6);
+    if (steep > STAIR_GRADE) out.push([a, b]);
+  }
+  return out;
 }

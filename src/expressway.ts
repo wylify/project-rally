@@ -155,6 +155,10 @@ export class RoadWalls {
     readonly to: number,
   ) {}
 
+  /** How far the camera at least stays from the walls, by sample: more where awnings,
+   *  balconies and signs stand out over them (cityKit.ts). */
+  clear: Float32Array | null = null;
+
   /** The sample nearest (x, z), walking from sample `i` (never onto another stretch passing over or under). */
   track(i: number, x: number, z: number): number {
     const r = this.road;
@@ -208,6 +212,7 @@ export class RoadWalls {
   /** Brings a point (the camera) back inside the walls, `gap` m from them. */
   keep(p: THREE.Vector3 | { x: number; z: number }, near: number, gap: number): void {
     const w = this.across(near, p.x, p.z);
+    if (this.clear) gap = Math.min(Math.max(gap, this.clear[w.i]), Math.min(w.left, w.right) * 0.5);
     const off = clamp(w.q, -(w.left - gap), w.right - gap) - w.q;
     p.x += w.nx * off;
     p.z += w.nz * off;

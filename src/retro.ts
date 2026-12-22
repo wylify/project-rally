@@ -280,6 +280,15 @@ const fragment = /* glsl */ `
   varying vec3 vNormal;
   varying vec3 vWorld;
   varying vec3 vUvw;
+  #ifdef SELF
+    uniform float uSelf;
+  #endif
+  #ifdef CITY
+    // Windows of the megacities (cityArt.ts): uMap2 holds [light behind it, glass] per texel,
+    // and every repeat of a tile is one window with a light of its own.
+    uniform vec2 uCityNight; // how lit it is, share of the windows with a light on
+    float chash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  #endif
   #if defined(ROAD_EDGE) || defined(TERRAIN) || defined(MUD)
     float rhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float rnoise(vec2 p) {
@@ -310,6 +319,10 @@ const fragment = /* glsl */ `
       }
     #endif
     float refl = 0.0;
+    #ifdef CITY
+      vec3 cityGlow = vec3(0.0);
+      float cityGlass = 0.0;
+    #endif
     #ifdef RETRO
       // Whole painted faces: gentler than a reflector, so the paint still reads.
       refl = 0.3;
@@ -329,6 +342,22 @@ const fragment = /* glsl */ `
         float k = ATLAS_SPAN / ATLAS_N;
         vec3 at = textureGrad(uMap, auv, dFdx(uv) * k, dFdy(uv) * k).rgb;
         base *= at * uTexGain;
+        #ifdef CITY
+          vec2 gm = textureGrad(uMap2, auv, dFdx(uv) * k, dFdy(uv) * k).rg;
+          vec2 win = floor(uv);
+          float h1 = chash(win + cell * 3.7);
+          float h2 = chash(win.yx + cell * 1.3 + 5.1);
+          // Offices (cells 10 to 14) light up in groups along a floor, homes window by window.
+          float office = step(9.5, cell) * step(cell, 14.5);
+          float on = mix(h1, chash(vec2(floor(win.x / 5.0), win.y) + 2.7) * 0.75 + h1 * 0.25, office);
+          // Too small to tell apart, they blend into an even glow instead of flickering.
+          float blur = smoothstep(0.3, 1.0, max(fwidth(uv.x), fwidth(uv.y)));
+          float lit = mix(step(on, uCityNight.y), uCityNight.y, blur);
+          vec3 lamp = office > 0.5 ? mix(vec3(0.86, 0.95, 1.0), vec3(1.0, 0.93, 0.76), h2) : h2 < 0.62 ? vec3(1.0, 0.78, 0.46) : h2 < 0.86 ? vec3(0.8, 0.98, 0.92) : vec3(1.0, 0.6, 0.42);
+          cityGlow = lamp * (gm.r * lit * uCityNight.x * (0.55 + 0.6 * h1));
+          cityGlass = gm.g;
+          base *= 1.0 + gm.r * (h2 - 0.45) * 0.9 * (1.0 - blur);
+        #endif
       }
     #endif
     #ifdef MAP
@@ -498,6 +527,17 @@ const fragment = /* glsl */ `
       #endif
     #endif
 
+    #ifdef CITY
+      if (cityGlass > 0.01) {
+        vec3 Rg = reflect(V, N);
+        c = mix(c, skyColor(Rg) * 0.95, cityGlass * (0.2 + 0.8 * pow(1.0 - max(dot(-V, N), 0.0), 3.0)));
+      }
+      c += cityGlow;
+    #endif
+    #ifdef SELF
+      c = mix(c, base, uSelf);
+    #endif
+
     #ifndef NOFOG
       c = mix(c, fogColorFor(V), fogAmount(dist, vWorld.y));
       c = cloudOver(c, vWorld, dist);
@@ -539,6 +579,10 @@ export interface RetroOptions {
   retro?: boolean;
   /** Surface atlas (see atlas.ts): geometry carries `aCell` and UVs in repeats. */
   atlas?: THREE.Texture;
+  /** With `atlas`: the megacity's facade tiles; this holds their lit windows and glass (cityArt.ts). Look: `cityNight`. */
+  city?: THREE.Texture;
+  /** Gives off its own colour, 0..1 of it (signs and shop windows at night), lit like anything else for the rest. */
+  self?: { value: number };
   /** Tree cards from one shared texture: instances carry `aCard` and `aDim` (sway is wind × aDim.z). */
   cards?: boolean;
   /** Dirt laid over the colour (the trail bug): geometry carries `aGrime`, the
@@ -555,6 +599,9 @@ export const mudUniforms = {
   uMudY: { value: new THREE.Vector4(0, 1, 0, -1e4) },
   uMudCol: { value: new THREE.Color(0x4a3a2a) },
 };
+
+/** Megacity windows: how brightly they are lit (0 by day), and what share has a light on. */
+export const cityNight = { value: new THREE.Vector2(0, 0.4) };
 
 export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   const defines: Record<string, string> = {};
@@ -581,13 +628,15 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
     defines.ATLAS_INSET = ATLAS_INSET.toFixed(6);
     defines.ATLAS_SPAN = ATLAS_SPAN.toFixed(6);
   }
+  if (opts.city) defines.CITY = '';
+  if (opts.self) defines.SELF = '';
   if (opts.side === THREE.DoubleSide) defines.DOUBLE_SIDED = '';
   const opacity = opts.opacity ?? 1;
   return new THREE.ShaderMaterial({
     uniforms: {
       ...retroUniforms,
       uMap: { value: opts.atlas ?? (opts.terrain ? opts.map : (opts.map ?? null)) },
-      uMap2: { value: opts.terrain?.map2 ?? null },
+      uMap2: { value: opts.terrain?.map2 ?? opts.city ?? null },
       uMap3: { value: opts.terrain?.map3 ?? null },
       uMap4: { value: opts.kinds?.snow ?? null },
       uMap5: { value: opts.kinds?.sand ?? null },
@@ -601,6 +650,8 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
       uWind: { value: opts.wind ?? 0 },
       ...(opts.grime ? { uGrime: { value: opts.grime } } : {}),
       ...(opts.mud ? mudUniforms : {}),
+      ...(opts.city ? { uCityNight: cityNight } : {}),
+      ...(opts.self ? { uSelf: opts.self } : {}),
     },
     defines,
     vertexShader: retroCommon + vertex,

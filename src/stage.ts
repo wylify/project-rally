@@ -44,7 +44,8 @@ import { asianSolids } from './asian';
 import { MudField, mudLandOf, mudSurface, mudWetness, placeMud } from './mud';
 import { deckBank, layRoute, rampShare } from './cityRoute';
 import type { CityRoute } from './cityRoute';
-import { cityBox, cityLevel, cityShare, landUnder, planCity } from './cityBlocks';
+import { cityBox, cityLevel, cityShare, landUnder, planCity, stairRuns } from './cityBlocks';
+import { cameraClear, planKit } from './cityKit';
 import type { CityPlan } from './cityBlocks';
 import { Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
 import { dressService, endsHeight, junctionHeights, onJunctionOf, padWeight } from './ends';
@@ -868,6 +869,9 @@ export class Stage implements Track {
     this.computeWater();
     this.city = planCity(this, laid, this.express, this.walls, route.walk, y, (x, z) => this.groundAt(x, z), this.spec.seed);
     this.meshY = landUnder(this.city);
+    const plan = this.city;
+    plan.kit = planKit(this, plan, this.biome.id === 'harborheights' ? 'hongkong' : 'tokyo', (s) => stairRuns(plan, s), this.spec.seed);
+    this.walls!.clear = cameraClear(this);
     // (The walls stop the car first: these are for the camera, and for whatever asks what stands here.)
     for (const l of this.city.lots) {
       if (!l.front) continue;
