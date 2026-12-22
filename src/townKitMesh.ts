@@ -1218,6 +1218,15 @@ export interface TownStats {
  * (see TownHooks). Returns null where nothing is laid.
  */
 export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownHooks> = {}, extra?: (k: Kit) => void): Built | null {
+  const it = townSteps(ctx, roadIn, hooks, extra);
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** `buildTown` in small steps (setpieces.ts spreads them over frames). */
+export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownHooks> = {}, extra?: (k: Kit) => void): Generator<void, Built | null, void> {
   const f: Fabric = ctx.fabric;
   if (!extra && !f.plots.length && !f.streets.length && !f.poles.length && !f.links.length) return null;
   const road = roadIn as unknown as FabricRoad & { dropFabricPlot?(id: number): void };
@@ -1257,22 +1266,27 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
       for (const q of lay.props) looseProp(k, p, q, H.prop);
       H.fence(k, p, lay);
     }
+    yield;
   }
   // Town-layout-2: pavements and forecourts from the kerb to the plots, steps and ramps up to them.
   frontage(k, plots, lays);
+  yield;
   const poles = f.poles;
   // The pole falls; its stay wire stays behind and goes slack with the other wires.
   for (const pl of poles) {
     knockable(k, 'utilityPole', pl.x, pl.y, pl.z, 0, () => H.pole(k, pl), true);
     if (pl.stay && H.stay) looseWire(k, { pole: 0, x: pl.x, y: pl.y + 7.4, z: pl.z }, { x: pl.x + pl.stay.x * 3.6, y: pl.y, z: pl.z + pl.stay.z * 3.6 }, () => H.stay!(k, pl));
   }
+  yield;
   for (const s of f.streets) H.street(k, s);
+  yield;
   const gone = (e: End) => e.plot !== undefined && (dead.has(e.plot) || (!drawn.has(e.plot) && f.plots.some((p) => p.id === e.plot)));
   for (const l of f.links) {
     if (gone(l.a) || gone(l.b)) continue;
     if (l.kind !== 'wires') H.link(k, l);
     else looseWire(k, l.a, l.b, () => H.link(k, l));
   }
+  yield;
 
   // Parked cars and street furniture, in the merged meshes (no draw calls of their own).
   const placed: Placed[] = placeSlots({ ...f, plots }, fam, road).filter((s) => !dead.has(s.plot));
@@ -1289,6 +1303,7 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
     else if (t >= 1 || i % 2 === 0) knockable(k, s.thing, s.x, s.y, s.z, s.yaw, () => smallThing(k.gb, s.thing as 'bin' | 'crate', 0.7 + (s.tint % 3) * 0.15));
   });
   for (const p of plots) for (const c of lotCars(p, lays.get(p.id)!)) car(c.x, p.y + 0.03, c.z, c.yaw);
+  yield;
   const atlas = surfaceAtlas();
   const lit = material('lit', () => retroMaterial({ side: THREE.DoubleSide, atlas }));
 
@@ -1303,6 +1318,7 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
     group.add(mesh);
   };
   add(k.gb, lit);
+  yield;
   if (k.tar && k.tar.idx.length) {
     tris += k.tar.idx.length / 3;
     group.add(new THREE.Mesh(k.tar.geometry(['color', 'uv']), tarmacMaterial(b)));
@@ -1315,6 +1331,7 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
   if (k.paint) add(k.paint, material('paint', () => onGround(retroMaterial({ side: THREE.DoubleSide, atlas }), 4)));
   add(k.win, material(k.night ? 'win-night' : 'win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: k.night ? 1.6 : 1.9 })));
   add(k.metal, material('metal', () => retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30, atlas })));
+  yield;
   k.loose!.register(group, meshes, k.ground);
   group.userData.town = { plots: plots.length, dropped: dead.size, tris, draws: group.children.length } satisfies TownStats;
   return { group };

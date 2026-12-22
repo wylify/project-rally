@@ -22,7 +22,8 @@ import type { CloudLayer } from './cloud';
 import { CREEK_CLEAR, FORD_WATER, HILL_REACH, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUNNEL_VAULT, TUNNEL_WALL, creekBanks, creekDepth, creekGround, hillAt, inCreek, landmarkClear, legHeight, makeCreek, makeTunnelHill, makeArchRidge, roadSurface } from './features';
 import type { HillGround, TunnelHill } from './features';
 import type { CoveredSpan, Ford, Landmark, Span, Switchbacks } from './features';
-import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness } from './districts';
+import { RoadValley, VALLEY_HILLS, VALLEY_LOOK, VALLEY_STEP } from './valley';
+import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness, valleyShare } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { railJoins } from './railTrim';
 import { byShed, clearPoles, floorSets, gridKey, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
@@ -31,7 +32,7 @@ import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onS
 import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
 import type { Fullness } from './districts';
-import { noGrowth, FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, type StreamHost } from './nipponStream';
+import { noGrowth, FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, type StreamHost } from './nipponStream';
 import { RAIL_TOP, TOWN_SURFACE, cornerNote, crestsBeforeCorners, eventNotes, forestAtFor, iceAtFor, terrainRawFor, ratedSpacing, unseen, SHRUB_SOFT } from './stage';
 import { END_CLEAR, ENDLESS_SWELL, TUNNEL_EASE, TUNNEL_EVEN, WATER_CLEAR, evenTunnel, liftAbove, Massif, RELIEF, SHELF_STEP, Shelf, leanAcross, onShelf, shelfBlend, shelfDrop, shelfShare, shelfTilt, gradeEase, coastRise, fitSwell, levelStart, openVerge, ratedLand, ratedProfile, rhythm, softenCrests, boxBlur, type RoadFeature } from './relief';
 import { HILL_LEVELS, TWIST_LEVELS, climbingPerKm } from './levels';
@@ -45,7 +46,7 @@ import type { MudLand, MudRoad, MudSpots } from './mud';
 import type { Aqueduct, EndProp, Junction, Pad, SkiRun } from './stage';
 import type { Hilltop } from './vistaMesh';
 import { isOld } from './nipponOld';
-import { byStone, PavedGround } from './stonePaving';
+import { FineGround } from './stonePaving';
 import { levelStone, stoneGround, stoneMeshY, stoneWeights, stoneWidths } from './stoneStreet';
 import { easeFromStart, easeToGantry, forestEdgeAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { Obstacle, PaceNote, Prop, Rail, SurfaceSample, Track } from './stage';
@@ -80,6 +81,8 @@ export const START = 25;
 /** With mountainsides beside the road: how far it keeps from any of itself more
  *  than MASSIF_AFTER samples old. */
 const MASSIF_APART = 170;
+/** How far other parts of the road keep from an onsen valley's. */
+const VALLEY_APART = 420;
 const MASSIF_AFTER = 1500;
 /** Set pieces are chosen one stretch of road this long at a time. */
 const SLOT = 500;
@@ -316,12 +319,12 @@ export class EndlessTrack implements Track {
     const a = k * FABRIC_STRETCH;
     const e = Math.min(a + FABRIC_STRETCH, this.final);
     const b = this.biomeAt((a + e) >> 1);
-    if (!b.family) {
+    if (!b.family || (b.family === 'japan' && a >= this.townEnd - 40)) {
       this.fabricPrev = [];
       return;
     }
     // Old-town: an onsen street's hot stream (nipponStream.ts, along the road) keeps plots off its banks.
-    const sh: StreamHost = { road: this, districtAt: (i) => districtAt(this.fullnessAt(i), i), density: (i) => densityAt(this.fullnessAt(i), i), stage: false };
+    const sh: StreamHost = { ...this.stoneSh, stage: false, taken: (x, z, margin) => this.fabricIndex.covers(x, z, margin) };
     let onsenSt = false;
     if (b.family === 'japan') for (let i = a; i <= e && !onsenSt; i += 10) onsenSt = districtAt(this.fullnessAt(i), i)?.kind === 'onsenstreet';
     // (Its creek first, whole runs within these 250 m, from the ground as it is.)
@@ -340,10 +343,16 @@ export class EndlessTrack implements Track {
       creek: onsenSt ? (x, z) => creekCovers(sh, x, z, 0.4) : undefined,
     });
     if (b.family === 'japan' && !this.pavedAt) {
-      this.meshY = (x, z, y) => {
-        const s = this.stoneMesh(x, z, y) - this.overPaving(x, z);
-        return this.creekHost && creekNear(sh, x, z) ? creekMeshY(sh, x, z, s) : s;
-      };
+      this.meshY = (x, z, y) => this.stoneMesh(x, z, y);
+      this.fineGround = new FineGround(
+        this,
+        (px, pz) => this.stoneMesh(px, pz, this.sample('height', px, pz)),
+        (x, z) => (this.creekHost && creekNear(sh, x, z) ? creekHeightAt(sh, x, z) : NaN),
+        (p) => {
+          for (const fab of this.fabrics.values()) if (fab.plots.includes(p)) return fab.plots;
+          return [];
+        },
+      );
       this.pavedAt = (i) => pavedAt(sh, i);
       // An onsen street in winter is warmed and swept: wet and cold, but never icy.
       this.warmAt = (i) => this.biomeAt(i).groundKind === 'snow' && sh.districtAt(i)?.kind === 'onsenstreet' && pavedAt(sh, i);
@@ -383,7 +392,7 @@ export class EndlessTrack implements Track {
     for (const q of keeps) this.fabricIndex.keep(q);
     this.fabrics.set(k, f);
     this.fabricIndex.add(f);
-    this.paved?.forget();
+    this.fineGround?.forget();
     this.fabricPrev = f.plots;
     for (const n of gateCalls(f.links, (x, z) => this.nearestIndex(x, z), (i) => i < START + 60 || this.featureNotes.some((m) => m.index > i - 70 && m.index < i + 20))) this.addCall(n);
     // What the car can hit of it (townKit.ts draws the same layouts). Straight into
@@ -424,7 +433,7 @@ export class EndlessTrack implements Track {
     if (!b.family) return null;
     const k = Math.floor(i / ENDLESS_BLOCK);
     const key = `${k}:${b.id}`;
-    if (!this.fullBlocks.has(key)) this.fullBlocks.set(key, endlessFullness(b, this.cfg.seed, k));
+    if (!this.fullBlocks.has(key)) this.fullBlocks.set(key, endlessFullness(b, this.cfg.seed, k, (p, q) => q < this.finishIndex - 100 && !this.nominalEdgeIn(p - 500, q + 500)));
     return this.fullBlocks.get(key)!;
   }
   /** The hill over each tunnel. */
@@ -592,8 +601,65 @@ export class EndlessTrack implements Track {
 
   /** The land as it looks away from the road: `land` with the mountains on it. */
   country(x: number, z: number): number {
-    const h = this.land(x, z) + this.massifAt(x, z);
-    return this.shelf ? onShelf(h, this.shelf.height(x, z), this.waterLevel) : h;
+    let h = this.land(x, z) + this.massifAt(x, z);
+    if (this.shelf) h = onShelf(h, this.shelf.height(x, z), this.waterLevel);
+    return this.valley ? this.valley.lay(x, z, h) : h;
+  }
+
+  /** Era 2, Japan: now and then an onsen stretch lies in a valley of its own (valley.ts), raised round the road as
+   *  it settles. The road itself knows nothing of its hills. */
+  valley: RoadValley | null = null;
+  /** Road samples the valleys have been told of, and the land that changed since the far view was last told [x0, z0, x1, z1]. */
+  private valleyTo = 0;
+  valleyMoved: [number, number, number, number] | null = null;
+
+  /** How much of an onsen valley sample i is (0..1); `near`: the most of it within so many metres along the road. */
+  valleyAt(i: number, near = 0): number {
+    if (!this.fabricOn || i < 0) return 0;
+    let k = valleyShare(this.fullnessAt(i), i);
+    for (let d = 160; k < 1 && d < near + 160; d += 160) {
+      const e = Math.min(d, near);
+      k = Math.max(k, valleyShare(this.fullnessAt(i + e), i + e), i > e ? valleyShare(this.fullnessAt(i - e), i - e) : 0);
+    }
+    return k;
+  }
+
+  /** Lays the valleys round the road whose heights are settled, a little at a time. Returns false once up to date. */
+  private settleValley(): boolean {
+    if (!this.fabricOn) return false;
+    let left = 8;
+    const stale = new Set<Tile>();
+    const moved = (x: number, z: number) => {
+      const b = this.valleyMoved;
+      if (!b) this.valleyMoved = [x, z, x, z];
+      else [b[0], b[1], b[2], b[3]] = [Math.min(b[0], x), Math.min(b[1], z), Math.max(b[2], x), Math.max(b[3], z)];
+      for (const dx of [-20, 20])
+        for (const dz of [-20, 20]) {
+          const t = this.tiles.get(tileKey(Math.floor((x + dx) / TILE_M), Math.floor((z + dz) / TILE_M)));
+          if (t) stale.add(t);
+        }
+    };
+    const from = this.valleyTo;
+    while (this.valleyTo < this.final && left > 0) {
+      const i = this.valleyTo;
+      // (Open road far from any valley: on to the next stretch.)
+      if (i % 100 === 0 && !this.valleyAt(i, VALLEY_LOOK + 100)) {
+        this.valleyTo = Math.min(this.final, i + 100);
+        if (this.valleyTo % 100) this.valleyTo -= this.valleyTo % 100;
+        if (this.valleyTo === i) break;
+        continue;
+      }
+      if (!this.valley) this.valley = new RoadValley(VALLEY_HILLS, this.base.seed);
+      if (i % 1000 === 0) this.valley.drop(this.xs[i], this.zs[i], 5000);
+      this.valley.add(this.xs[i], this.zs[i], this.ys[i], this.valleyAt(i), moved);
+      this.valleyTo += VALLEY_STEP;
+      left--;
+    }
+    for (const t of stale) {
+      t.heightsDirty = true;
+      t.version++;
+    }
+    return this.valleyTo > from;
   }
 
   /** Heights between which the land counts as high ground (estimated once, from the land around the start). */
@@ -851,6 +917,12 @@ export class EndlessTrack implements Track {
     return START + n * this.legLen + (Math.min(this.sectorLen, SLOT) >> 1);
   }
 
+  private nominalEdgeIn(a: number, b: number): boolean {
+    if (!this.switching) return false;
+    for (let n = Math.max(1, Math.floor((a - START) / this.legLen) - 1); this.nominalEdge(n) < b; n++) if (this.nominalEdge(n) > a) return true;
+    return false;
+  }
+
   /** Edge n, between legs n - 1 and n (n >= 1). */
   protected edge(n: number): LegEdge {
     let e = this.edges.get(n);
@@ -1101,6 +1173,12 @@ export class EndlessTrack implements Track {
     }
   }
 
+  /** Is there an onsen valley among the road `conflicts` looks at from sample idx? */
+  private valleyNearRoad(idx: number): boolean {
+    for (let k = Math.floor(idx / ENDLESS_BLOCK); k >= 0 && (k + 1) * ENDLESS_BLOCK > idx - 40000; k--) if (this.fullnessAt(k * ENDLESS_BLOCK)?.valley) return true;
+    return false;
+  }
+
   protected conflicts(px: number, pz: number, idx: number): boolean {
     const spacing = ratedSpacing(this.levels.hills);
     const R = spacing.apart;
@@ -1109,7 +1187,10 @@ export class EndlessTrack implements Track {
     const long = this.massif ? MASSIF_APART : R;
     const cx = Math.floor(px / 50);
     const cz = Math.floor(pz / 50);
-    const n = Math.ceil(long / 50);
+    // The road keeps out of an onsen valley's hills, before and after (unless it is boxed in).
+    const valley = this.fabricOn && this.fails < 40 && this.valleyNearRoad(idx);
+    const n = Math.ceil((valley ? VALLEY_APART : long) / 50);
+    const here = valley && this.valleyAt(idx) > 0;
     for (let i = -n; i <= n; i++)
       for (let j = -n; j <= n; j++) {
         const list = this.hash.get((cx + i + 100000) * 200000 + (cz + j + 100000));
@@ -1117,12 +1198,15 @@ export class EndlessTrack implements Track {
         for (const k of list) {
           // Recent road may be close (a hairpin's legs), but never on top of
           // this: a tight run of corners must not loop back across itself.
-          if (k > idx - 45 || k < idx - 8000) continue;
+          if (k > idx - 45) continue;
+          // (Road long gone is forgotten, but not a valley: its hills still stand.)
+          if (k < idx - 8000 && !(valley && this.valleyAt(k) > 0)) continue;
           const recent = k > idx - spacing.recent;
           if (this.switchbacks.some((sw) => idx < sw.b + 220 && k >= sw.a - 120 && k <= sw.b)) continue;
           const dx = this.xs[k] - px;
           const dz = this.zs[k] - pz;
-          const r = recent ? spacing.beside : k < idx - MASSIF_AFTER ? long : R;
+          let r = recent ? spacing.beside : k < idx - MASSIF_AFTER ? long : R;
+          if (valley && k < idx - VALLEY_LOOK && (here || this.valleyAt(k) > 0)) r = Math.max(r, VALLEY_APART);
           if (dx * dx + dz * dz < r * r) return true;
         }
       }
@@ -1241,6 +1325,8 @@ export class EndlessTrack implements Track {
   protected generateSegment(): void {
     // Runs that change biome have hairpins only in the mountains (or at the top hill level).
     if (this.xs.length >= this.nextSwitch && this.switching && !this.wild && !['alpine', 'moor'].includes(this.biomeAt(this.xs.length).id)) this.nextSwitch = this.xs.length + 300;
+    // (Nor in an onsen valley.)
+    if (this.xs.length >= this.nextSwitch && this.valleyAt(this.xs.length, 1000)) this.nextSwitch = this.xs.length + 300;
     if (this.xs.length >= this.nextSwitch) {
       // Only when heading onward, and with room left before the finish.
       const slope = (this.guideX(this.gz + 50) - this.guideX(this.gz - 50)) / 100;
@@ -1451,7 +1537,11 @@ export class EndlessTrack implements Track {
     for (let i = a - 40; !old && i < b + 40; i += 20) old = i >= 0 && isOld(districtAt(this.fullnessAt(i), i)?.kind ?? null);
     return old ? stoneWeights((i) => this.stoneAt(i), a, b) : null;
   }
-  private readonly stoneSh = { road: this, districtAt: (i: number) => (i < 0 ? null : districtAt(this.fullnessAt(i), i)), density: (i: number) => (i < 0 ? 0 : densityAt(this.fullnessAt(i), i)) };
+  private readonly stoneSh = { road: this, districtAt: (i: number) => (i < 0 || i >= this.townEnd ? null : districtAt(this.fullnessAt(i), i)), density: (i: number) => (i < 0 || i >= this.townEnd ? 0 : densityAt(this.fullnessAt(i), i)) };
+  /** Nothing of a town is drawn from here on (setpieces.ts: a little past the finish), so no street is paved there. */
+  private get townEnd(): number {
+    return this.finishIndex + 60;
+  }
   private stoneAt(i: number): boolean {
     return i >= 0 && this.biomeAt(i).family === 'japan' && pavedAt(this.stoneSh, i);
   }
@@ -1627,6 +1717,7 @@ export class EndlessTrack implements Track {
   /** Perhaps a Roman aqueduct, a walled hilltop town or a ski run by stretch `k`. */
   protected dressVistas(k: number): void {
     if (k === 0) return;
+    if (this.valleyAt(k * SLOT + (SLOT >> 1), 900)) return;
     const rng = mulberry32((this.base.seed + 29) * 7919 + k * 104729);
     const bm = this.biomeAt(k * SLOT + (SLOT >> 1));
     const id = bm.id;
@@ -1978,6 +2069,7 @@ export class EndlessTrack implements Track {
     const z = this.zs[i] + this.dxs[i] * side * off;
     let raw = this.land(x, z) + this.massifAt(x, z);
     if (this.shelf) raw = onShelf(raw, this.shelf.height(x, z), this.waterLevel);
+    if (this.valley) raw = this.valley.lay(x, z, raw);
     const hw = this.halfAt(i);
     const sk = Math.abs(this.shelfAt(i));
     const w = shelfBlend(smoothstep(hw + 2.5, STAMP_RADIUS - 6, off), off, hw, sk);
@@ -2009,6 +2101,8 @@ export class EndlessTrack implements Track {
       }
       if (placed) return;
     }
+    // Nothing of these in an onsen valley.
+    if (this.valleyAt(k * SLOT + (SLOT >> 1), 400)) return;
     const rng = mulberry32((this.base.seed + 17) * 131 + k * 9973);
     const id = this.biomeAt(k * SLOT + (SLOT >> 1)).id;
     const roll = rng();
@@ -2305,6 +2399,7 @@ export class EndlessTrack implements Track {
           raw += this.massifAt(x, z, t.big[idx]);
         }
         if (this.shelf) raw = onShelf(raw, this.shelf.height(x, z), this.waterLevel);
+        if (this.valley) raw = this.valley.lay(x, z, raw);
         if (nn < 0) {
           let h0 = raw;
           if (this.junctions.length || this.pads.length) h0 = endsHeight(this.junctions, this.pads, x, z, h0, () => false);
@@ -2441,14 +2536,8 @@ export class EndlessTrack implements Track {
     return k > 0 ? stoneGround(this, i, k, x, z, h) : h;
   }
 
-  /** As on stages: how far the drawn terrain would rise through the paving beside a stone street. */
-  private overPaving(x: number, z: number): number {
-    const i = this.stoneK.size ? this.nearestIndex(x, z) : -1;
-    if (i < 0 || !byStone(this, i) || this.distanceToRoad(x, z) > this.halfAt(i) + 20) return 0;
-    this.paved ??= new PavedGround(this, (px, pz) => this.stoneMesh(px, pz, this.sample('height', px, pz)));
-    return this.paved.drop(x, z);
-  }
-  private paved: PavedGround | null = null;
+  /** As on stages: the cells drawn finer under the paving and creeks of a stone street. */
+  fineGround: FineGround | null = null;
 
   private stoneMesh(x: number, z: number, y: number): number {
     const i = this.stoneK.size ? this.nearestIndex(x, z) : -1;
@@ -2565,6 +2654,13 @@ export class EndlessTrack implements Track {
   /** How wooded the land is here; `i` is the nearest road sample if known
    *  (-1 for none: far from the road, the biome where the car is counts). */
   forestAt(x: number, z: number, i = -2): number {
+    const f = this.ownForestAt(x, z, i);
+    // (An onsen valley's sides are wooded all along.)
+    const v = this.valley ? this.valley.wooded(x, z) : 0;
+    return v > 0 ? Math.max(f, 0.85 * v) : f;
+  }
+
+  private ownForestAt(x: number, z: number, i: number): number {
     if (this.coast && this.coast.inland(x, z) < 46) return 0;
     if (!this.switching) {
       const f = forestAtFor(this.base, x, z);
@@ -3042,6 +3138,8 @@ export class EndlessTrack implements Track {
         const x = this.xs[i] - this.dzs[i] * side * off;
         const z = this.zs[i] + this.dxs[i] * side * off;
         if (this.roadWithin(x, z) < off - (kind === 'market' ? 0.6 : 8) || this.nearTunnel(x, z) || pieceHasNear(piece, x, z, 30)) continue;
+        // (A stone street has its own stalls, and its creek runs where these would stand.)
+        if (kind === 'market' && this.pavedAt?.(i)) continue;
         const y = this.heightAt(x, z);
         if (this.waterLevel !== null && y < this.waterLevel + 1) continue;
         if (Math.abs(this.heightAt(x + room, z) - y) > room * 0.45 || Math.abs(this.heightAt(x, z + room) - y) > room * 0.45) continue;
@@ -3257,6 +3355,9 @@ export class EndlessTrack implements Track {
       const genEnd = this.complete;
       let goal = progress + ahead + 600 + SLOT;
       for (const sw of this.switchbacks) if (sw.a - 100 < goal && sw.b + 100 > goal) goal = sw.b + 100;
+      // An onsen valley's hills stand well before they come in sight. (No further than the road made above allows
+      // whole chunks for: where a chunk ends must not depend on where the car is.)
+      if (this.fabricOn && this.valleyAt(goal, 1200)) goal = Math.max(goal, progress + ahead + 1850);
       const finalTarget = Math.min(genEnd ? this.xs.length : this.highWater - LOOKBACK - 300, goal);
       if (this.final < finalTarget) {
         this.finalizeChunk();
@@ -3267,6 +3368,7 @@ export class EndlessTrack implements Track {
         }
         continue;
       }
+      if (this.settleValley()) continue;
       // Set pieces are chosen once a whole stretch has its heights.
       if ((this.slots + 1) * SLOT <= this.final || (genEnd && this.final >= this.xs.length && this.slots * SLOT < this.final)) {
         this.dressSlot(this.slots);

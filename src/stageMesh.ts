@@ -3,6 +3,7 @@
 // alpha-cut tree cards, grass and flowers that sway, rocks, rally dressing
 // (chevrons, bales, spectators behind tape), gantries and the sky dome.
 
+import { FineMesh, type FineCell } from './stonePaving';
 import { hasLines, RoadLines, type LineRow } from './roadLines';
 import { addVistas } from './vistaMesh';
 import { addEnds } from './endsMesh';
@@ -988,6 +989,23 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     mix[n * 2] = m0;
     mix[n * 2 + 1] = m1;
   };
+  /** The cells of block (bi, bj) drawn finer, if any (worked out once: neighbouring chunks ask too). */
+  const fineBlocks = new Map<number, (FineCell | null)[] | null>();
+  const fineOf = (bi: number, bj: number): (FineCell | null)[] | null => {
+    const F = stage.fineGround;
+    if (!F) return null;
+    const key = bj * bnx + bi;
+    let l = fineBlocks.get(key);
+    if (l === undefined) {
+      l = [];
+      const gi = Math.round(stage.ox / CELL) + bi * BLOCK;
+      const gj = Math.round(stage.oz / CELL) + bj * BLOCK;
+      for (let j = 0; j < BLOCK; j++) for (let i = 0; i < BLOCK; i++) l.push(bi * BLOCK + i < nx - 1 && bj * BLOCK + j < nz - 1 ? F.cell(gi + i, gj + j) : null);
+      if (!l.some((c) => c)) l = null;
+      fineBlocks.set(key, l);
+    }
+    return l;
+  };
   const buildChunk = function* (ci: number, cj: number): Generator<void, THREE.Group, void> {
     const out = new THREE.Group();
     // The chunk plus a block all round, so the neighbours' steps are known too.
@@ -1015,29 +1033,41 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       yield;
     }
     const grid = { nx: lnx, nz: lnz, height, col: gCol, nor: gNor, mix: gMix, dist };
+    // Under a stone street's paving and creeks: cells drawn finer (stonePaving.ts), in blocks at full detail.
     const stepAt = (bi: number, bj: number): number => {
       if (bi < 0 || bj < 0 || bi >= bnx || bj >= bnz) return 1;
       const k = bj * bnx + bi;
-      if (steps[k] < 0) steps[k] = !drawn(bi, bj) || onEdge(bi, bj) ? 1 : blockStep(grid, bi * BLOCK - wi0, bj * BLOCK - wj0, loose);
+      if (steps[k] < 0) steps[k] = !drawn(bi, bj) || onEdge(bi, bj) || fineOf(bi, bj) ? 1 : blockStep(grid, bi * BLOCK - wi0, bj * BLOCK - wj0, loose);
       return steps[k];
     };
     const full: number[] = [];
+    const fine = stage.fineGround ? new FineMesh() : null;
     for (let j = cj; j < Math.min(cj + CHUNK, nz - 1); j += BLOCK) {
       for (let i = ci; i < Math.min(ci + CHUNK, nx - 1); i += BLOCK) {
         const bi = i / BLOCK;
         const bj = j / BLOCK;
         if (!drawn(bi, bj)) continue;
-        blockTriangles(full, lnx, i - wi0, j - wj0, Math.min(BLOCK, nx - 1 - i), Math.min(BLOCK, nz - 1 - j), stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)]);
+        const own = fine && fineOf(bi, bj);
+        if (own)
+          own.forEach((c, k) => {
+            const li = i - wi0 + (k % BLOCK);
+            const lj = j - wj0 + Math.floor(k / BLOCK);
+            const v = lj * lnx + li;
+            if (c) fine.add(c, stage.ox + (wi0 + li) * CELL, stage.oz + (wj0 + lj) * CELL, [v, v + 1, v + lnx, v + lnx + 1], grid);
+          });
+        blockTriangles(full, lnx, i - wi0, j - wj0, Math.min(BLOCK, nx - 1 - i), Math.min(BLOCK, nz - 1 - j), stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)], own ? (p, q) => !!own[(q - j + wj0) * BLOCK + p - i + wi0] : undefined);
       }
       yield;
     }
-    if (full.length) {
+    const more = fine ? fine.pos.length / 3 : 0;
+    if (full.length || more) {
       // Keep only the vertices the triangles use. (Typed arrays rather than a
       // Map: chunks are built while driving, and their garbage adds up.)
       const local = new Int32Array(ln).fill(-1);
       const used = new Int32Array(ln);
       let nUsed = 0;
-      const idx = ln > 65535 ? new Uint32Array(full.length) : new Uint16Array(full.length);
+      const extra = fine && more ? fine.idx : [];
+      const idx = ln + more > 65535 ? new Uint32Array(full.length + extra.length) : new Uint16Array(full.length + extra.length);
       for (let t = 0; t < full.length; t++) {
         const l = full[t];
         let k = local[l];
@@ -1047,10 +1077,10 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         }
         idx[t] = k;
       }
-      const pos = new Float32Array(nUsed * 3);
-      const nor = new Float32Array(nUsed * 3);
-      const col = new Float32Array(nUsed * 3);
-      const mix = new Float32Array(nUsed * 2);
+      const pos = new Float32Array((nUsed + more) * 3);
+      const nor = new Float32Array((nUsed + more) * 3);
+      const col = new Float32Array((nUsed + more) * 3);
+      const mix = new Float32Array((nUsed + more) * 2);
       for (let k = 0; k < nUsed; k++) {
         const l = used[k];
         pos[k * 3] = stage.ox + (wi0 + (l % lnx)) * CELL;
@@ -1063,12 +1093,19 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         mix[k * 2] = gMix[l * 2];
         mix[k * 2 + 1] = gMix[l * 2 + 1];
       }
+      if (fine && more) {
+        pos.set(fine.pos, nUsed * 3);
+        nor.set(fine.nor, nUsed * 3);
+        col.set(fine.col, nUsed * 3);
+        mix.set(fine.mix, nUsed * 2);
+        for (let t = 0; t < extra.length; t++) idx[full.length + t] = nUsed + extra[t];
+      }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       geo.setAttribute('aMix', new THREE.BufferAttribute(mix, 2));
-      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(nUsed * 2), 2));
+      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((nUsed + more) * 2), 2));
       geo.setIndex(new THREE.BufferAttribute(idx, 1));
       geo.computeBoundingSphere();
       releaseAfterUpload(geo);

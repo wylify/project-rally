@@ -24,7 +24,7 @@ import type { CardInst, Species } from './stageMesh';
 import { GB } from './structures';
 import * as T from './textures';
 import { layoutPlot, toWorld } from './townKit';
-import { buildTown } from './townKitMesh';
+import { townSteps } from './townKitMesh';
 import { lanes, streetHouses } from './nipponLanes';
 import type { LaneHost } from './nipponLanes';
 import { paletteFor } from './structures';
@@ -125,6 +125,14 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
   // ------------------------------------------------------------------ one stretch
 
   protected build(ctx: StretchCtx): NBuilt | null {
+    const it = this.steps(ctx);
+    for (;;) {
+      const r = it.next();
+      if (r.done) return r.value;
+    }
+  }
+
+  protected override *steps(ctx: StretchCtx): Generator<void, NBuilt | null, void> {
     const dist = new Map<number, string | null>();
     for (const p of ctx.fabric.plots) dist.set(p.id, p.district);
     const hooks: Partial<TownHooks> = {
@@ -137,10 +145,11 @@ export class Nippon extends SetPieces<NBuilt> implements CrownSource {
     };
     gardenTrees.length = 0;
     glowMesh(this.b); // (leaves none over from a stretch that was not drawn)
-    const town = buildTown(ctx, this.road, hooks);
+    const town = yield* townSteps(ctx, this.road, hooks);
+    yield;
     const group = town?.group ?? new THREE.Group();
     const scene = new Scene(this, ctx, group);
-    scene.run();
+    yield* scene.run();
     if (!town && group.children.length === 0) return null;
     return { group, crowns: scene.crowns };
   }
@@ -372,7 +381,8 @@ class Scene {
     return out;
   }
 
-  run(): void {
+  /** (In small steps.) */
+  *run(): Generator<void, void, void> {
     const { a, e } = this.ctx;
     for (const run of this.runs()) {
       switch (run.kind) {
@@ -398,15 +408,23 @@ class Scene {
         default:
           break;
       }
+      yield;
     }
-    this.oldQuarters();
+    yield* this.oldQuarters();
+    yield;
     this.pass();
+    yield;
     this.roadFeatures();
+    yield;
     this.mirrors();
+    yield;
     this.fringe();
+    yield;
     this.fabricDressing();
+    yield;
     this.townLanes();
-    return this.finish(a, e);
+    yield;
+    yield* this.finish(a, e);
   }
 
   // ---------------------------------------------------------------- districts
@@ -641,11 +659,11 @@ class Scene {
   }
 
   /** Old-town: the old quarters' street (nipponStreet.ts): paving, lantern strings, the onsen street's hot stream. */
-  private oldQuarters(): void {
+  private *oldQuarters(): Generator<void, void, void> {
     const n = this.n;
     const road = this.road;
     const full = { districtAt: (i: number) => n.districtAtI(i), density: (i: number) => n.densityAtI(i) };
-    drawStreet({
+    yield* drawStreet({
       road,
       b: this.b,
       a: this.ctx.a,
@@ -853,7 +871,7 @@ class Scene {
 
   // ---------------------------------------------------------------- the meshes
 
-  private finish(_a: number, _e: number): void {
+  private *finish(_a: number, _e: number): Generator<void, void, void> {
     const group = this.group;
     const atlas = surfaceAtlas();
     const lit = material('nippon-lit', () => retroMaterial({ side: THREE.DoubleSide, atlas }));
@@ -867,8 +885,10 @@ class Scene {
       group.add(mesh);
     };
     add(this.gb, lit);
+    yield;
     add(this.win, win);
     this.loose.register(group, meshes, (x, z) => this.road.heightAt(x, z));
+    yield;
     // Trees: one instanced draw for the stretch, however many kinds. LOW plants every other one, but all the garden's.
     const trees = settings.graphics !== 'low' ? this.cards : this.cards.filter((_, i) => i % 2 === 0);
     const all = trees.concat(this.gardenCards());

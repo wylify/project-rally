@@ -70,6 +70,10 @@ export interface StretchCtx {
   fabric: Fabric;
 }
 
+/** Time a frame spends on the stretch being built (ms), and how many stretches ahead it must stand whatever it takes. */
+const STRETCH_MS = 2.5;
+const NEAR_STRETCHES = 3;
+
 export abstract class SetPieces<S extends Built = Built> {
   readonly root = new THREE.Group();
   private stretches = new Map<number, S | null>();
@@ -89,11 +93,17 @@ export abstract class SetPieces<S extends Built = Built> {
   /** Call at the end of the subclass constructor: the first stretches now, so
    *  their shaders compile with the rest of the world. */
   protected start(): void {
-    this.manage(this.road.startIndex);
+    this.manage(this.road.startIndex, Infinity);
   }
 
   /** Builds what one stretch holds, or null for nothing. */
   protected abstract build(ctx: StretchCtx): S | null;
+
+  /** `build` in small steps, for a module whose stretches take too long for one frame. */
+  // deno-lint-ignore require-yield
+  protected *steps(ctx: StretchCtx): Generator<void, S | null, void> {
+    return this.build(ctx);
+  }
 
   /** Per-frame motion of a built stretch (cranes, trains, petals...). */
   protected tick(_s: S, _dt: number, _index: number, _camera: THREE.Vector3): void {}
@@ -141,25 +151,46 @@ export abstract class SetPieces<S extends Built = Built> {
 
   // ---------------------------------------------------------------- streaming
 
-  private manage(index: number): void {
+  /** The stretch being built, a little each frame. */
+  private job: { k: number; it: Generator<void, S | null, void> } | null = null;
+
+  /** Works on the stretch in hand for `ms` (at least one step); returns whether none is left. */
+  private work(ms: number): boolean {
+    const until = performance.now() + ms;
+    while (this.job) {
+      const { k, it } = this.job;
+      const r = it.next();
+      if (r.done) {
+        this.job = null;
+        this.stretches.set(k, r.value);
+        if (r.value) this.root.add(r.value.group);
+      }
+      if (performance.now() > until) break;
+    }
+    return !this.job;
+  }
+
+  /** `ms`: how long to work on stretches still far ahead; the near ones are built at once. */
+  private manage(index: number, ms = STRETCH_MS): void {
     const mid = Math.floor(index / STRETCH);
+    if (this.job && (this.job.k < mid + NEAR_STRETCHES || this.job.k > mid + 6)) this.work(Infinity);
     for (const [k, s] of this.stretches)
       if (k < mid - 1 || k > mid + 6) {
         if (s) this.drop(s);
         this.stretches.delete(k);
       }
+    if (this.job && !this.work(ms)) return;
     for (let k = mid - 1; k <= mid + 5; k++) {
       if (k < 0 || this.stretches.has(k)) continue;
       // Endless roads: wait until the road through it is laid, and its fabric.
       if ((k + 1) * STRETCH + 120 > this.road.length && this.road.length < this.road.finishIndex) continue;
       if (this.road.fabricReady && !this.road.fabricReady(k)) continue;
-      const s = this.make(k);
-      this.stretches.set(k, s);
-      if (s) this.root.add(s.group);
+      this.job = { k, it: this.make(k) };
+      if (!this.work(k < mid + NEAR_STRETCHES ? Infinity : ms)) return;
     }
   }
 
-  private make(k: number): S | null {
+  private *make(k: number): Generator<void, S | null, void> {
     const r = this.road;
     const a = Math.max(r.startIndex - 60, k * STRETCH);
     const e = Math.min(r.finishIndex + 60, (k + 1) * STRETCH, r.length - 1);
@@ -167,7 +198,7 @@ export abstract class SetPieces<S extends Built = Built> {
     const biome = this.biomeAt((a + e) >> 1);
     if (biome.family !== this.family) return null;
     const fabric = this.fabricOf(k, a, e);
-    const s = this.build({ k, a, e, biome, rng: stream((this.seed * 2654435761) ^ (k * 40503 + 17), this.salt), fabric });
+    const s = yield* this.steps({ k, a, e, biome, rng: stream((this.seed * 2654435761) ^ (k * 40503 + 17), this.salt), fabric });
     if (!DEBUG) return s;
     const out = s ?? ({ group: new THREE.Group() } as S);
     out.group.add(this.debugPosts(a, e));
@@ -289,6 +320,7 @@ export abstract class SetPieces<S extends Built = Built> {
   }
 
   dispose(): void {
+    this.work(Infinity);
     for (const s of this.stretches.values()) if (s) this.drop(s);
     this.stretches.clear();
   }

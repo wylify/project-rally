@@ -319,12 +319,14 @@ function off(arr: ArrayLike<number>, n: number, k: number, a: number, b: number,
  * Indices (into the full vertex grid) for one block drawn at `step`. Where the
  * neighbour across a side is finer, that side keeps the neighbour's vertices so
  * no cracks open. `neighbour` gives the step on the -x, +x, -z and +z sides.
+ * `skip`: cells of a full-detail block that something else draws.
  */
-export function blockTriangles(out: number[], nx: number, i0: number, j0: number, w: number, h: number, step: number, neighbour: [number, number, number, number]): void {
+export function blockTriangles(out: number[], nx: number, i0: number, j0: number, w: number, h: number, step: number, neighbour: [number, number, number, number], skip?: (i: number, j: number) => boolean): void {
   const at = (i: number, j: number) => j * nx + i;
   const [left, right, top, bottom] = neighbour;
   for (let j = j0; j < j0 + h; j += step)
     for (let i = i0; i < i0 + w; i += step) {
+      if (skip && step === 1 && skip(i, j)) continue;
       const sl = i === i0 ? Math.min(step, left) : step;
       const sr = i + step === i0 + w ? Math.min(step, right) : step;
       const st = j === j0 ? Math.min(step, top) : step;

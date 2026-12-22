@@ -110,6 +110,8 @@ export interface StreamHost {
   density(i: number): number;
   /** A stage (the whole road is known): hairpins are looked for. */
   stage: boolean;
+  /** Endless roads: does a plot laid before (another stretch's) stand within `margin` m of (x, z)? */
+  taken?(x: number, z: number, margin: number): boolean;
 }
 
 interface Seg {
@@ -259,6 +261,23 @@ function bridged(h: StreamHost, i: number): boolean {
   return okAt(h, r) === 2 && r - l <= GAP + 2;
 }
 
+/** The longest part of a run clear of plots that stand already (first and last point), or null: all of it. */
+function freePart(h: StreamHost, run: CreekRun): [number, number] | null {
+  let best: [number, number] = [0, 0];
+  let from = 0;
+  let any = false;
+  const n = run.pts.length;
+  for (let k = 0; k <= n; k++) {
+    const p = run.pts[k];
+    if (p && ![-1, 0, 1].some((q) => h.taken!(p.x + run.nx[k] * q * S_HALF, p.z + run.nz[k] * q * S_HALF, 0.5))) continue;
+    if (p) any = true;
+    if (k - 1 - from > best[1] - best[0]) best = [from, k - 1];
+    from = k + 1;
+  }
+  // (Its ends reach a little further than its points.)
+  return any ? [best[0] ? Math.min(best[0] + 2, best[1]) : 0, best[1] < n - 1 ? Math.max(best[1] - 2, best[0]) : best[1]] : null;
+}
+
 /** The along run at road sample i (even samples), or null. */
 export function alongRunAt(h: StreamHost, i: number): CreekRun | null {
   i = Math.round(i / 2) * 2;
@@ -273,12 +292,20 @@ export function alongRunAt(h: StreamHost, i: number): CreekRun | null {
   while (s - 2 >= lo - MIN_RUN - 2 && bridged(h, s - 2)) s -= 2;
   let e = i;
   while (e + 2 <= hi + MIN_RUN + 2 && bridged(h, e + 2)) e += 2;
-  const a = Math.max(s, lo);
-  const b = Math.min(e, hi);
+  let a = Math.max(s, lo);
+  let b = Math.min(e, hi);
   let run: CreekRun | null = null;
   if (e - s >= MIN_RUN && b - a >= 30) {
     run = alongRun(h, a, b, [a === lo && s < lo, b === hi && e > hi]);
-    addRun(c, run);
+    const free = h.taken ? freePart(h, run) : null;
+    if (free) {
+      const [f, l] = free;
+      const [a0, b0] = [a, b];
+      a = Math.ceil(run.pts[f].i / 2) * 2;
+      b = Math.floor(run.pts[l].i / 2) * 2;
+      run = b - a >= 30 ? alongRun(h, a, b, [a === a0 && a === lo && s < lo, b === b0 && b === hi && e > hi]) : null;
+    }
+    if (run) addRun(c, run);
   }
   for (let k = Math.min(s, a); k <= Math.max(e, b); k += 2) if (k >= lo && k <= hi) c.runs.set(k, run && k >= a && k <= b ? run : null);
   return run;
@@ -631,6 +658,57 @@ export function creekWalkY(h: StreamHost, x: number, z: number): number {
   return y;
 }
 
+type P3 = [number, number, number];
+
+/** How far out the walk on side `s` (1: left) reaches from the centre line at point k. */
+export function walkOut(run: CreekRun, k: number, s: number): number {
+  const r = creekReach(run, k)[s > 0 ? 0 : 1];
+  return run.side === 0 ? r + 0.3 : s === -Math.sign(run.side) ? r + 0.05 : r;
+}
+
+/** The pieces the walk on side `s` is paved with from point k to k + 1, from the kerb out, on the ground. */
+export function walkPieces(road: StreamHost['road'], run: CreekRun, k: number, s: 1 | -1, each: (a: P3, b: P3, c: P3, d: P3) => void): void {
+  const fa = walkOut(run, k, s);
+  const fb = walkOut(run, k + 1, s);
+  const P = (m: number, lat: number): P3 => {
+    const x = run.pts[m].x + run.nx[m] * lat;
+    const z = run.pts[m].z + run.nz[m] * lat;
+    return [x, road.heightAt(x, z) + 0.07, z];
+  };
+  // (In pieces of a metre and a half at most: the ground under a wide one falls to the road.)
+  const n = Math.max(run.side !== 0 && s === Math.sign(run.side) ? 2 : 1, Math.ceil((Math.max(fa, fb) - S_EDGE) / 1.5));
+  const at = (m: number, f: number, c: number) => P(m, s * (S_EDGE + ((f - S_EDGE) * c) / n));
+  for (let c = 0; c < n; c++) each(at(k, fa, c + 1), at(k + 1, fb, c + 1), at(k + 1, fb, c), at(k, fa, c));
+}
+
+/** The rows of the paved cap beyond a run's end (m out from its face; past `S_CAP` it goes on over the ground, not at a road). */
+export const CAP_ROWS = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + 1, S_CAP + 2, S_CAP + S_CAP_VERGE];
+
+/** A point of that cap: `lat` across the flow, `along` out from the face (nipponStreet.ts draws it from these). */
+export function capPoint(road: StreamHost['road'], run: CreekRun, k: number, dir: -1 | 1, lat: number, along: number, up = 0): [number, number, number] {
+  const q = run.pts[k];
+  const x = q.x + run.nx[k] * lat + run.nz[k] * along * dir;
+  const z = q.z + run.nz[k] * lat - run.nx[k] * along * dir;
+  const near = road.nearestIndex(x, z);
+  const onRoad = near >= 0 && road.distanceToRoad(x, z) < road.halfAt(near) + (run.ends[dir < 0 ? 0 : 1] === 'road' ? 1.0 : -0.1);
+  return [x, road.heightAt(x, z) + (onRoad ? -0.06 : along > S_CAP ? 0.11 : 0.07) + up, z];
+}
+
+/** The pieces a run's end is paved with. */
+export function capPieces(road: StreamHost['road'], run: CreekRun, k: number, dir: -1 | 1, each: (a: [number, number, number], b: [number, number, number], c: [number, number, number], d: [number, number, number], row: number) => void): void {
+  const [left, right] = creekReach(run, k);
+  const nCol = Math.max(3, Math.ceil((left + right) / 1.3));
+  for (let j = 0; j + 1 < CAP_ROWS.length; j++) {
+    if (CAP_ROWS[j] >= S_CAP && run.ends[dir < 0 ? 0 : 1] === 'road') continue;
+    for (let c = 0; c < nCol; c++) {
+      const l0 = -right + ((left + right) * c) / nCol;
+      const l1 = -right + ((left + right) * (c + 1)) / nCol;
+      const P = (l: number, a: number) => capPoint(road, run, k, dir, l, a);
+      each(P(l0, CAP_ROWS[j]), P(l1, CAP_ROWS[j]), P(l1, CAP_ROWS[j + 1]), P(l0, CAP_ROWS[j + 1]), j);
+    }
+  }
+}
+
 /** Is (x, z) in the creek's channel itself (kerb to kerb, end faces to end faces), grown by `margin`? */
 export function inChannel(h: StreamHost, x: number, z: number, margin = 0): boolean {
   const c = cacheOf(h.road);
@@ -795,34 +873,6 @@ export function streamFloors(h: StreamHost, from: number, to: number, grow = 0.5
   return out;
 }
 
-/**
- * The terrain mesh's height at a grid vertex near a creek: low enough that no triangle of the
- * 2.5 m grid rises through the banks or the water, else `y`.
- * Only for drawing: the car and everything placed keep the grid's own heights.
- */
-export function creekMeshY(h: StreamHost, x: number, z: number, y: number): number {
-  const c = cacheOf(h.road);
-  if (!c.all.length) return y;
-  let low = y;
-  for (const [dx, dz] of FAN) {
-    const v = creekHeightAt(h, x + dx, z + dz);
-    if (v - 0.12 < low) low = v - 0.12;
-  }
-  return low;
-}
-/** Points over the six triangles round a vertex of the 2.5 m grid (diagonals from (i, j+1) to (i+1, j)). */
-const FAN: [number, number][] = (() => {
-  const out: [number, number][] = [[0, 0]];
-  const c = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
-  const N = 5;
-  for (let q = 0; q < 6; q++) {
-    const a = c[q];
-    const b = c[(q + 1) % 6];
-    for (let i = 1; i <= N; i++) for (let j = 0; j < i; j++) out.push([((a[0] * (i - j) + b[0] * j) / N) * 2.5, ((a[1] * (i - j) + b[1] * j) / N) * 2.5]);
-  }
-  return out;
-})();
-
 interface Paved {
   creekHost: StreamHost | null;
   pavedAt?: (i: number) => boolean;
@@ -856,7 +906,7 @@ export function alongCreek(st: Paved, a: { x: number; z: number }[], b: { x: num
   return !!h && a.some((v) => creekCovers(h, v.x, v.z, S_CAP_VERGE)) && b.some((v) => creekCovers(h, v.x, v.z, S_CAP_VERGE));
 }
 
-/** Is anything of a creek near (x, z) (cheap test before `creekMeshY`)? */
+/** Is anything of a creek near (x, z) (cheap test before `creekHeightAt`)? */
 export function creekNear(h: StreamHost, x: number, z: number): boolean {
   const c = cacheOf(h.road);
   return !!c.cells.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL)))?.length;

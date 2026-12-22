@@ -7,6 +7,8 @@
 // so streaming only creates vertex buffers (no shader compiles mid-run).
 // Work is done in small jobs within a per-frame time budget.
 
+import { snowedIn } from './seasons';
+import { FineMesh } from './stonePaving';
 import { hasLines, RoadLines, type LineRow } from './roadLines';
 import * as THREE from 'three';
 import { addWarnings } from './warnSigns';
@@ -78,6 +80,8 @@ export interface Pal {
   kind: [number, number];
   /** Terrain above this height turns white (Infinity = never). */
   snowLine: number;
+  /** How deep the snow lies all over (0..1; an onsen valley in winter). */
+  deep: number;
   /** Biome leg with the upper hand, and its undressed biome. */
   leg: number;
   biome: Biome;
@@ -113,6 +117,7 @@ function makePal(d: Biome, leg = 0, biome: Biome = d): Pal {
     sheen: Math.max((d.wet ?? 0) * 0.35, d.ice ? 0.12 : 0),
     kind: [d.groundKind === 'snow' ? 1 : 0, d.groundKind === 'sand' ? 1 : 0],
     snowLine: d.snowLine,
+    deep: 0,
     leg,
     biome,
   };
@@ -141,6 +146,7 @@ function lerpPal(a: Pal, b: Pal, t: number): Pal {
     sheen: a.sheen + (b.sheen - a.sheen) * t,
     kind: [a.kind[0] + (b.kind[0] - a.kind[0]) * t, a.kind[1] + (b.kind[1] - a.kind[1]) * t],
     snowLine: a.snowLine === b.snowLine ? a.snowLine : Math.min(NO_SNOW, a.snowLine) + (Math.min(NO_SNOW, b.snowLine) - Math.min(NO_SNOW, a.snowLine)) * t,
+    deep: a.deep + (b.deep - a.deep) * t,
     leg: t < 0.5 ? a.leg : b.leg,
     biome: t < 0.5 ? a.biome : b.biome,
   };
@@ -444,6 +450,8 @@ export class EndlessView {
     cacti.attach(this.root, (x, z) => track.heightAt(x, z));
     // Textures of the next biomes now, not in a hitch mid-run.
     if (track.switching) for (let n = 1; n <= 2; n++) this.prewarm(n);
+    // The trees of an onsen valley in winter, likewise.
+    if (track.base.family === 'japan' && track.base.groundKind === 'snow') this.kit.cards(true, track.base);
     if (track.waterLevel !== null && this.kit.waterMat && track.base.water) {
       const size = (track.base.fogFar * 2 + FT_M) * 2; // full reach, whatever the graphics
       const geo = colorGeo(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), track.base.water.color);
@@ -455,13 +463,14 @@ export class EndlessView {
   }
 
   // ---------------------------------------------------------------- palettes
-  protected palK(k0: number, k1: number, step: number, n: number): Pal {
-    const key = (k0 * 64 + step) * 65536 + n;
+  protected palK(k0: number, k1: number, step: number, n: number, deep = false): Pal {
+    const key = ((k0 * 64 + step) * 65536 + n) * 2 + (deep ? 1 : 0);
     let p = this.palCache.get(key);
     if (!p) {
       const tr = this.track;
-      const a = makePal(tr.dressedAt(k0, n), n, tr.legBiome(n));
-      p = step === 0 || k0 === k1 ? a : lerpPal(a, makePal(tr.dressedAt(k1, n), n, tr.legBiome(n)), step / 16);
+      const of = (k: number) => makePal(deep ? snowedIn(tr.dressedAt(k, n)) : tr.dressedAt(k, n), n, tr.legBiome(n));
+      const a = of(k0);
+      p = step === 0 || k0 === k1 ? a : lerpPal(a, of(k1), step / 16);
       this.palCache.set(key, p);
     }
     return p;
@@ -469,6 +478,32 @@ export class EndlessView {
 
   protected legPals = new Map<number, Pal>();
   protected palAt(i: number): Pal {
+    return this.snowed(this.openPal(i), i, this.track.valley ? this.track.valleyAt(i) : 0);
+  }
+
+  /** The colours at (x, z), sample `i` the nearest: as `palAt`, but how deep the snow lies goes by the place. */
+  protected palHere(i: number, x: number, z: number): Pal {
+    const v = this.track.valley;
+    return v ? this.snowed(this.openPal(i), i, v.share(x, z)) : this.palAt(i);
+  }
+
+  /** An onsen valley in winter lies under deep snow (seasons.ts), the land round it not: `share` of it, in 16 steps. */
+  private snowed(p: Pal, i: number, share: number): Pal {
+    const step = Math.round(share * 16);
+    if (!step || p.biome.groundKind !== 'snow' || p.biome.family !== 'japan') return p;
+    let steps = this.snowPals.get(p);
+    if (!steps) this.snowPals.set(p, (steps = []));
+    if (!steps[step]) {
+      const m = this.track.mixAt(i, this.mix);
+      // (Its snow line lies below everything: the white comes with `deep`, not all at the first step.)
+      steps[step] = { ...lerpPal(p, this.palK(m.k0, m.k1, m.k0 === m.k1 ? 0 : Math.round(m.t * 16), p.leg, true), step / 16), snowLine: p.snowLine, deep: step / 16 };
+    }
+    return steps[step];
+  }
+  private snowPals = new Map<Pal, Pal[]>();
+
+  /** `palAt` without the valleys. */
+  protected openPal(i: number): Pal {
     const m = this.track.mixAt(i, this.mix);
     const step = m.k0 === m.k1 ? 0 : Math.round(m.t * 16);
     const l = this.track.legMixAt(i, this.lmix);
@@ -529,6 +564,7 @@ export class EndlessView {
       steep = Math.max(steep, scree * 0.55);
     }
     if (y > p.snowLine) out.lerp(p.white, smoothstep(p.snowLine, p.snowLine + 50, y) * (1 - steep * 0.45));
+    if (p.deep > 0) out.lerp(p.white, p.deep * (1 - steep * 0.45));
     const coast = this.track.coast;
     if (!coast && water !== null && y < water + 1.5) out.lerp(p.shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
     // (No loose earth on the high rock.)
@@ -617,7 +653,7 @@ export class EndlessView {
       const x = gi * CELL;
       const z = gj * CELL;
       const near = tr.nearestIndex(x, z);
-      const p = this.palAt(near >= 0 ? near : 0);
+      const p = this.palHere(near >= 0 ? near : 0, x, z);
       const nl = Math.hypot(tr.heightAt(x - CELL, z) - tr.heightAt(x + CELL, z), 2 * CELL, tr.heightAt(x, z - CELL) - tr.heightAt(x, z + CELL));
       const [m0, m1] = this.groundAt(p, x, z, tr.heightAt(x, z), (2 * CELL) / nl, tr.distanceToRoad(x, z), c, near < 0 ? ROAD_HALF : tr.halfAt(near));
       c.multiplyScalar(this.shadeAt(x, z, p));
@@ -721,7 +757,7 @@ export class EndlessView {
         nor[k + 1] = nrm.y;
         nor[k + 2] = nrm.z;
         const near = t.nearest[idx];
-        const p = near >= 0 ? this.palAt(near) : repPal;
+        const p = near >= 0 || tr.valley ? this.palHere(near >= 0 ? near : rep, x, z) : repPal;
         const [m0, m1] = this.groundAt(p, x, z, y, nrm.y, t.pdist[idx], tmp, t.nearest[idx] < 0 ? ROAD_HALF : tr.halfAt(t.nearest[idx]));
         tmp.multiplyScalar(shade[idx]);
         col[k] = tmp.r;
@@ -743,11 +779,26 @@ export class EndlessView {
     const wet = new Uint8Array(blocks * blocks);
     if (tr.fords.length) fordBlocks(tr.fords, t.x0, t.z0, BLOCK * CELL, blocks, blocks, (bi, bj) => (wet[bj * blocks + bi] = 1));
     for (let bj = 0; bj < blocks; bj++) for (let bi = 0; bi < blocks; bi++) steps[bj * blocks + bi] = wet[bj * blocks + bi] ? 1 : blockStep(grid, bi * BLOCK, bj * BLOCK, this.reach < 1 ? 2 : 1);
+    // Under a stone street's paving and creeks: cells drawn finer (stonePaving.ts), in blocks at full detail.
+    const fine = tr.fineGround ? new FineMesh() : null;
+    const own = fine ? new Uint8Array(TILE * TILE) : null;
+    if (fine)
+      for (let j = 0; j < TILE; j++) {
+        for (let i = 0; i < TILE; i++) {
+          const c = tr.fineGround!.cell(Math.round(t.x0 / CELL) + i, Math.round(t.z0 / CELL) + j);
+          if (!c) continue;
+          own![j * TILE + i] = 1;
+          steps[Math.floor(j / BLOCK) * blocks + Math.floor(i / BLOCK)] = 1;
+          const v = j * TV + i;
+          fine.add(c, t.x0 + i * CELL, t.z0 + j * CELL, [v, v + 1, v + TV, v + TV + 1], { nor, col, mix, kind: kinds });
+        }
+        yield t.version;
+      }
     const stepAt = (bi: number, bj: number) => (bi < 0 || bj < 0 || bi >= blocks || bj >= blocks ? 1 : steps[bj * blocks + bi]);
     const idxs: number[] = [];
     for (let bj = 0; bj < blocks; bj++)
       for (let bi = 0; bi < blocks; bi++)
-        blockTriangles(idxs, TV, bi * BLOCK, bj * BLOCK, BLOCK, BLOCK, stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)]);
+        blockTriangles(idxs, TV, bi * BLOCK, bj * BLOCK, BLOCK, BLOCK, stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)], own ? (i, j) => own[j * TILE + i] > 0 : undefined);
     let sv = TV * TV;
     const edge = (i0: number, j0: number, di: number, dj: number) => {
       for (let s = 0; s < TILE; s++) {
@@ -776,13 +827,22 @@ export class EndlessView {
     edge(0, TILE, 1, 0);
     edge(0, 0, 0, 1);
     edge(TILE, 0, 0, 1);
+    const more = fine && fine.idx.length ? fine : null;
+    const both = (a: Float32Array, b: number[] | undefined): Float32Array => {
+      if (!b) return a;
+      const out = new Float32Array(a.length + b.length);
+      out.set(a);
+      out.set(b, a.length);
+      return out;
+    };
+    if (more) for (const v of more.idx) idxs.push(nv + v);
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    geo.setAttribute('aMix', new THREE.BufferAttribute(mix, 2));
-    if (kinds) geo.setAttribute('aKind', new THREE.BufferAttribute(kinds, 2));
-    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(nv * 2), 2));
+    geo.setAttribute('position', new THREE.BufferAttribute(both(pos, more?.pos), 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(both(nor, more?.nor), 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(both(col, more?.col), 3));
+    geo.setAttribute('aMix', new THREE.BufferAttribute(both(mix, more?.mix), 2));
+    if (kinds) geo.setAttribute('aKind', new THREE.BufferAttribute(both(kinds, more?.kind), 2));
+    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((nv + (more ? more.pos.length / 3 : 0)) * 2), 2));
     geo.setIndex(idxs);
     geo.computeBoundingSphere();
     group.add(new THREE.Mesh(geo, this.kit.terrainMat));
@@ -1260,6 +1320,7 @@ export class EndlessView {
     const tr = this.track;
     // Far away the land is that of the biome where the car is.
     const b = tr.switching ? pal.biome : tr.base;
+    const focus = Math.max(0, tr.focus);
     const x0 = fi * FT_M;
     const z0 = fj * FT_M;
     const V = FT + 1;
@@ -1329,7 +1390,8 @@ export class EndlessView {
         nor[k] = nv.x;
         nor[k + 1] = nv.y;
         nor[k + 2] = nv.z;
-        const [m0, m1] = this.groundAt(pal, x, z, y, nv.y, 1e9, tmp, ROAD_HALF);
+        const here = tr.valley ? this.snowed(pal, focus, tr.valley.share(x, z)) : pal;
+        const [m0, m1] = this.groundAt(here, x, z, y, nv.y, 1e9, tmp, ROAD_HALF);
         const f = tr.forestAt(x, z, -1);
         if (f > 0) tmp.lerp(pal.tree, f * 0.7 * (1 - pal.kind[0] * 0.4));
         col[k] = tmp.r;
@@ -1397,6 +1459,11 @@ export class EndlessView {
   update(progress: number, carX: number, carZ: number, camX: number, camZ: number, deadline: number): boolean {
     const tr = this.track;
     let done = tr.advance(progress, this.ahead, deadline);
+    // An onsen valley's hills have risen further on (told once a stretch of them stands).
+    if (done && tr.valleyMoved) {
+      this.markFarDirty(...tr.valleyMoved);
+      tr.valleyMoved = null;
+    }
 
     // Far colours follow the weather and the biome: rebuild the ring when the sector or biome changes.
     tr.focus = progress;
@@ -1478,7 +1545,7 @@ export class EndlessView {
     }
 
     // Far ring around the camera (across a biome change, all of the one with the upper hand).
-    let pal = this.palAt(progress);
+    let pal = this.openPal(progress);
     if (tr.switching && this.lmix.n0 !== this.lmix.n1) {
       const m = tr.mixAt(progress, this.mix);
       pal = this.palK(m.k0, m.k1, m.k0 === m.k1 ? 0 : Math.round(m.t * 16), pal.leg);
