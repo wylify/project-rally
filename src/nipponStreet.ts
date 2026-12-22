@@ -30,6 +30,7 @@ import { onsenLook, type OnsenLook } from './districts';
 import { evening, groundPool, streak } from './onsenGlow';
 import { deepSnow, type Snow, snowCap, snowOf, snowRoll } from './onsenHouses';
 import { crowd, Guests } from './onsenPeople';
+import type { PeopleWorld } from './peopleAside';
 import { kerbLight, lampPost, WALK_LEN, walkThing, type WalkThing } from './onsenProps';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
@@ -94,7 +95,9 @@ export function* drawStreet(h: StreetHost): Generator<void, void, void> {
   creeks(h);
   yield;
   onsenStreet(h);
-  strollers(h);
+  const guests = new Guests();
+  strollers(h, guests);
+  guests.finish(h.group, h.road as unknown as PeopleWorld);
 }
 
 // ------------------------------------------------------------------ paving
@@ -803,10 +806,9 @@ function onsenStreet(h: StreetHost): void {
 }
 
 /** Guests in yukata (onsenPeople.ts): on the far walk, on the footbridges, before the inns. */
-function strollers(h: StreetHost): void {
+export function strollers(h: StreetHost, all: Guests): void {
   const { road } = h;
   const n = crowd(h.b);
-  const all = new Guests();
   const G = (x: number, z: number) => road.heightAt(x, z);
   const level = (x: number, z: number): boolean => {
     const y = G(x, z);
@@ -862,7 +864,6 @@ function strollers(h: StreetHost): void {
       all.add(h.b, x, z, p.rot + (h32(t + 43) < 0.5 ? 1 : -1) * (Math.PI / 2 + (h32(t + 44) - 0.5) * 0.7), (a, b) => G(a, b) + 0.05, t);
     }
   }
-  all.finish(h.group);
 }
 
 /** Does a creek run in front of this plot? */
