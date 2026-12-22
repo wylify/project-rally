@@ -110,6 +110,8 @@ export interface StreamHost {
   density(i: number): number;
   /** A stage (the whole road is known): hairpins are looked for. */
   stage: boolean;
+  /** Endless roads: does a plot laid before (another stretch's) stand within `margin` m of (x, z)? */
+  taken?(x: number, z: number, margin: number): boolean;
 }
 
 interface Seg {
@@ -259,6 +261,23 @@ function bridged(h: StreamHost, i: number): boolean {
   return okAt(h, r) === 2 && r - l <= GAP + 2;
 }
 
+/** The longest part of a run clear of plots that stand already (first and last point), or null: all of it. */
+function freePart(h: StreamHost, run: CreekRun): [number, number] | null {
+  let best: [number, number] = [0, 0];
+  let from = 0;
+  let any = false;
+  const n = run.pts.length;
+  for (let k = 0; k <= n; k++) {
+    const p = run.pts[k];
+    if (p && ![-1, 0, 1].some((q) => h.taken!(p.x + run.nx[k] * q * S_HALF, p.z + run.nz[k] * q * S_HALF, 0.5))) continue;
+    if (p) any = true;
+    if (k - 1 - from > best[1] - best[0]) best = [from, k - 1];
+    from = k + 1;
+  }
+  // (Its ends reach a little further than its points.)
+  return any ? [best[0] ? Math.min(best[0] + 2, best[1]) : 0, best[1] < n - 1 ? Math.max(best[1] - 2, best[0]) : best[1]] : null;
+}
+
 /** The along run at road sample i (even samples), or null. */
 export function alongRunAt(h: StreamHost, i: number): CreekRun | null {
   i = Math.round(i / 2) * 2;
@@ -273,12 +292,20 @@ export function alongRunAt(h: StreamHost, i: number): CreekRun | null {
   while (s - 2 >= lo - MIN_RUN - 2 && bridged(h, s - 2)) s -= 2;
   let e = i;
   while (e + 2 <= hi + MIN_RUN + 2 && bridged(h, e + 2)) e += 2;
-  const a = Math.max(s, lo);
-  const b = Math.min(e, hi);
+  let a = Math.max(s, lo);
+  let b = Math.min(e, hi);
   let run: CreekRun | null = null;
   if (e - s >= MIN_RUN && b - a >= 30) {
     run = alongRun(h, a, b, [a === lo && s < lo, b === hi && e > hi]);
-    addRun(c, run);
+    const free = h.taken ? freePart(h, run) : null;
+    if (free) {
+      const [f, l] = free;
+      const [a0, b0] = [a, b];
+      a = Math.ceil(run.pts[f].i / 2) * 2;
+      b = Math.floor(run.pts[l].i / 2) * 2;
+      run = b - a >= 30 ? alongRun(h, a, b, [a === a0 && a === lo && s < lo, b === b0 && b === hi && e > hi]) : null;
+    }
+    if (run) addRun(c, run);
   }
   for (let k = Math.min(s, a); k <= Math.max(e, b); k += 2) if (k >= lo && k <= hi) c.runs.set(k, run && k >= a && k <= b ? run : null);
   return run;

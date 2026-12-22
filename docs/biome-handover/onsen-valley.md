@@ -1,4 +1,66 @@
-# Onsen, round 3: level, narrow stone streets and the onsen valley
+# Onsen, rounds 3 and 4: level, narrow stone streets and the onsen valley
+
+Round 4 (endless valleys, the last ground faults) comes first; round 3 follows as it was.
+
+## Round 4
+
+### Endless valleys
+
+- An endless road in Sakura Valley or Sakura Pass now sometimes runs into an onsen valley: wooded hills on both sides, 1.5-2.1 km
+  of stone street with the creek beside it for about 70-80 % of the way, and in winter deep snow with a cleared street.
+- **How often:** each 4 km block has an 8 % chance, from its own stream (`ENDLESS_VALLEY_SALT`). In 180 blocks per land
+  that came to 11 valleys, one per 65 km or so. A block with a change of landscape in or near it, or the finish, never is one.
+- **How it comes and goes:** hills, snow and woods rise over 330 m of road before the town and fall over 330 m after it.
+  The hills stand well before they come in sight: over two drives no point of land within 90 % of the view distance moved.
+- **How it works:** `valleyShare` (districts.ts) says how much of a valley each metre of road is, from the seed alone.
+  `RoadValley` (valley.ts) is fed the settled road in order, so the land is the same however it is reached
+  (`endless-valley.ts check` compares a road made step by step with one made at once: 0 differences on 7 roads).
+- Other parts of the road keep 420 m away from a valley's. Tunnels, fords, arches, switchbacks, aqueducts, hilltop towns and ski
+  runs stay out of it.
+- On hilly levels one side can still open up for a short way where the street itself climbs or drops fast.
+- Seeds to look at (endless, 12 km or more): sakura 23 (5.1-7.1 km), touge 39 (5.2-7.3), sakura 31 (9.0-10.8), sakura 47 (9.0-11.1).
+
+### Ground under paving
+
+`FineGround` (stonePaving.ts) now lays the very pieces that are drawn (forecourts, lanes, creek walks) over a finer grid
+and lowers each point only as far as it needs. Drawing only: the car's ground is untouched.
+
+@@GROUND@@
+
+### What it costs
+
+Worst single step of work in ms, alpha8 (86c624f) against now, deno on the same machine (`endless-cost.ts`, `street-cost.ts`):
+
+| | alpha8 | now |
+|---|---|---|
+| Valley hills, per step | - | 0.2 |
+| One ground tile of a stone street, longest step | 40-43 | 14-21 |
+| One ground tile of a stone street, in all | 42-43 | 177-185, spread over frames |
+| Houses of 250 m of street, longest step | 23-36 (all in one frame) | about 10, one of 19 |
+| Houses of 250 m of street, in all | 23-36 | 37-58, longer and fuller streets |
+| Whole frame of road making, worst | 40-45 | 17-25 |
+
+In the browser, touge 39 driven through at up to 94 km/h: 99 % of frames under 23 ms, longest 36 ms. Before the houses were spread
+over frames there was one of 55-70 ms every 250 m. That was so on alpha8's onsen streets too, though shorter.
+Triangles at the worst spot (sakura 23, winter, sample 5260): **1.29 M**, a little over the 1.25 M target.
+
+Files outside the list of round 4: `setpieces.ts`, `nippon.ts`, `townKitMesh.ts` and `nipponStreet.ts` (`yield`s only, so that
+houses can be built in steps; what is built is the same to the last number).
+
+### Checks
+
+@@CHECKS@@
+
+### Looked at, and not
+
+- Driven in the browser from open road through the street and out again: sakura 23 in winter, touge 39 in autumn. The car never
+  left the road.
+- Not looked at: spring and summer, night and rain, a valley with changing landscapes, a phone, low graphics.
+- The new ground was looked at in those two valleys only, not on the fixed stages.
+
+Shots: `endless-winter-valley`, `endless-winter-street`, `endless-autumn-approach`.
+
+## Round 3
 
 Branch `claude/old-town-132b43`. Not pushed or merged. The creek itself is described in `onsen-creek.md`.
 
@@ -23,7 +85,7 @@ Branch `claude/old-town-132b43`. Not pushed or merged. The creek itself is descr
 ## How it works
 
 - `stoneStreet.ts`: the street's height and width, worked out on the finished road.
-- `stonePaving.ts`: `PavedGround` lowers the drawn ground wherever it would rise through paving. Physics is untouched.
+- `stonePaving.ts`: `PavedGround` (now `FineGround`, see round 4) lowers the drawn ground wherever it would rise through paving. Physics is untouched.
 - `valley.ts`: `Valley` limits how far land leaves the street's level and adds the hills. It is applied last to the terrain.
 - `districts.ts`: pace `onsen` is onsen street, then an old quarter of 170-260 m, then onsen street.
 - `seasons.ts` `snowedIn`: the deep-snow look for valleys only. Grip and verges are those of the light Japanese winter.
@@ -31,7 +93,7 @@ Branch `claude/old-town-132b43`. Not pushed or merged. The creek itself is descr
   `claude/knock-kei-06c159`, so expect a small conflict there and at the kind union in `stage.ts`.
 - New rolls come from their own streams (`VALLEY_SALT` and others), so older seeds outside Japan do not move.
 
-## Checks, on the final code
+## Checks of round 3
 
 | Check | Result |
 |---|---|
@@ -63,11 +125,7 @@ paving. `ids=a,b` limits it to the stages named.
 
 ## Known faults and limits
 
-- Touge seed 28, sample 2828: a dip of 0.44 m in the drawn ground, 5 m off the road, on steep ground. This is the
-  audit's one remaining fault.
-- On about 34 km of valley streets on other seeds (sampled before the last two commits) there were about 14 small
-  slivers of ground over paving and a few dips of 0.4-0.66 m.
-- **Endless has level, narrow stone streets but no valley**: no hills are shaped there and it never rolls the onsen pace.
+A dip on touge seed 28, slivers of ground on other seeds, and no valleys in endless: that is what round 4 fixed.
 
 ## Not checked
 
