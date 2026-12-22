@@ -80,6 +80,8 @@ export interface Pal {
   kind: [number, number];
   /** Terrain above this height turns white (Infinity = never). */
   snowLine: number;
+  /** How deep the snow lies all over (0..1; an onsen valley in winter). */
+  deep: number;
   /** Biome leg with the upper hand, and its undressed biome. */
   leg: number;
   biome: Biome;
@@ -115,6 +117,7 @@ function makePal(d: Biome, leg = 0, biome: Biome = d): Pal {
     sheen: Math.max((d.wet ?? 0) * 0.35, d.ice ? 0.12 : 0),
     kind: [d.groundKind === 'snow' ? 1 : 0, d.groundKind === 'sand' ? 1 : 0],
     snowLine: d.snowLine,
+    deep: 0,
     leg,
     biome,
   };
@@ -143,6 +146,7 @@ function lerpPal(a: Pal, b: Pal, t: number): Pal {
     sheen: a.sheen + (b.sheen - a.sheen) * t,
     kind: [a.kind[0] + (b.kind[0] - a.kind[0]) * t, a.kind[1] + (b.kind[1] - a.kind[1]) * t],
     snowLine: a.snowLine === b.snowLine ? a.snowLine : Math.min(NO_SNOW, a.snowLine) + (Math.min(NO_SNOW, b.snowLine) - Math.min(NO_SNOW, a.snowLine)) * t,
+    deep: a.deep + (b.deep - a.deep) * t,
     leg: t < 0.5 ? a.leg : b.leg,
     biome: t < 0.5 ? a.biome : b.biome,
   };
@@ -491,7 +495,8 @@ export class EndlessView {
     if (!steps) this.snowPals.set(p, (steps = []));
     if (!steps[step]) {
       const m = this.track.mixAt(i, this.mix);
-      steps[step] = lerpPal(p, this.palK(m.k0, m.k1, m.k0 === m.k1 ? 0 : Math.round(m.t * 16), p.leg, true), step / 16);
+      // (Its snow line lies below everything: the white comes with `deep`, not all at the first step.)
+      steps[step] = { ...lerpPal(p, this.palK(m.k0, m.k1, m.k0 === m.k1 ? 0 : Math.round(m.t * 16), p.leg, true), step / 16), snowLine: p.snowLine, deep: step / 16 };
     }
     return steps[step];
   }
@@ -559,6 +564,7 @@ export class EndlessView {
       steep = Math.max(steep, scree * 0.55);
     }
     if (y > p.snowLine) out.lerp(p.white, smoothstep(p.snowLine, p.snowLine + 50, y) * (1 - steep * 0.45));
+    if (p.deep > 0) out.lerp(p.white, p.deep * (1 - steep * 0.45));
     const coast = this.track.coast;
     if (!coast && water !== null && y < water + 1.5) out.lerp(p.shore, smoothstep(water + 1.5, water + 0.2, y) * 0.8);
     // (No loose earth on the high rock.)
