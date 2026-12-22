@@ -1,8 +1,7 @@
 // Industrial and harbor sites: a hand-made piece of road together with the
 // buildings, tracks and walls it runs between, set down whole inside a
 // generated stage (docs/industry-rework-plan.md, docs/industry-handover/r1.md).
-// Data only, no meshes: siteBoxes.ts draws it in gray for now, the building kit
-// takes over from it.
+// Data only, no meshes: siteYard.ts fills its yard, siteScene.ts draws it.
 //
 // A site is written in its own frame: the road enters at (0, 0) heading +z and
 // the driver's right is -x. `right(u)` below turns metres to the right into x.
@@ -14,6 +13,7 @@ import type { PaceNote } from './stage';
 import type { RoadKind } from './features';
 import type { BuildingLook, SiteBuilding, SiteDoor, SiteKind, SiteLane, SiteRoof } from './siteTypes';
 import { clamp, smoothstep, stream } from './noise';
+import type { SiteGood, SiteStyle } from './siteYard';
 
 /** The road counts as up on a deck from this height over the site's ground (m). */
 const DECK_MIN = 0.06;
@@ -129,6 +129,11 @@ export interface SitePlan extends SiteRoad {
   jumps: number[];
   notes: PaceNote[];
   seed: number;
+  /** Its looks and what stands about in its yard (siteYard.ts), once it is set down in a stage. */
+  style?: SiteStyle;
+  goods?: SiteGood[];
+  /** The marked-out lots its goods stand on. */
+  lots?: { k: string; x: number; z: number; rot: number; w: number; d: number }[];
 }
 
 export interface SiteOptions {
@@ -442,10 +447,10 @@ function steelworks(o: SiteOptions): Draft {
   const officeD = Math.min(56, D * 0.6);
   buildings.push(building(3, lane0 - 34 - 7, front + officeD / 2 + 6, 14, officeD, 10.5, 'brick', 'flat', sd(), { storeys: 3, care: 0.7, working: true }));
   // Chimneys, the blast furnace, tanks.
-  props.push(prop('stack', x0 + 7, back - 3, 4.4, 4.4, 46, sd()));
-  props.push(prop('stack', x0 + 7, back - 17, 4, 4, 41, sd()));
-  props.push(prop('furnace', lane0 - 38, back + 14, 13, 13, 30, sd()));
-  props.push(prop('tank', lane0 - 40, back + 38, 11, 11, 9, sd()));
+  props.push(prop('stack', x0 + 7, back - 3, 4.6, 4.6, 46, sd()));
+  props.push(prop('stack', x0 + 7, back - 17, 4.2, 4.2, 41, sd()));
+  props.push(prop('furnace', lane0 - 40, back + 16, 34, 24, 30, sd()));
+  props.push(prop('tank', lane0 - 40, back + 40, 12, 12, 11, sd()));
   props.push(prop('furnace', lane0 - side * 4, furnaceAt, 4.6, 7, 8, sd()));
   // Columns down the hall's middle, between the lane and the gallery.
   for (let z = front + 9; z < back - 5; z += 11) props.push(prop('column', mid + 0.4, z, 0.7, 0.7, 14.6, sd()));
@@ -751,7 +756,9 @@ function openDoors(s: SitePlan): void {
       const pts: SiteLane['pts'] = [];
       for (let j = i; ; j = Math.min(e, j + 4)) {
         const q = toLocal(b, s.xs[j], s.zs[j]);
-        pts.push({ x: q.x, z: q.z, y: s.rise[j], half: Math.max(s.left[j], s.right[j]) });
+        const half = Math.max(s.left[j], s.right[j]);
+        // (Up on a deck the road's surface goes from rail to rail.)
+        pts.push({ x: q.x, z: q.z, y: s.rise[j], half, road: s.rise[j] > 0.3 ? half + 0.3 : s.hw[j] });
         if (j === e) break;
       }
       lanes.push({ pts, top: s.rise[i] + 5.6 });
@@ -854,6 +861,19 @@ function fenceOf(s: SitePlan): SitePlan['fence'] {
   return out;
 }
 
+/** Underside of the board over a gate (m). */
+export const GATE_H = 6;
+
+/** The samples (from the site's first) where the road comes in through the fence and goes out again. */
+export function gatesOf(s: SitePlan): [number, number] {
+  const n = s.xs.length;
+  let a = 0;
+  while (a < n - 1 && s.left[a] >= OPEN) a++;
+  let b = n - 1;
+  while (b > 0 && s.left[b] >= OPEN) b--;
+  return [a + 1, b - 1];
+}
+
 /** What hangs over the road: roofs, lintels, bridges, the site's own decks. */
 function roofsOf(s: SitePlan): SiteRoofOver[] {
   const out: SiteRoofOver[] = [];
@@ -875,6 +895,8 @@ function roofsOf(s: SitePlan): SiteRoofOver[] {
       i = e;
     }
   };
+  // The name boards over both gates.
+  for (const g of gatesOf(s)) out.push({ a: Math.max(0, g - 1), b: Math.min(n - 1, g + 1), h: GATE_H, walled: false });
   for (const q of s.props) {
     if (q.kind !== 'bridge' && q.kind !== 'pipe') continue;
     span((x, z) => {

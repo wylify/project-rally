@@ -9,7 +9,7 @@ import { ST, ST_SIZE } from './siteTiles';
 import type { Rect } from './siteArt';
 
 export type V = [number, number, number];
-/** The light at a point with a normal, both in the building's frame. Null: outdoors, lit by the sun like anything else. */
+/** The light at a point with a normal, both in the frame the skin is built in. Null: outdoors, lit by the sun like anything else. */
 export type LightAt = ((p: V, n: V) => V) | null;
 
 export const add = (a: V, b: V, k = 1): V => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];

@@ -141,6 +141,7 @@ export function indoorLight(p: SitePlan, env: SiteEnv, patches: Patch[]): LightA
     else if (i.k === 'ladle') L.push({ p: [i.x, i.y + i.h + 0.4, i.z], d: [0, 0, 0], c: [15, 6.4, 1.8], r2: 5 });
     else if (i.k === 'mill') L.push({ p: [i.x, 1.8, i.z], d: [0, 0, 0], c: [6, 2.2, 0.6], r2: 4 });
   }
+  for (const [x, y, z, k] of b.fires ?? []) L.push({ p: [x, y, z], d: [0, 0, 0], c: [30 * k, 12.5 * k, 3.4 * k], r2: 9 });
   return lightOf(env, L);
 }
 
@@ -233,6 +234,14 @@ export class SiteMesh {
     const near: Smoke[] = [];
     this.build(2, near);
     for (const q of near) this.smoke.push({ ...q, x: b.x + q.x * c + q.z * s, y: b.y + q.y, z: b.z - q.x * s + q.z * c });
+  }
+
+  /** The light indoors at a point with a normal, both in the world. */
+  lightAt(p: V, n: V): V {
+    const { b } = this;
+    const [c, s] = [Math.cos(b.rot), Math.sin(b.rot)];
+    const [dx, dz] = [p[0] - b.x, p[2] - b.z];
+    return this.light!([dx * c - dz * s, p[1] - b.y, dx * s + dz * c], [n[0] * c - n[2] * s, n[1], n[0] * s + n[2] * c]);
   }
 
   private build(lod: number, smoke: Smoke[] = []): THREE.Group {

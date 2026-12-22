@@ -38,7 +38,8 @@ export interface SiteDeck {
 
 /** A way inside kept free for the road, in the building's own frame: from the road up to `top` over the building's ground floor (also where the road runs on a gallery). */
 export interface SiteLane {
-  pts: { x: number; z: number; y: number; half: number }[];
+  /** `road`: half the width of its surface, where that is less than what is kept free. */
+  pts: { x: number; z: number; y: number; half: number; road?: number }[];
   top: number;
 }
 
@@ -69,6 +70,8 @@ export interface SiteBuilding {
   /** Other ways the road takes close by, in the building's own frame: annexes, chimneys and trees keep off them.
    *  (Straight ahead of a road door, 22 m are kept clear without being asked.) */
   clear?: SiteLane[];
+  /** Fires that light it from inside: x, y, z in its own frame, and how strong. */
+  fires?: [number, number, number, number][];
   /** Nothing leans on it or stands around it: only the building itself. */
   plain?: boolean;
   seed: number;

@@ -57,6 +57,8 @@ import { TireMarks } from './tireMarks';
 import { CHANGELOG, VERSION, markSeen, unseenReleases } from './version';
 import type { Release } from './version';
 import { Precip } from './precip';
+import type { SiteScene } from './siteScene';
+import { HallCover } from './hallCover';
 import { Petals } from './petals';
 import { Era2Life } from './era2Life';
 import { RailClank } from './railClank';
@@ -190,6 +192,8 @@ function coveredByYard(): boolean {
 let boomCool = 0;
 const boomObs: Obstacle[] = [];
 let wasRoofed = false;
+/** Industrial halls: dry inside, and darker on the car. */
+let hallCover: HallCover | null = null;
 const precip = new Precip();
 /** Falling blossom (petals.ts): Japan in spring. */
 const petals = new Petals();
@@ -509,6 +513,8 @@ function unloadWorld(): void {
   life = null;
   petals.detach();
   era2Life?.dispose();
+  hallCover?.dispose();
+  hallCover = null;
   era2Life = null;
   highland?.dispose();
   highland = null;
@@ -707,6 +713,7 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   stage = st;
   stageGroup = stageScene(st);
   scene.add(stageGroup);
+  if (st.sites.length || st.yards?.halls.length) hallCover = new HallCover(st, (stageGroup.userData.sites as SiteScene | null) ?? null);
   life = new Life(st, b, spec.seed);
   scene.add(life.root);
   if (b.cloud) {
@@ -3775,7 +3782,10 @@ function frame(now: number): void {
   if (isBusy()) return input.endFrame();
 
   const inp = input.update(dt);
-  if (state !== 'menu') (stageGroup?.userData.terrain as TerrainStream | undefined)?.update(car.p.x, car.p.z);
+  if (state !== 'menu') {
+    (stageGroup?.userData.terrain as TerrainStream | undefined)?.update(car.p.x, car.p.z);
+    (stageGroup?.userData.sites as SiteScene | null | undefined)?.update(chase.camera.position);
+  }
   if (input.consume('KeyT')) gui._hidden ? (gui.show(), debugEl.classList.remove('hidden')) : (gui.hide(), debugEl.classList.add('hidden'));
   if (input.consume('KeyM')) audio.setMuted(!audio.muted);
   if (input.consume('KeyV')) setVoice(!settings.voice);
@@ -4018,9 +4028,11 @@ function frame(now: number): void {
     const inTunnel = Number.isFinite(stage.ceilingAt?.(car.p.x, car.p.z) ?? Infinity);
     // No rain or snow under a tunnel roof.
     const roofed = Number.isFinite(stage.ceilingAt?.(chase.camera.position.x, chase.camera.position.z) ?? Infinity);
+    const inHall = hallCover ? hallCover.dry(precip, chase.camera.position) : precip.setDry([], 0, 0, 0);
+    hallCover?.light(renderP, dt);
     petals.setWeather((endless ? precipKind : world.precip) ?? null);
     petals.update(dt, chase.camera.position, progress, roofed);
-    if (roofed) {
+    if (roofed && !inHall) {
       precip.points.visible = false;
       wasRoofed = true;
     } else if (wasRoofed) {

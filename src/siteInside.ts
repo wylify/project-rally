@@ -17,7 +17,7 @@ const WARM: V = [2.6, 2.2, 1.6];
 const PAINTS = [0x4f7a68, 0x5f7486, 0x8a7a4a, 0x8a4c3c, 0x6e6a5e];
 const pick = <T>(a: readonly T[], q: number): T => a[Math.floor(q * a.length) % a.length];
 
-interface Pen {
+export interface Pen {
   p: SitePlan;
   sk: Skin;
   dec: Skin;
@@ -271,25 +271,27 @@ export function drawLamps(q: Pen): void {
 
 // ------------------------------------------------------------------ things on the floor
 
-type Draw = (q: Pen, i: Item, r: () => number) => void;
+export type Draw = (q: Pen, i: Item, r: () => number) => void;
 
 const box = (sk: Skin, t: number, hex: number, x: number, y: number, z: number, w: number, h: number, d: number, skip = 8) => sk.set(t, hex).box(x, y, z, w, h, d, skip);
 
 /** A heap: a dome of flat faces, rough all over. */
-function heap(sk: Skin, w: number, h: number, d: number, r: () => number, tile: number, hex: number): void {
-  const n = 9;
-  const rows = [[1, 0], [0.78, 0.42], [0.45, 0.8], [0, 1]];
+export function heap(sk: Skin, w: number, h: number, d: number, r: () => number, tile: number, hex: number): void {
+  const big = Math.max(w, d) > 7;
+  const n = big ? 15 : 9;
+  const rows = big ? [[1, 0], [0.87, 0.27], [0.7, 0.53], [0.5, 0.76], [0.27, 0.92], [0, 1]] : [[1, 0], [0.78, 0.42], [0.45, 0.8], [0, 1]];
+  const R = rows.length - 1;
   const pts = rows.map(([k, y]) => Array.from({ length: n }, (_, i): V => {
     const a = (i / n) * 6.2832;
     const j = k ? 0.84 + r() * 0.16 : 0;
     return [Math.cos(a) * k * j * (w / 2), y * h * (0.85 + 0.15 * r()) * (k ? 1 : 0.98), Math.sin(a) * k * j * (d / 2)];
   }));
-  for (let j = 0; j < 3; j++)
+  for (let j = 0; j < R; j++)
     for (let i = 0; i < n; i++) {
-      const [a, b, c, e] = [pts[j][i], pts[j][(i + 1) % n], pts[j + 1][(i + 1) % n], j === 2 ? pts[3][0] : pts[j + 1][i]];
+      const [a, b, c, e] = [pts[j][i], pts[j][(i + 1) % n], pts[j + 1][(i + 1) % n], j === R - 1 ? pts[R][0] : pts[j + 1][i]];
       const m: V = [a[0] + b[0], h * 0.7, a[2] + b[2]];
       sk.set(tile, shade(hex, 0.8 + r() * 0.35));
-      if (j === 2) sk.poly([a, b, e], m);
+      if (j === R - 1) sk.poly([a, b, e], m);
       else {
         sk.poly([a, b, c], m);
         sk.poly([a, c, e], m);
@@ -297,7 +299,8 @@ function heap(sk: Skin, w: number, h: number, d: number, r: () => number, tile: 
     }
 }
 
-const DRAW: Record<string, Draw> = {
+/** How each thing of a building is drawn; the yard's goods (siteGoods.ts) use many of them. */
+export const DRAW: Record<string, Draw> = {
   furnace({ sk, light }, i, r) {
     const [w, h, d] = [i.w, i.h, i.d];
     box(sk, ST.BRICK, 0x8a5646, 0, h * 0.36, -0.2, w, h * 0.72, d - 0.4);

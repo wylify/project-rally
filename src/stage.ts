@@ -52,6 +52,7 @@ import type { DeckLayer } from './expressway';
 import { OPEN, outside, placeSite, planSite, scheduleSites, settleSite, siteAt, siteGround } from './sites';
 import type { SitePlan, SiteSchedule } from './sites';
 import { siteColliders } from './siteSolids';
+import { furnish } from './siteYard';
 import { placeSurfaces } from './industrySurfaces';
 import { dressService, endsHeight, junctionHeights, onJunctionOf, padWeight } from './ends';
 
@@ -1073,6 +1074,7 @@ export class Stage implements Track {
     for (const [k, list] of this.obsGrid) if (list.some(gone)) this.obsGrid.set(k, list.filter((o) => !gone(o)));
     this.tapes = this.tapes.filter(([x, z, u, v]) => !off({ x, z }) && !off({ x: u, z: v }));
     for (const s of this.sites) {
+      furnish(s);
       for (const o of siteColliders(s)) this.addObstacle(o);
       for (const q of s.notes) {
         if (q.kind || q.severity > 3 || q.length < 14) continue;

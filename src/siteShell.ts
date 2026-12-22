@@ -4,7 +4,7 @@
 // to wall, so they cannot float. Three levels of detail: 0 near, 1 a street
 // away, 2 far.
 
-import { CELL, inLanes, roofPoint, roofY } from './siteKitPlan';
+import { CELL, inLane, lanesOf, roofPoint, roofY } from './siteKitPlan';
 import type { P2, SitePlan, WallPlan } from './siteKitPlan';
 import { LETTERS, PIC, ST, letterRect, markRect } from './siteArt';
 import { Skin, shade } from './siteSkin';
@@ -666,6 +666,7 @@ export function drawFloor(p: SitePlan, sk: Skin, light: LightAt, lod: number): v
   const step = lod ? 5 : 2;
   const [w, d] = [b.w - TH * 2, b.d - TH * 2];
   const [nx, nz] = [Math.max(1, Math.round(w / step)), Math.max(1, Math.round(d / step))];
+  const onRoad = lanesOf(b).map((l) => ({ ...l, pts: l.pts.map((q) => ({ ...q, half: q.road === undefined ? q.half : q.road - 0.3 })) }));
   sk.light = light;
   const old = sk.cut;
   sk.cut = 99;
@@ -673,10 +674,10 @@ export function drawFloor(p: SitePlan, sk: Skin, light: LightAt, lod: number): v
     for (let j = 0; j < nz; j++) {
       const [x0, x1, z0, z1] = [-w / 2 + (w * i) / nx, -w / 2 + (w * (i + 1)) / nx, -d / 2 + (d * j) / nz, -d / 2 + (d * (j + 1)) / nz];
       // The road lies here already.
-      if (b.lane && [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].every(([x, z]) => inLanes(b, x, z, 0, 0.1, -0.3))) continue;
+      if (b.lane && [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].every(([x, z]) => onRoad.some((l) => inLane(l, x, z, 0, 0.1, -0.3)))) continue;
       const patch = (Math.imul(i * 31 + j * 17 + b.seed, 0x9e3779b1) >>> 24) / 255;
       sk.set(style.look === 'ruin' && patch < 0.25 ? ST.RUBBLE : ST.CONC, style.look === 'modern' ? 0xb8bebc : patch < 0.12 ? 0x7e7a72 : 0x908c84);
-      sk.poly([[x0, 0.01, z0], [x1, 0.01, z0], [x1, 0.01, z1], [x0, 0.01, z1]], [0, 1, 0]);
+      sk.poly([[x0, 0.03, z0], [x1, 0.03, z0], [x1, 0.03, z1], [x0, 0.03, z1]], [0, 1, 0]);
     }
   sk.cut = old;
   sk.light = null;

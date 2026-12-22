@@ -4,7 +4,11 @@
 import type { Obstacle, ObstacleBox } from './stage';
 import { toWorldAt } from './sites';
 import type { SitePlan } from './sites';
+import { siteSolids } from './siteKitPlan';
 import type { SiteBuilding, SiteDoor } from './siteTypes';
+
+/** Goods of the yard that are round heaps or drums. */
+const ROUND = new Set(['heap', 'sand', 'holder']);
 
 /** Height of the fence, and thickness of building walls (m). */
 export const FENCE_H = 2.4;
@@ -60,6 +64,29 @@ export function siteColliders(s: SitePlan): Obstacle[] {
   }
   for (const t of s.tracks)
     for (const [x, z, id] of [[t.x0, t.z0, t.from], [t.x1, t.z1, t.to]]) if (id < 0) out.push({ x, z, r: 1, kind: 'wall', scale: 1, y1: s.y + 1.2 });
+  const boxed = (o: { x: number; z: number; rot: number }, hw: number, hd: number, y0: number, y1: number) => {
+    // (Laid along its longer side.)
+    const e = hw > hd ? toWorldAt(o, hw, 0) : toWorldAt(o, 0, hd);
+    const f = hw > hd ? toWorldAt(o, -hw, 0) : toWorldAt(o, 0, -hd);
+    wall(out, f.x, f.z, e.x, e.z, Math.min(hw, hd), y0, y1);
+  };
+  for (const g of s.goods ?? []) {
+    if (!g.solid) continue;
+    const y0 = g.y > 0.1 ? s.y + g.y : -Infinity;
+    const top = s.y + g.y + g.h;
+    if (ROUND.has(g.k)) out.push({ x: g.x, z: g.z, r: (Math.max(g.w, g.d) / 2) * (g.k === 'holder' ? 1 : 0.85), kind: 'house', scale: 1, y1: top });
+    else if (g.k === 'gantry') {
+      // Only its two pairs of legs stand on the ground.
+      for (const u of [-1, 1]) boxed({ ...toWorldAt(g, (u * g.w) / 2, 0), rot: g.rot }, 0.6, g.d / 2, y0, top);
+    } else boxed(g, g.k === 'birch' ? 0.2 : g.w / 2, g.k === 'birch' ? 0.2 : g.d / 2, y0, top);
+  }
+  // Machines, columns and stores in the buildings, and what leans on them.
+  for (const b of s.buildings)
+    for (const q of siteSolids(b)) {
+      // (Inside a building that is one solid box to the car nothing can be hit.)
+      if (!b.lane && (q.kind === 'column' || q.kind === 'machine')) continue;
+      boxed(q, q.hw, q.hd, q.y0 > b.y + 0.1 ? q.y0 : -Infinity, q.y1);
+    }
   for (const f of s.fence) wall(out, f.x0, f.z0, f.x1, f.z1, 0.2, -Infinity, s.y + FENCE_H);
   for (const b of s.buildings) {
     if (!b.lane) {

@@ -154,6 +154,8 @@ if (part('ground')) {
           const z = s.claim.z - u * s.claim.hw * n + v * s.claim.hd * c;
           if (st.coast.inland(x, z) < 8) water.add(`${seed} site ${st.coast.inland(x, z).toFixed(0)} m from the sea`);
         }
+        // (Wagons stand on the rails on purpose, off the road.)
+        const wagons = (s.goods ?? []).filter((g) => g.k === 'wagon' || g.k === 'ladlecar');
         for (const t of s.tracks) {
           tracks++;
           if (t.crosses) crossed++;
@@ -164,6 +166,7 @@ if (part('ground')) {
             st.level = NaN;
             const h = st.groundUnder(x, z);
             if (Math.abs(h - s.y) > 0.06) track.add(`${seed} ${(h - s.y).toFixed(2)} m off the level, ${m} m along`);
+            if (wagons.some((g) => Math.hypot(g.x - x, g.z - z) < g.d / 2 + 1.2)) continue;
             obs.length = 0;
             const indoors = b.some((e) => e.doors.some((d) => !d.road) && Math.abs(toLocal(e, x, z).x) < e.w / 2 + 1.3 && Math.abs(toLocal(e, x, z).z) < e.d / 2 + 1.3);
             for (const o of st.obstaclesNear(x, z, obs)) if (!(indoors && o.kind === 'house') && ((o.y0 ?? -Infinity) < s.y + 3 && (o.box ? inObstacleBox(o, x, z, 0.9) : Math.hypot(o.x - x, o.z - z) < o.r + 0.9))) track.add(`${seed} ${o.kind} on it, ${m} m along (${s.variant})`);

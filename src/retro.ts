@@ -128,6 +128,10 @@ const vertex = /* glsl */ `
     attribute float aCell;
     varying float vCell;
   #endif
+  #ifdef YARD
+    attribute float aEdge;
+    varying float vEdge;
+  #endif
   #ifdef GRIME
     attribute vec2 aGrime;
     varying vec2 vGrime;
@@ -156,6 +160,9 @@ const vertex = /* glsl */ `
     #endif
     #ifdef ATLAS
       vCell = aCell;
+    #endif
+    #ifdef YARD
+      vEdge = aEdge;
     #endif
     #ifdef GRIME
       vGrime = aGrime;
@@ -274,6 +281,9 @@ const fragment = /* glsl */ `
   #ifdef ATLAS
     varying float vCell;
   #endif
+  #ifdef YARD
+    varying float vEdge;
+  #endif
   #ifdef GRIME
     uniform sampler2D uGrime;
     varying vec2 vGrime;
@@ -282,6 +292,7 @@ const fragment = /* glsl */ `
     uniform float uMud;
     uniform vec4 uMudY; // the plane under the car: its up and height
     uniform vec3 uMudCol;
+    uniform vec3 uIndoor; // the light where it is, against that under the open sky
     varying vec3 vMudAt;
   #endif
   varying vec3 vColor;
@@ -310,7 +321,7 @@ const fragment = /* glsl */ `
     varying vec3 vLight;
     float shash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
   #endif
-  #if defined(ROAD_EDGE) || defined(TERRAIN) || defined(MUD)
+  #if defined(ROAD_EDGE) || defined(TERRAIN) || defined(MUD) || defined(YARD)
     float rhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float rnoise(vec2 p) {
       vec2 i = floor(p), f = fract(p);
@@ -337,6 +348,15 @@ const fragment = /* glsl */ `
         float fringe = smoothstep(cut + 0.09, cut, e);
         if (rnoise(q * 13.0 + 0.37) * 0.75 + rhash(floor(q * 24.0)) * 0.25 < fringe * 0.9) discard;
         rim = fringe;
+      }
+    #endif
+    #ifdef YARD
+      // Paving ends in broken slabs and crumbs, and has holes where the ground shows.
+      {
+        vec2 q = vWorld.xz;
+        float n = rnoise(q * 0.37) * 0.5 + rnoise(q * 1.6) * 0.3 + rhash(floor(q * 9.0)) * 0.2;
+        if (vEdge > 0.02 && n < vEdge) discard;
+        base *= 1.0 - 0.3 * smoothstep(0.14, 0.0, n - vEdge) * step(0.02, vEdge);
       }
     #endif
     float refl = 0.0;
@@ -424,6 +444,7 @@ const fragment = /* glsl */ `
         float k = (1.0 - smoothstep(reach * 0.3, reach, dot(vWorld, uMudY.xyz) - uMudY.w + (blot - 0.5) * 0.45)) * smoothstep(0.0, 0.3, uMud);
         base = mix(base, uMudCol * (0.7 + 0.45 * blot), k * 0.92);
       }
+      base *= uIndoor;
     #endif
     #ifdef ROAD_EDGE
       // Loose, shadowed stones along the broken edge.
@@ -636,6 +657,8 @@ export interface RetroOptions {
   water?: boolean;
   /** Road ribbon (u 0..1 across): break up its outer edge. */
   roadEdge?: boolean;
+  /** Paving of an industrial yard: laid by world position, broken away where `aEdge` (0 whole .. 1 gone) says. */
+  yard?: boolean;
   /** Reflective all over (sign faces): headlights pick it out far off. With an
    *  atlas, single faces are marked instead, by 16 added to their `aCell`. */
   retro?: boolean;
@@ -668,6 +691,8 @@ export const mudUniforms = {
   uMud: { value: 0 },
   uMudY: { value: new THREE.Vector4(0, 1, 0, -1e4) },
   uMudCol: { value: new THREE.Color(0x4a3a2a) },
+  /** Light on the car against that outdoors (halls are darker). */
+  uIndoor: { value: new THREE.Vector3(1, 1, 1) },
 };
 
 /** Megacity windows: how brightly they are lit (0 by day), and what share has a light on. */
@@ -703,6 +728,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   }
   if (opts.city) defines.CITY = '';
   if (opts.site) defines.SITE = '';
+  if (opts.yard) defines.YARD = '';
   if (opts.self) defines.SELF = '';
   if (opts.street) defines.STREET = '';
   if (opts.side === THREE.DoubleSide) defines.DOUBLE_SIDED = '';

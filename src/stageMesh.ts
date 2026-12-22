@@ -11,7 +11,8 @@ import * as THREE from 'three';
 import { addWarnings } from './warnSigns';
 import { addCity } from './cityMesh';
 import type { DeckLayer, RoadWalls } from './expressway';
-import { addSites } from './siteBoxes';
+import { addSites } from './siteScene';
+import { siteDirt } from './sitePaving';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, ROCKINESS, SHRUB_SOFT, Stage } from './stage';
 import { cacti } from './trail/cactus';
@@ -683,7 +684,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   const clearSpot = (x: number, z: number): boolean => {
     if (stage.fords.length && stage.inFord(x, z)) return true;
     if (noGrowth(stage, x, z)) return true;
-    if (stage.siteOn(x, z, 3)) return true;
+    if (stage.sites.length && stage.siteOn(x, z, 4 + fbm(x / 9, z / 9, 77, 3) * 7)) return true;
     if ((stage.pads.length && stage.padAt(x, z) > 0) || stage.onJunction(x, z, 2.5)) return true;
     if (stage.ski && stage.pisteDist(x, z) < stage.ski.half + 10) return true;
     if (stage.aqueducts.length && stage.underAqueduct(x, z, 3)) return true;
@@ -802,7 +803,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   const verge = new THREE.Color(b.roadColor2).lerp(ca, 0.45);
   /** The paved ground of an industrial site (sites.ts). */
   // (Bluer than it looks: it is laid over the land's own warm ground picture. Swept snow in winter.)
-  const yardCol = new THREE.Color(b.groundKind === 'snow' || b.season === 'winter' ? 0xa9aba8 : 0x7a82a4);
+  const yardCol = new THREE.Color(b.groundKind === 'snow' || b.season === 'winter' ? 0xa9aba8 : 0x8a8274);
   const floor = b.groundKind === 'snow' ? ca.clone().multiplyScalar(0.88) : new THREE.Color(b.treeColor2).lerp(ca, 0.45).multiplyScalar(0.85);
   const white = new THREE.Color(0xf4f7fa);
   const shore = new THREE.Color(b.roadColor).lerp(ca, 0.3);
@@ -943,10 +944,15 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       if (d < hw + 3) out.lerp(pave, 0.8);
       dirt = Math.max(dirt, 0.5);
     }
-    // The paved yards of industrial sites.
-    if (stage.siteOn(x, z)) {
-      out.copy(yardCol).multiplyScalar(0.92 + fbm(x / 11, z / 11, b.seed + 61, 2) * 0.16);
-      return [0, 1];
+    // Industrial sites: trodden dirt and gravel under the broken edges of their paving, out past the fence.
+    if (stage.sites.length) {
+      const k = siteDirt(stage, x, z);
+      if (k > 0) {
+        out.lerp(yardCol, k * (b.groundKind === 'snow' ? 0.3 : 0.92)).multiplyScalar(1 + fbm(x / 11, z / 11, b.seed + 61, 2) * 0.14 * k);
+        dirt = Math.max(dirt, b.groundKind === 'snow' ? k * 0.35 : k);
+        steep *= 1 - k;
+        if (stage.siteOn(x, z)) return [steep, dirt];
+      }
     }
     if (d < hw + 4) {
       // (Not up a cut face high in the mountains: that is rock to the road's edge.)
@@ -1516,7 +1522,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       const hw = stage.hw[i];
       const half = hw + 0.9 + fbm(i / 9, side < 0 ? 1.1 : 4.7, b.seed + 71, 2) * 0.5;
       const at = (off: number): [number, number] => [stage.xs[i] - stage.dzs[i] * off * side, stage.zs[i] + stage.dxs[i] * off * side];
-      tmp.copy(verge).multiplyScalar(shadeAt(...at(half)));
+      tmp.copy(stage.siteOf(i) ? yardCol : verge).multiplyScalar(shadeAt(...at(half)));
       return vergeSection(side, hw, half, fbm(i / 5, side * 3.3, b.seed + 73, 2) * 0.35, at, fromGrid, tmp);
     };
     for (const side of [-1, 1]) {
@@ -1946,7 +1952,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   root.userData.spinners = addLandmarks(root, stage, stage.landmarks);
 
   addCity(root, stage);
-  addSites(root, stage);
+  // (Their detail is picked once a frame: main.ts.)
+  root.userData.sites = addSites(root, stage);
 
   // ---------------------------------------------------------------- gantries
   const gantry = (index: number, color: number, label: string) => placeGantry(root, stage, index, color, label);

@@ -73,7 +73,7 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
       for (const q of b.decks) if (Math.abs(x - q.x) < q.w / 2 && Math.abs(z - q.z) < q.d / 2) floor = Math.max(floor, (q.y0 + q.y1) / 2);
       if (y - floor < 1.5) continue;
       beams.push({ c: [x, y - 0.05, z], u: [r, 0, 0], v: [0, 0, r], d: [0, floor - y + 0.1, 0], k: -k });
-      patches.push({ c: [x, floor + 0.05, z], u: [r * 1.15, 0, 0], v: [0, 0, r * 1.15], n: [0, 1, 0], k: 2.2 * k, lamp: true });
+      patches.push({ c: [x, floor + 0.05, z], u: [r * 1.15, 0, 0], v: [0, 0, r * 1.15], n: [0, 1, 0], k: 0.55 * k, lamp: true });
     }
     return { beams, patches };
   }
@@ -365,14 +365,29 @@ function instanced(base: THREE.BufferGeometry, list: { c: V; u: V; v: V; d?: V; 
 }
 
 let shadeMat: THREE.ShaderMaterial | null = null;
+let lampMat: THREE.ShaderMaterial | null = null;
+/** Times lamplight on the ground is laid over itself. */
+export const LAMP_LAYERS = 3;
+/** By how much lamps bring up the road in a hall, at most. */
+const NIGHT_MOST = 1.5;
+
+/** Lamplight on the ground: brings up the picture under it (colour 1 doubles it), gone in the distance. */
+export function lampMaterial(): THREE.ShaderMaterial {
+  lampMat ??= new THREE.ShaderMaterial({
+    vertexShader: 'attribute vec3 color; varying vec3 vC; varying float vD; void main() { vC = color; vec4 p = modelViewMatrix * vec4(position, 1.0); vD = -p.z; gl_Position = projectionMatrix * p; }',
+    fragmentShader: 'varying vec3 vC; varying float vD; void main() { gl_FragColor = vec4(vC * (1.0 - smoothstep(110.0, 230.0, vD)), 1.0); }',
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -160,
+  });
+  return lampMat;
+}
 
 /**
  * The road is drawn by the stage as if under open sky. This lays the hall's
  * shade over the lane: a ribbon that darkens what is under it to the light
- * worked out for that spot. None at night (there is no sun to take away).
+ * worked out for that spot. At night it is the lamps that are missing: the
+ * ribbon brings the road up to their light instead.
  */
 export function laneShade(p: SitePlan, env: SiteEnv, light: (q: V, n: V) => V): THREE.Mesh[] {
-  if (env.night) return [];
   return lanesOf(p.b).map((l) => shadeOf(p.b, l.pts, env, light)).filter((m) => m !== null);
 }
 
@@ -388,7 +403,7 @@ function shadeOf(b: SitePlan['b'], pts: SiteLane['pts'], env: SiteEnv, light: (q
       const [f, g] = [pts[Math.max(0, k === 0 ? i - 1 : i)], pts[Math.min(pts.length - 1, k === n ? i + 2 : i + 1)]];
       const l = Math.hypot(g.x - f.x, g.z - f.z) || 1;
       const [nx, nz] = [(g.z - f.z) / l, -(g.x - f.x) / l];
-      const [x, y, z, h] = [a.x + (c.x - a.x) * t, a.y + (c.y - a.y) * t, a.z + (c.z - a.z) * t, a.half + (c.half - a.half) * t + 0.5];
+      const [x, y, z, h] = [a.x + (c.x - a.x) * t, a.y + (c.y - a.y) * t, a.z + (c.z - a.z) * t, a.road !== undefined ? a.road + ((c.road ?? a.road) - a.road) * t + (env.night ? -0.3 : 0.15) : a.half + (c.half - a.half) * t + 0.5];
       rows.push(Array.from({ length: across + 1 }, (_, q) => {
         const o = ((q / across) * 2 - 1) * h;
         const P: V = [x + nx * o, y + 0.05, z + nz * o];
@@ -410,17 +425,25 @@ export function shadeRibbon(rows: [V, number][][], env: SiteEnv, light: (q: V, n
   const col: number[] = [];
   const idx: number[] = [];
   const w = rows[0].length;
-  rows.forEach((row, i) => {
-    for (const [P, e] of row) {
-      const L = light([P[0], P[1] + 0.1, P[2]], [0, 1, 0]);
-      pos.push(...P);
-      for (let j = 0; j < 3; j++) col.push(Math.min(1, (L[j] / open[j]) * (1 - e) + e));
-    }
-    if (i) for (let q = 0; q + 1 < w; q++) {
-      const e = i * w + q;
-      idx.push(e - w, e, e + 1, e - w, e + 1, e - w + 1);
-    }
-  });
+  // (A layer can at most double what it lies on.)
+  const layers = env.night ? LAMP_LAYERS : 1;
+  for (let layer = 0; layer < layers; layer++) {
+    const o = pos.length / 3;
+    rows.forEach((row, i) => {
+      for (const [P, e] of row) {
+        const L = light([P[0], P[1] + 0.1, P[2]], [0, 1, 0]);
+        pos.push(...P);
+        const k = L.map((v, j) => (v / open[j]) * (1 - e) + e);
+        // At night no more than so much of it, in the lamps' own colour: headlights and pale concrete must not burn out.
+        const f = (NIGHT_MOST * (1 - e)) / Math.max(NIGHT_MOST, ...k);
+        for (const v of k) col.push(env.night ? Math.min(1, Math.pow(Math.max(1, 1 + v * f * 0.7), 1 / layers) - 1) : Math.min(1, v));
+      }
+      if (i) for (let q = 0; q + 1 < w; q++) {
+        const e = o + i * w + q;
+        idx.push(e - w, e, e + 1, e - w, e + 1, e - w + 1);
+      }
+    });
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -429,9 +452,9 @@ export function shadeRibbon(rows: [V, number][][], env: SiteEnv, light: (q: V, n
   shadeMat ??= new THREE.ShaderMaterial({
     vertexShader: 'attribute vec3 color; varying vec3 vC; void main() { vC = color; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: 'varying vec3 vC; void main() { gl_FragColor = vec4(vC, 1.0); }',
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -120,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -120,
   });
-  const m = new THREE.Mesh(g, shadeMat);
+  const m = new THREE.Mesh(g, env.night ? lampMaterial() : shadeMat);
   m.renderOrder = 2;
   return m;
 }
@@ -445,7 +468,7 @@ export function beamMeshes(beams: Beam[], patches: Patch[], all?: Room): THREE.M
   }
   if (patches.length) {
     // Brightens what lies under it by its own colour, so the floor's pattern stays.
-    patchMat ??= new THREE.ShaderMaterial({ uniforms: beamUniforms, vertexShader: patchVertex, fragmentShader: patchFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -160 });
+    patchMat ??= new THREE.ShaderMaterial({ uniforms: beamUniforms, vertexShader: patchVertex, fragmentShader: patchFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -160 });
     const m = new THREE.Mesh(instanced(quadGeo!, patches.map((q) => ({ c: q.c, u: dot(cross(q.u, q.v), q.n) < 0 ? ([-q.u[0], -q.u[1], -q.u[2]] as V) : q.u, v: q.v, n: q.n, k: q.lamp ? -q.k : q.k * 1.5, room: q.room ?? all! }))), patchMat);
     m.renderOrder = 3;
     out.push(m);
