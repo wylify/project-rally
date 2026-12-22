@@ -5,7 +5,7 @@
 // (sitePaving.ts), lamplight and smoke. `addSites` builds it; `update` picks
 // the detail once a frame.
 //
-// What is not a building goes into patches of about 90 m, each with a coarse
+// What is not a building goes into patches of about 120 m, each with a coarse
 // part that always shows and a fine one for near by. Things indoors carry the
 // light worked out for the building they stand in.
 
@@ -36,8 +36,10 @@ import type { Stage } from './stage';
 import * as T from './textures';
 
 /** Side of a patch (m), and how far its fine part is drawn. */
-const PATCH = 90;
-const FINE = 170;
+const PATCH = 120;
+const FINE = 150;
+/** ...and pictures on what stands there. */
+const SIGNS = 330;
 const pick = <X>(a: readonly X[], q: number): X => a[Math.min(a.length - 1, Math.floor(q * a.length))];
 
 interface Patch {
@@ -48,6 +50,7 @@ interface Patch {
   fine: Skin;
   fdec: Skin;
   near: THREE.Group;
+  signs: THREE.Group;
 }
 
 /** The sites of a stage, drawn. */
@@ -55,9 +58,18 @@ export class SiteScene {
   readonly halls: SiteMesh[] = [];
   readonly patches: Patch[] = [];
 
+  /** Builds one level of one hall that will be wanted later on; for the seconds at the start line, when nobody notices. False once all are there. */
+  ready(): boolean {
+    return this.halls.some((h) => h.b.lane && (h.prepare(1) || h.prepare(0))) || this.halls.some((h) => h.prepare(1));
+  }
+
   update(camera: { x: number; y: number; z: number }): void {
     for (const h of this.halls) h.update(camera);
-    for (const p of this.patches) p.near.visible = Math.hypot(camera.x - p.x, camera.z - p.z) < FINE + PATCH * 0.7;
+    for (const p of this.patches) {
+      const d = Math.hypot(camera.x - p.x, camera.z - p.z) - PATCH * 0.7;
+      p.near.visible = d < FINE;
+      p.signs.visible = d < SIGNS;
+    }
   }
 }
 
@@ -75,9 +87,8 @@ export function addSites(root: THREE.Object3D, stage: Stage): SiteScene | null {
     if (road) root.add(new THREE.Mesh(road, deck));
   }
   smokeFor(root as THREE.Group, smoke);
-  // The first of them in full, so that nothing is left to build on the way there; the rest as they come near.
+  // (What is only seen from near by is built at the start line: `ready`.)
   const at = { x: stage.xs[stage.startIndex], y: 0, z: stage.zs[stage.startIndex] };
-  for (const h of out.halls) h.prepare(...(h.b.lane ? [0, 1] : [1]));
   out.update(at);
   return out;
 }
@@ -117,9 +128,10 @@ class Drawer {
     this.decks();
     for (const g of s.goods ?? []) this.good(g);
     for (const p of this.patches.values()) {
-      addSkins(this.root, env, p.sk, p.dec);
+      addSkins(this.root, env, p.sk, new Skin());
+      addSkins(p.signs, env, new Skin(), p.dec);
       addSkins(p.near, env, p.fine, p.fdec);
-      this.root.add(p.near);
+      this.root.add(p.near, p.signs);
       this.out.patches.push(p);
     }
     const pools = lampPools(this.lamps);
@@ -134,7 +146,7 @@ class Drawer {
     let q = this.patches.get(k);
     if (!q) {
       const c = toWorldAt(this.s.claim, (i + 0.5) * PATCH, (j + 0.5) * PATCH);
-      this.patches.set(k, (q = { ...c, sk: new Skin(), dec: new Skin(), fine: new Skin(), fdec: new Skin(), near: new THREE.Group() }));
+      this.patches.set(k, (q = { ...c, sk: new Skin(), dec: new Skin(), fine: new Skin(), fdec: new Skin(), near: new THREE.Group(), signs: new THREE.Group() }));
     }
     return q;
   }

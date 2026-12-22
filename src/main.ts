@@ -3784,7 +3784,9 @@ function frame(now: number): void {
   const inp = input.update(dt);
   if (state !== 'menu') {
     (stageGroup?.userData.terrain as TerrainStream | undefined)?.update(car.p.x, car.p.z);
-    (stageGroup?.userData.sites as SiteScene | null | undefined)?.update(chase.camera.position);
+    const sites = stageGroup?.userData.sites as SiteScene | null | undefined;
+    if (state === 'countdown') sites?.ready();
+    sites?.update(chase.camera.position);
   }
   if (input.consume('KeyT')) gui._hidden ? (gui.show(), debugEl.classList.remove('hidden')) : (gui.hide(), debugEl.classList.add('hidden'));
   if (input.consume('KeyM')) audio.setMuted(!audio.muted);

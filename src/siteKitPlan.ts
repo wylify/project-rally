@@ -709,7 +709,25 @@ function insideItems(p: SitePlan, r: Rng): void {
         const torn = p.prof.some((g, j) => s >= Math.min(g.s0, g.s1) - 1e-6 && s <= Math.max(g.s0, g.s1) + 1e-6 && !g.face && p.cells[j][i] >= CELL.HOLE);
         if (!torn && !inLanes(b, x, z, y - 0.6, y + 1, 0.6)) p.lamps.push([x, y, z]);
       }
-  }
+  } else
+    // Nobody lights a ruin, but the rally hangs work lamps by its road, left and right in turn.
+    for (const l of lanesOf(b)) {
+      let gone = 5;
+      let side = 1;
+      for (let i = 0; i + 1 < l.pts.length; i++) {
+        const [a, c] = [l.pts[i], l.pts[i + 1]];
+        const L = Math.hypot(c.x - a.x, c.z - a.z) || 1;
+        for (; gone < L; gone += 13) {
+          const t = gone / L;
+          const o = side * (a.half + (c.half - a.half) * t + 1.1);
+          const [x, z] = [a.x + (c.x - a.x) * t + ((c.z - a.z) / L) * o, a.z + (c.z - a.z) * t - ((c.x - a.x) / L) * o];
+          const y = a.y + (c.y - a.y) * t + 4.9;
+          side = -side;
+          if (Math.abs(x) < b.w / 2 - 0.8 && Math.abs(z) < b.d / 2 - 0.8 && y < b.h - 0.5) p.lamps.push([x, y, z]);
+        }
+        gone -= L;
+      }
+    }
   if (p.crane) {
     // The bridge stands somewhere off the middle; its hook hangs clear of the lane.
     p.craneAt = p.ts[0] + p.T * (0.2 + 0.6 * r());

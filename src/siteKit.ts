@@ -24,7 +24,7 @@ import { CELL, roofPoint, sitePlan } from './siteKitPlan';
 import type { SitePlan } from './siteKitPlan';
 import { TH, drawFloor, drawRoof, drawWalls, wallFrame } from './siteShell';
 import type { SiteEnv } from './siteShell';
-import { Skin, dot, len, sub } from './siteSkin';
+import { Skin, len } from './siteSkin';
 import type { LightAt, V } from './siteSkin';
 import type { SiteBuilding } from './siteTypes';
 
@@ -148,25 +148,64 @@ export function indoorLight(p: SitePlan, env: SiteEnv, patches: Patch[]): LightA
 /** The light of the sky as it gets indoors. */
 export const skyIn = (env: SiteEnv): V => (env.night ? [env.ambient[0] * 0.8, env.ambient[1] * 0.8, env.ambient[2] * 0.9] : [env.ambient[0] + env.sun[0] * 0.18, env.ambient[1] + env.sun[1] * 0.18, env.ambient[2] + env.sun[2] * 0.18]);
 
-/** Light at a point from a list of openings, lamps and fires, with a little from everywhere. */
+/** Side of the cells the lamps are sorted into (m), and the light a lamp must give somewhere in one to be reckoned point by point. */
+const LIGHT_CELL = 6;
+const LIGHT_LEAST = 0.012;
+
+/** Light at a point from a list of openings, lamps and fires, with a little from everywhere. Lamps far off count once for a whole cell. */
 export function lightOf(env: SiteEnv, L: Lamp[]): (q: V, n: V) => V {
   const sky = skyIn(env);
   const base = env.night ? 0.32 : 0.42;
+  // Ten numbers a lamp: place, direction, colour, softness.
+  const A = new Float64Array(L.flatMap((l) => [...l.p, ...l.d, ...l.c, l.r2]));
+  const cells = new Map<number, { near: Int32Array; far: V }>();
+  const reach = (LIGHT_CELL * Math.sqrt(3)) / 2;
+  const cellOf = (x: number, y: number, z: number) => {
+    const [i, j, k] = [Math.floor(x / LIGHT_CELL), Math.floor(y / LIGHT_CELL), Math.floor(z / LIGHT_CELL)];
+    const id = ((i + 512) * 1024 + j + 512) * 1024 + k + 512;
+    let e = cells.get(id);
+    if (e) return e;
+    const near: number[] = [];
+    const far: V = [0, 0, 0];
+    const [cx, cy, cz] = [(i + 0.5) * LIGHT_CELL, (j + 0.5) * LIGHT_CELL, (k + 0.5) * LIGHT_CELL];
+    for (let o = 0; o < A.length; o += 10) {
+      const [vx, vy, vz] = [A[o] - cx, A[o + 1] - cy, A[o + 2] - cz];
+      const d = Math.hypot(vx, vy, vz);
+      if (d > 60 + reach) continue;
+      const m = Math.max(A[o + 6], A[o + 7], A[o + 8]);
+      if (d < 60 - reach && m / (Math.max(0, d - reach) ** 2 + A[o + 9]) < LIGHT_LEAST) {
+        const out = A[o + 3] || A[o + 4] || A[o + 5] ? Math.max(0, -(vx * A[o + 3] + vy * A[o + 4] + vz * A[o + 5]) / (d || 1)) * 0.85 + 0.1 : 0.7;
+        // (Facing it as much as not: what a surface gets on average.)
+        const f = (0.44 * out) / (d * d + A[o + 9]);
+        for (let c = 0; c < 3; c++) far[c] += A[o + 6 + c] * f;
+      } else near.push(o);
+    }
+    cells.set(id, (e = { near: Int32Array.from(near), far }));
+    return e;
+  };
   return (q, n) => {
+    const [x, y, z] = q;
+    const { near, far } = cellOf(x, y, z);
     // A little light from everywhere, less toward the floor's corners and the roof's underside.
-    const up = 0.82 + 0.18 * n[1];
-    let [r, g, u] = [sky[0] * base * up, sky[1] * base * up, sky[2] * base * up];
-    for (const l of L) {
-      const v = sub(l.p, q);
-      const d2 = dot(v, v);
+    const up = (0.82 + 0.18 * n[1]) * base;
+    let r = sky[0] * up + far[0];
+    let g = sky[1] * up + far[1];
+    let u = sky[2] * up + far[2];
+    for (let i = 0; i < near.length; i++) {
+      const o = near[i];
+      const vx = A[o] - x;
+      const vy = A[o + 1] - y;
+      const vz = A[o + 2] - z;
+      const d2 = vx * vx + vy * vy + vz * vz;
       if (d2 > 3600) continue;
       const d = Math.sqrt(d2) || 1;
-      const face = Math.max(0, dot(v, n) / d) * 0.75 + 0.25;
-      const out = l.d[0] || l.d[1] || l.d[2] ? Math.max(0, -dot(v, l.d) / d) * 0.85 + 0.1 : 0.7;
-      const k = (face * out) / (d2 + l.r2);
-      r += l.c[0] * k;
-      g += l.c[1] * k;
-      u += l.c[2] * k;
+      const face = Math.max(0, (vx * n[0] + vy * n[1] + vz * n[2]) / d) * 0.75 + 0.25;
+      const [dx, dy, dz] = [A[o + 3], A[o + 4], A[o + 5]];
+      const out = dx || dy || dz ? Math.max(0, -(vx * dx + vy * dy + vz * dz) / d) * 0.85 + 0.1 : 0.7;
+      const k = (face * out) / (d2 + A[o + 9]);
+      r += A[o + 6] * k;
+      g += A[o + 7] * k;
+      u += A[o + 8] * k;
     }
     // Bright spots roll off instead of burning out.
     const m = Math.max(r, g, u);
@@ -255,9 +294,11 @@ export class SiteMesh {
     return g;
   }
 
-  /** Builds a level ahead of time, so that nothing has to be made while driving up to it. */
-  prepare(...lods: number[]): void {
-    for (const l of lods) if (!this.levels[l]) this.build(l);
+  /** Builds a level ahead of time, so that nothing has to be made while driving up to it. False if it was there. */
+  prepare(...lods: number[]): boolean {
+    const due = lods.filter((l) => !this.levels[l]);
+    for (const l of due) this.build(l);
+    return due.length > 0;
   }
 
   /** Shows the level of detail that suits the camera; builds at most one a call. */
