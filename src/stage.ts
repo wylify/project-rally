@@ -29,7 +29,7 @@ import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onS
 import type { Fullness } from './districts';
 import { onsenTowns, FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
 import { isOld } from './nipponOld';
-import { Valley } from './valley';
+import { VALLEY_HILLS, Valley } from './valley';
 import { FineGround } from './stonePaving';
 import { levelStone, stoneGround, stoneMeshY, stoneWeights, stoneWidths } from './stoneStreet';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
@@ -49,8 +49,6 @@ export const ROAD_HALF = 3.7;
 export const ROCKINESS: Record<string, number> = { alpine: 1, desert: 0.9, moor: 0.85, coast: 0.7, lakes: 0.6, forest: 0.45, beach: 0.35, farmland: 0.25 };
 const CELL = 2.5;
 const STAMP_RADIUS = 42;
-/** How high an onsen valley's sides stand over its street (m). */
-const VALLEY_HILLS = 46;
 /** The straight the finish stands on, 50 m along it (and 15 m on past it). */
 const RUN_OUT = 65;
 /** Road on past it to the stop control, and out to the road it meets. */

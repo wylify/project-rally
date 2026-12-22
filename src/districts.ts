@@ -49,6 +49,8 @@ export interface Fullness {
   /** Density 0..1 at each sample from `from` on. */
   density: Float32Array;
   districts: District[];
+  /** Endless roads: the onsen valley's town in this block [first, last sample). */
+  valley?: [number, number];
 }
 
 /** Density at sample i (0 outside the curve). */
@@ -144,7 +146,7 @@ function plateau(x: number, a: number, b: number, edge: number): number {
 }
 
 /** The density curve over [from, to) for a pace shape. */
-function curve(shape: PaceShape, seed: number, from: number, to: number): Float32Array {
+function curve(shape: PaceShape, seed: number, from: number, to: number, town?: [number, number]): Float32Array {
   const n = Math.max(1, to - from);
   const r = stream(seed, CURVE_SALT);
   const out = new Float32Array(n);
@@ -197,7 +199,7 @@ function curve(shape: PaceShape, seed: number, from: number, to: number): Float3
       base = 0.06;
       const a = (0.16 + r() * 0.07) * n;
       const e = (0.82 + r() * 0.06) * n;
-      bumps.push({ a, b: e, edge: 90, h: 0.93 });
+      bumps.push({ a: town?.[0] ?? a, b: town?.[1] ?? e, edge: 90, h: 0.93 });
       break;
     }
     case 'outskirts': {
@@ -311,15 +313,43 @@ export function stageFullness(b: Biome, seed: number, shape: PaceShape | undefin
 /** Endless roads: one pace shape per block of this many metres. */
 export const ENDLESS_BLOCK = 4000;
 
+/** Endless roads: which blocks are an onsen valley, about as often as a random stage of these lands is one. */
+const ENDLESS_VALLEY_SALT = 0x3c91d7a5;
+/** How long the road takes to climb into the hills of an endless valley, and out of them (m). */
+const VALLEY_RAMP = 330;
+
+/** The town of an endless valley in the block of seed `bs`: from, to (m into the block). */
+function endlessValley(b: Biome, bs: number): [number, number] | null {
+  const r = stream(bs, ENDLESS_VALLEY_SALT);
+  if (r() >= (VALLEY_PACE[b.id] ?? 0)) return null;
+  const a = 960 + r() * 280;
+  return [a, a + 1450 + r() * 650];
+}
+
+/** How much of an onsen valley sample i of an endless road is (0..1): all of it along the town, its hills rising
+ *  and falling before and after. Known from the seed alone. */
+export function valleyShare(f: Fullness | null | undefined, i: number): number {
+  if (!f?.valley) return 0;
+  const [a, e] = f.valley;
+  return smoothstep(a - VALLEY_RAMP, a - 10, i) * smoothstep(e + VALLEY_RAMP, e + 10, i);
+}
+
 /** The fullness of block k of an endless road (samples [k*BLOCK, (k+1)*BLOCK)).
  *  A pure function of the seed and the block, so it streams. Shapes that run
- *  full at their ends are kept out, so blocks meet in the fringe. */
-export function endlessFullness(b: Biome, seed: number, k: number): Fullness | null {
+ *  full at their ends are kept out, so blocks meet in the fringe.
+ *  `room`: may a valley lie in the whole of [a, b) (no biome change, no finish there)? */
+export function endlessFullness(b: Biome, seed: number, k: number, room: (a: number, b: number) => boolean = () => false): Fullness | null {
   if (!b.family) return null;
   const bs = (seed ^ Math.imul(k + 1, 0x01000193)) >>> 0;
   const { compact: _c, crescendo: _cr, ...open } = b.pace ?? {};
-  const shape = weighted(stream(bs, ENDLESS_SALT), open) ?? 'pearls';
   const from = k * ENDLESS_BLOCK;
+  const town = endlessValley(b, bs);
+  if (town && room(from, from + ENDLESS_BLOCK)) {
+    const density = curve('onsen', bs, from, from + ENDLESS_BLOCK, town);
+    const list = districts(b, bs, from, density, 'onsen');
+    if (list.length) return { shape: 'onsen', from, density, districts: list, valley: [list[0].from, list[list.length - 1].to] };
+  }
+  const shape = weighted(stream(bs, ENDLESS_SALT), open) ?? 'pearls';
   const density = curve(shape, bs, from, from + ENDLESS_BLOCK);
   return { shape, from, density, districts: districts(b, bs, from, density, shape) };
 }

@@ -7,6 +7,7 @@
 // so streaming only creates vertex buffers (no shader compiles mid-run).
 // Work is done in small jobs within a per-frame time budget.
 
+import { snowedIn } from './seasons';
 import { FineMesh } from './stonePaving';
 import { hasLines, RoadLines, type LineRow } from './roadLines';
 import * as THREE from 'three';
@@ -445,6 +446,8 @@ export class EndlessView {
     cacti.attach(this.root, (x, z) => track.heightAt(x, z));
     // Textures of the next biomes now, not in a hitch mid-run.
     if (track.switching) for (let n = 1; n <= 2; n++) this.prewarm(n);
+    // The trees of an onsen valley in winter, likewise.
+    if (track.base.family === 'japan' && track.base.groundKind === 'snow') this.kit.cards(true, track.base);
     if (track.waterLevel !== null && this.kit.waterMat && track.base.water) {
       const size = (track.base.fogFar * 2 + FT_M) * 2; // full reach, whatever the graphics
       const geo = colorGeo(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), track.base.water.color);
@@ -456,13 +459,14 @@ export class EndlessView {
   }
 
   // ---------------------------------------------------------------- palettes
-  protected palK(k0: number, k1: number, step: number, n: number): Pal {
-    const key = (k0 * 64 + step) * 65536 + n;
+  protected palK(k0: number, k1: number, step: number, n: number, deep = false): Pal {
+    const key = ((k0 * 64 + step) * 65536 + n) * 2 + (deep ? 1 : 0);
     let p = this.palCache.get(key);
     if (!p) {
       const tr = this.track;
-      const a = makePal(tr.dressedAt(k0, n), n, tr.legBiome(n));
-      p = step === 0 || k0 === k1 ? a : lerpPal(a, makePal(tr.dressedAt(k1, n), n, tr.legBiome(n)), step / 16);
+      const of = (k: number) => makePal(deep ? snowedIn(tr.dressedAt(k, n)) : tr.dressedAt(k, n), n, tr.legBiome(n));
+      const a = of(k0);
+      p = step === 0 || k0 === k1 ? a : lerpPal(a, of(k1), step / 16);
       this.palCache.set(key, p);
     }
     return p;
@@ -470,6 +474,31 @@ export class EndlessView {
 
   protected legPals = new Map<number, Pal>();
   protected palAt(i: number): Pal {
+    return this.snowed(this.openPal(i), i, this.track.valley ? this.track.valleyAt(i) : 0);
+  }
+
+  /** The colours at (x, z), sample `i` the nearest: as `palAt`, but how deep the snow lies goes by the place. */
+  protected palHere(i: number, x: number, z: number): Pal {
+    const v = this.track.valley;
+    return v ? this.snowed(this.openPal(i), i, v.share(x, z)) : this.palAt(i);
+  }
+
+  /** An onsen valley in winter lies under deep snow (seasons.ts), the land round it not: `share` of it, in 16 steps. */
+  private snowed(p: Pal, i: number, share: number): Pal {
+    const step = Math.round(share * 16);
+    if (!step || p.biome.groundKind !== 'snow' || p.biome.family !== 'japan') return p;
+    let steps = this.snowPals.get(p);
+    if (!steps) this.snowPals.set(p, (steps = []));
+    if (!steps[step]) {
+      const m = this.track.mixAt(i, this.mix);
+      steps[step] = lerpPal(p, this.palK(m.k0, m.k1, m.k0 === m.k1 ? 0 : Math.round(m.t * 16), p.leg, true), step / 16);
+    }
+    return steps[step];
+  }
+  private snowPals = new Map<Pal, Pal[]>();
+
+  /** `palAt` without the valleys. */
+  protected openPal(i: number): Pal {
     const m = this.track.mixAt(i, this.mix);
     const step = m.k0 === m.k1 ? 0 : Math.round(m.t * 16);
     const l = this.track.legMixAt(i, this.lmix);
@@ -618,7 +647,7 @@ export class EndlessView {
       const x = gi * CELL;
       const z = gj * CELL;
       const near = tr.nearestIndex(x, z);
-      const p = this.palAt(near >= 0 ? near : 0);
+      const p = this.palHere(near >= 0 ? near : 0, x, z);
       const nl = Math.hypot(tr.heightAt(x - CELL, z) - tr.heightAt(x + CELL, z), 2 * CELL, tr.heightAt(x, z - CELL) - tr.heightAt(x, z + CELL));
       const [m0, m1] = this.groundAt(p, x, z, tr.heightAt(x, z), (2 * CELL) / nl, tr.distanceToRoad(x, z), c, near < 0 ? ROAD_HALF : tr.halfAt(near));
       c.multiplyScalar(this.shadeAt(x, z, p));
@@ -722,7 +751,7 @@ export class EndlessView {
         nor[k + 1] = nrm.y;
         nor[k + 2] = nrm.z;
         const near = t.nearest[idx];
-        const p = near >= 0 ? this.palAt(near) : repPal;
+        const p = near >= 0 || tr.valley ? this.palHere(near >= 0 ? near : rep, x, z) : repPal;
         const [m0, m1] = this.groundAt(p, x, z, y, nrm.y, t.pdist[idx], tmp, t.nearest[idx] < 0 ? ROAD_HALF : tr.halfAt(t.nearest[idx]));
         tmp.multiplyScalar(shade[idx]);
         col[k] = tmp.r;
@@ -1285,6 +1314,7 @@ export class EndlessView {
     const tr = this.track;
     // Far away the land is that of the biome where the car is.
     const b = tr.switching ? pal.biome : tr.base;
+    const focus = Math.max(0, tr.focus);
     const x0 = fi * FT_M;
     const z0 = fj * FT_M;
     const V = FT + 1;
@@ -1354,7 +1384,8 @@ export class EndlessView {
         nor[k] = nv.x;
         nor[k + 1] = nv.y;
         nor[k + 2] = nv.z;
-        const [m0, m1] = this.groundAt(pal, x, z, y, nv.y, 1e9, tmp, ROAD_HALF);
+        const here = tr.valley ? this.snowed(pal, focus, tr.valley.share(x, z)) : pal;
+        const [m0, m1] = this.groundAt(here, x, z, y, nv.y, 1e9, tmp, ROAD_HALF);
         const f = tr.forestAt(x, z, -1);
         if (f > 0) tmp.lerp(pal.tree, f * 0.7 * (1 - pal.kind[0] * 0.4));
         col[k] = tmp.r;
@@ -1422,6 +1453,11 @@ export class EndlessView {
   update(progress: number, carX: number, carZ: number, camX: number, camZ: number, deadline: number): boolean {
     const tr = this.track;
     let done = tr.advance(progress, this.ahead, deadline);
+    // An onsen valley's hills have risen further on.
+    if (tr.valleyMoved) {
+      this.markFarDirty(...tr.valleyMoved);
+      tr.valleyMoved = null;
+    }
 
     // Far colours follow the weather and the biome: rebuild the ring when the sector or biome changes.
     tr.focus = progress;
@@ -1503,7 +1539,7 @@ export class EndlessView {
     }
 
     // Far ring around the camera (across a biome change, all of the one with the upper hand).
-    let pal = this.palAt(progress);
+    let pal = this.openPal(progress);
     if (tr.switching && this.lmix.n0 !== this.lmix.n1) {
       const m = tr.mixAt(progress, this.mix);
       pal = this.palK(m.k0, m.k1, m.k0 === m.k1 ? 0 : Math.round(m.t * 16), pal.leg);
