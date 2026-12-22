@@ -1,18 +1,18 @@
 // What is paved beside a stone street, and the terrain drawn under it.
 //
 // The terrain mesh has a 2.5 m grid; pads, forecourts and pavements do not follow it, so a corner of it could
-// rise through them as a wedge of grass. `PavedGround` finds, per triangle of the grid, how far it would rise
-// through the paving over it, and lowers its corners by that much. Drawing only: nothing here moves the car.
+// rise through them as a wedge of grass. `FineGround` draws the cells there finer, and lowers each small triangle
+// as far as it would rise through what lies over it. Drawing only: nothing here moves the car.
 
 import type { FabricIndex, FabricRoad } from './fabric';
 import { creekWalkY, type StreamHost } from './nipponStream';
 import { hasFront, frontY, setbackAt, toLocal } from './townKit';
 
 const CELL = 2.5;
-/** Points per cell side the paving is looked at. */
-const N = 4;
 /** How far the ground stays under the paving (m). */
 const CLEAR = 0.07;
+/** How far past the paving's edges the ground is kept under it (m): `FineGround` looks at points only. */
+const EDGE = 0.45;
 /** The pavement beside a stone street where no forecourt or creek walk meets it: its width, and its level over the road (m). */
 export const PAVEMENT = 1.7;
 export const PAVEMENT_UP = 0.06;
@@ -49,11 +49,11 @@ export function pavingAt(road: PavedRoad, x: number, z: number): number {
   for (const p of road.fabricIndex.frontsNear(x, z, 5)) {
     if (!hasFront(p)) continue;
     const { lx, lz } = toLocal(p, x, z);
-    if (Math.abs(lz) <= p.d / 2) {
-      if (Math.abs(lx) <= p.w / 2) y = Math.min(y, p.y);
-      continue;
+    if (Math.abs(lz) <= p.d / 2 + EDGE && Math.abs(lx) <= p.w / 2 + EDGE) {
+      y = Math.min(y, p.y);
+      if (lz <= p.d / 2 - EDGE) continue;
     }
-    if (lz < 0 || Math.abs(lx) > p.w / 2 + 3 || lz > p.d / 2 + setbackAt(p, road, lx)) continue;
+    if (lz < p.d / 2 - EDGE || Math.abs(lx) > p.w / 2 + 3 || lz > p.d / 2 + setbackAt(p, road, lx) + EDGE) continue;
     // (Drawn in flat pieces: between their corners a little lower than its level here.)
     y = Math.min(y, frontY(p, road, x, z) - 0.1);
   }
@@ -61,72 +61,162 @@ export function pavingAt(road: PavedRoad, x: number, z: number): number {
     const w = creekWalkY(road.creekHost, x, z);
     if (!Number.isNaN(w) && out > 0.3) y = Math.min(y, w + 0.03);
   }
-  if (out > 0 && out < PAVEMENT + 0.2) y = Math.min(y, roadLevel(road, i, x, z) + PAVEMENT_UP);
+  if (out > 0 && out < PAVEMENT + EDGE) y = Math.min(y, roadLevel(road, i, x, z) + PAVEMENT_UP);
   return y === Infinity ? NaN : y;
 }
 
-export class PavedGround {
-  private drops = new Map<number, [number, number]>();
-  private tops = new Map<number, number>();
+/**
+ * The ground drawn round a stone street. Where paving or a creek lies over the terrain, its 2.5 m cells are
+ * drawn as 4 x 4 small ones, each lowered only as far as what lies over it needs: the ground beside the paving
+ * keeps its own height up to a step from the edge. Cells under paving all over stay two triangles, lowered.
+ */
+export const FINE = 4;
+/** Points per small cell's side what lies over it is looked at. */
+const SEE = 2;
+const HALF = FINE * SEE;
+const STEP = CELL / HALF;
+/** How far the ground stays under the creek's bed and banks (m): these are steep, and looked at only at points. */
+const BED_CLEAR = 0.25;
 
-  /** `grid`: a grid point's height as drawn so far (NaN: none). */
-  constructor(private road: PavedRoad, private grid: (x: number, z: number) => number) {}
+/** How a cell is drawn: the heights of its (FINE + 1) x (FINE + 1) points (row by row along z), or of its four corners. */
+export interface FineCell {
+  ys: Float32Array;
+  whole: boolean;
+}
+
+export class FineGround {
+  /** Per half-step point: how far what lies there is under the terrain, with its clearance (-Infinity: nothing there). */
+  private overs = new Map<number, number>();
+  private bases = new Map<number, number>();
+
+  /** `grid`: a grid point's height as drawn (NaN: none there). `creek`: the creeks' level (NaN: none there). */
+  constructor(private road: PavedRoad, private grid: (x: number, z: number) => number, private creek: (x: number, z: number) => number) {}
 
   /** More has been laid: look again. */
   forget(): void {
-    this.drops.clear();
-    this.tops.clear();
+    this.overs.clear();
+    this.bases.clear();
   }
 
-  private top(a: number, b: number): number {
-    const key = (a + (1 << 22)) * 16777216 + (b + (1 << 22));
-    let y = this.tops.get(key);
-    if (y === undefined) this.tops.set(key, (y = pavingAt(this.road, (a * CELL) / N, (b * CELL) / N)));
+  private corner(i: number, j: number): number {
+    const key = (i + (1 << 20)) * 2097152 + (j + (1 << 20));
+    let y = this.bases.get(key);
+    if (y === undefined) this.bases.set(key, (y = this.grid(i * CELL, j * CELL)));
     return y;
   }
 
-  /** How far each of a cell's two triangles rises through the paving. */
-  private cell(i: number, j: number): [number, number] {
-    const key = (i + (1 << 20)) * 2097152 + (j + (1 << 20));
-    let d = this.drops.get(key);
-    if (d) return d;
-    d = [0, 0];
-    let any = false;
-    let A = 0;
-    let B = 0;
-    let C = 0;
-    let D = 0;
-    for (let a = 0; a <= N; a++)
-      for (let b = 0; b <= N; b++) {
-        const y = this.top(i * N + a, j * N + b);
-        if (Number.isNaN(y)) continue;
-        if (!any) {
-          any = true;
-          A = this.grid(i * CELL, j * CELL);
-          B = this.grid((i + 1) * CELL, j * CELL);
-          C = this.grid(i * CELL, (j + 1) * CELL);
-          D = this.grid((i + 1) * CELL, (j + 1) * CELL);
-        }
-        const u = a / N;
-        const v = b / N;
-        if (u + v <= 1) {
-          const over = A + (B - A) * u + (C - A) * v - y + CLEAR;
-          if (over > d[0]) d[0] = over;
-        }
-        if (u + v >= 1) {
-          const over = D + (C - D) * (1 - u) + (B - D) * (1 - v) - y + CLEAR;
-          if (over > d[1]) d[1] = over;
-        }
-      }
-    this.drops.set(key, d);
-    return d;
+  /** The terrain at half-step point (a, b), on its own triangles. */
+  private base(a: number, b: number): number {
+    const i = Math.floor(a / HALF);
+    const j = Math.floor(b / HALF);
+    const u = a / HALF - i;
+    const v = b / HALF - j;
+    const B = this.corner(i + 1, j);
+    const C = this.corner(i, j + 1);
+    if (u + v <= 1) {
+      const A = this.corner(i, j);
+      return A + (B - A) * u + (C - A) * v;
+    }
+    const D = this.corner(i + 1, j + 1);
+    return D + (C - D) * (1 - u) + (B - D) * (1 - v);
   }
 
-  /** How far the grid point (x, z) is drawn lower. */
-  drop(x: number, z: number): number {
-    const i = Math.round(x / CELL);
-    const j = Math.round(z / CELL);
-    // (Its six triangles: the diagonals run from (i, j + 1) to (i + 1, j).)
-    return Math.max(this.cell(i, j)[0], ...this.cell(i - 1, j), ...this.cell(i, j - 1), this.cell(i - 1, j - 1)[1]);
+  private over(a: number, b: number): number {
+    const key = (a + (1 << 24)) * 67108864 + (b + (1 << 24));
+    let o = this.overs.get(key);
+    if (o === undefined) {
+      const x = a * STEP;
+      const z = b * STEP;
+      const p = pavingAt(this.road, x, z) - CLEAR;
+      const c = this.creek(x, z) - BED_CLEAR;
+      const y = Number.isNaN(p) ? c : Number.isNaN(c) ? p : Math.min(p, c);
+      this.overs.set(key, (o = Number.isNaN(y) ? -Infinity : this.base(a, b) - y));
+    }
+    return o;
+  }
+
+  /** How cell (i, j) of the grid is drawn, or null: as its four corners stand. */
+  cell(i: number, j: number): FineCell | null {
+    const mx = (i + 0.5) * CELL;
+    const mz = (j + 0.5) * CELL;
+    const ni = this.road.nearestIndex(mx, mz);
+    if (ni < 0 || !byStone(this.road, ni) || this.road.distanceToRoad(mx, mz) > this.road.halfAt(ni) + 20) return null;
+    if (this.overs.size > 300000) this.overs.clear();
+    // The small cells of this one and one ring round it (two triangles each).
+    const W = FINE + 2;
+    const lo = new Float32Array(W * W);
+    const hi = new Float32Array(W * W);
+    let most = 0;
+    let all = true;
+    for (let q = 0; q < W; q++)
+      for (let p = 0; p < W; p++) {
+        let l = 0;
+        let h = 0;
+        const inside = p > 0 && q > 0 && p <= FINE && q <= FINE;
+        for (let b = 0; b <= SEE; b++)
+          for (let a = 0; a <= SEE; a++) {
+            const o = this.over(i * HALF + (p - 1) * SEE + a, j * HALF + (q - 1) * SEE + b);
+            if (inside && o === -Infinity) all = false;
+            if (a + b <= SEE && o > l) l = o;
+            if (a + b >= SEE && o > h) h = o;
+          }
+        lo[q * W + p] = l;
+        hi[q * W + p] = h;
+        if (inside) most = Math.max(most, l, h);
+      }
+    if (all) return { ys: new Float32Array([this.corner(i, j) - most, this.corner(i + 1, j) - most, this.corner(i, j + 1) - most, this.corner(i + 1, j + 1) - most]), whole: true };
+    const N = FINE + 1;
+    const ys = new Float32Array(N * N);
+    let any = false;
+    for (let q = 0; q < N; q++)
+      for (let p = 0; p < N; p++) {
+        // (The six small triangles that meet here: diagonals from (p, q + 1) to (p + 1, q).)
+        const k = (q + 1) * W + p + 1;
+        const d = Math.max(lo[k], lo[k - 1], hi[k - 1], lo[k - W], hi[k - W], hi[k - W - 1]);
+        if (d > 0) any = true;
+        ys[q * N + p] = this.base(i * HALF + p * SEE, j * HALF + q * SEE) - d;
+      }
+    return any ? { ys, whole: false } : null;
+  }
+}
+
+/** What the cells drawn finer add to a terrain mesh: vertices (numbered from `first`) and triangles. */
+export class FineMesh {
+  pos: number[] = [];
+  nor: number[] = [];
+  col: number[] = [];
+  mix: number[] = [];
+  kind: number[] = [];
+  idx: number[] = [];
+
+  /** A cell at (x, z): `at` gives its corner vertices in the grid's own arrays (-, +x, +z, both). */
+  add(c: FineCell, x: number, z: number, at: [number, number, number, number], g: { nor: ArrayLike<number>; col: ArrayLike<number>; mix: ArrayLike<number>; kind?: ArrayLike<number> | null }): void {
+    const n = c.whole ? 1 : FINE;
+    const v0 = this.pos.length / 3;
+    const [A, B, C, D] = at;
+    const put = (out: number[], arr: ArrayLike<number>, w: number, u: number, v: number) => {
+      for (let k = 0; k < w; k++) {
+        const a = arr[A * w + k];
+        const b = arr[B * w + k];
+        const e = arr[C * w + k];
+        const d = arr[D * w + k];
+        out.push(u + v <= 1 ? a + (b - a) * u + (e - a) * v : d + (e - d) * (1 - u) + (b - d) * (1 - v));
+      }
+    };
+    for (let q = 0; q <= n; q++)
+      for (let p = 0; p <= n; p++) {
+        const u = p / n;
+        const v = q / n;
+        this.pos.push(x + u * CELL, c.ys[q * (n + 1) + p], z + v * CELL);
+        put(this.nor, g.nor, 3, u, v);
+        put(this.col, g.col, 3, u, v);
+        put(this.mix, g.mix, 2, u, v);
+        if (g.kind) put(this.kind, g.kind, 2, u, v);
+      }
+    for (let q = 0; q < n; q++)
+      for (let p = 0; p < n; p++) {
+        const a = v0 + q * (n + 1) + p;
+        this.idx.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
+      }
   }
 }

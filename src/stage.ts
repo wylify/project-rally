@@ -27,10 +27,10 @@ import { kitColliders } from './townKit';
 import type { Fabric } from './fabric';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
 import type { Fullness } from './districts';
-import { onsenTowns, FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekMeshY, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
+import { onsenTowns, FLOOR_WIDE, creekCovers, creekFront, creekHeightAt, creekKeeps, creekNear, creekRuns, creekWater, pavedAt, planCreeks, streamBlocks, streamFloors, streamSetback, streamTurnBack, type StreamHost } from './nipponStream';
 import { isOld } from './nipponOld';
 import { Valley } from './valley';
-import { byStone, PavedGround } from './stonePaving';
+import { FineGround } from './stonePaving';
 import { levelStone, stoneGround, stoneMeshY, stoneWeights, stoneWidths } from './stoneStreet';
 import { clamp, fbm, lerp, mulberry32, smoothstep, valueNoise } from './noise';
 import { easeFromStart, easeToGantry, ragAt, roadHalfAt, scatterRoadside } from './scenery';
@@ -968,7 +968,7 @@ export class Stage implements Track {
       setback: onsenSt ? (i, side) => streamSetback(sh, i, side) : undefined,
       creek: onsenSt ? (x, z) => creekCovers(sh, x, z, 0.4) : undefined,
     });
-    if (this.stone) this.meshY = (x, z, y) => this.stoneMesh(x, z, y) - this.overPaving(x, z);
+    this.layFine();
     // Old quarters: their road is paved in stone in whole runs (side streets and road lines follow it).
     if (full?.districts.some((d) => d.kind === 'oldtown' || d.kind === 'matsuri' || d.kind === 'onsenstreet')) this.pavedAt = (i) => pavedAt(sh, i);
     // An onsen street in winter is warmed and swept: wet and cold, but never icy.
@@ -999,10 +999,6 @@ export class Stage implements Track {
     // forecourts behind it start at its far walk, and scenery keeps off it.
     if (onsenSt && creekRuns(sh).length) {
       this.creekHost = sh;
-      this.meshY = (x, z, y) => {
-        const s = this.stoneMesh(x, z, y) - this.overPaving(x, z);
-        return creekNear(sh, x, z) ? creekMeshY(sh, x, z, s) : s;
-      };
       this.creekFront = (x, z) => creekFront(sh, x, z);
       for (const k of creekKeeps(sh)) this.fabricIndex.keep(k);
     }
@@ -1786,18 +1782,22 @@ export class Stage implements Track {
     }
   }
 
-  /** How far the drawn terrain would rise through the paving beside a stone street at a grid point. */
-  private overPaving(x: number, z: number): number {
-    const i = this.stone ? this.nearestIndex(x, z) : -1;
-    if (i < 0 || !byStone(this, i) || this.distanceToRoad(x, z) > this.hw[i] + 20) return 0;
-    this.paved ??= new PavedGround(this, (px, pz) => {
-      const gi = Math.round((px - this.ox) / CELL);
-      const gj = Math.round((pz - this.oz) / CELL);
-      return gi < 0 || gj < 0 || gi >= this.nx || gj >= this.nz ? NaN : this.stoneMesh(px, pz, this.height[gj * this.nx + gi]);
-    });
-    return this.paved.drop(x, z);
+  /** The cells of the terrain drawn finer round a stone street, under its paving and creeks. */
+  fineGround: FineGround | null = null;
+
+  private layFine(): void {
+    if (!this.stone) return;
+    this.meshY = (x, z, y) => this.stoneMesh(x, z, y);
+    this.fineGround = new FineGround(
+      this,
+      (px, pz) => {
+        const gi = Math.round((px - this.ox) / CELL);
+        const gj = Math.round((pz - this.oz) / CELL);
+        return gi < 0 || gj < 0 || gi >= this.nx || gj >= this.nz ? NaN : this.stoneMesh(px, pz, this.height[gj * this.nx + gi]);
+      },
+      (x, z) => (this.creekHost && creekNear(this.creekHost, x, z) ? creekHeightAt(this.creekHost, x, z) : NaN),
+    );
   }
-  private paved: PavedGround | null = null;
 
   private stoneMesh(x: number, z: number, y: number): number {
     const i = this.stone ? this.nearestIndex(x, z) : -1;

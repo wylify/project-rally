@@ -7,6 +7,7 @@
 // so streaming only creates vertex buffers (no shader compiles mid-run).
 // Work is done in small jobs within a per-frame time budget.
 
+import { FineMesh } from './stonePaving';
 import { hasLines, RoadLines, type LineRow } from './roadLines';
 import * as THREE from 'three';
 import { addWarnings } from './warnSigns';
@@ -743,11 +744,26 @@ export class EndlessView {
     const wet = new Uint8Array(blocks * blocks);
     if (tr.fords.length) fordBlocks(tr.fords, t.x0, t.z0, BLOCK * CELL, blocks, blocks, (bi, bj) => (wet[bj * blocks + bi] = 1));
     for (let bj = 0; bj < blocks; bj++) for (let bi = 0; bi < blocks; bi++) steps[bj * blocks + bi] = wet[bj * blocks + bi] ? 1 : blockStep(grid, bi * BLOCK, bj * BLOCK, this.reach < 1 ? 2 : 1);
+    // Under a stone street's paving and creeks: cells drawn finer (stonePaving.ts), in blocks at full detail.
+    const fine = tr.fineGround ? new FineMesh() : null;
+    const own = fine ? new Uint8Array(TILE * TILE) : null;
+    if (fine)
+      for (let j = 0; j < TILE; j++) {
+        for (let i = 0; i < TILE; i++) {
+          const c = tr.fineGround!.cell(Math.round(t.x0 / CELL) + i, Math.round(t.z0 / CELL) + j);
+          if (!c) continue;
+          own![j * TILE + i] = 1;
+          steps[Math.floor(j / BLOCK) * blocks + Math.floor(i / BLOCK)] = 1;
+          const v = j * TV + i;
+          fine.add(c, t.x0 + i * CELL, t.z0 + j * CELL, [v, v + 1, v + TV, v + TV + 1], { nor, col, mix, kind: kinds });
+        }
+        if (j % 4 === 3) yield t.version;
+      }
     const stepAt = (bi: number, bj: number) => (bi < 0 || bj < 0 || bi >= blocks || bj >= blocks ? 1 : steps[bj * blocks + bi]);
     const idxs: number[] = [];
     for (let bj = 0; bj < blocks; bj++)
       for (let bi = 0; bi < blocks; bi++)
-        blockTriangles(idxs, TV, bi * BLOCK, bj * BLOCK, BLOCK, BLOCK, stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)]);
+        blockTriangles(idxs, TV, bi * BLOCK, bj * BLOCK, BLOCK, BLOCK, stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)], own ? (i, j) => own[j * TILE + i] > 0 : undefined);
     let sv = TV * TV;
     const edge = (i0: number, j0: number, di: number, dj: number) => {
       for (let s = 0; s < TILE; s++) {
@@ -776,13 +792,22 @@ export class EndlessView {
     edge(0, TILE, 1, 0);
     edge(0, 0, 0, 1);
     edge(TILE, 0, 0, 1);
+    const more = fine && fine.idx.length ? fine : null;
+    const both = (a: Float32Array, b: number[] | undefined): Float32Array => {
+      if (!b) return a;
+      const out = new Float32Array(a.length + b.length);
+      out.set(a);
+      out.set(b, a.length);
+      return out;
+    };
+    if (more) for (const v of more.idx) idxs.push(nv + v);
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    geo.setAttribute('aMix', new THREE.BufferAttribute(mix, 2));
-    if (kinds) geo.setAttribute('aKind', new THREE.BufferAttribute(kinds, 2));
-    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(nv * 2), 2));
+    geo.setAttribute('position', new THREE.BufferAttribute(both(pos, more?.pos), 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(both(nor, more?.nor), 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(both(col, more?.col), 3));
+    geo.setAttribute('aMix', new THREE.BufferAttribute(both(mix, more?.mix), 2));
+    if (kinds) geo.setAttribute('aKind', new THREE.BufferAttribute(both(kinds, more?.kind), 2));
+    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((nv + (more ? more.pos.length / 3 : 0)) * 2), 2));
     geo.setIndex(idxs);
     geo.computeBoundingSphere();
     group.add(new THREE.Mesh(geo, this.kit.terrainMat));

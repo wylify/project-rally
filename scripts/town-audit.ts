@@ -143,21 +143,15 @@ function drawn(st: Stage): void {
 /** The stone streets (stoneStreet.ts): how level and wide they are, and grass or ground over the paving drawn beside them. */
 import { PAVEMENT, pavingAt } from '../src/stonePaving.ts';
 import { streetFaults } from './_street.ts';
+import { drawnOf } from './_ground.ts';
 import { SURF } from '../src/atlas.ts';
 import { isOld } from '../src/nipponOld.ts';
 const stoneSum: Record<string, number> = {};
 const stoneEx: string[] = [];
 const PAVED = new Set<number>([SURF.STONE, SURF.CONCRETE]);
 type Mesh_ = { geometry?: { getAttribute(n: string): { array: ArrayLike<number>; count: number } | undefined; index: { array: ArrayLike<number> } | null }; isInstancedMesh?: boolean };
-/** The drawn terrain at (x, z): the grid's vertices as lowered for the drawing. */
-function drawnGround(st: Stage, x: number, z: number): number {
-  const gx = (x - st.ox) / 2.5, gz = (z - st.oz) / 2.5;
-  const i = Math.floor(gx), j = Math.floor(gz), tx = gx - i, tz = gz - j;
-  const V = (a: number, b: number) => { const y = st.height[b * st.nx + a]; return st.meshY ? st.meshY(st.ox + a * 2.5, st.oz + b * 2.5, y) : y; };
-  const A = V(i, j), B = V(i + 1, j), C = V(i, j + 1), D = V(i + 1, j + 1);
-  return tx + tz <= 1 ? A + (B - A) * tx + (C - A) * tz : D + (C - D) * (1 - tx) + (B - D) * (1 - tz);
-}
 function streets(id: string, land: string, st: Stage): void {
+  const ground = drawnOf(st);
   if (!st.pavedAt || st.biome.family !== 'japan') return;
   const add = (k: string, v: number) => (stoneSum[k] = (stoneSum[k] ?? 0) + v);
   for (const d of (st.fullness?.districts ?? []).filter((q) => isOld(q.kind))) {
@@ -188,7 +182,7 @@ function streets(id: string, land: string, st: Stage): void {
       let most = 0;
       for (const [p, q, r] of [[1 / 3, 1 / 3, 1 / 3], [0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8], [0.45, 0.45, 0.1], [0.45, 0.1, 0.45], [0.1, 0.45, 0.45]]) {
         const x = P[a * 3] * p + P[b * 3] * q + P[c * 3] * r, y = P[a * 3 + 1] * p + P[b * 3 + 1] * q + P[c * 3 + 1] * r, z = P[a * 3 + 2] * p + P[b * 3 + 2] * q + P[c * 3 + 2] * r;
-        most = Math.max(most, drawnGround(st, x, z) - y);
+        most = Math.max(most, ground(x, z) - y);
       }
       // (A small stone top with no paving planned there: a plinth or a step set into a slope, not a walk.)
       if (l / 2 < 1.6 && most < 0.1 && Number.isNaN(pavingAt(st as never, cx, cz))) continue;
@@ -296,7 +290,6 @@ import { bridgeDeck, creekBridges, creekCovers, creekProfile, creekReach, S_CAP_
 import { densityAt, districtAt } from '../src/districts.ts';
 import type { Obstacle, TrackSpec } from '../src/stage.ts';
 import { EndlessTrack } from '../src/endless.ts';
-const G25 = 2.5;
 const creekLands = lands.filter((b) => b.family === 'japan');
 if (creekLands.length) {
   console.log('\nonsen creeks (every count after the lengths must be 0):');
@@ -344,14 +337,7 @@ if (creekLands.length) {
       for (const o of st.decor as { x: number; z: number; kind?: string }[]) if (inChannel(h, o.x, o.z)) hit('decor ' + o.kind, o.x, o.z);
     }
     let len = 0, soft = 0, bridges = 0;
-    const mesh = (x: number, z: number): number => {
-      // The drawn terrain: the lowered vertices, on the grid's own diagonal.
-      const gx = (x - st.ox) / G25, gz = (z - st.oz) / G25;
-      const i = Math.floor(gx), j = Math.floor(gz), tx = gx - i, tz = gz - j;
-      const V = (a: number, b: number) => st.meshY!(st.ox + a * G25, st.oz + b * G25, st.height[b * st.nx + a]);
-      const A = V(i, j), B = V(i + 1, j), C = V(i, j + 1), D = V(i + 1, j + 1);
-      return tx + tz <= 1 ? A + (B - A) * tx + (C - A) * tz : D + (C - D) * (1 - tx) + (B - D) * (1 - tz);
-    };
+    const mesh = drawnOf(st);
     // Ground drawn well under where the car drives, with nothing of the creek's paving over it.
     const pit = (x: number, z: number) => {
       // (Another creek's cap and the paving beyond it may lie here, or the pavement along the street.)
@@ -448,7 +434,7 @@ if (creekLands.length) {
     const c = { things: 0, ends: 0, poke: 0, bed: 0 };
     let len = 0;
     const seen: Obstacle[] = [];
-    const G = (x: number, z: number) => (t as unknown as { sample(k: string, x: number, z: number): number }).sample('height', x, z);
+    const mesh = drawnOf(t);
     const runs = creekRuns(h);
     for (const pc of t.pieces) for (const o of pc?.props ?? []) if (inChannel(h, o.x, o.z)) c.things++;
     for (const f of t.fabrics.values()) for (const q of f.poles) if (inChannel(h, q.x, q.z, 0.15)) c.things++;
@@ -466,10 +452,7 @@ if (creekLands.length) {
         if (k > 0 && k + 1 < P.length && Math.abs(t.heightAt(P[k].x, P[k].z) - (P[k].y - 1.85)) > 0.15) c.bed++;
         for (let lat = -S_HALF + 0.1; k + 1 < P.length && lat < S_HALF; lat += 0.4) {
           const x = P[k].x + run.nx[k] * lat, z = P[k].z + run.nz[k] * lat;
-          const gx = x / G25, gz = z / G25, i = Math.floor(gx), j = Math.floor(gz), tx = gx - i, tz = gz - j;
-          const V = (a: number, e: number) => t.meshY!(a * G25, e * G25, G(a * G25, e * G25));
-          const A = V(i, j), B = V(i + 1, j), C = V(i, j + 1), D = V(i + 1, j + 1);
-          const m = tx + tz <= 1 ? A + (B - A) * tx + (C - A) * tz : D + (C - D) * (1 - tx) + (B - D) * (1 - tz);
+          const m = mesh(x, z);
           if (m > P[k].y + Math.max(creekProfile(lat), -1.6) + 0.02) c.poke++;
         }
       }

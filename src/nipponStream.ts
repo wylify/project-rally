@@ -795,34 +795,6 @@ export function streamFloors(h: StreamHost, from: number, to: number, grow = 0.5
   return out;
 }
 
-/**
- * The terrain mesh's height at a grid vertex near a creek: low enough that no triangle of the
- * 2.5 m grid rises through the banks or the water, else `y`.
- * Only for drawing: the car and everything placed keep the grid's own heights.
- */
-export function creekMeshY(h: StreamHost, x: number, z: number, y: number): number {
-  const c = cacheOf(h.road);
-  if (!c.all.length) return y;
-  let low = y;
-  for (const [dx, dz] of FAN) {
-    const v = creekHeightAt(h, x + dx, z + dz);
-    if (v - 0.12 < low) low = v - 0.12;
-  }
-  return low;
-}
-/** Points over the six triangles round a vertex of the 2.5 m grid (diagonals from (i, j+1) to (i+1, j)). */
-const FAN: [number, number][] = (() => {
-  const out: [number, number][] = [[0, 0]];
-  const c = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
-  const N = 5;
-  for (let q = 0; q < 6; q++) {
-    const a = c[q];
-    const b = c[(q + 1) % 6];
-    for (let i = 1; i <= N; i++) for (let j = 0; j < i; j++) out.push([((a[0] * (i - j) + b[0] * j) / N) * 2.5, ((a[1] * (i - j) + b[1] * j) / N) * 2.5]);
-  }
-  return out;
-})();
-
 interface Paved {
   creekHost: StreamHost | null;
   pavedAt?: (i: number) => boolean;
@@ -856,7 +828,7 @@ export function alongCreek(st: Paved, a: { x: number; z: number }[], b: { x: num
   return !!h && a.some((v) => creekCovers(h, v.x, v.z, S_CAP_VERGE)) && b.some((v) => creekCovers(h, v.x, v.z, S_CAP_VERGE));
 }
 
-/** Is anything of a creek near (x, z) (cheap test before `creekMeshY`)? */
+/** Is anything of a creek near (x, z) (cheap test before `creekHeightAt`)? */
 export function creekNear(h: StreamHost, x: number, z: number): boolean {
   const c = cacheOf(h.road);
   return !!c.cells.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL)))?.length;
