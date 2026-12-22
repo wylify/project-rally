@@ -24,7 +24,7 @@ Branch `claude/japan-towns-2`. Not pushed or merged. HIGH graphics on desktop fi
 | `nipponOld.ts` `onsenPlot` | what stands on a plot (`yado`, `mise`, screens, steam boxes, planters) |
 | `onsenHouses.ts` | the houses. Shape and lit windows roll on separate streams: same house by day and night |
 | `onsenProps.ts` | lamps, kerb lights, things on the far walk |
-| `onsenGlow.ts` | pools and streaks: one additive mesh per stretch, no real lights, no second render |
+| `onsenGlow.ts` | pools and streaks: one see-through mesh per stretch, no real lights, no second render |
 | `onsenPeople.ts` | the guests |
 | `nipponStreet.ts` | the creek's lamps, lights, snow, pipes; `onsenStreet` (wet stone, heaps, mist), `strollers` |
 | `weather.ts` `evening` | how far lamps are lit: golden 0.35, sunset 0.7, night 1 |
@@ -82,6 +82,31 @@ Seen in the game at a seam, midday, no errors: with twist 2, hills 2 Sakura 4 at
 (onsen), Touge 3 at 6.5 km in autumn (onsen), Sakura 1 at 2.2 km (old town); with 0/0 also Sakura 2 at 10.2 km
 (festival). 586-873k triangles, up to 370 draw calls.
 
+## Round 3: snow, lamplight, side walls
+
+- Snow (`snowOf`, `snowRoll`, `snowCap`, `snowSlab` in `onsenHouses.ts`): sheets about half as thick again, with swelling lips
+  that hang over the eaves; round rolls on kerbs, rails, parapets and posts; larger heaps, as wide as the walk allows.
+  Whiter by day with blue shade; at night paler than the sky, warm on lips and hoods by the lamps. The snow on the
+  timber bridges' decks and rails had been drawn at the world's origin; it is now on the bridges.
+- Lamplight (`onsenGlow.ts`): pools blend as "screen", so overlaps never blow out, with no bright core. Ground pools are
+  depth-tested as if 0.18 m higher, so they run over walks and heaps instead of ending in a line. A lamp's stone foot
+  catches a little of it. Lamp glass and lanterns are dimmer, brightest low down.
+- Side and back walls (`plainWall`, `behind`): every house has framing and windows on all seen sides, at least one per
+  floor. Walls at open ground also get an eave, a downpipe, shutters, blinds, and firewood or a bamboo rack.
+- Facades: finish by turns along the row (plaster, boards, ochre, clay red, tea green), blinds, a few red rails.
+  Own stream (`DRESS_SALT`); shapes and roads are unchanged.
+
+Triangles (HIGH): sakura-oldtown noon 310 1220k to 1244k (465 calls), 150 857k to 875k, 290 733k to 745k. Placed
+cameras: autumn dusk at 560 1235k to 1265k; winter (`seed:167+B19S3E2`) noon at 520 1326k, the heaviest seen
+(no "before"); winter noon 310 1269k.
+
+Ice on winter nights, three stages, three points across every road sample: no ice on the onsen street in clear
+weather, 2 of 4206 points in snowfall (stretch not looked into), against 16-20 % (clear) and 53-63 % (snowfall) of the
+rest. So the HUD's "ICE PATCHES" is true for the stage, not for the street. In snowfall the street's own grip also falls
+from 0.90 to 0.74, so "VERY SLIPPERY" holds there too.
+
+All checks below run again and pass; `fingerprint 120` is identical to the commit before.
+
 ## Checks
 
 tsc clean. `era2-check 6` fails 0, `era2-fixed verify` all match, `crash-bench` and `trail-fingerprint` identical
@@ -91,6 +116,7 @@ differ in the last column only (scenery), their roads are the same. No console e
 
 ## Not verified
 
+- Round 3 in the old-town session's narrower street; in rain or snowfall; on LOW; from high above.
 - Frame rate; phones; the look on LOW (it builds and was counted, not judged).
 - Driving through at speed: all looks were taken from a standing car or a placed camera.
 - The snow's fade toward the town along the open road was not looked at closely.
@@ -100,9 +126,10 @@ differ in the last column only (scenery), their roads are the same. No console e
 ## For later
 
 - `referenceTime` does not know that the winter onsen street is free of ice (it never counted ice anyway).
-- A pool of light can end in a hard line where it dips under a raised walk.
 
 ## Pictures (`onsen-look-shots/`)
 
 1 willow-lined, spring day. 2 grand, autumn dusk. 3 village, golden hour. 4 grand, clear winter night.
 5 grand, snowy winter dusk. 6 grand, rainy night.
+Round 3: 7 side walls, spring night. 8 deep snow, winter noon. 9 deep snow, winter night. 10 side walls, autumn dusk.
+(1 to 6 are from before round 3.)
