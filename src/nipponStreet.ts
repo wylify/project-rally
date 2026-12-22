@@ -79,17 +79,22 @@ function wetStone(h: StreetHost): number {
 const OLD = new Set(['oldtown', 'matsuri', 'onsenstreet']);
 const rich = () => settings.graphics === 'high';
 const mats = new Map<string, THREE.Material>();
-/** Everything of the old quarters' street in samples [a, e) of the stretch. */
-export function drawStreet(h: StreetHost): void {
+/** Everything of the old quarters' street in samples [a, e) of the stretch, in steps. */
+export function* drawStreet(h: StreetHost): Generator<void, void, void> {
   const r = stream((h.k * 0x9e3779b1) ^ 0x51ed, STREET_SALT);
   let any = false;
   for (let i = h.a; i < h.e; i += 4) if (OLD.has(h.districtKind(i) ?? '') && h.density(i) >= 0.55) any = true;
   if (!any && !creekRuns(h.sh).some((run) => run.pts.some((q) => q.i >= h.a && q.i < h.e))) return;
   paving(h);
+  yield;
   pavement(h);
+  yield;
   lanternStrings(h, r);
+  yield;
   creeks(h);
+  yield;
   onsenStreet(h);
+  yield;
   strollers(h);
 }
 
