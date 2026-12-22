@@ -42,6 +42,7 @@ import type { CarSpec } from './cars/specs';
 import { Wreck } from './cars/wreck';
 import { Debris } from './cars/debris';
 import { knock } from './knock';
+import { people } from './peopleAside';
 import { cacti } from './trail/cactus';
 import { Damage, noEffects } from './damage';
 import type { DamageMode } from './damage';
@@ -963,6 +964,8 @@ function startRun(): void {
   splits = [];
   splitMsgTimer = 0;
   lastCalled = -1;
+  lastOnsen = -1;
+  onsenShown = 0;
   stuckTimer = tippedTimer = 0;
   best = endless?.trail ? trail.loadTrailBest(endless.trail) : endless ? loadBest(endlessKey(endless.cfg)) : loadBest(currentSpec.id);
   recorder.reset();
@@ -3365,6 +3368,8 @@ function goBack(): void {
   }
 }
 
+const carState = { x: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 1, halfW: 0.9, halfL: 2.1 };
+
 // ------------------------------------------------------------------ co-driver
 const SEV = ['', '1', '2', '3', '4', '5', '6'];
 const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS', ford: 'WATER SPLASH', tunnel: 'TUNNEL', hall: 'INTO HALL', rails: 'OVER RAILS', ramp: 'RAMP', torii: 'THROUGH TORII', shed: 'ROCK SHED', gate: 'THROUGH GATE', canyon: 'CONTAINER CANYON', quay: 'QUAY, FLAT OUT', onsen: 'ONSEN TOWN', ski: 'SKI CROSSING, CAUTION', tarmac: 'ONTO TARMAC', gravel: 'ONTO GRAVEL', sand: 'ONTO SAND' };
@@ -3907,6 +3912,22 @@ function frame(now: number): void {
       if (highland) car.v.multiplyScalar(Math.pow(0.95, highland.update(dt, progress, renderP, car.v, chase.camera.position)));
       for (const s of setPieces) s.update(dt, progress, chase.camera.position);
       era2Life?.update(dt, progress, renderP, chase.camera.position);
+      // People get out of the car's way (peopleAside.ts).
+      {
+        const q = renderQ;
+        const fx = 2 * (q.x * q.z + q.w * q.y);
+        const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+        const l = Math.hypot(fx, fz) || 1;
+        carState.x = renderP.x;
+        carState.z = renderP.z;
+        carState.vx = car.v.x;
+        carState.vz = car.v.z;
+        carState.fx = fx / l;
+        carState.fz = fz / l;
+        carState.halfW = car.geometry.halfW;
+        carState.halfL = car.geometry.halfL;
+        people.update(dt, carState, stage);
+      }
       // Windmill sails.
       endless?.view.animate(dt);
       if (endless?.trail) (endless.view as TrailView).smoke.update(chase.camera.position, dt);
@@ -4123,10 +4144,34 @@ function autoReset(dt: number, offBy: number): void {
 }
 
 /** The next corner call ahead of the car. */
+/**
+ * "ONSEN TOWN", ahead of the narrow street. It is said only into a gap: nothing
+ * being spoken, and the next corner's call not due for a moment. While there is
+ * no gap it waits; past the street's start it is dropped.
+ */
+function callOnsen(): void {
+  if (!stage || trailRun || state !== 'running') return;
+  const ahead = endless ? endless.track.notesIn(progress + 1, progress + Math.max(90, car.speed * 5) + 1) : stage.notes;
+  const reach = Math.max(90, car.speed * 5);
+  const note = ahead.find((x) => x.kind === 'onsen' && x.index > progress && x.index - progress < reach);
+  if (!note || lastOnsen === note.index) return;
+  // (A call goes out ~3 s before its corner: leave the voice free until then.)
+  const next = (endless ? endless.track.notesIn(progress + 1, progress + 200) : stage.notes).find((x) => x.kind !== 'onsen' && x.index > progress && x.index !== lastCalled);
+  if (next && next.index - progress < Math.max(45, car.speed * 3) + car.speed * 1.5) return;
+  if ('speechSynthesis' in window && speechSynthesis.speaking) return;
+  lastOnsen = note.index;
+  onsenShown = performance.now() + 2500;
+  speak(noteText(note));
+}
+let lastOnsen = -1;
+let onsenShown = 0;
+
 function upcomingNote(): PaceNote | undefined {
   // (No co-driver on a trail: the arrow to the next gate instead.)
   if (!stage || trailRun) return undefined;
-  const n = endless ? endless.track.nextNote(progress) : stage.notes.find((x) => x.index + 10 > progress);
+  // ("Onsen town" is called on the side, below: it never holds up another call.)
+  let n = endless ? endless.track.nextNote(progress) : stage.notes.find((x) => x.index + 10 > progress && x.kind !== 'onsen');
+  if (endless && n?.kind === 'onsen') n = endless.track.notesIn(n.index + 1, progress + 150)[0];
   return n && n.index < progress + 150 ? n : undefined;
 }
 
@@ -4201,12 +4246,16 @@ function updateHud(dt: number): void {
   } else drift.classList.add('hidden');
   // Next pace note within ~150 m.
   const note = upcomingNote();
-  if (note && state !== 'finished') {
+  callOnsen();
+  // (On screen beside whatever call is showing, never in its place.)
+  const onsenTag = performance.now() < onsenShown ? KIND_CALL.onsen : '';
+  if (!note && onsenTag) showNote(`<span class="arrow">!</span><span>${onsenTag}</span>`);
+  else if (note && state !== 'finished') {
     const dist = Math.max(0, note.index - progress);
     // Shown in 5 m steps: fewer redraws, and easier to read.
     const shown = Math.round(dist / 5) * 5;
     const arrow = note.kind ? (note.kind === 'jump' || note.kind === 'crest' ? '▲' : '!') : note.dir < 0 ? '◀' : '▶';
-    showNote(`<span class="arrow">${arrow}</span><span>${noteText(note)}</span><span class="dist">${dist > 5 ? shown + 'm' : ''}</span>`);
+    showNote(`<span class="arrow">${arrow}</span><span>${noteText(note)}</span><span class="dist">${dist > 5 ? shown + 'm' : ''}</span>${onsenTag ? `<span class="dist">· ${onsenTag}</span>` : ''}`);
     // Call it ~3 s ahead.
     const callDist = Math.max(45, car.speed * 3);
     if (state === 'running' && dist < callDist && lastCalled !== note.index) {

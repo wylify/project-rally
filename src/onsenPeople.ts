@@ -2,9 +2,16 @@
 // the far walk, on the footbridges and before the inns; a short coat (hanten)
 // over the yukata in winter, paper umbrellas in rain and snow, more of them
 // toward the evening. Simple figures like the stage's spectators and, like
-// them, nothing a car can hit; merged into the stretch's mesh. Only where the
+// them, nothing a car can hit; one mesh per stretch, whose vertices move as
+// they stroll and step out of the car's way (peopleAside.ts). Only where the
 // ground is even, off the road, clear of the creek and of the things laid out
 // (nipponStreet.ts says what is taken).
+
+import * as THREE from 'three';
+import { surfaceAtlas } from './atlas';
+import { people, type GroupSpec } from './peopleAside';
+import { drawRange, keepForPeople } from './peopleDraw';
+import { retroMaterial } from './retro';
 
 import { SURF } from './atlas';
 import type { Biome } from './biomes';
@@ -13,7 +20,7 @@ import { stream } from './noise';
 import { evening } from './onsenGlow';
 import { deepSnow, SNOW_EDGE } from './onsenHouses';
 import { settings } from './settings';
-import type { GB } from './structures';
+import { GB } from './structures';
 
 const PEOPLE_SALT = 0x19c5e4b7;
 
@@ -31,23 +38,54 @@ export function crowd(b: Biome): number {
   return settings.graphics === 'high' ? n : settings.graphics === 'low' ? n * 0.5 : n * 0.2;
 }
 
-/** One or two guests at (x, y, z) walking toward `yaw`; `y2` the ground under the second. */
-export function guests(gb: GB, b: Biome, x: number, z: number, yaw: number, ground: (x: number, z: number) => number, seed: number): void {
-  const r = stream(seed, PEOPLE_SALT);
-  const pair = r() < 0.6;
-  const under = !!b.precip && r() < 0.85;
-  const c = Math.cos(yaw);
-  const s = Math.sin(yaw);
-  if (!pair) guest(gb, b, x, ground(x, z), z, yaw, r, under);
-  else
-    for (const e of [-1, 1]) {
-      const d = 0.31 * e;
-      const f = (r() - 0.5) * 0.2;
-      const px = x + d * c + f * s;
-      const pz = z - d * s + f * c;
-      // (They lean a little to one another; one umbrella for both.)
-      guest(gb, b, px, ground(px, pz), pz, yaw - e * (0.1 + r() * 0.25), r, under && e > 0, e > 0 ? -0.24 : 0);
+let mat: THREE.Material | null = null;
+
+/** The guests of one stretch of street. */
+export class Guests {
+  private gb = new GB();
+  private made: { start: number; count: number; spec: Omit<GroupSpec, 'draw' | 'owner'> }[] = [];
+
+  /** One or two guests at (x, z) walking toward `yaw`; `ground` the floor under them. */
+  add(b: Biome, x: number, z: number, yaw: number, ground: (x: number, z: number) => number, seed: number, deck?: GroupSpec['deck']): void {
+    const gb = this.gb;
+    const start = gb.pos.length / 3;
+    const members: { x: number; z: number }[] = [];
+    const r = stream(seed, PEOPLE_SALT);
+    const pair = r() < 0.6;
+    const under = !!b.precip && r() < 0.85;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    if (!pair) {
+      guest(gb, b, x, ground(x, z), z, yaw, r, under);
+      members.push({ x, z });
+    } else
+      for (const e of [-1, 1]) {
+        const d = 0.31 * e;
+        const f = (r() - 0.5) * 0.2;
+        const px = x + d * c + f * s;
+        const pz = z - d * s + f * c;
+        // (They lean a little to one another; one umbrella for both.)
+        guest(gb, b, px, ground(px, pz), pz, yaw - e * (0.1 + r() * 0.25), r, under && e > 0, e > 0 ? -0.24 : 0);
+        members.push({ x: px, z: pz });
+      }
+    const stroll = !deck && (seed >>> 3) % 5 < 2;
+    this.made.push({ start, count: gb.pos.length / 3 - start, spec: { members, ground, yaw, guest: true, stroll, deck } });
+  }
+
+  /** Puts them in the stretch's group and hands them to the ones who step aside. */
+  finish(group: THREE.Group): void {
+    const geo = this.gb.geometry();
+    if (!geo) return;
+    keepForPeople(geo);
+    mat ??= retroMaterial({ side: THREE.DoubleSide, atlas: surfaceAtlas() });
+    group.add(new THREE.Mesh(geo, mat));
+    for (const m of this.made) {
+      const n = m.spec.members.length;
+      const cx = m.spec.members.reduce((t, p) => t + p.x, 0) / n;
+      const cz = m.spec.members.reduce((t, p) => t + p.z, 0) / n;
+      people.add({ ...m.spec, owner: group, draw: drawRange(geo, m.start, m.count, cx, cz) });
     }
+  }
 }
 
 function guest(gb: GB, b: Biome, x: number, y: number, z: number, yaw: number, r: () => number, umbrella: boolean, shift = 0): void {
