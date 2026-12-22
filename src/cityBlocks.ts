@@ -257,6 +257,15 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
     if (!deck) return false;
     return deck.at(x, z) && deck.hit.d < 42;
   };
+  // Room under the deck for something this high (none beside a ramp's foot: the ramp is solid there).
+  const clearOver = (x: number, z: number, r: number, h: number) => {
+    if (!deck || !deck.at(x, z)) return true;
+    const i = deck.hit.i;
+    if (deck.hit.d > road.hw[i] + 1 + r) return true;
+    let low = Infinity;
+    for (let k = Math.max(deck.a, i - 5); k <= Math.min(deck.b, i + 5); k++) low = Math.min(low, road.ys[k] - y);
+    return low > Math.max(h + 2.2, 5.6);
+  };
   const crossing = (s: CityStreet, t: number) => (s.axis === 'z' ? Z : X).some((v) => Math.abs(v - t) < HALF + 5);
   for (const s of streets) {
     const [lo, hi] = s.axis === 'z' ? [box[2], box[3]] : [box[0], box[1]];
@@ -269,8 +278,8 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
       const lampHere = Math.round((t - lo - 8) / 7) % 4 === 0;
       const q = p(which * (s.half + 0.7));
       const c = p(which * (s.half - 1.1));
-      if (lampHere && near(q.x, q.z) && streetGapAt(q.x, q.z) > 1 && !piers.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < o.r + 0.6)) lamps.push({ ...q, rot: s.axis === 'z' ? (which > 0 ? -Math.PI / 2 : Math.PI / 2) : which > 0 ? Math.PI : 0 });
-      else if (roll < 0.42 && near(c.x, c.z) && streetGapAt(c.x, c.z) > 3 && !piers.some((o) => Math.hypot(o.x - c.x, o.z - c.z) < o.r + 2.6)) cars.push({ ...c, rot: (s.axis === 'z' ? 0 : Math.PI / 2) + (which > 0 ? Math.PI : 0), seed: cs });
+      if (lampHere && clearOver(q.x, q.z, 1.4, 5.3) && near(q.x, q.z) && streetGapAt(q.x, q.z) > 1 && !piers.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < o.r + 0.6)) lamps.push({ ...q, rot: s.axis === 'z' ? (which > 0 ? -Math.PI / 2 : Math.PI / 2) : which > 0 ? Math.PI : 0 });
+      else if (roll < 0.42 && clearOver(c.x, c.z, 2.3, 1.5) && near(c.x, c.z) && streetGapAt(c.x, c.z) > 3 && !piers.some((o) => Math.hypot(o.x - c.x, o.z - c.z) < o.r + 2.6)) cars.push({ ...c, rot: (s.axis === 'z' ? 0 : Math.PI / 2) + (which > 0 ? Math.PI : 0), seed: cs });
     }
   }
   return { y, box, streets, lots: clear, piers, lamps, cars, barriers, walk };

@@ -1516,7 +1516,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
           const next = vergeRow(r + 1, side);
           const i = r * step;
           drape.level = stage.ys[i] + 0.5;
-          if (!raised(r) && !onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next)) strip(drape, prev, next);
+          if (!stage.city && !onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next)) strip(drape, prev, next);
           prev = next;
         }
         if (drape.idx.length) root.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), vergeMat));
@@ -1681,7 +1681,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       if (o.kind === 'rock') big.push({ x: o.x, z: o.z, y: stage.heightAt(o.x, o.z) - 0.3, rot: (o.x * 1.7) % 6.28, s: o.scale, bright: 0.85 + ((o.z * 3.1) % 1 + 1) % 1 * 0.3 });
     // Pebbles and small stones in the verge (no collision).
     const small: Inst[] = [];
-    const ns = Math.round(1400 * quality * (b.groundKind === 'snow' ? 0.3 : 1));
+    const ns = stage.city ? 0 : Math.round(1400 * quality * (b.groundKind === 'snow' ? 0.3 : 1));
     for (let k = 0; k < ns; k++) {
       const i = Math.floor(rng() * stage.length);
       const side = rng() < 0.5 ? -1 : 1;
@@ -1704,6 +1704,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const geo = mergeGeometries([poleGeo, tipGeo, refl])!;
     const list: Inst[] = [];
     for (let i = 10; i < stage.length; i += 16) {
+      if (stage.city) break; // its walls show where the road runs
       if (stage.town && i > stage.town[0] - 10 && i < stage.town[1] + 10) continue;
       if (stage.bridges.some((br) => Math.abs(br.i - i) < br.half + 4) || stage.tunnelIdx(i, 4)) continue;
       for (const side of [-1, 1]) {

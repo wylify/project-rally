@@ -92,7 +92,7 @@ for (const st of stages) {
   let inDeck = 0;
   let inStreet = 0;
   const gapTo = (l: { x: number; z: number; hx: number; hz: number }, i: number) => Math.hypot(Math.max(0, Math.abs(st.xs[i] - l.x) - l.hx), Math.max(0, Math.abs(st.zs[i] - l.z) - l.hz));
-  const things = [...c.lots.map((l) => ({ ...l, top: c.y + l.h })), ...c.piers.map((p) => ({ x: p.x, z: p.z, hx: p.r * 0.85, hz: p.r * 0.85, top: p.top })), ...c.lamps.map((l) => ({ x: l.x, z: l.z, hx: 0.1, hz: 0.1, top: c.y + 5.3 })), ...c.cars.map((l) => ({ x: l.x, z: l.z, hx: 1, hz: 1, top: c.y + 1.5 }))];
+  const things = [...c.lots.map((l) => ({ x: l.x, z: l.z, hx: l.hx, hz: l.hz, top: c.y + l.h })), ...c.piers.map((p) => ({ x: p.x, z: p.z, hx: p.r * 0.85, hz: p.r * 0.85, top: p.top, pier: true })), ...c.lamps.map((l) => ({ x: l.x, z: l.z, hx: 0.1, hz: 0.1, top: c.y + 5.3 })), ...c.cars.map((l) => ({ x: l.x, z: l.z, hx: 1, hz: 1, top: c.y + 1.5 }))];
   for (const l of things) {
     for (let i = 0; i < st.length; i++) {
       const g = gapTo(l, i);
@@ -101,7 +101,7 @@ for (const st of stages) {
           inRoad++;
           break;
         }
-      } else if (g < st.hw[i] + 1 && 'h' in l && l.top > st.ys[i] - 1.8) {
+      } else if (g < st.hw[i] + 1 && !('pier' in l) && l.top > st.ys[i] - 1.8) {
         inDeck++;
         break;
       }
@@ -218,6 +218,34 @@ function watch(st: Stage, car: Vehicle, i: number, look: Look): number {
   report('escapes', escaped, `${runs} hits at 60-260 km/h, 8-90°, sideways, backward, rolled and airborne; middle never nearer than ${tight.toFixed(2)} m to a wall, up to ${peak.toFixed(1)} m high (${((performance.now() - t0) / 1000).toFixed(0)} s)`);
   report('the test itself', met < runs * 0.8 || loose < tried * 0.8 ? 1 : 0, `${met} of them hit something hard; without the walls ${loose} of ${tried} got out`);
   for (const l of first) console.log('     ' + l);
+  // Along a parapet, not into it: the car should slide on, not catch on a joint.
+  const st = stages.find((s) => s.express)!;
+  let worst = 0;
+  let spun = 0;
+  let count = 0;
+  for (let i = st.express!.a + 20; i < st.express!.b - 130; i += quick ? 60 : 9)
+    for (const side of [-1, 1]) {
+      const car = new Vehicle();
+      car.reset(st, i);
+      const way = Math.atan2(st.dxs[i], st.dzs[i]) - (side * 5 * Math.PI) / 180;
+      const off = side * (st.walls!.left[i] - 1.3);
+      car.p.x -= st.dzs[i] * off;
+      car.p.z += st.dxs[i] * off;
+      car.p.y -= st.bank[i] * off;
+      car.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), way);
+      car.v.set((Math.sin(way) * 200) / 3.6, 0, (Math.cos(way) * 200) / 3.6);
+      for (const w of car.wheels) w.spinRate = 200 / 3.6 / car.params.wheelRadius;
+      let k = i;
+      for (let t = 0; t < 1; t += DT) {
+        car.step(DT, { steer: side * 0.15, throttle: 0.6, brake: 0, handbrake: 0 }, st as never);
+        k = st.walls!.track(k, car.p.x, car.p.z);
+      }
+      count++;
+      worst = Math.max(worst, 200 - car.speed * 3.6);
+      f.set(0, 0, 1).applyQuaternion(car.q);
+      if (f.x * st.dxs[k] + f.z * st.dzs[k] < 0.7) spun++;
+    }
+  report('scraping along at 200 km/h', spun, `${count} times from 5°: loses at most ${worst.toFixed(0)} km/h in a second, never turned more than 45° off the road`);
 }
 
 // ---------------------------------------------------------------- a drive, and the camera on it

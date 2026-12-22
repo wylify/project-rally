@@ -10,7 +10,7 @@ import { ROAD_LIFT, onGround } from './ground';
 import { mulberry32 } from './noise';
 import { retroMaterial } from './retro';
 import type { Stage } from './stage';
-import { makeCanvas, toTexture } from './textures';
+import { makeCanvas, roadTexture, toTexture } from './textures';
 
 /** Side of the squares the city is merged in: each is a draw call or two (m). */
 const CHUNK = 220;
@@ -132,9 +132,18 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
     if (m) root.add(m);
   };
 
-  // ---- the streets between the blocks (the driven road is laid over them)
+  // ---- the streets between the blocks (the driven road is laid over them), and paving on the blocks
   {
     const q = new Quads();
+    const pave = new THREE.Color(0x85858a);
+    const lines = (axis: 'x' | 'z') => city.streets.filter((s) => s.axis === axis).sort((p, r) => p.at - r.at);
+    const X = lines('z');
+    const Z = lines('x');
+    for (let a = 0; a + 1 < X.length; a++)
+      for (let c = 0; c + 1 < Z.length; c++) {
+        const [x0, x1, z0, z1] = [X[a].at + X[a].half, X[a + 1].at - X[a + 1].half, Z[c].at + Z[c].half, Z[c + 1].at - Z[c + 1].half];
+        q.quad([x0, city.y + 0.012, z1], [x1, city.y + 0.012, z1], [x1, city.y + 0.012, z0], [x0, city.y + 0.012, z0], pave, 0.94 + 0.12 * ((a * 7 + c * 3) % 5) / 4);
+      }
     const col = new THREE.Color(b.roadColor).multiplyScalar(0.92);
     const y = city.y + 0.012;
     for (const s of city.streets) {
@@ -251,7 +260,7 @@ function addDeck(root: THREE.Object3D, stage: Stage, evening: number): void {
   if (!E || !city || !stage.walls) return;
   const b = stage.biome;
   const wet = b.wet ?? 0;
-  const top = onGround(retroMaterial({ reflect: Math.max(0.05, wet * 0.5), spec: 0.1 + wet * 0.7, gloss: 40 }), 2);
+  const top = onGround(retroMaterial({ map: roadTexture(b.seed + 1, 'tarmac'), texGain: 1.65, reflect: Math.max(0.05, wet * 0.5), spec: 0.1 + wet * 0.7, gloss: 40 }), 2);
   const mat = retroMaterial();
   // On even samples, as the street's ribbon ends on one.
   const from = E.a - (E.a % STEP);
@@ -283,7 +292,8 @@ function addDeck(root: THREE.Object3D, stage: Stage, evening: number): void {
         const paint = c === 1 || c === 7 || ((c === 3 || c === 5) && dash);
         // A joint in the surface every 30 m, a little darker in the wheel tracks.
         const k = paint ? 1 : ((i - from) / STEP) % 15 === 0 ? 0.82 : c === 4 ? 1 : 0.95;
-        q.quad(at(i, p[c + 1]), at(i, p[c]), at(j, r[c]), at(j, r[c + 1]), paint ? line : road, k);
+        const u = (o: number) => o / (2 * W(i)) + 0.5;
+        q.quad(at(i, p[c]), at(i, p[c + 1]), at(j, r[c + 1]), at(j, r[c]), paint ? line : road, k, [u(p[c]), i / 18, u(p[c + 1]), j / 18]);
       }
     }
     // Under it: a girder, or a solid ramp near the ground.
@@ -291,8 +301,8 @@ function addDeck(root: THREE.Object3D, stage: Stage, evening: number): void {
     for (const side of [-1, 1]) {
       const lo = (i: number) => yAt(i, side * W(i)) - 0.02;
       ribbonWall(s, stage, side, a, z, W, PARAPET_T, lo, (i) => lo(i) + PARAPET, conc);
-      // The outer face hangs from the parapet's foot, a little inside it.
-      ribbonWall(s, stage, side, a, z, (i) => W(i) - 0.15, PARAPET_T, base, (i) => lo(i) - 0.02, dark);
+      // The girder's side hangs flush under it: no slit to see through.
+      ribbonWall(s, stage, side, a, z, W, PARAPET_T, base, lo, dark);
     }
     for (let i = a; i < z; i += STEP) {
       const j = Math.min(to, i + STEP);
