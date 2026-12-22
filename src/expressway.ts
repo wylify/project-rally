@@ -21,6 +21,8 @@ const PAD = 1.5;
 /** Whoever is this far under the deck is on the ground below it. */
 export const UNDER = 3.5;
 const CELL = 2.5;
+/** Limits beyond this are no walls at all. */
+const OPEN_FROM = 1000;
 /** The deck's own grid reaches this far from its centre line. */
 const REACH = 45;
 
@@ -34,7 +36,19 @@ export interface Centreline {
   bank: ArrayLike<number>;
 }
 
-export class Elevated {
+/** What a road up off the ground answers: one raised stretch (`Elevated`) or several (`Decks`). */
+export interface DeckLayer {
+  /** The raised stretches, in order along the road. */
+  readonly parts: readonly Elevated[];
+  /** What `at` or `nearer` found last. */
+  readonly hit: { i: number; d: number; perp: number; y: number; out: number };
+  on(i: number): boolean;
+  heightAt(x: number, z: number, pad?: number): number;
+  nearer(x: number, z: number, level: number, gd: number, groundY: number): boolean;
+}
+
+export class Elevated implements DeckLayer {
+  readonly parts: readonly Elevated[] = [this];
   private ox = Infinity;
   private oz = Infinity;
   private nx = 0;
@@ -141,6 +155,48 @@ export class Elevated {
   }
 }
 
+/** Several raised stretches of one road, each its own `Elevated`. */
+export class Decks implements DeckLayer {
+  private last: Elevated;
+
+  constructor(readonly parts: readonly Elevated[]) {
+    this.last = parts[0];
+  }
+
+  get hit(): Elevated['hit'] {
+    return this.last.hit;
+  }
+
+  on(i: number): boolean {
+    for (const p of this.parts) if (p.on(i)) return true;
+    return false;
+  }
+
+  /** The highest of them over (x, z), or NaN. */
+  heightAt(x: number, z: number, pad?: number): number {
+    let y = NaN;
+    for (const p of this.parts) {
+      const h = p.heightAt(x, z, pad);
+      if (!Number.isNaN(h) && !(h <= y)) y = h;
+    }
+    return y;
+  }
+
+  nearer(x: number, z: number, level: number, gd: number, groundY: number): boolean {
+    let best: Elevated | null = null;
+    let cost = Number.isFinite(level) ? gd + 3 * Math.abs(level - groundY) : gd;
+    for (const p of this.parts) {
+      if (!p.at(x, z)) continue;
+      const c = Number.isFinite(level) ? p.hit.d + 3 * Math.abs(level - p.hit.y) : p.hit.d;
+      if (c >= cost) continue;
+      cost = c;
+      best = p;
+    }
+    if (best) this.last = best;
+    return !!best;
+  }
+}
+
 const TMP = { i: 0, q: 0, nx: 0, nz: 0, left: 0, right: 0 };
 
 /** The solid sides of a road: how far from its centre line anything may reach, per sample. */
@@ -158,6 +214,13 @@ export class RoadWalls {
   /** How far the camera at least stays from the walls, by sample: more where awnings,
    *  balconies and signs stand out over them (cityKit.ts). */
   clear: Float32Array | null = null;
+  /** Only some stretches have sides, and a car can get outside them (sites.ts). */
+  sites = false;
+
+  /** No solid sides at sample i (between the sites of an industrial stage). */
+  open(i: number): boolean {
+    return this.left[i] > OPEN_FROM;
+  }
 
   /** The sample nearest (x, z), walking from sample `i` (never onto another stretch passing over or under). */
   track(i: number, x: number, z: number): number {

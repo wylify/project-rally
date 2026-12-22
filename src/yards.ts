@@ -162,6 +162,8 @@ export interface YardRoad {
   landAt(x: number, z: number): number;
   /** How far (x, z) is inland from the shore (m; negative out at sea, Infinity with no sea). */
   inlandAt(x: number, z: number): number;
+  /** Hand-made sites it runs through (sites.ts): its halls and docks are theirs then. */
+  sites?: readonly unknown[];
 }
 
 /** Nothing else of the road within `off` of samples [a, b] on either side (another leg, a hairpin's). */
@@ -205,7 +207,7 @@ export function planYards(r: YardRoad, b: Biome, full: (i: number) => Fullness |
   const tight = (n: PaceNote) => n.shape === 'square' || n.shape === 'hairpin' || n.shape === 'acute' || n.severity <= 2;
 
   // Halls: a straight inside a hall district, best one that ends at a tight corner.
-  if (b.family === 'industrial') {
+  if (b.family === 'industrial' && !r.sites?.length) {
     const want = roll(b.spans?.hall ?? 0, fullKm);
     const cands: { a: number; b: number; score: number }[] = [];
     for (let i = lo + 30; i < hi - 70; i += 5) {
@@ -259,7 +261,8 @@ export function planYards(r: YardRoad, b: Biome, full: (i: number) => Fullness |
   }
 
   // Rail crossings: busiest in the rail yards, a few anywhere the road is near straight.
-  {
+  // (Not in the industrial lands: their tracks belong to sites, level and leading somewhere.)
+  if (b.family !== 'industrial') {
     let railKm = 0;
     for (let i = lo; i < hi; i += 10) railKm += kindAt(i) === 'railyard' ? 0.03 : densityAt(full(i), i) >= 0.18 ? 0.006 : 0.002;
     const want = roll(b.rails ?? 0, railKm);
@@ -281,7 +284,7 @@ export function planYards(r: YardRoad, b: Biome, full: (i: number) => Fullness |
   }
 
   // Raised yards: a straight stretch lifted onto a loading platform.
-  if (b.family === 'industrial') {
+  if (b.family === 'industrial' && !r.sites?.length) {
     const want = roll(0.5, fullKm);
     for (let tries = 0; tries < 200 && plan.raised.length < want; tries++) {
       const i = Math.round(lo + 80 + rng() * (hi - lo - 260));

@@ -208,7 +208,8 @@ export function layoutPlot(p: Plot, fam: Family): PlotLayout {
     }
   }
   // The districts of the industrial family add their own things (industryPlots.ts).
-  if (!jp) industrialExtras(p, out);
+  // (Not the rail yard's: a wagon alone on a plot, with no track under it. Tracks belong to sites, sites.ts.)
+  if (!jp && p.district !== 'railyard') industrialExtras(p, out);
   return gateUp(p, out);
 }
 

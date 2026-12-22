@@ -182,6 +182,7 @@ let era2Life: Era2Life | null = null;
 const railClank = new RailClank();
 /** Is the car under the roof of a hall or a rock shed (era-2 lands: their sound rings hollow)? */
 function coveredByYard(): boolean {
+  if ((stage as Stage | null)?.sites?.length && Number.isFinite(stage!.ceilingAt?.(car.p.x, car.p.z) ?? Infinity)) return true;
   const y = (stage as { yards?: { halls: unknown[]; sheds: unknown[] } | null } | null)?.yards;
   if (!y || (!y.halls.length && !y.sheds.length) || !stage) return false;
   return Number.isFinite(stage.ceilingAt?.(car.p.x, car.p.z) ?? Infinity);
@@ -3375,7 +3376,7 @@ const carState = { x: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 1, halfW: 0.9, halfL: 2.
 
 // ------------------------------------------------------------------ co-driver
 const SEV = ['', '1', '2', '3', '4', '5', '6'];
-const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS', ford: 'WATER SPLASH', tunnel: 'TUNNEL', hall: 'INTO HALL', rails: 'OVER RAILS', ramp: 'RAMP', torii: 'THROUGH TORII', shed: 'ROCK SHED', gate: 'THROUGH GATE', canyon: 'CONTAINER CANYON', quay: 'QUAY, FLAT OUT', onsen: 'ONSEN TOWN', ski: 'SKI CROSSING, CAUTION', tarmac: 'ONTO TARMAC', gravel: 'ONTO GRAVEL', sand: 'ONTO SAND' };
+const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS', ford: 'WATER SPLASH', tunnel: 'TUNNEL', hall: 'INTO HALL', rails: 'OVER RAILS', ramp: 'RAMP', torii: 'THROUGH TORII', shed: 'ROCK SHED', gate: 'THROUGH GATE', canyon: 'CONTAINER CANYON', quay: 'QUAY, FLAT OUT', onsen: 'ONSEN TOWN', ski: 'SKI CROSSING, CAUTION', tarmac: 'ONTO TARMAC', gravel: 'ONTO GRAVEL', sand: 'ONTO SAND', concrete: 'ONTO CONCRETE', cobbles: 'ONTO COBBLES' };
 function noteText(n: PaceNote): string {
   if (n.kind) return n.extra ?? KIND_CALL[n.kind];
   const side = n.dir < 0 ? 'LEFT' : 'RIGHT';

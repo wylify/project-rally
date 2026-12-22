@@ -3,7 +3,7 @@
 
 import type { Stage } from './stage';
 
-const ROAD = { tarmac: '#c8ccd6', gravel: '#d9a860', sand: '#f2de9a', snow: '#ffffff', hardpack: '#d9a860' };
+const ROAD = { tarmac: '#c8ccd6', gravel: '#d9a860', sand: '#f2de9a', concrete: '#c2beb2', cobbles: '#a89a90', snow: '#ffffff', hardpack: '#d9a860' };
 const SEA = '#1f5f8a';
 
 /** What the map needs of a stage, or of a whole trail built for it. */
