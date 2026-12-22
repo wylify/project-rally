@@ -647,6 +647,9 @@ export function iceAtFor(seed: number, amount: number, x: number, z: number): bo
 
 export const TOWN_SURFACE: Surface = { name: 'tarmac', grip: 1.0, rolling: 0.012, slipPeak: 0.14, falloff: 0.78, bumpiness: 0.008 };
 
+/** How far past the length asked for the last hand-made site may carry a stage (m). */
+const SITE_LATE = 330;
+
 export class Stage implements Track {
   readonly biome: Biome;
   readonly spec: TrackSpec;
@@ -1928,7 +1931,13 @@ export class Stage implements Track {
     };
     let outTries = 0;
     let done = false;
+    const asked = target;
     while (fails < 400) {
+      // Found room so late that one more would make the stage far too long: it goes without.
+      if (siteSum > spec.length * 0.42 && siteDue < Infinity && Math.max(siteDue, xs.length) + (this.sites.at(-1)?.xs.length ?? 0) + 110 > asked + SITE_LATE) {
+        siteDue = Infinity;
+        target = Math.max(asked, xs.length + 110);
+      }
       if (xs.length >= siteDue) {
         const laid = layPlannedSite();
         if (laid || ++siteTries > 40) {

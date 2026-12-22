@@ -7,18 +7,29 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Prop } from './stage';
 import { colorGeo, instanced } from './stageMesh';
 
-/** Five tires on top of each other, one band painted white. */
+/** Five tires on top of each other, a little askew, one band painted white. */
 export function tireGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  for (let k = 0; k < 5; k++) parts.push(colorGeo(new THREE.CylinderGeometry(0.58, 0.58, 0.19, 9, 1, false).rotateY(k * 0.4).translate((k % 2) * 0.04 - 0.02, 0.1 + k * 0.23, 0), k === 3 ? 0xd8d6d0 : 0x24252a));
-  parts.push(colorGeo(new THREE.CylinderGeometry(0.46, 0.46, 1.08, 8).translate(0, 0.54, 0), 0x121316));
-  return mergeGeometries(parts)!;
+  // Half a tire's outline: tread, shoulder, side, and into the hole.
+  const side = [[0.5, 0], [0.585, 0.045], [0.6, 0.12], [0.585, 0.185], [0.5, 0.225], [0.32, 0.205]].map(([r, y]) => new THREE.Vector2(r, y));
+  return mergeGeometries([0, 1, 2, 3, 4].map((k) => {
+    const t = new THREE.LatheGeometry(side, 11).toNonIndexed().rotateY(k * 0.4).translate(((k * 7) % 5) * 0.025 - 0.05, k * 0.226, ((k * 3) % 5) * 0.025 - 0.05);
+    t.computeVertexNormals();
+    return colorGeo(t, k === 3 ? 0xd8d6d0 : k % 2 ? 0x2a2b30 : 0x232429);
+  }))!;
 }
 
+/** A concrete block with its edges knocked off, red and white across its face. */
 export function blockGeometry(): THREE.BufferGeometry {
+  const lying = (w: number, h: number, l: number, cut: number, z: number, hex: number) => {
+    const a = w / 2;
+    const o = new THREE.Shape([[-a, 0], [a, 0], [a, h - cut], [a - cut, h], [cut - a, h], [-a, h - cut]].map(([x, y]) => new THREE.Vector2(x, y)));
+    return colorGeo(new THREE.ExtrudeGeometry(o, { depth: l, bevelEnabled: false }).translate(0, 0, z), hex);
+  };
   return mergeGeometries([
-    colorGeo(new THREE.BoxGeometry(0.8, 0.9, 2.1).translate(0, 0.45, 0), 0xa09c92),
-    colorGeo(new THREE.BoxGeometry(0.82, 0.24, 0.7).translate(0, 0.62, 0), 0xb8452e),
+    ...[0xc2402e, 0xe6e2d6, 0xc2402e].map((hex, k) => lying(0.8, 0.9, 0.7, 0.1, -1.05 + k * 0.7, hex)),
+    // A darker foot, and the two lifting eyes.
+    lying(0.86, 0.2, 2.14, 0.05, -1.07, 0x8e8a80),
+    ...[-0.6, 0.6].map((z) => colorGeo(new THREE.BoxGeometry(0.06, 0.1, 0.2).toNonIndexed().translate(0, 0.94, z), 0x3a3634)),
   ])!;
 }
 
