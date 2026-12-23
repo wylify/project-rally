@@ -16,6 +16,7 @@ import type { Call, Pad, WorksKind } from './worksLay';
 import { sampleWay } from './worksRoute';
 import type { Way } from './worksRoute';
 import { SPACES } from './worksSpaces';
+import type { SiteRect } from './sites';
 import type { SiteKind } from './siteTypes';
 
 /** Road outside the gates that still belongs to the works (m). */
@@ -29,6 +30,8 @@ export interface WorksBrief {
   seed: number;
   /** Metres of way, about. */
   len: number;
+  /** Turned over, left to right. */
+  mirror?: boolean;
 }
 
 /** How a works uses height: `flat`, one floor `up`, things `under` the ground, `high` up. */
@@ -44,7 +47,10 @@ export interface Layout {
 export interface Works extends Layout {
   brief: WorksBrief;
   k: WorksKind;
-  closed: Closed;
+  /** Its own ground and buildings, before anything is built against them. */
+  core: SiteRect[];
+  /** Closed off and filled up; done when first asked for. */
+  readonly closed: Closed;
 }
 
 /** Odds for how many floors a kind of works uses. */
@@ -57,7 +63,7 @@ const LEVELS: Partial<Record<SiteKind, [Levels, number][]>> = {
 };
 
 /** One try: spaces put down until the way is long enough and leads out. Null: stuck. */
-function chain(k: WorksKind, seed: number, len: number, levels: Levels): Layout | null {
+function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 1 | -1): Layout | null {
   const r = stream(seed, 0x3a4b);
   const L = new Lay(r, k);
   L.used.push('gate');
@@ -75,7 +81,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels): Layout 
   // The ground it is to fill: about as wide as deep, so that the way folds up and comes by itself again.
   const span = Math.sqrt(len * (k.digs ? 62 : 52)) * (0.9 + r() * 0.35);
   const wide = span * (0.75 + r() * 0.6);
-  const aside = (r() - 0.5) * wide * 0.8;
+  const aside = (r() - 0.5) * wide * 0.8 * mirror;
   const deepest = (span * span) / wide + LEAD + 20;
   /** How far the way leads out of that ground (m). */
   const strays = (): number => {
@@ -130,7 +136,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels): Layout 
   };
   const freeOut = (): boolean => {
     const h = Math.atan2(Math.sin(L.cur.h), Math.cos(L.cur.h));
-    if (L.cur.up > 0.1 || L.depth < -2.2 || Math.abs(h) > 2) return false;
+    if (L.cur.up > 0.1 || L.depth < -2.2 || Math.abs(h) > 1.7) return false;
     const o = { ...L.at(0, 8 + FREE / 2), rot: L.cur.h, hw: 11, hd: FREE / 2 + 8 };
     return !L.claims.some((c) => c.space !== L.space && overlap(o, c));
   };
@@ -163,7 +169,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels): Layout 
         const s0 = (r() < 0.5 ? 1 : -1) as 1 | -1;
         const was = strays();
         for (const s of [s0, -s0 as 1 | -1]) {
-          L.s = s;
+          L.s = (s * mirror) as 1 | -1;
           L.used.push(name);
           if (SPACES[name].put(L) && roomAhead(L) && (len - done < 90 || strays() <= was * 0.8 + 4 || r() < 0.06)) {
             put = true;
@@ -229,7 +235,7 @@ const made = new Map<string, Works | null>();
 
 /** The works of a brief. The same brief always gives the same works; null where none was found (hardly ever). */
 export function planWorks(b: WorksBrief): Works | null {
-  const key = `${b.kind} ${b.seed} ${Math.round(b.len)}`;
+  const key = `${b.kind} ${b.seed} ${Math.round(b.len)} ${b.mirror ? 1 : 0}`;
   if (made.has(key)) return made.get(key)!;
   const k = KINDS[b.kind];
   if (!k) throw new Error(`No works of kind ${b.kind} yet`);
@@ -240,13 +246,27 @@ export function planWorks(b: WorksBrief): Works | null {
   let best: Layout | null = null;
   let found = 0;
   for (let i = 0; i < 60 && found < 10; i++) {
-    const l = chain(k, Math.floor(r() * 2 ** 31), b.len, levels);
+    const l = chain(k, Math.floor(r() * 2 ** 31), b.len, levels, b.mirror ? -1 : 1);
     if (!l) continue;
     found++;
     if (!best || l.score > best.score) best = l;
   }
-  const out = best && { ...best, brief: b, k, closed: close(best.L, best.way, k, b.seed) };
-  if (made.size > 60) made.clear();
+  let out: Works | null = null;
+  if (best) {
+    const { L, way } = best;
+    let closed: Closed | null = null;
+    const core = [...L.pads.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.hw, hd: q.hd })), ...L.buildings.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.w / 2, hd: q.d / 2 }))];
+    out = {
+      ...best,
+      brief: b,
+      k,
+      core,
+      get closed() {
+        return (closed ??= close(L, way, k, b.seed));
+      },
+    };
+  }
+  if (made.size > 160) made.clear();
   made.set(key, out);
   return out;
 }

@@ -300,3 +300,68 @@ export function nearest(p: readonly (readonly [number, number])[], x: number, z:
 }
 
 export type { SiteRect };
+
+/** How much of the land's ups and downs stay under a works, either way of its even slope (m), and how steep that slope is at most. */
+const ROUGH = 3.2;
+const LEAN = 0.028;
+
+/** The land round one works made gentle: hills stay about it, not under it. */
+export class SoftLand {
+  private readonly y: number;
+  private readonly gx: number;
+  private readonly gz: number;
+  private readonly keep: number;
+  private readonly reach: number;
+  /** Moved up or down as a whole with its works (m). */
+  shift = 0;
+
+  constructor(private readonly claim: SiteRect, land: (x: number, z: number) => number, lowest: number) {
+    const pts: [number, number, number][] = [];
+    for (let u = -1; u <= 1; u += 0.2) for (let v = -1; v <= 1; v += 0.2) {
+      const p = toWorldAt(claim, u * claim.hw, v * claim.hd);
+      pts.push([p.x - claim.x, p.z - claim.z, land(p.x, p.z)]);
+    }
+    const mean = pts.reduce((a, p) => a + p[2], 0) / pts.length;
+    // The plane through them that fits best (they lie evenly about the middle).
+    let [xx, zz, xz, xh, zh] = [0, 0, 0, 0, 0];
+    for (const [x, z, h] of pts) [xx, zz, xz, xh, zh] = [xx + x * x, zz + z * z, xz + x * z, xh + x * (h - mean), zh + z * (h - mean)];
+    const det = xx * zz - xz * xz || 1;
+    let [gx, gz] = [(xh * zz - zh * xz) / det, (zh * xx - xh * xz) / det];
+    const g = Math.hypot(gx, gz);
+    if (g > LEAN) [gx, gz] = [(gx * LEAN) / g, (gz * LEAN) / g];
+    this.y = Math.max(mean, lowest);
+    [this.gx, this.gz] = [gx, gz];
+    let most = 0;
+    for (const [x, z, h] of pts) most = Math.max(most, Math.abs(h - mean - gx * x - gz * z));
+    this.keep = Math.min(1, ROUGH / Math.max(0.1, most));
+    this.reach = clamp(most * 6, 60, 340);
+  }
+
+  /** How far this has a say at (x, z) (0-1), and what height it wants there given the land's own `h` (`want`). */
+  want = 0;
+  share(x: number, z: number, h: number): number {
+    const c = this.claim;
+    if ((x - c.x) ** 2 + (z - c.z) ** 2 > (c.hw + c.hd + this.reach) ** 2) return 0;
+    const w = 1 - smoothstep(8, this.reach, outside(c, x, z));
+    const flat = this.y + this.gx * (x - c.x) + this.gz * (z - c.z);
+    // (Never more than that, whatever is done to the land later: fitted to the road, climbs, peaks.)
+    this.want = flat + clamp((h - flat) * this.keep, -ROUGH, ROUGH) + this.shift;
+    return w;
+  }
+}
+
+/** The land `h` at (x, z), gentle under and round all of these. */
+export function softened(list: readonly (SoftLand | null)[], x: number, z: number, h: number): number {
+  let sum = 0;
+  let k = 0;
+  let most = 0;
+  for (const s of list) {
+    const w = s ? s.share(x, z, h) : 0;
+    if (w <= 0) continue;
+    const f = w / (1.002 - w);
+    sum += s!.want * f;
+    k += f;
+    most = Math.max(most, w);
+  }
+  return k ? h + (sum / k - h) * most : h;
+}

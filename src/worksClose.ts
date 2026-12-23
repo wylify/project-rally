@@ -34,8 +34,11 @@ export interface Closed {
   /** Ways past the markers that were shut, and ones that could not be (their gain in s). */
   shut: number;
   open: number[];
-  /** Where two of the marker kinds of this works are used. */
+  /** The marker kinds of this works. */
   markers: SiteMarker['kind'][];
+  /** Free metres either side of the middle of the way, by sample. */
+  left: number[];
+  right: number[];
 }
 
 // ---------------------------------------------------------------- the way
@@ -492,7 +495,15 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
     if (r() < 0.55) L.machine('crane', 0, -b.d / 4, b.w - 1.4, 2.6, 1.6, b.h - 2, [0, b.d / 4, b.h - 2]);
     if (r() < 0.5) L.machine(k.kind === 'steelworks' ? pick(['sparks', 'pour', 'press'] as const, r()) : pick(['press', 'fan', 'steam'] as const, r()), -w + 1.4, (r() - 0.5) * b.d * 0.6, 2, 2, 3);
   }
-  return { parts: parts(), halls, shut, open, markers: [...new Set([...L.hard, ...L.soft])] };
+  now = lift(parts(), H);
+  const solid = new Solids().add(siteColliders(now, false));
+  const free2 = (side: number) => way.xs.map((x, i) => {
+    const [ux, uz] = [-Math.cos(way.heads[i]) * side, Math.sin(way.heads[i]) * side];
+    let d = 1;
+    while (d < 12 && !solid.hit(x + ux * d, way.zs[i] + uz * d, ys[i] + 0.4, ys[i] + 2, 0.05)) d += 0.5;
+    return Math.max(d, 2);
+  });
+  return { parts: parts(), halls, shut, open, left: free2(-1), right: free2(1), markers: [...new Set([...L.hard, ...L.soft])] };
 }
 
 // ---------------------------------------------------------------- the search for shortcuts
