@@ -176,12 +176,18 @@ function columnsOf(p: SitePlan, levels: Level[]): void {
   });
 }
 
+/** How many of a kind stand together before a gap: some ten metres of them, big pieces one or two. */
+const groupOf = (k: Kind, r: Rng): number => (k[0] === 'ladle' ? 1 : Math.max(1, Math.round((8 + r() * 12) / (k[1] + (k[5] ?? 1.1)))));
+
 /** Sets machines up on one floor: rows of a kind along the building, stores along the walls, pipes under the ceiling, then a few odd things. */
 function fill(p: SitePlan, r: Rng, l: Level, i: number, levels: Level[]): void {
   const { b } = p;
   const room = Math.min(l.top, p.crane && l.top === Infinity ? p.crane - 1 : b.h) - l.y - 0.3;
   const prog = programFor(b, l.y < -0.5 ? 'base' : i === levels.length - 1 && levels.length > 1 && l.y > 1 ? 'top' : l.y > 1 ? 'upper' : 'main');
   const mine: Item[] = p.inside;
+  // A floor no way runs on is only glimpsed through openings and windows: a third of the things do.
+  const seen = lanesOf(b).some((q) => q.pts.some((e) => e.y > l.y - 0.5 && e.y < Math.min(l.top, l.y + 3)));
+  const sparse = seen ? prog.sparse ?? 0.08 : 0.62;
   const put = (k: Kind, x: number, z: number, rot: number, solid = true, y = l.y): boolean => {
     const h = k[3] || Math.min(room, 13);
     if (h > room + 0.01) return false;
@@ -213,16 +219,21 @@ function fill(p: SitePlan, r: Rng, l: Level, i: number, levels: Level[]): void {
         if (!slim.length) break;
         kind = slim[Math.floor(r() * slim.length)];
       }
-      const gap = kind[5] ?? 1.1;
-      const n = Math.max(1, Math.floor((A - 3 + gap) / (kind[1] + gap)));
-      const step = kind[1] + gap;
-      const start = -((n - 1) * step) / 2;
       const face = row % 2 ? Math.PI : 0;
-      for (let k = 0; k < n; k++) {
-        const a = start + k * step;
-        if (r() < (prog.sparse ?? 0.08)) continue;
+      // In groups with a way across between them; the next group may be something else as deep.
+      const deep = rows.filter((k) => k[2] <= depth + 0.6 && k[2] > depth * 0.45);
+      let now = kind;
+      let left = groupOf(now, r);
+      for (let a = -A / 2 + 1.6 + r() * 1.5; a + now[1] < A / 2 - 1.4; ) {
         const q = c + kind[2] / 2;
-        longX ? put(kind, a, q, face) : put(kind, q, a, face + Math.PI / 2);
+        const u = a + now[1] / 2;
+        if (r() >= sparse) longX ? put(now, u, q, face) : put(now, q, u, face + Math.PI / 2);
+        a += now[1] + (now[5] ?? 1.1);
+        if (--left <= 0) {
+          a += 1.6 + r() * 2.4;
+          if (deep.length && r() < 0.6) now = roll(deep);
+          left = groupOf(now, r);
+        }
       }
       c += kind[2] + (prog.aisle ?? 2.2);
       row++;
@@ -241,7 +252,7 @@ function fill(p: SitePlan, r: Rng, l: Level, i: number, levels: Level[]): void {
         if (left-- <= 0) [k, left] = [roll(wall), Math.floor(r() * 3)];
         const off = half - 1.0 - k[2] / 2;
         const at = u + k[1] / 2;
-        const ok = r() < 0.85 && (side === 0 ? put(k, at, off, rot) : side === 2 ? put(k, at, -off, rot) : side === 1 ? put(k, off, at, rot) : put(k, -off, at, rot));
+        const ok = r() < (seen ? 0.85 : 0.4) && (side === 0 ? put(k, at, off, rot) : side === 2 ? put(k, at, -off, rot) : side === 1 ? put(k, off, at, rot) : put(k, -off, at, rot));
         u += ok ? k[1] + (k[5] ?? 0.5) + (left === 0 ? 1 + r() * 2 : 0) : 1.4;
       }
     }
@@ -254,7 +265,7 @@ function fill(p: SitePlan, r: Rng, l: Level, i: number, levels: Level[]): void {
       put(prog.flat[0] === 'weeds' ? ['weeds', 1.6, 0.7, 0.8, 1] : ['puddle', s, s * 0.8, 0.02, 1], (r() - 0.5) * (b.w - 3), (r() - 0.5) * (b.d - 3), prog.flat[0] === 'weeds' ? r() * 3 : 0, false);
     }
   // ---- pipes, ducts and shafts under the ceiling, in lengths of four metres so that only those in the way are left out
-  if (prog.over && l.top < Infinity) {
+  if (prog.over && seen && l.top < Infinity) {
     const lines = Math.max(1, Math.round(C / (prog.over === 'lineshaft' ? 5.6 : 9)));
     for (let q = 0; q < lines; q++) {
       const s = -C / 2 + (C * (q + 0.5)) / lines + (prog.over === 'lineshaft' ? 0 : 1.3);

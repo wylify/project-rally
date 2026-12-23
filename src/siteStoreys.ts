@@ -329,7 +329,7 @@ export function drawHung(q: Pen): void {
     if (l.pole) {
       sk.beam([x, l.top, z], [x, y + 0.2, z], 0.09);
       for (const a of [0, 2.1, 4.2]) sk.beam([x, l.top + 0.7, z], [x + Math.cos(a) * 0.55, l.top, z + Math.sin(a) * 0.55], 0.05);
-    } else if (Number.isNaN(l.top)) sk.beam([x, y + 0.28, z], [x, roofAt(p, x, z), z], 0.04);
+    } else if (Number.isNaN(l.top)) sk.beam([x, y + 0.28, z], [x, roofY(p, x, z), z], 0.04);
     const cellar = levels[l.level].y < -0.5;
     if (cellar) {
       sk.set(ST.STEEL, 0x8a7a3a).tube([x, y + 0.32, z], [x, y + 0.06, z], 0.12, 0.2, 8);
@@ -350,7 +350,8 @@ export function drawHung(q: Pen): void {
   sk.light = null;
 }
 
-function roofAt(p: SitePlan, x: number, z: number): number {
+/** Height of the roof over a spot. */
+export function roofY(p: SitePlan, x: number, z: number): number {
   const s = p.across === 'x' ? x : z;
   let y = p.b.h;
   for (const g of p.prof) if (!g.face && s >= Math.min(g.s0, g.s1) - 1e-6 && s <= Math.max(g.s0, g.s1) + 1e-6) y = g.y0 + ((g.y1 - g.y0) * (s - g.s0)) / (g.s1 - g.s0 || 1);
@@ -360,7 +361,7 @@ function roofAt(p: SitePlan, x: number, z: number): number {
 /** Whether a floor's lamps burn: at night and in dull weather, and all day where a floor lies over it. */
 export function lampOn(p: SitePlan, env: { night: boolean; dull: boolean }, level: number): boolean {
   const l = levelsOf(p.b)[level];
-  return env.night || env.dull || (l.top < Infinity && (l.y < -0.5 || p.b.look !== 'ruin'));
+  return env.night || env.dull || l.top < Infinity;
 }
 
 /** The floor whose light reaches a point: the underside of a slab belongs to the floor below it. */
@@ -491,7 +492,7 @@ export function lampCones(p: SitePlan, env: { night: boolean; dull: boolean }, h
     const tall = h.y - floor;
     if (tall < 1.5) continue;
     // Under low ceilings a day lamp is a hint; at night it is what there is.
-    const k = env.night ? (l.y < -0.5 ? 0.8 : 0.85) : l.y < -0.5 ? 0.6 : 0.24;
+    const k = env.night ? (l.y < -0.5 ? 0.42 : 0.85) : l.y < -0.5 ? 0.4 : 0.24;
     const R = Math.min(4.6, tall * (tall < 5 ? 0.62 : 0.5));
     beams.push({ c: [h.x, h.y - 0.05, h.z], u: [R, 0, 0], v: [0, 0, R], d: [0, floor - h.y + 0.1, 0], k: -k * (tall < 5 ? 0.6 : 1) });
     const w = R * 1.2;

@@ -146,7 +146,8 @@ const night = { value: new THREE.Vector2(0, 0) };
 export function groundMaterials(env: SiteEnv): [THREE.ShaderMaterial, THREE.ShaderMaterial] {
   if (!mats) {
     const site = { glow: null, night };
-    const floor = retroMaterial({ site, ground: { floors: groundTexture(), state } });
+    // (Seen from below as well: it closes the hair-thin seams of the ceiling under it.)
+    const floor = retroMaterial({ side: THREE.DoubleSide, site, ground: { floors: groundTexture(), state } });
     // (Under the lamps' and the sun's patches, over the terrain.)
     floor.polygonOffset = true;
     floor.polygonOffsetFactor = -1;

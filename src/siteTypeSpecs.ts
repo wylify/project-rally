@@ -178,7 +178,7 @@ const TANK: Kind = ['htank', 4.6, 2, 2.4, 1];
 const PUMP: Kind = ['pump', 2.8, 1.4, 1.6, 1];
 
 const MAIN: Record<BuildingType, Program> = {
-  steelworks: { rows: [['mill', 5, 2.4, 2.8, 2, 0.4], ['billets', 5.4, 2.2, 1.3, 1.4], ['ladle', 3, 3, 3.6, 1, 2.6], ['coils', 4.6, 2, 2, 1, 0.5]], wall: [['furnace', 5.2, 3.4, 5, 2, 1.2], CAB, PIPES, ['plates', 3.6, 2, 1, 1]], odd: [['ladle', 3, 3, 3.6, 1], ['coils', 4.6, 2, 2, 1], DRUMS], aisle: 3 },
+  steelworks: { rows: [['mill', 5, 2.4, 2.8, 2, 0.4], ['billets', 5.4, 2.2, 1.3, 1.4], ['ladle', 3, 3, 3.6, 0.5, 2.6], ['coils', 4.6, 2, 2, 1, 0.5]], wall: [['furnace', 5.2, 3.4, 5, 2, 1.2], CAB, PIPES, ['plates', 3.6, 2, 1, 1]], odd: [['ladle', 3, 3, 3.6, 1], ['coils', 4.6, 2, 2, 1], DRUMS], aisle: 3 },
   foundry: { rows: [['mould', 2, 1.5, 0.9, 3, 0.5], ['mould', 2, 1.5, 0.9, 2, 0.9], ['sandheap', 5, 3, 1.8, 0.5, 1]], wall: [['cupola', 3.4, 3, 0, 1.4, 2], BENCH, ['shelf', 4, 1, 2.6, 1], ['ladle', 3, 3, 3.6, 0.8]], odd: [['ladle', 3, 3, 3.6, 1], ['mould', 2, 1.5, 0.9, 2]], aisle: 1.6 },
   turbine: { rows: [['turbine', 12, 4.2, 4.2, 3, 4], ['turbine', 9, 3.6, 3.6, 1, 3]], wall: [['cabinet', 3, 0.8, 2.2, 3, 0.05], TANK, PUMP, BENCH], odd: [OFFICE], aisle: 5, sparse: 0.03 },
   boiler: { rows: [['boilerwall', 7, 6, 0, 3, 1.8]], wall: [PUMP, CAB, PIPES, ['coalheap', 4.4, 2.4, 1.6, 1]], odd: [PUMP, DRUMS], aisle: 4 },

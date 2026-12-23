@@ -47,8 +47,8 @@ function spot(k: number, u: number, v: number, x: number, y: number, w: number[]
       const gap = w[1] - w[0];
       const bed = mul(mix(hex(0x5f5344), hex(0x74685a), clamp(0.5 + soft * 2, 0, 1)), 1 + grit * 0.35);
       const top = mul(hex(0x928c80), 0.82 + w[2] * 0.3 + soft * 0.3 + grit * 0.1);
-      const e = gap - 0.05 - 0.1 * pnoise(u * 16, v * 16, 16, 5);
-      return e < 0 || w[2] > 0.86 ? bed : e < 0.05 ? mul(top, 1.16) : top;
+      const e = gap - 0.02 - 0.09 * pnoise(u * 16, v * 16, 16, 5);
+      return e < 0 || w[2] > 0.92 ? bed : e < 0.05 ? mul(top, 1.16) : top;
     }
     case 3: { // Gravel.
       worley(u, v, 34, 12, w);
@@ -63,7 +63,7 @@ function spot(k: number, u: number, v: number, x: number, y: number, w: number[]
     case 5: { // Trodden dirt with a few stones and dried ruts.
       const c = mul(mix(hex(0x7a6248), hex(0x5e4a37), clamp(0.5 + soft * 2, 0, 1)), 1 + grit * 0.13 + (pfbm(u, v, 12, 44, 3) - 0.5) * 0.35);
       worley(u, v, 13, 52, w);
-      return w[0] < 0.2 && w[2] > 0.6 ? mul(hex(0x92836e), 1.15 - w[0] * 1.8) : c;
+      return w[0] < 0.08 + w[2] * 0.14 && w[2] > 0.72 ? mix(c, mul(hex(0x84705a), 1.12 - w[0] * 1.6), 0.55) : c;
     }
     case 6: { // Moulding sand, raked and trodden.
       const wave = Math.sin((v * 22 + pfbm(u, v, 4, 8, 3) * 3) * Math.PI * 2) * 0.5;
@@ -121,7 +121,8 @@ function spot(k: number, u: number, v: number, x: number, y: number, w: number[]
       const grain = pnoise(u * 6, v * 90, 6, 88, 90) - 0.5;
       const c = mul(mix(hex(0x86684a), hex(0x65492f), hash(row, Math.floor(s), 62)), 1 + grain * 0.35 + soft * 0.5);
       if (e < 0.07 || Math.abs((s % 1) - 0.5) < 0.008) return mul(c, 0.42);
-      return Math.abs((s % 1) - 0.5) < 0.05 && Math.abs(((v * 14) % 1) - 0.3) < 0.09 ? mul(c, 0.5) : c;
+      const q = Math.abs((s % 1) - 0.5);
+      return q > 0.022 && q < 0.032 && Math.min(Math.abs(((v * 14) % 1) - 0.28), Math.abs(((v * 14) % 1) - 0.72)) < 0.06 ? mul(c, 0.62) : c;
     }
     case 13: { // White tiles, a cracked one here and there.
       const e = Math.min(line(u, 8), line(v, 8));

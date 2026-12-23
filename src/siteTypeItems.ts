@@ -8,6 +8,8 @@ import { PIC, ST } from './siteArt';
 import { DRAW, HOT, heap } from './siteInside';
 import type { Draw } from './siteInside';
 import { trestles } from './siteKitPlan';
+import type { Item, SitePlan } from './siteKitPlan';
+import { roofY } from './siteStoreys';
 import { Skin, shade } from './siteSkin';
 import type { V } from './siteSkin';
 
@@ -40,6 +42,24 @@ const ringRail = (sk: Skin, x: number, y: number, z: number, w: number, d: numbe
     for (const h of [0.6, 1.08]) sk.beam([a[0], y + h, a[2]], [b[0], y + h, b[2]], 0.05);
   }
 };
+
+/** A box standing on whatever roof is under it: its walls end at the roof, so that nothing of it hangs under the ceiling. */
+const onRoof = ({ p, sk }: { p: SitePlan; sk: Skin }, i: Item, w: number, h: number, d: number, tile: number, hex: number): number => {
+  const [c, s] = [Math.cos(i.rot), Math.sin(i.rot)];
+  const y = (x: number, z: number) => roofY(p, i.x + x * c + z * s, i.z - x * s + z * c) - i.y + 0.02;
+  sk.set(tile, hex);
+  const q: [number, number][] = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]];
+  q.forEach(([x0, z0], k) => {
+    const [x1, z1] = q[(k + 1) % 4];
+    const n: V = ([[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]] as V[])[k];
+    const [mx, mz] = [(x0 + x1) / 2, (z0 + z1) / 2];
+    for (const [a, b, e, f] of [[x0, z0, mx, mz], [mx, mz, x1, z1]]) sk.poly([[a, y(a, b), b], [e, y(e, f), f], [e, h, f], [a, h, b]], n);
+  });
+  sk.poly(q.map(([x, z]) => [x, h, z] as V), [0, 1, 0]);
+  return Math.min(...q.map(([x, z]) => y(x, z)));
+};
+/** Where a round thing on the roof begins. */
+const footOn = (p: SitePlan, i: Item): number => roofY(p, i.x, i.z) - i.y - 0.1;
 
 const ITEMS: Record<string, Draw> = {
   // ---------------------------------------------------------------- steel and iron
@@ -422,14 +442,14 @@ const ITEMS: Record<string, Draw> = {
     for (const x of [-w / 2 + 0.2, 0, w / 2 - 0.2]) box(sk, ST.STEEL, hex, x, h * 0.4, 0, 0.3, h * 0.8, d * 0.7);
     for (const y of [0.3, 0.75]) box(sk, ST.STEEL, shade(hex, 1.1), 0, h * y, 0, w, 0.12, d * 0.8, 0);
     const c = pick([0xe8e0cc, 0xd8b87a, 0xc86a5a, 0x7a9ab8], r());
-    for (const z of [-1, 1]) for (let k = 0; k < n; k++) sk.set(ST.PANEL, k % 5 ? c : 0xe8e0cc).tube([((k + 0.5) / n - 0.5) * w * 0.96, h * 0.78, z * d * 0.3], [((k + 0.5) / n - 0.5) * w * 0.96, h, z * d * 0.24], 0.13, 0.08, 5, 1);
+    for (const z of [-1, 1]) for (let k = 0; k < n; k++) sk.set(ST.PANEL, k % 5 ? c : 0xe8e0cc).tube([((k + 0.5) / n - 0.5) * w * 0.96, h * 0.78, z * d * 0.3], [((k + 0.5) / n - 0.5) * w * 0.96, h, z * d * 0.24], 0.13, 0.08, 4, 1);
     box(sk, ST.STEEL, 0x2e3236, w / 2 - 0.1, h * 0.4, 0, 0.5, h * 0.7, d);
   },
   rolls({ sk }, i, r) {
     const c = pick([0xd8d0bc, 0xb84a3e, 0x4f74a0, 0xc8a04a], r());
     for (let k = 0; k < 5; k++) {
       const [z, y] = k < 3 ? [(k - 1) * 0.46, 0.24] : [(k - 3.5) * 0.46, 0.64];
-      sk.set(ST.PANEL, r() < 0.6 ? c : 0xe0d8c4).tube([-i.w * 0.48, y, z], [i.w * 0.48, y, z], 0.22, 0.22, 8, 3);
+      sk.set(ST.PANEL, r() < 0.6 ? c : 0xe0d8c4).tube([-i.w * 0.48, y, z], [i.w * 0.48, y, z], 0.23, 0.23, 6, 3);
     }
   },
   basket({ sk }, i, r) {
@@ -853,12 +873,13 @@ const ITEMS: Record<string, Draw> = {
       sk.tube([x * i.w * 0.32, i.h * 0.88, 0], [x * i.w * 0.32, i.h, 0], 0.85, 0.95, 12, 1);
     }
   },
-  rooftube({ sk, smoke }, i) {
+  rooftube({ p, sk, smoke }, i) {
     // The head of a cupola, with a spark hood.
     const h = i.h;
-    sk.set(ST.SEAM, 0x7a5040).tube([0, 0, 0], [0, h - 1.3, 0], i.w * 0.5, i.w * 0.46, 13);
+    const y0 = footOn(p, i) - (p.b.roof === 'flat' ? 0 : 0.5);
+    sk.set(ST.SEAM, 0x7a5040).tube([0, y0, 0], [0, h - 1.3, 0], i.w * 0.5, i.w * 0.46, 13);
     sk.set(ST.STEEL, 0x4a4442);
-    for (let y = 1.8; y < h - 2; y += 2.2) sk.tube([0, y, 0], [0, y + 0.16, 0], i.w * 0.54, i.w * 0.54, 13);
+    for (let y = y0 + 1.8; y < h - 2; y += 2.2) sk.tube([0, y, 0], [0, y + 0.16, 0], i.w * 0.54, i.w * 0.54, 13);
     sk.tube([0, h - 1.4, 0], [0, h - 0.6, 0], i.w * 0.75, i.w * 0.75, 13);
     sk.tube([0, h - 0.6, 0], [0, h, 0], i.w * 0.82, 0.1, 13, 2);
     smoke.push({ x: i.x, y: i.y + h, z: i.z, r: i.w * 0.4, kind: 'smoke' });
@@ -867,18 +888,18 @@ const ITEMS: Record<string, Draw> = {
     const [w, h, d] = [i.w, i.h, i.d];
     if (p.b.roof !== 'flat') {
       // A wooden louvre on the ridge.
-      box(sk, ST.WOOD, 0xd8d8cc, 0, h * 0.45, 0, w, h * 0.9, d);
+      onRoof({ p, sk }, i, w, h * 0.9, d, ST.WOOD, 0xd8d8cc);
       sk.set(env.snow ? ST.CONC : ST.SEAM, env.snow ? SNOW : 0x6a7478).turned(0, 0, [[w * 0.8, h * 0.88], [0.05, h + 0.4]], 4, false, Math.PI / 4, Math.PI * 2.25);
       return;
     }
-    box(sk, ST.SEAM, 0xa8aeac, 0, h * 0.4, 0, w, h * 0.8, d);
+    onRoof({ p, sk }, i, w, h * 0.8, d, ST.SEAM, 0xa8aeac);
     sk.set(ST.STEEL, 0x5a6266).tube([0, h * 0.8, 0], [0, h, 0], Math.min(w, d) * 0.36, Math.min(w, d) * 0.4, 12, 1);
   },
   headhouse({ p, sk, env }, i) {
     const { style } = p;
     const [w, h, d] = [i.w, i.h, i.d];
     const steel = style.wallTile === ST.SHEET;
-    box(sk, style.wallTile, shade(style.wall, 1.04), 0, h / 2, 0, w, h, d);
+    onRoof({ p, sk }, i, w, h, d, style.wallTile, shade(style.wall, 1.04));
     box(sk, ST.CONC, env.snow ? SNOW : steel ? style.trim : style.trim, 0, h, 0, w + 0.4, 0.3, d + 0.4, 0);
     const y = 0.6 + (h - 0.6) * 0.45;
     for (const s of [-1, 1]) {
@@ -887,11 +908,12 @@ const ITEMS: Record<string, Draw> = {
       sk.poly([[s * (w / 2 + 0.03), y, -d * 0.4], [s * (w / 2 + 0.03), y, d * 0.4], [s * (w / 2 + 0.03), y + 1.6, d * 0.4], [s * (w / 2 + 0.03), y + 1.6, -d * 0.4]], [s, 0, 0], [[u, 0], [u + Math.round(d / 1) / 5, 0], [u + Math.round(d / 1) / 5, 0.4], [u, 0.4]]);
     }
   },
-  watertank({ sk, env }, i) {
+  watertank({ p, sk, env }, i) {
     const [w, h] = [i.w, i.h];
+    const y0 = footOn(p, i);
     sk.set(ST.STEEL, 0x4a5256);
-    for (const x of [-1, 1]) for (const z of [-1, 1]) sk.box(x * w * 0.32, h * 0.24, z * w * 0.32, 0.22, h * 0.5, 0.22);
-    for (const z of [-1, 1]) sk.beam([-w * 0.32, 0.8, z * w * 0.32], [w * 0.32, h * 0.46, z * w * 0.32], 0.1);
+    for (const x of [-1, 1]) for (const z of [-1, 1]) sk.box(x * w * 0.32, (y0 + h * 0.49) / 2, z * w * 0.32, 0.22, h * 0.49 - y0, 0.22);
+    for (const z of [-1, 1]) sk.beam([-w * 0.32, y0 + 0.3, z * w * 0.32], [w * 0.32, h * 0.46, z * w * 0.32], 0.1);
     sk.box(0, h * 0.48, 0, w * 0.86, 0.24, w * 0.86, 0);
     sk.set(ST.WOOD, 0x9a7450).turned(0, 0, [[w * 0.42, h * 0.5], [w * 0.4, h * 0.88]], 14);
     sk.set(env.snow ? ST.CONC : ST.SEAM, env.snow ? SNOW : 0x6a5a50).turned(0, 0, [[w * 0.46, h * 0.87], [0.03, h * 1.1]], 14);

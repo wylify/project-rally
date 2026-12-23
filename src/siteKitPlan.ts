@@ -258,6 +258,9 @@ export function inLane(lane: SiteLane | null, x: number, z: number, y0: number, 
   for (let i = 0; i + 1 < lane.pts.length || (i === 0 && lane.pts.length === 1); i++) {
     const a = lane.pts[i];
     const b = lane.pts[i + 1] ?? a;
+    // (Most of them are nowhere near: told by their box first.)
+    const m = Math.max(a.half, b.half) + gap;
+    if (x < Math.min(a.x, b.x) - m || x > Math.max(a.x, b.x) + m || z < Math.min(a.z, b.z) - m || z > Math.max(a.z, b.z) + m || y1 <= Math.min(a.y, b.y) - 0.05 || y0 >= Math.max(a.y, b.y) + head) continue;
     const [d, t] = segDist(x, z, a, b);
     if (d > a.half + (b.half - a.half) * t + gap) continue;
     const y = a.y + (b.y - a.y) * t;

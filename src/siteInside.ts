@@ -232,14 +232,16 @@ export function drawDecks(q: Pen, near: boolean): void {
       if (y > 0.6 && ![x0, k.x, x1].some((x) => inLanes(b, x, z, y - 0.12, y + 0.1, 0))) sk.beam([x0 + 0.05, y, z], [x1 - 0.05, y, z], 0.16, 0.24);
     }
   }
-  if (!near) return;
+  if (!near && !isWorks(b)) return;
   for (const c of deckPosts(p)) {
     sk.set(concrete ? ST.CONC : ST.STEEL, concrete ? 0x98968c : p.style.steel);
     const y = c.y ?? 0;
     sk.box(c.x, (y + c.h) / 2, c.z, c.t, c.h - y, c.t, 12);
+    if (!near) continue;
     sk.set(ST.STEEL, 0xe0b428);
     sk.box(c.x, y + 0.7, c.z, c.t + 0.04, 0.9, c.t + 0.04, 12);
   }
+  if (!near) return;
   for (const e of deckRails(b)) rail(sk, e.a, e.b);
 }
 

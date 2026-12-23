@@ -153,7 +153,7 @@ export function indoorLight(p: SitePlan, env: SiteEnv, patches: Patch[]): LightA
       if (!lampOn(p, env, h.level)) continue;
       // Under a low ceiling a lamp is close: weaker and wider. By day it only fills in what the windows leave.
       const low = levels[h.level].top < Infinity;
-      const k = env.night ? (low ? 0.62 : 1) : env.dull ? (low ? 0.42 : 0.24) : levels[h.level].y < -0.5 ? 0.5 : 0.34;
+      const k = env.night ? (levels[h.level].y < -0.5 ? 0.42 : low ? 0.62 : 1) : env.dull ? (low ? 0.42 : 0.24) : levels[h.level].y < -0.5 ? 0.36 : 0.52;
       L.push({ p: [h.x, h.y - 0.1, h.z], d: [0, -1, 0], c: [44 * k, 34.5 * k, 22 * k], r2: low ? 7 : 8 });
     }
   else if (env.night || env.dull) for (const [x, y, z] of p.lamps) L.push({ p: [x, y - 0.1, z], d: [0, -1, 0], c: env.night ? [44, 34, 21] : [9, 7.4, 5.2], r2: 8 });
@@ -182,7 +182,12 @@ export function indoorLight(p: SitePlan, env: SiteEnv, patches: Patch[]): LightA
     const roof = levels[i].top === Infinity;
     at[i] = lightOf(env, lists[i], levels[i].y < -0.5 ? 0.3 : roof ? 1 : 0.72);
   }
-  return (q, n) => at[roomAt(b, q[1])](q, n);
+  // (Beside a ladle or under a lamp it gets bright, never blown out.)
+  const soft = (v: number) => (v < 0.8 ? v : 0.8 + (v - 0.8) / (1 + (v - 0.8) * 1.3));
+  return (q, n) => {
+    const c = at[roomAt(b, q[1])](q, n);
+    return [soft(c[0]), soft(c[1]), soft(c[2])];
+  };
 }
 
 /** Things that glow, of the types' own machines: spots in their frames (across, up, forward) and how strongly, in red, green and blue. */
@@ -278,35 +283,41 @@ export interface Smoke {
   kind: 'smoke' | 'steam' | 'flare';
 }
 
+type FloorsOf = { ground: Ground; inlays: Inlay[] };
+
 /** Draws one level of detail into two skins, in the building's own frame. */
-export function drawSite(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Skin, light: LightAt, smoke: Smoke[] = [], floors?: { ground: Ground; inlays: Inlay[] }): void {
+export function drawSite(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Skin, light: LightAt, smoke: Smoke[] = [], floors?: FloorsOf): void {
+  for (const f of siteSteps(b, env, lod, sk, dec, light, smoke, floors)) f();
+}
+
+/** The same in parts of a few milliseconds each, to be run in turn. */
+function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Skin, light: LightAt, smoke: Smoke[], floors?: FloorsOf): (() => void)[] {
   const p = sitePlan(b);
   // Buildings nobody drives through are not looked into: no inside at all.
   const open = b.lane !== null || b.doors.some((d) => d.road) || b.look === 'ruin';
   const inner = open ? light : null;
-  drawWalls(p, sk, dec, env, lod, inner);
-  drawRoof(p, sk, env, lod, inner);
   const pen = { p, sk, dec, env, light: inner, smoke };
+  const steps = [() => drawWalls(p, sk, dec, env, lod, inner), () => drawRoof(p, sk, env, lod, inner)];
+  const items = (list: Item[]) => {
+    for (let i = 0; i < list.length; i += 45) steps.push(() => drawItems(pen, list.slice(i, i + 45), true));
+  };
   if (inner && lod < 2 && isWorks(b)) {
-    if (floors) drawFloors(pen, floors.ground, floors.inlays, lod === 0);
-    drawStoreys(pen, lod === 0);
-    drawDecks(pen, lod === 0);
+    if (floors) steps.push(() => drawFloors(pen, floors.ground, floors.inlays, lod === 0));
+    steps.push(() => drawStoreys(pen, lod === 0), () => drawDecks(pen, lod === 0));
     if (lod === 0) {
-      drawStructure(pen);
-      drawHung(pen);
-      drawItems(pen, p.inside, true);
-    } else drawItems(pen, p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low), true);
+      steps.push(() => (drawStructure(pen), drawHung(pen)));
+      items(p.inside);
+    } else items(p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low));
   } else if (inner && lod < 2) {
-    drawFloor(p, sk, inner, lod);
-    drawDecks(pen, lod === 0);
+    steps.push(() => (drawFloor(p, sk, inner, lod), drawDecks(pen, lod === 0)));
     if (lod === 0) {
-      drawStructure(pen);
-      drawLamps(pen);
-      drawItems(pen, p.inside, true);
-    } else drawItems(pen, p.inside.filter((i) => i.solid && i.h > 2 && !env.low), true);
+      steps.push(() => (drawStructure(pen), drawLamps(pen)));
+      items(p.inside);
+    } else items(p.inside.filter((i) => i.solid && i.h > 2 && !env.low));
   }
   // Far off only what makes the outline.
-  drawItems(pen, lod === 0 ? p.outside : p.outside.filter((i) => (lod === 1 ? i.h > 2.4 : TALL.has(i.k) || (i.k === 'tree' && i.seed % 2 === 0))), false);
+  steps.push(() => drawItems(pen, lod === 0 ? p.outside : p.outside.filter((i) => (lod === 1 ? i.h > 2.4 : TALL.has(i.k) || (i.k === 'tree' && i.seed % 2 === 0))), false));
+  return steps;
 }
 
 /** What still counts in a building's outline far off. */
@@ -351,9 +362,29 @@ export class SiteMesh {
   }
 
   private build(lod: number, smoke: Smoke[] = []): THREE.Group {
-    const [sk, dec] = [new Skin(), new Skin()];
-    const ground = new Ground();
-    drawSite(this.b, this.env, lod, sk, dec, this.light, smoke, { ground, inlays: this.inlays });
+    this.begin(lod, smoke);
+    for (;;) {
+      const g = this.advance(lod);
+      if (g) return g;
+    }
+  }
+
+  /** Levels being made, part by part. */
+  private readonly due: ({ sk: Skin; dec: Skin; ground: Ground; steps: (() => void)[] } | null)[] = [null, null, null];
+
+  private begin(lod: number, smoke: Smoke[] = []): void {
+    if (this.due[lod]) return;
+    const [sk, dec, ground] = [new Skin(), new Skin(), new Ground()];
+    this.due[lod] = { sk, dec, ground, steps: siteSteps(this.b, this.env, lod, sk, dec, this.light, smoke, { ground, inlays: this.inlays }) };
+  }
+
+  /** Does the next part of a level; the last one makes its meshes. */
+  private advance(lod: number): THREE.Group | null {
+    const due = this.due[lod]!;
+    const step = due.steps.shift();
+    if (step) return step(), null;
+    this.due[lod] = null;
+    const { sk, dec, ground } = due;
     const g = new THREE.Group();
     this.triangles[lod] = addSkins(g, this.env, sk, dec) + ground.triangles;
     if (ground.triangles) g.add(...ground.meshes(this.env));
@@ -370,7 +401,20 @@ export class SiteMesh {
     return due.length > 0;
   }
 
-  /** Shows the level of detail that suits the camera; builds at most one a call. */
+  /** One part (a few milliseconds) of making a level ahead of time. False once it is there. */
+  prepareStep(lod: number): boolean {
+    if (this.levels[lod]) return false;
+    this.begin(lod);
+    this.advance(lod);
+    return true;
+  }
+
+  /** Whether this building is part of a generated works: made in parts, with a coarser level shown until they are done. */
+  private get parts(): boolean {
+    return isWorks(this.b);
+  }
+
+  /** Shows the level of detail that suits the camera; builds at most one a call (of a works building: one part). */
   update(camera: { x: number; y: number; z: number }): void {
     const { b } = this;
     const [dx, dz] = [camera.x - b.x, camera.z - b.z];
@@ -378,9 +422,11 @@ export class SiteMesh {
     const d = Math.hypot(Math.max(0, Math.abs(dx * c - dz * s) - b.w / 2), Math.max(0, Math.abs(dx * s + dz * c) - b.d / 2));
     const k = this.env.low ? 0.65 : 1;
     const want = d < SITE_LOD[0] * k ? 0 : d < SITE_LOD[1] * k ? 1 : 2;
-    if (!this.levels[want]) this.build(want);
-    else if (d < SITE_LOD[want === 2 ? 1 : 0] * k * 1.35 && want > 0 && !this.levels[want - 1]) this.build(want - 1);
-    this.levels.forEach((g, i) => g && (g.visible = i === want));
+    const make = (l: number) => (this.parts ? this.prepareStep(l) : this.build(l));
+    if (!this.levels[want]) make(want);
+    else if (d < SITE_LOD[want === 2 ? 1 : 0] * k * 1.35 && want > 0 && !this.levels[want - 1]) make(want - 1);
+    const shown = this.levels[want] ? want : this.levels.findIndex((g, i) => g && i > want);
+    this.levels.forEach((g, i) => g && (g.visible = i === shown));
     for (const m of this.beams) m.visible = d < (m.renderOrder === 6 ? 130 : 160);
   }
 

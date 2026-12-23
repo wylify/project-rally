@@ -13,7 +13,9 @@ import { RetroPipeline, retroMaterial, retroUniforms } from './retro';
 import { applySeason } from './seasons';
 import { SiteMesh, envOf, siteSolids } from './siteKit';
 import { lanesOf } from './siteKitPlan';
-import { layout, samples } from './siteSamples';
+import { isWorks } from './siteLevels';
+import { deepHall, layout, samples, typeSamples } from './siteSamples';
+import { without } from './sunPatches';
 import { coolingTower, blastFurnace, chimney, gantry, gasHolder, pylon, silos } from './siteLandmarks';
 import { Skin } from './siteSkin';
 import { addSkins } from './siteKit';
@@ -32,7 +34,8 @@ renderer.info.autoReset = false;
 const pipeline = new RetroPipeline();
 pipeline.verticalRes = Number(params.get('res') ?? 320);
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 2600);
-const list = layout(samples());
+const set = params.get('set') ?? 'old';
+const list = set === 'types' ? layout([deepHall(0), ...typeSamples(2)], 6) : layout(samples());
 
 type View = 'orbit' | 'drive' | 'street' | 'inside';
 const state = {
@@ -88,9 +91,16 @@ function build(): void {
     g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: g.getAttribute('position').count }, () => [c.r, c.g, c.b]).flat(), 3));
     scene.add(new THREE.Mesh(g, onGround(retroMaterial(), layer)));
   };
-  flat(1600, 1600, 0, -200, -0.06, b.groundKind === 'snow' ? 0xe8eef4 : b.groundColor, 0);
+  // (Cut away over basements.)
+  let earth: [number, number][][] = [[[-800, -1000], [800, -1000], [800, 600], [-800, 600]]];
+  for (const q of list) if (q.basement) earth = without(earth, [[q.x - q.w / 2, q.z - q.d / 2], [q.x + q.w / 2, q.z - q.d / 2], [q.x + q.w / 2, q.z + q.d / 2], [q.x - q.w / 2, q.z + q.d / 2]]);
+  for (const o of earth) {
+    const [xs, zs] = [o.map((e) => e[0]), o.map((e) => e[1])];
+    const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+    flat(x1 - x0, z1 - z0, (x0 + x1) / 2, (z0 + z1) / 2, -0.06, b.groundKind === 'snow' ? 0xe8eef4 : b.groundColor, 0);
+  }
   for (const q of list) {
-    if (!q.lane) continue;
+    if (!q.lane || isWorks(q)) continue;
     const pos: number[] = [];
     const col: number[] = [];
     const idx: number[] = [];
@@ -202,7 +212,7 @@ const button = (label: () => string, act: () => void) => {
 };
 const next = <T>(a: readonly T[], v: T): T => a[(a.indexOf(v) + 1) % a.length];
 button(() => '◀', () => (state.b = (state.b + list.length - 1) % list.length));
-button(() => `${list[state.b].look.toUpperCase()} · ${list[state.b].roof.toUpperCase()} (${state.b})`, () => {});
+button(() => `${(list[state.b].type ?? '').toUpperCase()} ${list[state.b].look.toUpperCase()} · ${list[state.b].roof.toUpperCase()} (${state.b})`, () => {});
 button(() => '▶', () => (state.b = (state.b + 1) % list.length));
 button(() => `VIEW: ${state.view.toUpperCase()}`, () => (state.view = next(['orbit', 'drive', 'inside', 'street'] as const, state.view)));
 button(() => state.time.toUpperCase(), () => ((state.time = next(['morning', 'noon', 'golden', 'sunset', 'night'] as const, state.time)), build()));
@@ -267,9 +277,30 @@ Object.assign(window, {
       state.b = b;
       const q = list[b];
       fixed = v && [v[0] + q.x, v[1] + q.y, v[2] + q.z, v[3] + q.x, v[4] + q.y, v[5] + q.z];
+      if (v) sites[b].prepare(0);
       for (let i = 0; i < n; i++) step(0.016);
       return [...count];
     },
     shot() { step(0); return canvas.toDataURL('image/jpeg', 0.92); },
+    /** Many looks on one sheet, `cols` side by side, each `w` pixels wide. */
+    sheet(shots: { b: number; v: number[]; t?: string }[], cols = 3, w = 640) {
+      const h = Math.round((w * canvas.height) / canvas.width);
+      const out = document.createElement('canvas');
+      [out.width, out.height] = [cols * w, Math.ceil(shots.length / cols) * h];
+      const g = out.getContext('2d')!;
+      g.font = 'bold 15px Arial';
+      shots.forEach((q, i) => {
+        this.look(q.b, q.v);
+        const [x, y] = [(i % cols) * w, Math.floor(i / cols) * h];
+        g.drawImage(canvas, x, y, w, h);
+        g.fillStyle = '#000';
+        g.fillText(q.t ?? '', x + 7, y + 19);
+        g.fillStyle = '#fff';
+        g.fillText(q.t ?? '', x + 6, y + 18);
+      });
+      return out.toDataURL('image/jpeg', 0.88);
+    },
+    /** Changes light, weather or season and builds everything again. */
+    set(o: Partial<typeof state>) { Object.assign(state, o); build(); },
   },
 });
