@@ -446,21 +446,29 @@ export function addPaving(root: THREE.Object3D, stage: Stage, s: SitePlan, env: 
 }
 
 // ---------------------------------------------------------------- lamplight
-/** Pools of light on the ground: x, y, z, radius, colour. One draw call, after everything solid. */
-export function lampPools(list: { x: number; y: number; z: number; r: number; c: [number, number, number] }[]): THREE.Mesh | null {
+/** Pools of light on the ground: x, y, z, radius, colour (the cube of 1 + c times the night's own light), none of it
+ *  inside `walls`. One draw call, after everything solid. */
+export function lampPools(list: { x: number; y: number; z: number; r: number; c: [number, number, number] }[], walls: { x: number; z: number; rot: number; w: number; d: number }[]): THREE.Mesh | null {
   if (!list.length) return null;
   const pos: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
-  const SEG = 14;
-  const rings = [[0, 1], [0.3, 0.72], [0.62, 0.26], [1, 0]];
+  const out: number[] = [];
+  const SEG = 20;
+  const rings = [[0, 1], [0.15, 0.92], [0.3, 0.72], [0.46, 0.48], [0.62, 0.26], [0.81, 0.1], [1, 0]];
+  /** How far (x, z) is outside every building (under 0: in one). Their insides have their own light. */
+  const outside = (x: number, z: number) => Math.min(9, ...walls.map((b) => {
+    const p = toLocal(b, x, z);
+    return Math.max(Math.abs(p.x) - b.w / 2, Math.abs(p.z) - b.d / 2) + 0.15;
+  }));
   for (const l of list.flatMap((q) => Array.from({ length: LAMP_LAYERS }, () => q))) {
     const o = pos.length / 3;
     for (const [f, k] of rings)
       for (let i = 0; i < SEG; i++) {
         const a = (i / SEG) * Math.PI * 2;
         pos.push(l.x + Math.cos(a) * f * l.r, l.y, l.z + Math.sin(a) * f * l.r);
-        col.push(l.c[0] * k, l.c[1] * k, l.c[2] * k);
+        for (const c of l.c) col.push((1 + c * k) ** 3 - 1);
+        out.push(outside(pos[pos.length - 3], pos[pos.length - 1]));
       }
     for (let j = 0; j + 1 < rings.length; j++)
       for (let i = 0; i < SEG; i++) {
@@ -471,6 +479,8 @@ export function lampPools(list: { x: number; y: number; z: number; r: number; c:
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aOut', new THREE.Float32BufferAttribute(out, 1));
+  g.setAttribute('aRim', new THREE.BufferAttribute(new Float32Array(out.length).fill(0.5), 1));
   g.setIndex(idx);
   g.computeBoundingSphere();
   const m = new THREE.Mesh(g, lampMaterial());

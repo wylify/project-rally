@@ -9,7 +9,7 @@
 // banding or noise. From inside the box the same sum starts at the camera.
 
 import * as THREE from 'three';
-import { retroUniforms } from './retro';
+import { carLights, retroUniforms, roadRim } from './retro';
 import { CELL, lanesOf, roofPoint } from './siteKitPlan';
 import type { SitePlan } from './siteKitPlan';
 import { add, cross, dot, len, norm, sub } from './siteSkin';
@@ -17,6 +17,8 @@ import type { V } from './siteSkin';
 import { TH, wallFrame } from './siteShell';
 import type { SiteEnv } from './siteShell';
 import type { SiteLane } from './siteTypes';
+import { frameOf, land } from './sunPatches';
+import type { Piece } from './sunPatches';
 
 /** A shaft or cone: `c` the middle of its opening, `u` and `v` half its width and height, `d` its way (with length). */
 /** The space light may fill: its middle on the floor, the way it runs, half its width and length, the walls' height. */
@@ -47,6 +49,8 @@ export interface Patch {
   n: V;
   k: number;
   lamp: boolean;
+  /** What of it lands on something, worked out for the hall it is in. Left out: all of it, as far as the room goes. */
+  pieces?: Piece[];
 }
 
 /** The sun as halls see it: never lower than this, or its shafts would skim along under the roof. */
@@ -64,6 +68,7 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
   const beams: Beam[] = [];
   const patches: Patch[] = [];
   const { b } = p;
+  const [hw, hd] = [b.w / 2 - TH, b.d / 2 - TH];
   if (env.night || env.dull) {
     // Hanging lamps throw soft cones; by day in dull weather only a hint of them.
     const k = env.night ? 1 : 0.35;
@@ -73,7 +78,9 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
       for (const q of b.decks) if (Math.abs(x - q.x) < q.w / 2 && Math.abs(z - q.z) < q.d / 2) floor = Math.max(floor, (q.y0 + q.y1) / 2);
       if (y - floor < 1.5) continue;
       beams.push({ c: [x, y - 0.05, z], u: [r, 0, 0], v: [0, 0, r], d: [0, floor - y + 0.1, 0], k: -k });
-      patches.push({ c: [x, floor + 0.05, z], u: [r * 1.15, 0, 0], v: [0, 0, r * 1.15], n: [0, 1, 0], k: 0.55 * k, lamp: true });
+      const w = r * 1.15;
+      const pieces = land(p, [[x - w, y, z - w], [x + w, y, z - w], [x + w, y, z + w], [x - w, y, z + w]], [0, -1, 0], y, hw, hd, ([a, , c]) => [(a - x) / w, (c - z) / w]);
+      patches.push({ c: [x, floor + 0.05, z], u: [w, 0, 0], v: [0, 0, w], n: [0, 1, 0], k: 0.55 * k, lamp: true, pieces });
     }
     return { beams, patches };
   }
@@ -81,7 +88,7 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
   // The sun in the building's frame.
   const [c, q] = [Math.cos(rot), Math.sin(rot)];
   const S: V = [s[0] * c - s[2] * q, s[1], s[0] * q + s[2] * c];
-  const [hw, hd] = [b.w / 2 - TH, b.d / 2 - TH];
+  const flow: V = [-S[0], -S[1], -S[2]];
   const cast = (o: V, u: V, v: V, n: V, k: number) => {
     const face = dot(n, S);
     if (face < 0.08) return;
@@ -108,7 +115,8 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
     const flat = (a: V): V => sub(a, add([0, 0, 0], S, dot(a, hit) / dot(S, hit)));
     const [pu, pv] = [flat(u), flat(v)];
     const kk = Math.min(1, 9 / (len(pu) * len(pv) + 1));
-    patches.push({ c: add(end, hit, lift), u: pu, v: pv, n: hit, k: k * (0.75 + 0.9 * kk) * (hit[1] ? 1 : 0.7), lamp: false });
+    patches.push({ c: add(end, hit, lift), u: pu, v: pv, n: hit, k: k * (0.75 + 0.9 * kk) * (hit[1] ? 1 : 0.7), lamp: false,
+      pieces: land(p, [add(add(o, u, -1), v, -1), add(add(o, u), v, -1), add(add(o, u), v), add(add(o, u, -1), v)], flow, o[1], hw, hd, frameOf(o, u, v, flow)) });
   };
   const D = roofPoint(p, 1, 0, 0);
   const A = roofPoint(p, 0, 0, 1);
@@ -146,7 +154,6 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
 // ------------------------------------------------------------------ meshes
 
 let boxGeo: THREE.BufferGeometry | null = null;
-let quadGeo: THREE.BufferGeometry | null = null;
 
 const beamVertex = /* glsl */ `
   attribute vec3 iC;
@@ -267,29 +274,29 @@ const beamFragment = /* glsl */ `
 `;
 
 const patchVertex = /* glsl */ `
-  attribute vec3 iC;
-  attribute vec3 iU;
-  attribute vec3 iV;
-  attribute float iK;
-  attribute vec3 iA;
-  attribute vec3 iB;
+  attribute vec2 aAt;
+  attribute vec2 aSize;
+  attribute vec2 aEnd;
+  attribute float aK;
   varying vec2 vAt;
   varying vec2 vSize;
   varying vec2 vEnd;
   varying float vK;
   varying vec3 vWorld;
   void main() {
-    vK = iK;
-    vAt = position.xy;
-    vEnd = vec2(dot(iA, vec3(vAt, 1.0)), dot(iB, vec3(vAt, 1.0)));
-    vSize = vec2(length(iU), length(iV));
-    vec4 w = modelMatrix * vec4(iC + iU * position.x + iV * position.y, 1.0);
+    vK = aK;
+    vAt = aAt;
+    vEnd = aEnd;
+    vSize = aSize;
+    vec4 w = modelMatrix * vec4(position, 1.0);
     vWorld = w.xyz;
     gl_Position = projectionMatrix * viewMatrix * w;
   }
 `;
 
 const patchFragment = /* glsl */ `
+  uniform vec3 uSunColor;
+  ${carLights}
   uniform vec3 uBeam;
   uniform vec3 uLamp;
   varying vec2 vAt;
@@ -305,6 +312,9 @@ const patchFragment = /* glsl */ `
     if (vK < 0.0) {
       float a = max(0.0, 1.0 - dot(vAt, vAt));
       k = a * a * -vK;
+      // Added to the hall's own light on the floor (about 0.8), not to the headlights on it.
+      vec3 car = carLight(vWorld, vec3(0.0, 1.0, 0.0));
+      k *= 0.8 / (0.8 + max(car.r, max(car.g, car.b)));
     } else {
       // Soft all round, with the shade of the glazing bars in it while they can still be told apart.
       vec2 e = smoothstep(vec2(0.0), min(vec2(0.55), vec2(0.9) / vSize), 1.0 - abs(vAt));
@@ -333,7 +343,7 @@ export function lightBeams(env: SiteEnv): void {
   beamUniforms.uLamp.value.set(1, 0.8, 0.52).multiplyScalar(env.night ? 1 : 0.5);
 }
 
-function instanced(base: THREE.BufferGeometry, list: { c: V; u: V; v: V; d?: V; n?: V; k: number; room: Room }[]): THREE.InstancedBufferGeometry {
+function instanced(base: THREE.BufferGeometry, list: (Beam & { room: Room })[]): THREE.InstancedBufferGeometry {
   const g = new THREE.InstancedBufferGeometry();
   g.index = base.index;
   g.setAttribute('position', base.getAttribute('position'));
@@ -341,26 +351,57 @@ function instanced(base: THREE.BufferGeometry, list: { c: V; u: V; v: V; d?: V; 
   put('iC', (m) => m.c, 3);
   put('iU', (m) => m.u, 3);
   put('iV', (m) => m.v, 3);
-  if (list[0].d) {
-    put('iD', (m) => m.d!, 3);
-    put('iRoom', (m) => [m.room.hw, m.room.hl], 2);
-    put('iFrame', (m) => [m.room.o[0], m.room.o[2], m.room.a[0], m.room.a[2]], 4);
-  }
-  if (list[0].n) {
-    // Where the floor or wall under a patch ends, as a share of the way there (-1 to 1) over the patch.
-    const over = (m: (typeof list)[number], dir: V, mid: number, half: number) => [dot(m.u, dir) / half, dot(m.v, dir) / half, (dot(sub(m.c, m.room.o), dir) - mid) / half];
-    const side = (m: (typeof list)[number]): V => [m.room.a[2], 0, -m.room.a[0]];
-    put('iA', (m) => (m.n![1] > 0.5 || Math.abs(dot(m.n!, m.room.a)) > 0.7 ? over(m, side(m), 0, m.room.hw) : over(m, m.room.a, 0, m.room.hl)), 3);
-    put('iB', (m) => (m.n![1] > 0.5 ? over(m, m.room.a, 0, m.room.hl) : over(m, [0, 1, 0], m.room.h / 2, m.room.h / 2)), 3);
-  }
+  put('iD', (m) => m.d, 3);
+  put('iRoom', (m) => [m.room.hw, m.room.hl], 2);
+  put('iFrame', (m) => [m.room.o[0], m.room.o[2], m.room.a[0], m.room.a[2]], 4);
   put('iK', (m) => [m.k], 1);
   g.instanceCount = list.length;
   const box = new THREE.Box3();
   const v = new THREE.Vector3();
   for (const m of list)
-    for (const a of [-1, 1]) for (const b of [-1, 1]) for (const e of m.d ? [0, 1] : [0]) box.expandByPoint(v.set(...add(add(add(m.c, m.u, a), m.v, b), m.d ?? [0, 0, 0], e)));
+    for (const a of [-1, 1]) for (const b of [-1, 1]) for (const e of [0, 1]) box.expandByPoint(v.set(...add(add(add(m.c, m.u, a), m.v, b), m.d, e)));
   g.boundingBox = box;
   g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+  return g;
+}
+
+/** All patches of a hall as one mesh: the pieces each has, or its whole outline as far as its room goes. */
+function patchGeometry(list: Patch[], all?: Room): THREE.BufferGeometry {
+  const [pos, at, size, end, ks, idx]: number[][] = [[], [], [], [], [], []];
+  const QUAD: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  for (const m of list) {
+    const room = m.room ?? all!;
+    const side: V = [room.a[2], 0, -room.a[0]];
+    const over = (q: V, dir: V, mid: number, half: number) => (dot(sub(q, room.o), dir) - mid) / half;
+    // Where the floor or wall under it ends, as a share of the way there (-1 to 1).
+    const ends = (q: V): [number, number] => [
+      m.n[1] > 0.5 || Math.abs(dot(m.n, room.a)) > 0.7 ? over(q, side, 0, room.hw) : over(q, room.a, 0, room.hl),
+      m.n[1] > 0.5 ? over(q, room.a, 0, room.hl) : over(q, [0, 1, 0], room.h / 2, room.h / 2),
+    ];
+    const pieces = m.pieces ?? [{ pts: QUAD.map(([a, b]) => add(add(m.c, m.u, a), m.v, b)), at: QUAD, n: m.n }];
+    for (const q of pieces) {
+      const o = pos.length / 3;
+      q.pts.forEach((p, i) => {
+        pos.push(...p);
+        at.push(...q.at[i]);
+        size.push(len(m.u), len(m.v));
+        end.push(...(m.pieces ? [0, 0] : ends(p)));
+        ks.push(m.lamp ? -m.k : m.k * 1.5);
+      });
+      // Facing the way the light came from.
+      const flip = dot(cross(sub(q.pts[1], q.pts[0]), sub(q.pts[2], q.pts[0])), q.n) < 0;
+      for (let i = 1; i + 1 < q.pts.length; i++) idx.push(o, o + (flip ? i + 1 : i), o + (flip ? i : i + 1));
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  const put = (name: string, a: number[], n: number) => g.setAttribute(name, new THREE.Float32BufferAttribute(a, n));
+  put('position', pos, 3);
+  put('aAt', at, 2);
+  put('aSize', size, 2);
+  put('aEnd', end, 2);
+  put('aK', ks, 1);
+  g.setIndex(idx);
+  g.computeBoundingSphere();
   return g;
 }
 
@@ -368,14 +409,53 @@ let shadeMat: THREE.ShaderMaterial | null = null;
 let lampMat: THREE.ShaderMaterial | null = null;
 /** Times lamplight on the ground is laid over itself. */
 export const LAMP_LAYERS = 3;
-/** By how much lamps bring up the road in a hall, at most. */
-const NIGHT_MOST = 1.5;
+/** The most light lamps add to the ground, in lots of what it has under the night sky. */
+const NIGHT_MOST = 4.2;
+/** Light on the ground, lamps and headlights together, beyond which lamps add no more. */
+const LIGHT_MOST = 1.5;
 
-/** Lamplight on the ground: brings up the picture under it (colour 1 doubles it), gone in the distance. */
+/** The car's own lights, as the picture already holds them (retro.ts). */
+const carUniforms = Object.fromEntries((['uHeadPos', 'uHeadDir', 'uHeadSide', 'uHeadLamps', 'uHead', 'uTailPos', 'uTailDir', 'uTailSide', 'uTailLamps', 'uTail', 'uFlamePos', 'uFlame', 'uSunColor'] as const).map((k) => [k, retroUniforms[k]]));
+
+/**
+ * Lamplight on the ground, laid over a picture that is finished and holds the
+ * car's lights already. `color` is how much light it adds, in lots of the night
+ * sky's own; the shader works out what share of the light on the spot is the
+ * sky's, so headlights and tail lamps are added to and never multiplied. Close
+ * to a lot of other light it adds less. Gone in the distance. Beyond the walls
+ * of a building (`aOut` under 0: inside it) there is none.
+ */
 export function lampMaterial(): THREE.ShaderMaterial {
   lampMat ??= new THREE.ShaderMaterial({
-    vertexShader: 'attribute vec3 color; varying vec3 vC; varying float vD; void main() { vC = color; vec4 p = modelViewMatrix * vec4(position, 1.0); vD = -p.z; gl_Position = projectionMatrix * p; }',
-    fragmentShader: 'varying vec3 vC; varying float vD; void main() { gl_FragColor = vec4(vC * (1.0 - smoothstep(110.0, 230.0, vD)), 1.0); }',
+    uniforms: { ...carUniforms, uSunDir: retroUniforms.uSunDir, uAmbient: retroUniforms.uAmbient },
+    vertexShader: 'attribute vec3 color; attribute float aOut; attribute float aRim; varying vec3 vC; varying float vRim; varying float vD; varying float vOut; varying vec3 vWorld; void main() { vC = color; vOut = aOut; vRim = aRim; vWorld = (modelMatrix * vec4(position, 1.0)).xyz; vec4 p = viewMatrix * vec4(vWorld, 1.0); vD = -p.z; gl_Position = projectionMatrix * p; }',
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
+      uniform vec3 uAmbient;
+      varying vec3 vC;
+      varying float vD;
+      varying float vOut;
+      varying vec3 vWorld;
+      varying float vRim;
+      ${carLights}
+      ${roadRim}
+      void main() {
+        // (Seen from below it would shine through the edge of the deck it lies on.)
+        if (vOut < 0.0 || cameraPosition.y < vWorld.y) discard;
+        // Through the road's broken edge the hall's floor shows, which has its light already: none on the loose stones.
+        float loose = vRim < 0.4 ? roadRim(vWorld.xz, vRim - 0.02) : 0.0;
+        if (loose < 0.0 || loose > 0.6) discard;
+        vec3 sky = uAmbient + uSunColor * max(uSunDir.y, 0.0);
+        vec3 car = carLight(vWorld, vec3(0.0, 1.0, 0.0));
+        vec3 lamp = vC * sky * (1.0 - loose / 0.6);
+        // All of it together stays under what the ground can show.
+        float most = max(lamp.r, max(lamp.g, lamp.b));
+        float bright = max(car.r, max(car.g, car.b)) + max(sky.r, max(sky.g, sky.b));
+        lamp *= clamp((${LIGHT_MOST.toFixed(2)} - bright) / max(most, 0.001), 0.0, 1.0);
+        vec3 k = pow(1.0 + lamp / max(sky + car, vec3(0.001)), vec3(${(1 / LAMP_LAYERS).toFixed(5)})) - 1.0;
+        gl_FragColor = vec4(min(k, 1.0) * (1.0 - smoothstep(110.0, 230.0, vD)), 1.0);
+      }`,
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -160,
   });
   return lampMat;
@@ -391,9 +471,12 @@ export function laneShade(p: SitePlan, env: SiteEnv, light: (q: V, n: V) => V): 
   return lanesOf(p.b).map((l) => shadeOf(p.b, l.pts, env, light)).filter((m) => m !== null);
 }
 
+/** How far a road is drawn past its driving width, broken edge and all (m; stageMesh.ts). */
+const RIBBON = 1.1;
+
 function shadeOf(b: SitePlan['b'], pts: SiteLane['pts'], env: SiteEnv, light: (q: V, n: V) => V): THREE.Mesh | null {
   const across = 6;
-  const rows: [V, number][][] = [];
+  const rows: Shade[][] = [];
   for (let i = 0; i + 1 < pts.length; i++) {
     const [a, c] = [pts[i], pts[i + 1]];
     const n = Math.max(1, Math.ceil(Math.hypot(c.x - a.x, c.z - a.z) / 2.5));
@@ -403,40 +486,48 @@ function shadeOf(b: SitePlan['b'], pts: SiteLane['pts'], env: SiteEnv, light: (q
       const [f, g] = [pts[Math.max(0, k === 0 ? i - 1 : i)], pts[Math.min(pts.length - 1, k === n ? i + 2 : i + 1)]];
       const l = Math.hypot(g.x - f.x, g.z - f.z) || 1;
       const [nx, nz] = [(g.z - f.z) / l, -(g.x - f.x) / l];
-      const [x, y, z, h] = [a.x + (c.x - a.x) * t, a.y + (c.y - a.y) * t, a.z + (c.z - a.z) * t, a.road !== undefined ? a.road + ((c.road ?? a.road) - a.road) * t + (env.night ? -0.3 : 0.15) : a.half + (c.half - a.half) * t + 0.5];
+      const y0 = a.y + (c.y - a.y) * t;
+      const [x, y, z, h] = [a.x + (c.x - a.x) * t, y0, a.z + (c.z - a.z) * t, a.road !== undefined ? a.road + ((c.road ?? a.road) - a.road) * t + (!env.night ? 0.15 : y0 > 0.3 ? -0.35 : RIBBON) : a.half + (c.half - a.half) * t + 0.5];
       rows.push(Array.from({ length: across + 1 }, (_, q) => {
         const o = ((q / across) * 2 - 1) * h;
         const P: V = [x + nx * o, y + 0.05, z + nz * o];
         // Out of the doors the shade ends within a step.
         const out = Math.max(Math.abs(P[0]) - b.w / 2 + 0.3, Math.abs(P[2]) - b.d / 2 + 0.3, 0);
-        return [P, Math.min(1, out / 0.6)];
+        // (A deck's surface ends on a line, not in crumbs.)
+        return [P, Math.min(1, out / 0.6), y0 > 0.3 ? 0.5 : 0.5 - Math.abs(q / across - 0.5)];
       }));
     }
   }
   return shadeRibbon(rows, env, light);
 }
 
-/** Shade over rows of points just above the ground; with each point how far it is out in the open (0 to 1). */
-export function shadeRibbon(rows: [V, number][][], env: SiteEnv, light: (q: V, n: V) => V): THREE.Mesh | null {
+/** A point just above the ground, how far it is out in the open (0 to 1), and at night how far in from the road's
+ *  outer edge it is, in widths of the road (left out: nowhere near it). */
+export type Shade = [V, number, number?];
+
+/** Shade over rows of points. */
+export function shadeRibbon(rows: Shade[][], env: SiteEnv, light: (q: V, n: V) => V): THREE.Mesh | null {
   if (rows.length < 2) return null;
   const s = norm(env.sunDir);
   const open = [0, 1, 2].map((i) => env.ambient[i] + env.sun[i] * Math.max(0, s[1]));
   const pos: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
+  const rim: number[] = [];
   const w = rows[0].length;
   // (A layer can at most double what it lies on.)
   const layers = env.night ? LAMP_LAYERS : 1;
   for (let layer = 0; layer < layers; layer++) {
     const o = pos.length / 3;
     rows.forEach((row, i) => {
-      for (const [P, e] of row) {
+      for (const [P, e, edge] of row) {
+        rim.push(edge ?? 0.5);
         const L = light([P[0], P[1] + 0.1, P[2]], [0, 1, 0]);
         pos.push(...P);
         const k = L.map((v, j) => (v / open[j]) * (1 - e) + e);
-        // At night no more than so much of it, in the lamps' own colour: headlights and pale concrete must not burn out.
-        const f = (NIGHT_MOST * (1 - e)) / Math.max(NIGHT_MOST, ...k);
-        for (const v of k) col.push(env.night ? Math.min(1, Math.pow(Math.max(1, 1 + v * f * 0.7), 1 / layers) - 1) : Math.min(1, v));
+        // At night what the lamps add, no more than so much of it, in their own colour.
+        const f = ((1 - e) * NIGHT_MOST) / Math.max(NIGHT_MOST, ...k);
+        for (const v of k) col.push(env.night ? Math.max(0, v * f) : Math.min(1, v));
       }
       if (i) for (let q = 0; q + 1 < w; q++) {
         const e = o + i * w + q;
@@ -447,6 +538,10 @@ export function shadeRibbon(rows: [V, number][][], env: SiteEnv, light: (q: V, n
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  if (env.night) {
+    g.setAttribute('aOut', new THREE.BufferAttribute(new Float32Array(rim.length).fill(1), 1));
+    g.setAttribute('aRim', new THREE.Float32BufferAttribute(rim, 1));
+  }
   g.setIndex(idx);
   g.computeBoundingSphere();
   shadeMat ??= new THREE.ShaderMaterial({
@@ -462,14 +557,11 @@ export function shadeRibbon(rows: [V, number][][], env: SiteEnv, light: (q: V, n
 /** The shafts and patches as two meshes (two draw calls), in the frame they were made in. `all`: the room of those that name none. */
 export function beamMeshes(beams: Beam[], patches: Patch[], all?: Room): THREE.Mesh[] {
   const out: THREE.Mesh[] = [];
-  if (!boxGeo) {
-    boxGeo = new THREE.BoxGeometry(2, 2, 1).translate(0, 0, 0.5);
-    quadGeo = new THREE.PlaneGeometry(2, 2);
-  }
-  if (patches.length) {
+  boxGeo ??= new THREE.BoxGeometry(2, 2, 1).translate(0, 0, 0.5);
+  if (patches.some((q) => !q.pieces || q.pieces.length)) {
     // Brightens what lies under it by its own colour, so the floor's pattern stays.
-    patchMat ??= new THREE.ShaderMaterial({ uniforms: beamUniforms, vertexShader: patchVertex, fragmentShader: patchFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -160 });
-    const m = new THREE.Mesh(instanced(quadGeo!, patches.map((q) => ({ c: q.c, u: dot(cross(q.u, q.v), q.n) < 0 ? ([-q.u[0], -q.u[1], -q.u[2]] as V) : q.u, v: q.v, n: q.n, k: q.lamp ? -q.k : q.k * 1.5, room: q.room ?? all! }))), patchMat);
+    patchMat ??= new THREE.ShaderMaterial({ uniforms: { ...beamUniforms, ...carUniforms }, vertexShader: patchVertex, fragmentShader: patchFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -160 });
+    const m = new THREE.Mesh(patchGeometry(patches, all), patchMat);
     m.renderOrder = 3;
     out.push(m);
   }
