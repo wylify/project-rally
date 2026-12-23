@@ -87,6 +87,8 @@ import { RALLY_GEOMETRY } from './vehicle';
 import { MENU_SCENES } from './menuScene';
 import { rallySceneDresser } from './menuDress';
 import { makeBuggy, makeRallyCar } from './trail/vehicle';
+import { DEFAULT_HANDBRAKE, HANDBRAKES, handbrakeId } from './handbrake';
+import type { HandbrakeId } from './handbrake';
 import { TrailTuning, TUNE_GROUPS, REAR_ENGINE_PRESET } from './trail/tuning';
 import type { TrailTrack } from './trail/track';
 import { tipped, onSideOrRoof, rightInPlace } from './trail/recover';
@@ -326,13 +328,21 @@ function showCar(spec: CarSpec): void {
 let inBuggy = false;
 /** Live tuning overrides of the trail bug (T panel; src/trail/tuning.ts). */
 const trailTune = new TrailTuning();
-/** This trail run was driven with tuning overrides at some point: not a record. */
+/** This run was driven with tuning overrides (trail) or another handbrake (rally) at some point: not a record. */
 let runTuned = false;
+const otherHandbrake = (): boolean => handbrakeId(settings.handbrake) !== DEFAULT_HANDBRAKE;
 /** Shows the T panel's trail or rally knobs (set up with the panel). */
 let syncTuningPanel: (() => void) | null = null;
-/** The HUD's TUNED badge: on while the bug has overrides. */
+/** The HUD's badge: on while the bug has overrides, or for a rally run that keeps no record. */
 function updateTunedBadge(): void {
-  $('tuned').classList.toggle('hidden', !(inBuggy && trailTune.active));
+  const el = $('tuned');
+  el.classList.toggle('hidden', !(inBuggy ? trailTune.active : runTuned || otherHandbrake()));
+  el.textContent = inBuggy ? 'TUNED' : otherHandbrake() ? `HANDBRAKE: ${HANDBRAKES[handbrakeId(settings.handbrake)].name.toUpperCase()} · NO RECORD` : 'NO RECORD';
+  el.title = inBuggy ? 'Trail tuning overrides are on (T panel): runs are not saved as records' : 'Driven with another handbrake (T panel): this run is not saved as a record or ghost';
+}
+/** Gives the rally car the handbrake chosen in the T panel (the bug has its own). */
+function applyHandbrake(): void {
+  if (!inBuggy) car.handbrake = HANDBRAKES[handbrakeId(settings.handbrake)];
 }
 /** Puts the buggy (trail) or the rally car in the scene and under the physics. */
 function useVehicle(buggy: boolean): void {
@@ -354,6 +364,7 @@ function useVehicle(buggy: boolean): void {
     ({ model: carMesh, wreck } = garageCar(carSpec));
     makeRallyCar(car, RALLY_GEOMETRY);
     Object.assign(car.params, carSpec.tuning);
+    applyHandbrake();
     car.updateInertia();
   }
   carMesh.root.position.y = 0;
@@ -942,7 +953,7 @@ function startRun(): void {
   // (The buggy runs on its own all-round knobblies.)
   car.tire = endless?.trail ? 'allround' : tire;
   trailRun = endless?.trail ? new trail.TrailRun(endless.track as TrailTrack) : null;
-  runTuned = !!trailRun && trailTune.active;
+  runTuned = trailRun ? trailTune.active : otherHandbrake();
   updateTunedBadge();
   if (trailRun && !trailHud) {
     trailHud = new trail.TrailHud();
@@ -2457,6 +2468,8 @@ const smokeAt = new THREE.Vector3();
 
 // ------------------------------------------------------------------ championship
 interface ChampSave {
+  /** Rounds driven with another handbrake (T panel): their total is no record. */
+  other?: number[];
   times: number[]; // player's time per finished round
   refs: number[]; // reference pace per finished round (for the rivals)
 }
@@ -3096,6 +3109,9 @@ input.pad.onConnect = (name, connected) => {
   if (controllerOpen()) controllerMenu.refresh();
 };
 
+/** In the results of a run with another handbrake. */
+const NO_RECORD_ROW = '<div><span>OTHER HANDBRAKE</span><span>NO RECORD</span></div>';
+
 function finishRun(): void {
   if (trailRun && endless?.trail) return finishTrail(endless.trail, trailRun);
   state = 'finished';
@@ -3107,7 +3123,9 @@ function finishRun(): void {
   // Forever runs keep the longest distance (stored in the time field).
   // (A stage being tried out keeps no time and no ghost.)
   const trial = !endless && isTrial(currentSpec);
-  const isRecord = trial ? false : forever ? !best || dist > best.time : !best || time < best.time;
+  // (Nor does a run with another handbrake.)
+  const tuned = runTuned;
+  const isRecord = trial || tuned ? false : forever ? !best || dist > best.time : !best || time < best.time;
   if (isRecord) saveBest(key, forever ? { time: dist, splits: [], frames: [] } : { time, splits: [...splits], frames: endless ? [] : recorder.frames });
   // Championship: bank the round.
   const cr = champRun;
@@ -3118,12 +3136,14 @@ function finishRun(): void {
     cs.times[cr.round] = time;
     cs.refs[cr.round] = referenceTime(stage);
     cs.times.length = cs.refs.length = cr.round + 1;
+    cs.other = (cs.other ?? []).filter((r) => r < cr.round);
+    if (tuned) cs.other.push(cr.round);
     saveChamp(cr.champ, cs);
     if (cr.round === cr.champ.stages.length - 1) {
       champDone = true;
       const total = cs.times.reduce((a, t) => a + t, 0);
       const prev = loadBest(`champ:${champId(cr.champ)}`);
-      if (!prev || total < prev.time) {
+      if (!cs.other.length && (!prev || total < prev.time)) {
         champRecord = true;
         saveBest(`champ:${champId(cr.champ)}`, { time: total, splits: [...cs.times], frames: [] });
       }
@@ -3132,7 +3152,7 @@ function finishRun(): void {
   setTimeout(() => {
     if (state !== 'finished') return;
     showOverlay('results');
-    if (cr) return champResults(cr, time, isRecord, champDone, champRecord);
+    if (cr) return champResults(cr, time, isRecord, champDone, champRecord, tuned);
     const name = endless ? `${endless.track.base.name.toUpperCase()} ${forever ? 'ENDLESS' : `${endless.cfg.lengthKm} KM`}` : currentSpec.name.toUpperCase();
     $('resTitle').textContent = `${name} — ${forever ? 'RUN OVER' : 'COMPLETE'}`;
     $('resRecord').textContent = forever ? '★ NEW DISTANCE RECORD ★' : '★ NEW STAGE RECORD ★';
@@ -3155,6 +3175,7 @@ function finishRun(): void {
     }
     if (damage.any) rows.push(`<div><span>CAR DAMAGE</span><span>${Math.max(1, Math.round(damage.total * 100))}%</span></div>`);
     if (endless && resets) rows.push(`<div><span>RESETS</span><span>${resets}</span></div>`);
+    if (tuned) rows.push(NO_RECORD_ROW);
     $('resBody').innerHTML = rows.join('');
     if (endless) {
       const cfg = endless.cfg;
@@ -3248,7 +3269,7 @@ function nextStageItem(): MenuItem {
 }
 
 /** Results of a championship round: stage classification and the overall standings. */
-function champResults(cr: { champ: Championship; round: number }, time: number, stageRecord: boolean, done: boolean, record: boolean): void {
+function champResults(cr: { champ: Championship; round: number }, time: number, stageRecord: boolean, done: boolean, record: boolean, tuned: boolean): void {
   const c = cr.champ;
   const cs = loadChamp(c);
   const ref = cs.refs[cr.round];
@@ -3267,6 +3288,7 @@ function champResults(cr: { champ: Championship; round: number }, time: number, 
     pos > 4 ? `<div class="me"><span>${pos}. YOU</span><span>${fmt(time)} <small>+${(time - lead).toFixed(1)}</small></span></div>` : '',
     `<div class="head" style="margin-top:8px"><span>OVERALL AFTER ROUND ${cr.round + 1}</span><span>${ord(opos)}</span></div>`,
     standingsHtml(c, cs).replace(/^<div class="head">.*?<\/div>/, ''),
+    tuned ? NO_RECORD_ROW : '',
   ];
   $('resBody').innerHTML = `<div class="standings">${rows.join('')}</div>`;
   const items: MenuItem[] = [];
@@ -3449,6 +3471,22 @@ fH.add(P, 'frontDrive', 0, 1, 0.01).name('front torque split');
 fH.add(P, 'brakeBias', 0.3, 0.8, 0.01);
 fH.add(P, 'brakeForce', 2000, 12000, 100);
 fH.add(P, 'loadSensitivity', 0, 0.3, 0.01);
+const fB = gui.addFolder('Handbrake');
+const handChoice = fB
+  .add({ version: handbrakeId(settings.handbrake) }, 'version', {
+    'Firmer (default)': 'firmer',
+    Rally: 'rally',
+    Arcade: 'arcade',
+  })
+  .onChange((id: HandbrakeId) => {
+    settings.handbrake = id;
+    saveSettings();
+    applyHandbrake();
+    if (!inBuggy) runTuned = state === 'countdown' ? otherHandbrake() : runTuned || otherHandbrake();
+    updateTunedBadge();
+    toast(`HANDBRAKE: ${HANDBRAKES[id].name.toUpperCase()}${otherHandbrake() ? ' · RUNS ARE NOT SAVED AS RECORDS' : ''}`);
+  });
+fB.domElement.title = 'Firmer: as before with more braking. Rally: brakes harder, cuts the engine, the swing builds while held, a short pull keeps speed. Arcade: stops and swings at once. Runs with any version but Firmer are not saved as records or ghosts.';
 const fD = gui.addFolder('Oversteer assist');
 fD.add(P, 'driftAssist', 0, 1.5, 0.01).name('strength (0 = off)');
 fD.add(P, 'driftAngle', 0.1, 0.8, 0.01).name('max slide angle (rad)');
@@ -3487,6 +3525,7 @@ fR.add(retroCfg, 'grade', 0, 2, 0.05).onChange((v: number) => (pipeline.grade = 
 const actions = {
   resetDefaults: () => {
     Object.assign(P, defaultParams);
+    if (otherHandbrake()) handChoice.setValue(DEFAULT_HANDBRAKE);
     gui.controllersRecursive().forEach((c) => c.updateDisplay());
   },
   copyValues: () => {
@@ -3495,7 +3534,7 @@ const actions = {
     console.log(s);
   },
 };
-const rallyOnly = [fH, fD, fS, fE, gui.add(actions, 'resetDefaults').name('reset to defaults'), gui.add(actions, 'copyValues').name('copy values (JSON)')];
+const rallyOnly = [fH, fB, fD, fS, fE, gui.add(actions, 'resetDefaults').name('reset to defaults'), gui.add(actions, 'copyValues').name('copy values (JSON)')];
 
 // Trail: the bug's own knobs in place of the rally ones (src/trail/tuning.ts).
 const fT = gui.addFolder('Trail Baja Bug (tuning override)');
@@ -4295,6 +4334,7 @@ canvas.addEventListener('webglcontextrestored', () => {
 });
 applyFps();
 applyDriftSetting();
+applyHandbrake();
 chase.setMode(settings.camera as CamMode);
 applyBackdropScenes();
 $('version').textContent = DEV ? `v${VERSION} · DEV ${DEV_LABEL}` : `v${VERSION}`;

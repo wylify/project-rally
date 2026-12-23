@@ -134,7 +134,7 @@ class Drawer {
       this.root.add(p.near, p.signs);
       this.out.patches.push(p);
     }
-    const pools = lampPools(this.lamps);
+    const pools = lampPools(this.lamps, s.buildings);
     if (pools) this.root.add(pools);
   }
 

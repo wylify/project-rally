@@ -244,9 +244,29 @@ const vertex = /* glsl */ `
   }
 `;
 
-const fragment = /* glsl */ `
-  uniform vec3 uAmbient;
-  uniform vec3 uGroundAmb;
+/** Where a road's loose edge is eaten away: `e` is how far in from its outer edge a spot is, in widths of the ribbon.
+ *  Under 0: no road there; else how loose it is (0 to 1). */
+export const roadRim = /* glsl */ `
+    float rhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float rnoise(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(rhash(i), rhash(i + vec2(1, 0)), f.x), mix(rhash(i + vec2(0, 1)), rhash(i + vec2(1, 1)), f.x), f.y);
+    }
+    float roadRim(vec2 q, float e) {
+      float n = rnoise(q * 0.3) * 0.5 + rnoise(q * 1.3) * 0.3 + rnoise(q * 5.0) * 0.12 + rhash(floor(q * 12.0)) * 0.08;
+      float cut = 0.012 + n * 0.11;
+      if (e < cut) return -1.0;
+      // Beyond the solid edge, a fringe of loose stones thins out into the
+      // verge: each little cell of ground either has a stone or doesn't.
+      float fringe = smoothstep(cut + 0.09, cut, e);
+      if (rnoise(q * 13.0 + 0.37) * 0.75 + rhash(floor(q * 24.0)) * 0.25 < fringe * 0.9) return -1.0;
+      return fringe;
+    }
+`;
+
+/** The light the player's car throws on a point with a normal: headlights, tail lamps, exhaust flames. */
+export const carLights = /* glsl */ `
   uniform vec3 uHeadPos;
   uniform vec3 uHeadDir;
   uniform vec3 uHeadSide;
@@ -259,6 +279,65 @@ const fragment = /* glsl */ `
   uniform float uTail;
   uniform vec3 uFlamePos;
   uniform float uFlame;
+  vec3 carLight(vec3 at, vec3 N) {
+    vec3 light = vec3(0.0);
+    if (uHead > 0.0) {
+      vec3 Lh = uHeadPos - at;
+      float dh = length(Lh);
+      Lh /= dh;
+      // The point as seen from the car: metres ahead, to the left and up.
+      vec3 rel = at - uHeadPos;
+      float ahead = dot(rel, uHeadDir);
+      if (ahead > 0.0) {
+        float inv = 1.0 / max(ahead, 0.1);
+        float side = dot(rel, uHeadSide);
+        float rise = dot(rel, cross(uHeadDir, uHeadSide)) * inv;
+        // One beam per lamp, 0.55 m off centre and toed out a little, so
+        // there are two pools just ahead of the car that soon merge.
+        vec2 across = (side - vec2(0.55, -0.55)) * inv - vec2(0.075, -0.075);
+        vec2 r = sqrt(across * across * 35.0 + rise * rise * 25.0);
+        float beams = dot(1.0 - smoothstep(0.45, 1.3, r), uHeadLamps);
+        // And a weak wide spill that keeps the verges readable.
+        float spill = 1.0 - smoothstep(0.55, 1.25, length(vec2(side * inv * 1.5, rise * 2.2)));
+        spill *= 0.5 * (uHeadLamps.x + uHeadLamps.y);
+        float facing = 0.35 + 0.65 * max(dot(N, Lh), 0.0);
+        light += vec3(1.0, 0.95, 0.82) * (uHead * (1.9 * beams + 0.9 * spill) * facing / (1.0 + dh * dh * 0.0035));
+      }
+    }
+    if (uTail > 0.0) {
+      vec3 rel = at - uTailPos;
+      // Behind the lamps, easing in from just under the tail of the car.
+      float back = smoothstep(-0.7, 0.8, dot(rel, uTailDir));
+      if (back > 0.0) {
+        vec3 off = uTailSide * 0.55;
+        vec3 La = off - rel;
+        vec3 Lb = -off - rel;
+        float da = dot(La, La);
+        float db = dot(Lb, Lb);
+        float glow = uTailLamps.x * (0.35 + 0.65 * max(dot(N, La * inversesqrt(da)), 0.0)) / (1.0 + da * 0.2)
+          + uTailLamps.y * (0.35 + 0.65 * max(dot(N, Lb * inversesqrt(db)), 0.0)) / (1.0 + db * 0.2);
+        // Fades right out by about 10 m.
+        glow *= back * (1.0 - smoothstep(25.0, 110.0, min(da, db)));
+        // Washed out in daylight.
+        float dusk = 1.0 - smoothstep(0.25, 1.1, dot(uSunColor, vec3(0.33)));
+        light += vec3(1.0, 0.06, 0.02) * (uTail * (0.2 + 0.8 * dusk) * glow);
+      }
+    }
+    if (uFlame > 0.0) {
+      vec3 Lf = uFlamePos - at;
+      float df = length(Lf);
+      float lit = 0.3 + 0.7 * max(dot(N, Lf / max(df, 0.01)), 0.0);
+      // Hardly shows in daylight; lights up the road at night.
+      float dusk = 1.0 - smoothstep(0.25, 1.1, dot(uSunColor, vec3(0.33)));
+      light += vec3(1.0, 0.45, 0.12) * (uFlame * (0.5 + 2.6 * dusk) * lit / (1.0 + df * df * 0.22));
+    }
+    return light;
+  }
+`;
+
+const fragment = /* glsl */ `
+  uniform vec3 uAmbient;
+  uniform vec3 uGroundAmb;
   uniform sampler2D uMap;
   uniform sampler2D uMap2;
   uniform sampler2D uMap3;
@@ -322,12 +401,7 @@ const fragment = /* glsl */ `
     float shash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
   #endif
   #if defined(ROAD_EDGE) || defined(TERRAIN) || defined(MUD) || defined(YARD)
-    float rhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    float rnoise(vec2 p) {
-      vec2 i = floor(p), f = fract(p);
-      f = f * f * (3.0 - 2.0 * f);
-      return mix(mix(rhash(i), rhash(i + vec2(1, 0)), f.x), mix(rhash(i + vec2(0, 1)), rhash(i + vec2(1, 1)), f.x), f.y);
-    }
+    ${roadRim}
   #endif
   void main() {
     vec3 base = vColor;
@@ -338,16 +412,8 @@ const fragment = /* glsl */ `
       // u runs 0..1 across the ribbon, its outer metre or so being the edge.
       float rim = 0.0;
       {
-        float e = min(uv.x, 1.0 - uv.x);
-        vec2 q = vWorld.xz;
-        float n = rnoise(q * 0.3) * 0.5 + rnoise(q * 1.3) * 0.3 + rnoise(q * 5.0) * 0.12 + rhash(floor(q * 12.0)) * 0.08;
-        float cut = 0.012 + n * 0.11;
-        if (e < cut) discard;
-        // Beyond the solid edge, a fringe of loose stones thins out into the
-        // verge: each little cell of ground either has a stone or doesn't.
-        float fringe = smoothstep(cut + 0.09, cut, e);
-        if (rnoise(q * 13.0 + 0.37) * 0.75 + rhash(floor(q * 24.0)) * 0.25 < fringe * 0.9) discard;
-        rim = fringe;
+        rim = roadRim(vWorld.xz, min(uv.x, 1.0 - uv.x));
+        if (rim < 0.0) discard;
       }
     #endif
     #ifdef YARD
@@ -517,59 +583,14 @@ const fragment = /* glsl */ `
         #ifdef SITE
           if (vLight.x > -0.5) light = vLight;
         #endif
-        if (uHead > 0.0) {
-          vec3 Lh = uHeadPos - vWorld;
-          float dh = length(Lh);
-          Lh /= dh;
-          // The point as seen from the car: metres ahead, to the left and up.
-          vec3 rel = vWorld - uHeadPos;
-          float ahead = dot(rel, uHeadDir);
-          if (ahead > 0.0) {
-            // Reflectors send the light straight back: bright from far off,
-            // anywhere in a narrow cone ahead.
-            if (refl > 0.0) light += vec3(2.6 * refl) * (uHead * max(uHeadLamps.x, uHeadLamps.y) * smoothstep(0.86, 0.975, ahead / dh) / (1.0 + dh * dh * 0.00012));
-            float inv = 1.0 / max(ahead, 0.1);
-            float side = dot(rel, uHeadSide);
-            float rise = dot(rel, cross(uHeadDir, uHeadSide)) * inv;
-            // One beam per lamp, 0.55 m off centre and toed out a little, so
-            // there are two pools just ahead of the car that soon merge.
-            vec2 across = (side - vec2(0.55, -0.55)) * inv - vec2(0.075, -0.075);
-            vec2 r = sqrt(across * across * 35.0 + rise * rise * 25.0);
-            float beams = dot(1.0 - smoothstep(0.45, 1.3, r), uHeadLamps);
-            // And a weak wide spill that keeps the verges readable.
-            float spill = 1.0 - smoothstep(0.55, 1.25, length(vec2(side * inv * 1.5, rise * 2.2)));
-            spill *= 0.5 * (uHeadLamps.x + uHeadLamps.y);
-            float facing = 0.35 + 0.65 * max(dot(N, Lh), 0.0);
-            light += vec3(1.0, 0.95, 0.82) * (uHead * (1.9 * beams + 0.9 * spill) * facing / (1.0 + dh * dh * 0.0035));
-          }
+        if (refl > 0.0 && uHead > 0.0) {
+          // Reflectors send the light straight back: bright from far off,
+          // anywhere in a narrow cone ahead.
+          float dh = length(uHeadPos - vWorld);
+          float ahead = dot(vWorld - uHeadPos, uHeadDir);
+          if (ahead > 0.0) light += vec3(2.6 * refl) * (uHead * max(uHeadLamps.x, uHeadLamps.y) * smoothstep(0.86, 0.975, ahead / dh) / (1.0 + dh * dh * 0.00012));
         }
-        if (uTail > 0.0) {
-          vec3 rel = vWorld - uTailPos;
-          // Behind the lamps, easing in from just under the tail of the car.
-          float back = smoothstep(-0.7, 0.8, dot(rel, uTailDir));
-          if (back > 0.0) {
-            vec3 off = uTailSide * 0.55;
-            vec3 La = off - rel;
-            vec3 Lb = -off - rel;
-            float da = dot(La, La);
-            float db = dot(Lb, Lb);
-            float glow = uTailLamps.x * (0.35 + 0.65 * max(dot(N, La * inversesqrt(da)), 0.0)) / (1.0 + da * 0.2)
-              + uTailLamps.y * (0.35 + 0.65 * max(dot(N, Lb * inversesqrt(db)), 0.0)) / (1.0 + db * 0.2);
-            // Fades right out by about 10 m.
-            glow *= back * (1.0 - smoothstep(25.0, 110.0, min(da, db)));
-            // Washed out in daylight.
-            float dusk = 1.0 - smoothstep(0.25, 1.1, dot(uSunColor, vec3(0.33)));
-            light += vec3(1.0, 0.06, 0.02) * (uTail * (0.2 + 0.8 * dusk) * glow);
-          }
-        }
-        if (uFlame > 0.0) {
-          vec3 Lf = uFlamePos - vWorld;
-          float df = length(Lf);
-          float lit = 0.3 + 0.7 * max(dot(N, Lf / max(df, 0.01)), 0.0);
-          // Hardly shows in daylight; lights up the road at night.
-          float dusk = 1.0 - smoothstep(0.25, 1.1, dot(uSunColor, vec3(0.33)));
-          light += vec3(1.0, 0.45, 0.12) * (uFlame * (0.5 + 2.6 * dusk) * lit / (1.0 + df * df * 0.22));
-        }
+        light += carLight(vWorld, N);
         vec3 c = base * light;
         #ifdef LIFT
           // A cool self-light that grows as the sun goes: none at noon (sun luminance 0.85), full at night.
@@ -758,7 +779,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
     },
     defines,
     vertexShader: retroCommon + vertex,
-    fragmentShader: retroCommon + fragment,
+    fragmentShader: retroCommon + carLights + fragment,
     transparent: opacity < 1,
     depthWrite: opacity >= 1,
     side: opts.side ?? THREE.FrontSide,

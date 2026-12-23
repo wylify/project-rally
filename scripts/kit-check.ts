@@ -4,13 +4,16 @@
 //   piece that does.
 // - Nothing stands in a lane or a road door, neither walls, structure nor contents.
 // - The colliders match what is drawn and leave lanes and doors free as well.
+// - Sunlight and lamplight land on something: never in a door, a hole or past the edge of a deck or a wall.
 // - Cost: triangles per building, and what they add up to for a street.
 // deno run -A --unstable-sloppy-imports scripts/kit-check.ts [buildings] [seed]
 // (Run several seeds side by side to look at more of them.)
 
 import { drawSite, envOf } from '../src/siteKit';
 import { BIOMES } from '../src/biomes';
-import { siteSolids } from '../src/siteKitPlan';
+import { beamsOf } from '../src/siteBeams';
+import { siteSolids, sitePlan } from '../src/siteKitPlan';
+import { TH } from '../src/siteShell';
 import { randomSites, samples } from '../src/siteSamples';
 import { Skin } from '../src/siteSkin';
 import type { SiteBuilding } from '../src/siteTypes';
@@ -65,6 +68,51 @@ for (const b of list) {
       }
     }
   }
+}
+
+// ---------------------------------------------------------------- light on nothing
+{
+  const suns: [number, number, number][] = [[0.5, 0.45, 0.6], [-0.7, 0.36, 0.3], [0.1, 0.9, -0.3], [0.6, 0.4, -0.7], [-0.2, 0.5, -0.8]];
+  let [laid, hung, whole] = [0, 0, 0];
+  const lit = list.filter((b) => b.lane || b.look === 'ruin' || b.doors.some((d) => d.road));
+  for (const b of lit)
+    for (const e of [...suns.map((sunDir) => ({ ...env, night: false, dull: false, sunDir })), { ...env, night: true }]) {
+      const p = sitePlan(b);
+      const [hw, hd] = [b.w / 2 - TH, b.d / 2 - TH];
+      /** Is there something at a spot just off a surface that faces `n`? */
+      const there = (q: number[], n: number[]): boolean => {
+        if (n[1] > 0.5) {
+          const deck = b.decks.some((d) => Math.abs(q[0] - d.x) < d.w / 2 + 0.02 && Math.abs(q[2] - d.z) < d.d / 2 + 0.02 && Math.abs(d.y0 - q[1]) < 0.1 && d.y0 === d.y1);
+          return Math.abs(q[0]) < hw + 0.02 && Math.abs(q[2]) < hd + 0.02 && (q[1] < 0.1 || deck);
+        }
+        const w = p.walls.find((o) => o.side === (n[2] < -0.5 ? 0 : n[0] < -0.5 ? 1 : n[2] > 0.5 ? 2 : 3))!;
+        const u = w.side % 2 ? q[2] : q[0];
+        if ([...w.holes, ...w.cells].some((h) => u > h.u0 + 0.02 && u < h.u1 - 0.02 && q[1] > h.y0 + 0.02 && q[1] < h.y1 - 0.02)) return false;
+        const top = [w.roof, w.top].every((l) => l.some((a, i) => i > 0 && u >= l[i - 1][0] - 0.02 && u <= a[0] + 0.02 && a[0] - l[i - 1][0] > 1e-6 && q[1] <= l[i - 1][1] + ((a[1] - l[i - 1][1]) * (u - l[i - 1][0])) / (a[0] - l[i - 1][0]) + 0.03));
+        return top && q[1] > -0.02;
+      };
+      for (const m of beamsOf(p, e, b.rot).patches) {
+        let bad = false;
+        for (const q of m.pieces!) {
+          const mid = [0, 1, 2].map((k) => q.pts.reduce((s, c) => s + c[k], 0) / q.pts.length);
+          for (const c of q.pts) for (const t of [0, 0.5, 0.97]) {
+            laid++;
+            bad ||= !there([0, 1, 2].map((k) => mid[k] + (c[k] - mid[k]) * t), q.n);
+          }
+          if (q.at.some(([x, y]) => Math.abs(x) > 1.001 || Math.abs(y) > 1.001)) fault(b, 'light from beside its opening');
+        }
+        if (bad) fault(b, 'light on nothing');
+        // As it was before the pieces: the outline laid flat on what its middle met.
+        whole++;
+        let off = 0;
+        for (const x of [-0.7, -0.35, 0, 0.35, 0.7]) for (const y of [-0.7, -0.35, 0, 0.35, 0.7]) {
+          const c = [0, 1, 2].map((k) => m.c[k] + m.u[k] * x + m.v[k] * y);
+          if (Math.abs(c[0]) < hw && Math.abs(c[2]) < hd && c[1] > 0 && c[1] < b.h && !there(c, m.n)) off++;
+        }
+        if (off) hung++;
+      }
+    }
+  console.log(`Light: ${laid} spots of it all on floor, deck or wall. Laid whole, ${hung} of ${whole} patches would hang partly over nothing.`);
 }
 console.log(`${list.length} buildings, three levels of detail each. Slowest near one: ${slow.toFixed(0)} ms.`);
 for (const [look, l] of Object.entries(cost)) {
