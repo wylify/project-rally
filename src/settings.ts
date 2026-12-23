@@ -61,6 +61,8 @@ export interface Settings {
    *  touch controls: a drag works as the camera stick. */
   padForceLayout: boolean;
   driftAssist: boolean;
+  /** Which handbrake the rally cars have (a HandbrakeId, T panel); any but the default keeps no records. */
+  handbrake: string;
   camera: string;
   graphics: 'high' | 'low' | 'ultra';
   /** Conditions for single stages (STAGES and the RALLY BUILDER). */
@@ -179,6 +181,7 @@ const defaults: Settings = {
   padIcons: 'auto',
   padForceLayout: true,
   driftAssist: true,
+  handbrake: 'firmer',
   camera: 'chase',
   // Phones start on the lighter setting.
   graphics: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 'low' : 'high',

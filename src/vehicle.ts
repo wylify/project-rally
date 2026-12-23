@@ -16,6 +16,8 @@ import { ROAD_LIFT } from './ground';
 import { wadeDrag } from './features';
 import { MUD_SINK, mudDrag } from './mud';
 import type { TireId } from './tires';
+import { DEFAULT_HANDBRAKE, HANDBRAKES } from './handbrake';
+import type { Handbrake } from './handbrake';
 
 export interface DriveInput {
   steer: number; // -1 left .. 1 right
@@ -299,6 +301,10 @@ export class Vehicle {
   params: VehicleParams = { ...defaultParams };
   /** Fitted tyres: every surface the wheels touch goes through them. */
   tire: TireId = 'allround';
+  /** What the handbrake does (T panel); not one of the params, so no car's setup changes it. */
+  handbrake: Handbrake = HANDBRAKES[DEFAULT_HANDBRAKE];
+  /** How long it has been pulled (s). */
+  private handbrakeT = 0;
   p = new THREE.Vector3();
   v = new THREE.Vector3();
   q = new THREE.Quaternion();
@@ -432,6 +438,7 @@ export class Vehicle {
     this.steerAngle = 0;
     this.slipF = this.slipRateF = this.prevSlip = this.desiredYawF = this.driftW = 0;
     this.drifting = false;
+    this.handbrakeT = 0;
     for (const wh of this.wheels) {
       wh.compression = wh.prevCompression = 0.1;
       wh.spinRate = 0;
@@ -488,6 +495,11 @@ export class Vehicle {
     // ------------------------------------------------------------ gearbox
     let throttle = input.throttle;
     let brake = input.brake;
+    const hand = this.handbrake;
+    const pulled = input.handbrake > 0.1;
+    this.handbrakeT = pulled ? this.handbrakeT + dt : 0;
+    /** 0..1: how far the pull has built up. */
+    const pull01 = !pulled ? 0 : hand.build > 0 ? Math.min(1, this.handbrakeT / hand.build) : 1;
     if (input.hold) {
       this.gear = 2;
       brake = 1;
@@ -551,7 +563,8 @@ export class Vehicle {
     const limiter = this.rpm > P.redline ? 0 : 1;
     const engaged = this.shiftTimer > 0 || this.gear === 1 || input.hold ? 0 : 1;
     this.throttleOut = throttle;
-    const driveTotal = (P.peakTorque * this.effects.power * torqueCurve * ratio * 0.86 * throttle * limiter * engaged) / P.wheelRadius;
+    let driveTotal = (P.peakTorque * this.effects.power * torqueCurve * ratio * 0.86 * throttle * limiter * engaged) / P.wheelRadius;
+    if (pulled && hand.cut > 0) driveTotal *= 1 - hand.cut;
 
     // ------------------------------------------------------------ steering
     const spd = Math.abs(this.forwardSpeed);
@@ -678,6 +691,7 @@ export class Vehicle {
       suspF[i] = Math.max(0, f);
     }
 
+    let along = 0; // the tyres' force along the way the car goes (only kept for the handbrake)
     const down2 = 0.5 * P.downforce * this.effects.downforce * this.speed * this.speed;
     let standing = 0;
     for (let i = 0; i < 4; i++) {
@@ -822,6 +836,7 @@ export class Vehicle {
         appY = app.y,
         appZ = app.z;
       this.force.add(F);
+      if (pulled) along += F.x * this.v.x + F.z * this.v.z;
       const rx = appX - this.p.x,
         ry = appY - this.p.y,
         rz = appZ - this.p.z;
@@ -926,7 +941,7 @@ export class Vehicle {
     // ------------------------------------------------------------ drift assist
     let grounded = 0;
     for (const wh of this.wheels) if (wh.contact) grounded++;
-    this.driftAssist(dt, input, throttle, brake, grounded);
+    this.driftAssist(dt, input, throttle, brake, grounded, pull01);
 
     // ------------------------------------------------------------ assists
     const gripW = 1 - this.driftW;
@@ -950,6 +965,18 @@ export class Vehicle {
       this.torque.addScaledVector(this.up, tq);
       this.turnAssist(spd, gripW * hb);
     } else this.desiredYawF = this.w.dot(this.up);
+    if (pulled && (hand.drag > 0 || hand.carry > 0) && grounded >= 2 && this.speed > 0.5) {
+      // The lever's own braking, along the direction of travel. In a turn or a
+      // slide it lets go, and part of the speed the sideways tyres scrub off
+      // is given back, less the longer it is held: a short pull through a
+      // hairpin keeps the car moving, a long one stops it.
+      const turning = Math.max(smoothstep(0.2, 0.7, Math.abs(input.steer)), smoothstep(0.08, 0.35, Math.abs(this.slipF)));
+      const drag = hand.drag * pull01 * (1 - hand.slideFree * turning) * this.surfaceGripRatio() * 9.81 * m * Math.min(1, this.speed / 3);
+      const carry = hand.carry * turning * (1 - smoothstep(0.7, 1.8, this.handbrakeT)) * smoothstep(2, 6, this.speed);
+      const k = (drag + (Math.min(0, along) / this.speed) * carry) / this.speed;
+      this.force.x -= this.v.x * k;
+      this.force.z -= this.v.z * k;
+    }
     if (grounded >= 2 && brake > 0.05 && this.speed > 0.5) {
       // Arcade brake assist: extra deceleration along the direction of travel,
       // scaled by the grip under the tyres (so rain, snow and ice still count).
@@ -1048,8 +1075,9 @@ export class Vehicle {
    * the slide. The assist keeps the slide angle moderate and catchable,
    * and throttle keeps the speed up.
    */
-  private driftAssist(dt: number, input: DriveInput, throttle: number, brake: number, grounded: number): void {
+  private driftAssist(dt: number, input: DriveInput, throttle: number, brake: number, grounded: number, pull01: number): void {
     const P = this.params;
+    const hand = this.handbrake;
     const slip = this.slipF;
     this.slipRateF += ((slip - this.prevSlip) / dt - this.slipRateF) * (1 - Math.exp(-dt * 20));
     this.prevSlip = slip;
@@ -1072,14 +1100,14 @@ export class Vehicle {
     if (hb || flick) {
       // A bit less angle at high speed, where big slides just scrub speed.
       const fast = smoothstep(14, 32, spd);
-      const want = P.driftAngle * Math.min(1, Math.abs(steer) * 1.3) * (hb ? 1.0 : 0.85) * lerp(1, 0.85, fast);
+      const want = P.driftAngle * Math.min(1, Math.abs(steer) * 1.3) * (hb ? hand.angle : 0.85) * lerp(1, 0.85, fast);
       const sameWay = Math.sign(-slip) === Math.sign(steer) || Math.abs(slip) < 0.02;
       // Count the slide that is already building, so the kick stops in time
       // instead of overshooting the target angle.
       const growing = Math.max(0, Math.sign(slip) * slipRate);
       const have = sameWay ? Math.abs(slip) + growing * 0.15 : 0;
       if (have < want) {
-        const kick = 9 * (1 - have / want) * k * (hb ? 1 : 0.7);
+        const kick = 9 * (1 - have / want) * k * (hb ? hand.swing * (0.5 + 0.5 * pull01) : 0.7);
         // Steering right (+) means yaw right, which is negative about the up axis.
         this.torque.addScaledVector(this.up, -Math.sign(steer) * kick * iy);
       }

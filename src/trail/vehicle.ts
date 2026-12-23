@@ -15,6 +15,7 @@
 
 import { Vehicle, defaultParams } from '../vehicle';
 import type { VehicleGeometry, VehicleParams } from '../vehicle';
+import { DEFAULT_HANDBRAKE, HANDBRAKES, PLAIN_HANDBRAKE } from '../handbrake';
 
 export const BUGGY_GEOMETRY: VehicleGeometry = {
   wheelX: 0.95,
@@ -91,6 +92,7 @@ export function buggyParams(): VehicleParams {
 /** Makes `car` the buggy (layout and setup). */
 export function makeBuggy(car: Vehicle): Vehicle {
   Object.assign(car.params, buggyParams());
+  car.handbrake = PLAIN_HANDBRAKE;
   car.setGeometry(BUGGY_GEOMETRY);
   return car;
 }
@@ -98,6 +100,7 @@ export function makeBuggy(car: Vehicle): Vehicle {
 /** Makes `car` a rally car again (layout and default setup; the car's own tuning goes on top). */
 export function makeRallyCar(car: Vehicle, geometry: VehicleGeometry): Vehicle {
   Object.assign(car.params, defaultParams);
+  car.handbrake = HANDBRAKES[DEFAULT_HANDBRAKE];
   car.surfaceGrip = null;
   car.setGeometry(geometry);
   return car;
