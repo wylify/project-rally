@@ -76,7 +76,8 @@ export function drawFloors(q: Pen, g: Ground, inlays: Inlay[], near: boolean): v
     });
     const rest = mine.reduce((list, a) => without(list, a.poly), pieces);
     const layer = layerFor(p, l.kind, l.y);
-    const tint = [0xffffff, 0xf2ece2, 0xe8eaec, 0xeee4d8][(b.seed + i) & 3];
+    // (Pale floors take the warm lamps of the night less brightly, or they would burn out.)
+    const tint = shade([0xffffff, 0xf2ece2, 0xe8eaec, 0xeee4d8][(b.seed + i) & 3], q.env.night && PALE.has(l.kind) ? 0.74 : 1);
     for (const o of gridded(rest, step)) g.floor(o.map(([x, z]) => [x, l.y + ROAD_LIFT, z] as V), layer, tint, undefined, b.w > b.d);
     for (const a of mine) for (const o of gridded(pieces.map((e) => within(e, a.poly)).filter((e) => e.length), step)) g.floor(o.map(([x, z]) => [x, a.y(x, z) + ROAD_LIFT, z] as V), a.layer, tint, undefined, b.w > b.d);
     // Through the walls, where one drives in and out.
@@ -484,6 +485,9 @@ export function reach(p: SitePlan, o: V, S: V, hw: number, hd: number): { t: num
   return best;
 }
 
+/** Floors that are bright already: a full pool of light would burn them out. */
+const PALE = new Set<FloorKind>(['slab', 'polished']);
+
 /** Cones under the lamps that burn on a building's floors, near its way first, and the light they throw on the floor. */
 export function lampCones(p: SitePlan, env: { night: boolean; dull: boolean }, hw: number, hd: number): { beams: Beam[]; patches: Patch[] } {
   const { b } = p;
@@ -505,7 +509,7 @@ export function lampCones(p: SitePlan, env: { night: boolean; dull: boolean }, h
     beams.push({ c: [h.x, h.y - 0.05, h.z], u: [R, 0, 0], v: [0, 0, R], d: [0, floor - h.y + 0.1, 0], k: -k * (tall < 5 ? 0.6 : 1) });
     const w = R * 1.2;
     const frame = ([a, , c]: V): P2 => [(a - h.x) / w, (c - h.z) / w];
-    patches.push({ c: [h.x, floor + 0.05, h.z], u: [w, 0, 0], v: [0, 0, w], n: [0, 1, 0], k: 0.36 * k, lamp: true, pieces: landFloors(p, [[h.x - w, h.y, h.z - w], [h.x + w, h.y, h.z - w], [h.x + w, h.y, h.z + w], [h.x - w, h.y, h.z + w]], [0, -1, 0], h.y, hw, hd, frame, h.level) });
+    patches.push({ c: [h.x, floor + 0.05, h.z], u: [w, 0, 0], v: [0, 0, w], n: [0, 1, 0], k: (PALE.has(l.kind) ? 0.17 : 0.36) * k, lamp: true, pieces: landFloors(p, [[h.x - w, h.y, h.z - w], [h.x + w, h.y, h.z - w], [h.x + w, h.y, h.z + w], [h.x - w, h.y, h.z + w]], [0, -1, 0], h.y, hw, hd, frame, h.level) });
   }
   return { beams, patches };
 }

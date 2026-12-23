@@ -193,9 +193,9 @@ export function indoorLight(p: SitePlan, env: SiteEnv, patches: Patch[]): LightA
       const c = at[i + 1]([x, o.y + 1.5, z], [0, 1, 0]);
       lists[i].push({ p: [x, o.y - SLAB, z], d: [0, -1, 0], c: [c[0] * a * 0.24, c[1] * a * 0.24, c[2] * a * 0.24], r2: a * 0.5 + 3 });
     }
-    // What comes from all round: little under a floor, next to nothing in a basement.
+    // What comes from all round: little under a floor, least in a basement.
     const roof = levels[i].top === Infinity;
-    at[i] = lightOf(env, lists[i], levels[i].y < -0.5 ? 0.3 : roof ? 1 : 0.72);
+    at[i] = lightOf(env, lists[i], levels[i].y < -0.5 ? 0.5 : roof ? 1 : 0.72);
   }
   // (Beside a ladle or under a lamp it gets bright, never blown out.)
   const soft = (v: number) => (v < 0.8 ? v : 0.8 + (v - 0.8) / (1 + (v - 0.8) * 1.3));
@@ -404,7 +404,7 @@ export class SiteMesh {
     this.triangles[lod] = addSkins(g, this.env, sk, dec) + ground.triangles + over.triangles;
     const slab = over.geometry();
     if (slab) g.add(new THREE.Mesh(slab, aisleMaterial(this.env)));
-    if (ground.triangles) g.add(...ground.meshes(this.env));
+    if (ground.triangles) g.add(...ground.meshes(this.env, true));
     g.visible = false;
     this.levels[lod] = g;
     this.group.add(g);

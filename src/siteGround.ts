@@ -92,8 +92,8 @@ export class Ground {
   }
 
   /** The floors and the films as meshes. */
-  meshes(env: SiteEnv): THREE.Mesh[] {
-    const mats = groundMaterials(env);
+  meshes(env: SiteEnv, indoors = false): THREE.Mesh[] {
+    const mats = groundMaterials(env, indoors);
     const out: THREE.Mesh[] = [];
     [this.a, this.b].forEach((m, i) => {
       if (!m.idx.length) return;
@@ -140,28 +140,33 @@ function fan(idx: number[], o: number, p: V[]): void {
 }
 
 const state = { value: new THREE.Vector2(0, 0) };
-let mats: [THREE.ShaderMaterial, THREE.ShaderMaterial] | null = null;
+const mats: ([THREE.ShaderMaterial, THREE.ShaderMaterial] | null)[] = [null, null];
 const night = { value: new THREE.Vector2(0, 0) };
 
-export function groundMaterials(env: SiteEnv): [THREE.ShaderMaterial, THREE.ShaderMaterial] {
-  if (!mats) {
-    const site = { glow: null, night };
+/**
+ * Floors and what lies on them. Outdoors both are pulled toward the eye by their slope too, to stay over the terrain.
+ * Not in buildings (`indoors`): a storey seen edge-on has a slope without end, and would shine through the outer wall.
+ */
+export function groundMaterials(env: SiteEnv, indoors = false): [THREE.ShaderMaterial, THREE.ShaderMaterial] {
+  const site = { glow: null, night };
+  const k = indoors ? 1 : 0;
+  const pull = (m: THREE.ShaderMaterial, slope: number, units: number) => {
+    m.polygonOffset = true;
+    m.polygonOffsetFactor = indoors ? 0 : -slope;
+    m.polygonOffsetUnits = -units;
+    return m;
+  };
+  if (!mats[k]) {
     // (Seen from below as well: it closes the hair-thin seams of the ceiling under it.)
-    const floor = retroMaterial({ side: THREE.DoubleSide, site, ground: { floors: groundTexture(), state } });
     // (Under the lamps' and the sun's patches, over the terrain.)
-    floor.polygonOffset = true;
-    floor.polygonOffsetFactor = -1;
-    floor.polygonOffsetUnits = -8;
-    const film = retroMaterial({ site, ground: { floors: null, state } });
+    const floor = pull(retroMaterial({ side: THREE.DoubleSide, site, ground: { floors: groundTexture(), state } }), 1, 8);
+    const film = pull(retroMaterial({ site, ground: { floors: null, state } }), 3, 80);
     film.transparent = true;
     film.depthWrite = false;
-    film.polygonOffset = true;
-    film.polygonOffsetFactor = -3;
-    film.polygonOffsetUnits = -80;
-    mats = [floor, film];
+    mats[k] = [floor, film];
   }
   state.value.set(env.wet ? 1 : 0, env.snow ? 0.94 : 0);
-  return mats;
+  return mats[k]!;
 }
 
 // ------------------------------------------------------------------ areas
