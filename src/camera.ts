@@ -57,14 +57,22 @@ const MAX_FOV = 88;
 const ROOF_GAP = 0.95;
 /** Clearance kept under a gate, a beam or a deck over the road (metres). */
 const BEAM_GAP = 0.35;
-/** Spring rates (1/s) of the camera's height: over a brow, up and down... */
+/** The same on an industrial site, whose ramps are short: just enough to see over their tops. */
+const SITE_LIFT = 1.2;
+/** Before something over the road it does not climb first, from this long before (s, and m)... */
+const CALM_TIME = 2.8;
+const CALM_MIN = 14;
+/** Spring rates (1/s) of the camera's height: over a brow, up (there and on sites: gently) and down... */
 const LIFT_UP = 8;
+const LIFT_SOFT = 3.5;
 const LIFT_DOWN = 2.8;
 /** ...ducking under something and coming back up... */
 const DUCK_DOWN = 6;
 const DUCK_UP = 2.4;
 /** ...and into and out of the rules for tunnels and walled gates. */
 const WALL_RATE = 4;
+/** Round a bend indoors it goes at most this many times its distance along the road. */
+const MOST_ROUND = 1.35;
 /** How long it stays down (or between walls) after the reason has gone (s). */
 const HOLD = 0.8;
 /** How far ahead it starts down: this many seconds of road, plus a bit (m). */
@@ -467,7 +475,8 @@ export class ChaseCamera {
 
       // Gates, sheds, halls and footbridges: what is over the road from a
       // little behind the camera to well ahead of the car.
-      if (sCar >= 0) overheadsNear(stage, Math.min(sCar - dir * (dist + 8), sCar + dir * lead), Math.max(sCar - dir * (dist + 8), sCar + dir * lead), this.over);
+      const calm = car.speed * CALM_TIME + CALM_MIN;
+      if (sCar >= 0) overheadsNear(stage, Math.min(sCar - dir * (dist + 8), sCar + dir * calm), Math.max(sCar - dir * (dist + 8), sCar + dir * calm), this.over);
       else this.over.length = 0;
       const walledNear = this.over.some((o) => o.walled && this.between(o, sCar - dir * (dist + 4), sCar + dir * 12)) ? 1 : 0;
       if (snap) this.gateH.snap(walledNear);
@@ -488,9 +497,12 @@ export class ChaseCamera {
           }
         }
       }
-      const wantRise = base + Math.min(lift, MAX_LIFT) * (1 - k);
+      // (Nor just before a gate or a roof it has to go under, only to come down again.)
+      const site = sCar >= 0 && (stage.sites ?? []).some((s) => sCar > s.a - 20 && sCar < s.b + 20);
+      const most = Math.min(site ? SITE_LIFT : MAX_LIFT, sCar >= 0 ? this.headroom(sCar, dist, calm, base) : MAX_LIFT);
+      const wantRise = base + Math.min(lift, most) * (1 - k);
       if (snap) this.liftS.snap(wantRise);
-      const lifted = this.liftS.to(wantRise, dt, LIFT_UP, LIFT_DOWN);
+      const lifted = this.liftS.to(wantRise, dt, most < MAX_LIFT ? LIFT_SOFT : LIFT_UP, LIFT_DOWN);
 
       // Under a canopy it rides lower (and closer, above).
       const open = lifted - CANOPY_DROP * this.preset.height * leaves;
@@ -525,9 +537,13 @@ export class ChaseCamera {
         sCam = this.clampS(stage, sCar - dir * back);
         const w = Math.max(k, gateK);
         if (w > 0.0005) {
-          const r = this.roadPoint(stage, sCam, this.hr);
           const n0 = Math.floor(sCar);
-          let off = (cp.x - stage.xs[n0]) * stage.dzs[n0] - (cp.z - stage.zs[n0]) * stage.dxs[n0];
+          const n1 = Math.min(n0 + 1, stage.xs.length - 1);
+          const at = this.roadPoint(stage, sCar, this.hr);
+          let off = (cp.x - at.x) * lerp(stage.dzs[n0], stage.dzs[n1], sCar - n0) - (cp.z - at.z) * lerp(stage.dxs[n0], stage.dxs[n1], sCar - n0);
+          // Round a bend the way along the road is longer than the way across: further along it, to stay as far off.
+          for (let q = 0; q < 2; q++) sCam = this.clampS(stage, sCar - dir * Math.min(back * MOST_ROUND, (Math.abs(sCar - sCam) * back) / Math.max(1, this.offRoad(stage, sCam, off, cp))));
+          const r = this.roadPoint(stage, sCam, this.hr);
           // Between posts and walls it stays over the road, even if the car is wide.
           const i = Math.floor(sCam);
           const j = Math.min(i + 1, stage.xs.length - 1);
@@ -760,6 +776,27 @@ export class ChaseCamera {
     return w > 0 ? { w, room: low } : null;
   }
 
+  /** How far the car is from the spot `off` beside the road's middle at `s`. */
+  private offRoad(stage: Stage, s: number, off: number, cp: THREE.Vector3): number {
+    const r = this.roadPoint(stage, s, this.hr);
+    const i = Math.floor(s);
+    const j = Math.min(i + 1, stage.xs.length - 1);
+    return Math.hypot(r.x + lerp(stage.dzs[i], stage.dzs[j], s - i) * off - cp.x, r.z - lerp(stage.dxs[i], stage.dxs[j], s - i) * off - cp.z);
+  }
+
+  /** How far above `base` the camera may climb for the view, with what it goes under next (tunnels have their own rule). */
+  private headroom(sCar: number, back: number, calm: number, base: number): number {
+    const dir = this.roadDir;
+    let most = MAX_LIFT;
+    for (const o of this.over) {
+      const ahead = ((dir > 0 ? o.a : o.b) - sCar) * dir;
+      const past = (sCar - (dir > 0 ? o.b : o.a)) * dir - back;
+      const near = smoothstep(calm, calm * 0.75, ahead) * smoothstep(8, 2, past);
+      if (near > 0) most = Math.min(most, lerp(MAX_LIFT, clamp(o.h - BEAM_GAP - 0.4 - base, 0, MAX_LIFT), near));
+    }
+    return most;
+  }
+
   /** The canopy (0..1) over the stretch from the camera to `lead` m ahead. */
   private canopyAhead(stage: Stage, sCar: number, back: number, lead: number): number {
     const dir = this.roadDir;
@@ -810,9 +847,15 @@ export class ChaseCamera {
       else break;
     }
     if (d2(i) > 25 * 25) return (this.roadS = -1);
-    const along = (p.x - stage.xs[i]) * stage.dxs[i] + (p.z - stage.zs[i]) * stage.dzs[i];
+    // How far past a sample it is, by that sample's own direction; between two of them it is where that comes to
+    // nothing. (By one sample's direction alone, a car off the middle of a bend would jump at every sample.)
+    const along = (j: number) => (p.x - stage.xs[j]) * stage.dxs[j] + (p.z - stage.zs[j]) * stage.dzs[j];
+    const a = along(i);
+    const j = a >= 0 ? i + 1 : i - 1;
+    const b = j >= 0 && j < n && stage.xs[j] !== undefined ? along(j) : 0;
+    const f = b * a < 0 ? a / (a - b) : Math.abs(a);
     this.roadDir = stage.dxs[i] * sy + stage.dzs[i] * cy >= 0 ? 1 : -1;
-    return (this.roadS = this.clampS(stage, i + along));
+    return (this.roadS = this.clampS(stage, i + (a >= 0 ? f : -f)));
   }
 
   private clampS(stage: Stage, s: number): number {
