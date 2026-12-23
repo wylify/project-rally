@@ -19,7 +19,7 @@ import { odds, pick } from './worksLay';
 import type { Lay, Pad, WorksKind } from './worksLay';
 import { wayTime } from './worksRoute';
 import type { Way } from './worksRoute';
-import { fill, stock } from './worksSpaces';
+import { LANE, fill, stock } from './worksSpaces';
 
 /** Seconds a way past the markers may save before it is shut. */
 const SAVES = 1.7;
@@ -164,7 +164,8 @@ function doors(L: Lay, way: Way, on: number[]): Closed['halls'] {
         const [p, q] = [toLocal(b, way.xs[o], way.zs[o]), toLocal(b, way.xs[k], way.zs[k])];
         let best: SiteDoor | null = null;
         let bt = Infinity;
-        const half = way.hw[k] + 0.55;
+        // (Down in a basement as wide as the ramp to it: who comes along its wall meets no corner.)
+        const half = way.up[k] < -1 ? LANE : way.hw[k] + 0.55;
         const y = Math.abs(way.up[k]) < 0.25 ? 0 : way.up[k];
         for (const side of [0, 1, 2, 3] as const) {
           const along = side % 2 === 0;

@@ -54,6 +54,7 @@ import type { SitePlan, SiteRect, SiteSchedule } from './sites';
 import { postColliders, siteColliders } from './siteSolids';
 import { spansOf } from './worksSpans';
 import type { SiteKind } from './siteTypes';
+import { WorksCut } from './worksCut';
 import { FloorSurfaces } from './worksFloors';
 import { softened } from './worksGround';
 import type { SoftLand } from './worksGround';
@@ -1001,6 +1002,8 @@ export class Stage implements Track {
       }
     this.softs = S.map((s) => s.soft);
     for (const s of S) settleSite(s, (x, z) => this.softLand(x, z));
+    const cut = new WorksCut(S.flatMap((s) => s.works.areas));
+    this.worksCut = cut.none ? null : cut;
     // Built up as it is on them, nothing else is planned there. (Neither open land, where power lines
     // cross the road, nor the fringe with its billboards: industryDistricts.ts.)
     const f = this.fullness;
@@ -1092,6 +1095,8 @@ export class Stage implements Track {
     this.floorKinds = new FloorSurfaces(this.biome);
   }
   private floorKinds: FloorSurfaces | null = null;
+  /** Where the land is cut open over what the works have dug (for its picture only). */
+  worksCut: WorksCut | null = null;
 
   /** Does the road's sample i lie on (or fly over) the floors of a works? */
   onWorks(i: number): boolean {
@@ -3888,7 +3893,7 @@ export class Stage implements Track {
         t = this.onEnds(x, z, t, n, this.dist[idx]);
         // Tunnels run under a hill, entered along rock cuttings.
         if (hills.length) t = this.onHills(hills, x, z, t, n, this.dist[idx]);
-        // On a works the land lies under its floors, cut away where they run below it.
+        // On a works the land lies under its floors. (What is dug under it: worksCut.ts.)
         for (const site of this.sites) {
           if (!site.land || (x - site.land.mid.x) ** 2 + (z - site.land.mid.z) ** 2 > site.land.mid.r ** 2) continue;
           const y = site.land.under(x, z);
@@ -4126,6 +4131,11 @@ export class Stage implements Track {
     }
     let h = this.cellSample(this.height, x, z);
     if (Number.isNaN(h)) h = this.terrainRaw(x, z);
+    // (Down in a lane of the works: not the land behind its wall.)
+    if (this.worksCut && h > this.level + 0.9) {
+      const y = this.worksCut.beside(x, z, this.level);
+      if (!Number.isNaN(y)) return y;
+    }
     if (this.creekHost) {
       const c = creekHeightAt(this.creekHost, x, z);
       if (!Number.isNaN(c)) return c;

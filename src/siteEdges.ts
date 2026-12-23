@@ -74,7 +74,9 @@ export function edgesOf(w: SiteWorks): Edge[] {
       const [mx, mz, mt, mf] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (top[0] + top[1]) / 2, (foot[0] + foot[1]) / 2];
       const side = [1, -1].map((q) => ground(mx + n[0] * 0.9 * q, mz + n[1] * 0.9 * q, mt));
       const mid = (mt + mf) / 2;
-      const low = side[0] !== null && side[0] > mid ? -1 : side[1] !== null && side[1] > mid ? 1 : side[0] !== null ? 1 : side[1] !== null ? -1 : 0;
+      // (A floor at its foot on one side only: that is the low side, whatever lies over it. A tunnel's ground covers both.)
+      const footed = [1, -1].map((q) => w.areas.some((o) => insideOf(o.poly, mx + n[0] * 0.9 * q, mz + n[1] * 0.9 * q) && Math.abs(areaY(o, mx + n[0] * 0.9 * q, mz + n[1] * 0.9 * q) - mf) < 0.7));
+      const low = footed[0] !== footed[1] && mt - mf > 1 ? (footed[0] ? 1 : -1) : side[0] !== null && side[0] > mid ? -1 : side[1] !== null && side[1] > mid ? 1 : side[0] !== null ? 1 : side[1] !== null ? -1 : 0;
       const e: Edge = { a, b, L, d, n, top, foot, low, kind: s.kind, seed: w.style.seed * 77 + i * 13 + k, stairs: null };
       const h = mt - mf;
       const run = (h / 0.18) * 0.28;

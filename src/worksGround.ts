@@ -254,7 +254,7 @@ export class WorksLand {
     this.reach = Math.max(...this.rims, this.pits.length ? BRIM : 0);
     this.mid = { x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + this.reach };
     areas.forEach((a, k) => {
-      if ((a.level ?? 0) > 0) return;
+      if (a.level) return;
       const xs = a.poly.map((q) => q[0]);
       const zs = a.poly.map((q) => q[1]);
       for (let i = Math.floor((Math.min(...xs) - NEAR) / 10); i <= Math.floor((Math.max(...xs) + NEAR) / 10); i++)
@@ -297,7 +297,7 @@ export class WorksLand {
     return k ? h + (sum / k - h) * most : h;
   }
 
-  /** The highest a corner of the terrain at (x, z) may be to stay under the works' floors; Infinity away from them. */
+  /** The highest a corner of the terrain at (x, z) may be to stay under the works' floors on the ground; Infinity away from them. */
   under(x: number, z: number): number {
     let y = Infinity;
     for (const k of this.grid.get(Math.floor(x / 10) * 65536 + Math.floor(z / 10)) ?? []) {

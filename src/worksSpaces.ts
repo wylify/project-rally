@@ -17,6 +17,8 @@ import type { FloorKind, SiteBuilding } from './siteTypes';
 
 /** One storey up (m): room to drive under, floor included. */
 export const STOREY = 5.8;
+/** Half the width of a sunken lane between its walls (m). */
+export const LANE = 4.6;
 /** A deck's structure (m). */
 const THICK = 0.55;
 
@@ -1267,11 +1269,13 @@ function under(L: Lay, how: 'cutting' | 'basement' | 'tunnel'): boolean {
   const H = how === 'cutting' ? L.n(3.6, 4.4) : 5;
   const run = H / 0.135;
   const flat = how === 'cutting' ? L.n(12, 24) : how === 'basement' ? L.n(40, 66) : L.n(44, 90);
-  const half = how === 'basement' ? 6.5 : 4.6;
-  const len = 4 + run + flat + run + 4;
+  const half = LANE;
+  /** Level ground before the ramp: room for rails that lead a car on it. */
+  const v0 = 9;
+  const len = v0 + run + flat + run + 4;
   const rim = 4.6;
-  const lane = 4.6;
-  const [v1, v2] = [4 + run, 4 + run + flat];
+  const lane = LANE;
+  const [v1, v2] = [v0 + run, v0 + run + flat];
   const kind = yard(L);
   if (!L.claim(-lane - rim, 0, lane + rim, v1, -H - 0.6, 5.2) || !L.claim(-lane - rim, v2, lane + rim, len, -H - 0.6, 5.2)) return false;
   const deep: FloorKind = how === 'cutting' ? kind : pick(['slab', 'broken', 'slab', 'cinder'], L.r());
@@ -1293,12 +1297,12 @@ function under(L: Lay, how: 'cutting' | 'basement' | 'tunnel'): boolean {
   const sides = (a: number, b: number) => {
     for (const s of [-1, 1]) L.floorAt(L.rect(s * lane, a, s * (lane + rim), b), 0, kind, -1, 0);
   };
-  L.floorAt(L.rect(-lane, 0, lane, 4), 0, kind, -1, 0);
+  L.floorAt(L.rect(-lane, 0, lane, v0), 0, kind, -1, 0);
   L.floorAt(L.rect(-lane, len - 4, lane, len), 0, kind, -1, 0);
   sides(0, v1);
   sides(v2, len);
   L.call('ramp', text, 14, len);
-  L.ramp(-lane, 4, lane, v1, 0, -H, deep);
+  L.ramp(-lane, v0, lane, v1, 0, -H, deep);
   L.ramp(-lane, v2, lane, len - 4, -H, 0, deep);
   let inside = -1;
   if (how === 'basement') {
@@ -1319,18 +1323,25 @@ function under(L: Lay, how: 'cutting' | 'basement' | 'tunnel'): boolean {
   // (A basement is as wide as its house: its own walls hold the ground back.)
   const deepW = how === 'basement' ? W / 2 : half;
   L.floorAt(L.rect(-deepW, v1, deepW, v2), -H, deep, inside === -2 ? -1 : inside, -1);
-  // Its walls, from the floor up to the ground and a rail on top where it is open.
+  // Its walls, from the floor up to the ground and a rail on top where it is open: right on the edge. (Any shelf between them,
+  // and a car along the side rides up on it with two wheels while the ramp goes down under the others.)
+  const edge = lane - 0.14;
   const w = how === 'cutting' ? H : H - 0.3;
   for (const s of [-1, 1]) {
-    L.wall(EASE.map(([t]) => [s * lane, 4 + run * t]).filter((_, i) => i === 0 || i === EASE.length - 1) as [number, number][], [0, 0], [0, -H]);
+    L.wall(EASE.map(([t]) => [s * lane, v0 + run * t]).filter((_, i) => i === 0 || i === EASE.length - 1) as [number, number][], [0, 0], [0, -H]);
     L.wall([[s * lane, v2], [s * lane, len - 4]], [0, 0], [-H, 0]);
     if (how !== 'basement') L.wall([[s * half, v1], [s * half, v2]], [-H + w, -H + w], [-H, -H]);
-    const top: [number, number][][] = how === 'cutting' ? [[[s * (lane + 0.4), 3], [s * (lane + 0.4), len - 3]]] : [[[s * (lane + 0.4), 3], [s * (lane + 0.4), v1 - 0.2]], [[s * (lane + 0.4), v2 + 0.2], [s * (lane + 0.4), len - 3]]];
+    const top: [number, number][][] = how === 'cutting' ? [[[s * edge, v0 - 1], [s * edge, len - 3]]] : [[[s * edge, v0 - 1], [s * edge, v1 - 0.2]], [[s * edge, v2 + 0.2], [s * edge, len - 3]]];
     for (const q of top) L.line('rail', q);
+    // Nobody gets in behind the rail, to end up over the tunnel's mouth.
+    L.line('rail', [[s * edge, v0 - 1], [s * (lane + rim - 0.1), 0.4]]);
+    L.line('rail', [[s * edge, len - 3], [s * (lane + rim - 0.1), len - 0.4]]);
+    // Down there the walls lead to the way out, not to the corner beside it.
+    if (how === 'basement') for (const [v, w] of [[v1, 1], [v2, -1]]) L.line('rail', [[s * (lane + 0.1), v + w * 0.3], [s * (W / 2 - 0.3), v + w * Math.min(13, W / 2 - lane + 2)]], -H);
   }
   if (how === 'cutting') L.prop('bridge', 0, (v1 + v2) / 2, 2 * lane + 7, L.n(5, 8), 0.5, { y: 0.35 });
   else for (const v of [v1, v2]) L.line('concrete', [[-lane, v + (v === v1 ? -0.2 : 0.2)], [lane, v + (v === v1 ? -0.2 : 0.2)]], 0.0);
-  L.to(0, 4, 16, { hw: 3.7, up: 0 }).to(0, v1, 16, { up: -H });
+  L.to(0, v0, 16, { hw: 3.7, up: 0 }).to(0, v1, 16, { up: -H });
   if (how === 'basement') {
     // Between the piers that carry the floor above.
     const n = Math.max(2, Math.round(flat / 20));

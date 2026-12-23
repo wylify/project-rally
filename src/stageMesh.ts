@@ -4,6 +4,7 @@
 // (chevrons, bales, spectators behind tape), gantries and the sky dome.
 
 import { FineMesh, type FineCell } from './stonePaving';
+import { addCut, type CutCell } from './worksCut';
 import { hasLines, RoadLines, type LineRow } from './roadLines';
 import { addVistas } from './vistaMesh';
 import { addEnds } from './endsMesh';
@@ -1040,9 +1041,10 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     mix[n * 2 + 1] = m1;
   };
   /** The cells of block (bi, bj) drawn finer, if any (worked out once: neighbouring chunks ask too). */
-  const fineBlocks = new Map<number, (FineCell | null)[] | null>();
-  const fineOf = (bi: number, bj: number): (FineCell | null)[] | null => {
-    const F = stage.fineGround;
+  const fineBlocks = new Map<number, (FineCell | CutCell | null)[] | null>();
+  const fineOf = (bi: number, bj: number): (FineCell | CutCell | null)[] | null => {
+    // (Or cut open over what a works has dug.)
+    const F = stage.fineGround ?? stage.worksCut;
     if (!F) return null;
     const key = bj * bnx + bi;
     let l = fineBlocks.get(key);
@@ -1091,7 +1093,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       return steps[k];
     };
     const full: number[] = [];
-    const fine = stage.fineGround ? new FineMesh() : null;
+    const fine = stage.fineGround || stage.worksCut ? new FineMesh() : null;
     for (let j = cj; j < Math.min(cj + CHUNK, nz - 1); j += BLOCK) {
       for (let i = ci; i < Math.min(ci + CHUNK, nx - 1); i += BLOCK) {
         const bi = i / BLOCK;
@@ -1103,7 +1105,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
             const li = i - wi0 + (k % BLOCK);
             const lj = j - wj0 + Math.floor(k / BLOCK);
             const v = lj * lnx + li;
-            if (c) fine.add(c, stage.ox + (wi0 + li) * CELL, stage.oz + (wj0 + lj) * CELL, [v, v + 1, v + lnx, v + lnx + 1], grid);
+            if (c && 'pieces' in c) addCut(fine, c, stage.ox + (wi0 + li) * CELL, stage.oz + (wj0 + lj) * CELL, [v, v + 1, v + lnx, v + lnx + 1], grid);
+            else if (c) fine.add(c, stage.ox + (wi0 + li) * CELL, stage.oz + (wj0 + lj) * CELL, [v, v + 1, v + lnx, v + lnx + 1], grid);
           });
         blockTriangles(full, lnx, i - wi0, j - wj0, Math.min(BLOCK, nx - 1 - i), Math.min(BLOCK, nz - 1 - j), stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)], own ? (p, q) => !!own[(q - j + wj0) * BLOCK + p - i + wi0] : undefined);
       }
