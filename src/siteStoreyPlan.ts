@@ -316,34 +316,33 @@ function lamps(p: SitePlan, levels: Level[]): void {
       }
   });
   // Nobody lights a ruin, but the rally sets up lamps on poles by its way, left and right in turn;
-  // in a basement too, where ramps have left no room for a lamp on the ceiling.
-  if (b.look === 'ruin' || b.basement)
-    for (const l of lanesOf(b)) {
-      let gone = 5;
-      let side = 1;
-      for (let i = 0; i + 1 < l.pts.length; i++) {
-        const [a, c] = [l.pts[i], l.pts[i + 1]];
-        const L = Math.hypot(c.x - a.x, c.z - a.z) || 1;
-        for (; gone < L; gone += b.basement ? 6 : 12) {
-          const t = gone / L;
-          const y0 = a.y + (c.y - a.y) * t;
-          const k = levelAt(b, y0);
-          const deep = levels[k].y < -0.5;
-          if ((!deep && b.look !== 'ruin') || Math.abs(levels[k].y - y0) > 0.3) continue;
-          for (const e of [side, -side]) {
-            const o = e * (a.half + (c.half - a.half) * t + 1);
-            const [x, z] = [a.x + (c.x - a.x) * t + ((c.z - a.z) / L) * o, a.z + (c.z - a.z) * t - ((c.x - a.x) / L) * o];
-            const y = Math.min(y0 + 4.9, levels[k].top - 0.45, b.h - 0.5);
-            if (Math.abs(x) > b.w / 2 - 0.9 || Math.abs(z) > b.d / 2 - 0.9 || inLanes(b, x, z, y0, y, 0.4) || overHole(b, k, x, z, 0.4) || nearSpiral(b, x, z, y0, y, 0.3) || p.hung!.some((q) => Math.hypot(q.x - x, q.z - z) < (deep ? 6.5 : 5) && q.level === k)) continue;
-            if (b.decks.some((d) => onDeck(d, x, z, 0.4) && Math.min(d.y0, d.y1) < y + 0.3 && Math.max(d.y0, d.y1) > y0 - 0.2) || p.inside.some((q) => q.solid && Math.hypot(q.x - x, q.z - z) < Math.min(q.w, q.d) / 2 + 0.4 && Math.abs(q.y - y0) < 1)) continue;
-            p.hung!.push({ x, y, z, top: y0, level: k, pole: true });
-            side = -e;
-            break;
-          }
+  // elsewhere too, where ramps or roof glass have left no room for a lamp overhead.
+  for (const l of lanesOf(b)) {
+    let gone = 5;
+    let side = 1;
+    for (let i = 0; i + 1 < l.pts.length; i++) {
+      const [a, c] = [l.pts[i], l.pts[i + 1]];
+      const L = Math.hypot(c.x - a.x, c.z - a.z) || 1;
+      for (; gone < L; gone += b.look === 'ruin' && !b.basement ? 12 : 6) {
+        const t = gone / L;
+        const y0 = a.y + (c.y - a.y) * t;
+        const k = levelAt(b, y0);
+        if (Math.abs(levels[k].y - y0) > 0.3) continue;
+        const apart = levels[k].y < -0.5 ? 6.5 : b.look === 'ruin' ? 5 : 9.5;
+        for (const e of [side, -side]) {
+          const o = e * (a.half + (c.half - a.half) * t + 1);
+          const [x, z] = [a.x + (c.x - a.x) * t + ((c.z - a.z) / L) * o, a.z + (c.z - a.z) * t - ((c.x - a.x) / L) * o];
+          const y = Math.min(y0 + 4.9, levels[k].top - 0.45, b.h - 0.5);
+          if (Math.abs(x) > b.w / 2 - 0.9 || Math.abs(z) > b.d / 2 - 0.9 || inLanes(b, x, z, y0, y, 0.4) || overHole(b, k, x, z, 0.4) || nearSpiral(b, x, z, y0, y, 0.3) || p.hung!.some((q) => Math.hypot(q.x - x, q.z - z) < apart && q.level === k)) continue;
+          if (b.decks.some((d) => onDeck(d, x, z, 0.4) && Math.min(d.y0, d.y1) < y + 0.3 && Math.max(d.y0, d.y1) > y0 - 0.2) || p.inside.some((q) => q.solid && Math.hypot(q.x - x, q.z - z) < Math.min(q.w, q.d) / 2 + 0.4 && Math.abs(q.y - y0) < 1)) continue;
+          p.hung!.push({ x, y, z, top: y0, level: k, pole: true });
+          side = -e;
+          break;
         }
-        gone -= L;
       }
+      gone -= L;
     }
+  }
   p.lamps = p.hung!.map((q) => [q.x, q.y, q.z]);
 }
 

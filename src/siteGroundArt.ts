@@ -108,9 +108,9 @@ function spot(k: number, u: number, v: number, x: number, y: number, w: number[]
     case 11: { // Tarmac, patched and sealed.
       let c = mul(hex(0x5c5d60), 1 + soft * 0.5 + grit * 0.22);
       const p = pnoise(Math.floor(u * 5), Math.floor(v * 4), 5, 9, 4);
-      if (p > 0.72) c = mul(c, 0.8);
+      if (p > 0.72) c = mul(c, 0.87);
       const crack = ridged(u, v, 4, 33, 4);
-      if (crack > 0.84) c = mul(c, 0.6);
+      if (crack > 0.875) c = mul(c, 0.72);
       return c;
     }
     case 12: { // Old boards, oiled dark, nailed.
