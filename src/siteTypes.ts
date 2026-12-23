@@ -6,7 +6,8 @@
 
 export type SiteKind =
   | 'steelworks' | 'brickworks' | 'scrapyard' | 'modern' | 'ruin' | 'railyard'
-  | 'terminal' | 'drydock' | 'brickquay' | 'ship';
+  | 'foundry' | 'power' | 'cement' | 'mill' | 'sawmill' | 'warehouse' | 'quarry'
+  | 'terminal' | 'drydock' | 'brickquay' | 'ship' | 'fishhall' | 'silos' | 'boatyard';
 
 export type BuildingLook = 'brick' | 'steel' | 'concrete' | 'modern' | 'ruin';
 export type SiteRoof = 'gable' | 'monitor' | 'saw' | 'flat';
@@ -74,5 +75,101 @@ export interface SiteBuilding {
   fires?: [number, number, number, number][];
   /** Nothing leans on it or stands around it: only the building itself. */
   plain?: boolean;
+  /** A floor below the ground floor, this far down (m). Openings in the ground floor are `holes` at y 0. */
+  basement?: number;
+  /** Openings in a deck, an upper storey's floor or the ground floor at height `y`: the car may drop through where `drop`. */
+  holes?: { x: number; z: number; w: number; d: number; y: number; drop: boolean }[];
+  /** Winding ramps: middle, radius of the centre line, half width, heights, where they start (rad, 0 = +z) and how far they turn (+ left). */
+  spirals?: SiteSpiral[];
+  /** What its floors are made of; the ground floor first, then by height. */
+  floors?: { y: number; kind: FloorKind }[];
   seed: number;
+}
+
+export interface SiteSpiral {
+  x: number;
+  z: number;
+  r: number;
+  half: number;
+  y0: number;
+  y1: number;
+  from: number;
+  turn: number;
+}
+
+// ---------------------------------------------------------------- generated works (plan v2)
+// A works has no road drawn through it: its ground is one floor per area, the
+// way is shown by what stands along it, and worn faintly into the floor.
+// All in world metres once a site is set down, in its own frame before.
+
+export type FloorKind =
+  | 'slab' | 'polished' | 'broken' | 'gravel' | 'cinder' | 'dirt' | 'sand' | 'coal' | 'plate' | 'grating' | 'cobbles' | 'tarmac';
+
+/** A piece of ground of one kind, level or evenly sloping: height at (x, z) is y + gx (x - x0) + gz (z - z0), (x0, z0) its first corner. */
+export interface SiteArea {
+  id: number;
+  /** Corners, anticlockwise from above. Areas of one height share edges and do not overlap. */
+  poly: [number, number][];
+  y: number;
+  gx: number;
+  gz: number;
+  kind: FloorKind;
+  /** What lies on it here and there: round spots, `k` 0-1 how much. */
+  films: { kind: 'oil' | 'water' | 'dust'; x: number; z: number; r: number; k: number }[];
+  /** In a building (its id) or in the open (-1): dry in rain, lit from inside. */
+  inside: number;
+}
+
+/** The edge between two heights of ground: from one level down to the other. */
+export interface SiteStep {
+  pts: [number, number][];
+  /** Heights over and under it, at the first and the last point. */
+  top: [number, number];
+  foot: [number, number];
+  kind: 'wall' | 'bank' | 'rock';
+}
+
+/** What closes off or lines the way. `solid`: stops the car; the others tear or fly. */
+export interface SiteMarker {
+  kind: 'tape' | 'cones' | 'plastic' | 'concrete' | 'rail' | 'tires' | 'board';
+  pts: [number, number, number][];
+  solid: boolean;
+}
+
+/** Things that fly or break when hit. `n`: how many stand together. */
+export interface SiteLoose {
+  kind: 'pallets' | 'barrels' | 'boxes' | 'partition' | 'crates' | 'sacks';
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  n: number;
+  seed: number;
+}
+
+/** Something at work beside or above the way, never in it: moves between its two ends, or stays (`to` null). */
+export interface SiteMachine {
+  kind: 'crane' | 'grab' | 'conveyor' | 'sparks' | 'steam' | 'pour' | 'press' | 'fan';
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  w: number;
+  d: number;
+  h: number;
+  to: [number, number, number] | null;
+  seed: number;
+}
+
+/** What the generator hands over for one works, besides its buildings, props and tracks. */
+export interface SiteWorks {
+  areas: SiteArea[];
+  steps: SiteStep[];
+  markers: SiteMarker[];
+  loose: SiteLoose[];
+  machines: SiteMachine[];
+  /** The driven line, for faint wear: x, y, z and how strongly (0-1). */
+  wear: [number, number, number, number][];
+  /** Which kinds of marker, colours and age this works uses. */
+  style: { markers: SiteMarker['kind'][]; care: number; seed: number };
 }
