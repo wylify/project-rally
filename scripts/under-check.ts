@@ -77,6 +77,10 @@ for (const build of stages) {
           if (q < d && st.ys[i] < Math.max(...e.top) - 0.5 && st.ys[i] > foot - 1.5) [d, near] = [q, i];
         }
         if (near < 0) continue;
+        // (The flank of the ramp the way itself is on: it faces the dock beside, not the way over it.)
+        let own = a;
+        for (let i = a - 12; i <= b + 12; i++) if (Math.hypot(st.xs[i] - mx, st.zs[i] - mz) < Math.hypot(st.xs[own] - mx, st.zs[own] - mz)) own = i;
+        if (s.harbor && Math.abs(st.ys[own] - (e.top[0] + e.top[1]) / 2) < 0.6) continue;
         walls++;
         const side = Math.sign((st.xs[near] - mx) * e.n[0] + (st.zs[near] - mz) * e.n[1]);
         if (e.low && e.low !== side) add('wall faces away from the way', at(near));

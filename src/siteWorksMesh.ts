@@ -273,7 +273,8 @@ export class WorksMesh {
   /** Whether the building with this id draws its own floors. */
   private floors(id: number): boolean {
     const b = this.byId.get(id);
-    return !!b && isWorks(b);
+    // (Under a passage of containers lies the yard's own paving.)
+    return !!b && b.type !== 'boxhall' && isWorks(b);
   }
 
   private ground(p: Patch, only: (x: number, z: number) => boolean): void {

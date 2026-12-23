@@ -148,9 +148,10 @@ function ribs(F: Front): boolean {
     L.line('concrete', [[u + s * 4.8, lead - 0.5], [u + s * 8.5, lead - 3]]);
   }
   L.good('luff', u + 17, lead + d * L.n(0.3, 0.7), 7, 30, 7, Math.PI / 2 + L.n(-0.6, 0.6));
-  partsOf(F, -F.I + 2, 1, u - 11, V - 1);
-  partsOf(F, u + 25, 1, F.W - 15, V - 1);
-  partsOf(F, u + 11, lead + d + 4, u + 23, V - 1);
+  // (Clear of the way in and out as well, which come from the side.)
+  partsOf(F, -F.I + 2, 1, Math.min(u - 11, -7), V - 1);
+  partsOf(F, Math.max(u + 25, 8), 1, F.W - 15, V - 1);
+  partsOf(F, Math.max(u + 11, 7), lead + d + 4, u + 23, V - 1);
   L.line('concrete', [[F.W - 15, V / 2], [F.W - 0.5, V / 2]]);
   return F.leave(out, V);
 }

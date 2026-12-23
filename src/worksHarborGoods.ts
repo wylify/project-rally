@@ -41,3 +41,11 @@ export const harborSolids = (g: Sized): SolidPart[] | null => PARTS[g.k]?.(g) ??
 
 /** Lying low, but seen from afar all the same. */
 export const FAR_GOODS = new Set(['boxes', 'barge', 'craneway', 'dockgate', 'ferry', 'ferryin', 'dinghy']);
+
+/** Pools of light under it at night: u, v, how wide (m), how bright. */
+export function floodOf(g: Sized): [number, number, number, number][] {
+  if (g.k === 'sts') return [[0, 0, 22, 1], [g.w / 2 + 1, 0, 14, 0.7]];
+  if (g.k === 'booths') return boothsOf(g.w).filter((_, i) => i % 2 === 0).map((u) => [u + 4, 0, 12, 0.8]);
+  if (g.k === 'hull') return [[-g.w / 2 - 5, 0, 15, 0.8], [g.w / 2 + 5, 0, 15, 0.8], [0, g.d / 2 + 6, 15, 0.9]];
+  return [];
+}

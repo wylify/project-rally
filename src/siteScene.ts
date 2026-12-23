@@ -32,7 +32,7 @@ import type { SiteGood } from './siteYard';
 import type { Stage } from './stage';
 import { WorksMesh, worksSample } from './siteWorksMesh';
 import { knock } from './knock';
-import { FAR_GOODS } from './worksHarborGoods';
+import { FAR_GOODS, floodOf } from './worksHarborGoods';
 
 /** Side of a patch (m), and how far its fine part is drawn. */
 const PATCH = 120;
@@ -460,6 +460,11 @@ class Drawer {
     sk.light = dec.light = null;
     sk.at();
     dec.at();
+    // (Floodlights of cranes and check-ins.)
+    for (const [u, v, size, k] of floodOf(g)) {
+      const q = toWorldAt(g, u, v);
+      this.pool(q.x, g.y + 0.075, q.z, size, (this.env.wet ? 1.9 : 0.8) * k);
+    }
     if (g.k === 'mast') {
       const q = toWorldAt(g, 0, 3.4);
       // (Wet ground swallows light, pale dry concrete throws it back.)

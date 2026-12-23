@@ -353,7 +353,7 @@ function through(F: Front, store: boolean): boolean {
   if (far < 30 || (dir < 0 && F.I < far + 9)) return false;
   // Where the stores begin and end, as u.
   const [p, q] = F.street ? [STREET, F.W - STRIP] : [to + STREET, F.W - STRIP];
-  const r = L.n(8.6, 10.4);
+  const r = store ? L.n(10, 11.4) : L.n(8.6, 10.4);
   const lane = store ? L.n(8.5, 11) : 5;
   const a = L.n(17, 24) + lane - 5;
   const V = a + lane + L.n(14, 24);
@@ -366,7 +366,8 @@ function through(F: Front, store: boolean): boolean {
   F.ground(V, F.kind, [], 'chain');
   if (b) L.on = b.p;
   L.to(0, 3, 14, { hw: 3.7 });
-  L.to(0, a, r, { hw: 3.4 });
+  // (Wide at the doors: the camera comes round the corner after the car.)
+  L.to(0, a, r, { hw: store ? 4 : 3.4 });
   if (store) L.call('hall', 'THROUGH STORE', 12, deep);
   // Over its raised floor: a ramp up inside the door, one down before the next.
   const H = store && deep > 21 && L.r() < 0.75 ? L.n(0.95, 1.25) : 0;
@@ -392,11 +393,11 @@ function through(F: Front, store: boolean): boolean {
       }
     });
     const seq: [number, number][] = [[u0, 0], [u0 + run, H], [u1 - run, H], [u1, 0]];
-    for (const [u, up] of dir > 0 ? seq : seq.reverse()) L.to(u, a, 12, { up, hw: 3.3 });
+    for (const [u, up] of dir > 0 ? seq : seq.reverse()) L.to(u, a, 12, { up, hw: 3.6 });
   } else if (store) {
     for (const s of [-1, 1]) if (lane > 8) for (let u = p + 5; u < q - 4; u += L.n(5, 8)) L.good(pick(['crates', 'drums', 'pallets', 'spools'], L.r()), u, a + s * (lane - 1.6), 2.6, 1.5, 1.6);
   }
-  L.to(to, a, r, { up: 0, hw: 3.4 });
+  L.to(to, a, r, { up: 0, hw: store ? 4 : 3.4 });
   L.to(to, V - 2, 14, { hw: 3.7 });
   // Stores beside the gap, the street's far side, and whatever is left of street and strip shut off.
   const gap = store ? lane : 5;
