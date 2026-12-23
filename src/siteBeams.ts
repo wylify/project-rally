@@ -13,6 +13,8 @@ import { ROAD_LIFT } from './ground';
 import { carLights, retroUniforms, roadRim } from './retro';
 import { CELL, lanesOf, roofPoint } from './siteKitPlan';
 import type { SitePlan } from './siteKitPlan';
+import { isWorks } from './siteLevels';
+import { landFloors, lampCones, reach } from './siteStoreys';
 import { add, cross, dot, len, norm, sub } from './siteSkin';
 import type { V } from './siteSkin';
 import { TH, wallFrame } from './siteShell';
@@ -70,6 +72,14 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
   const patches: Patch[] = [];
   const { b } = p;
   const [hw, hd] = [b.w / 2 - TH, b.d / 2 - TH];
+  const works = isWorks(b);
+  if (works) {
+    const q = lampCones(p, env, hw, hd);
+    beams.push(...q.beams);
+    patches.push(...q.patches);
+    if (env.night || env.dull) return { beams, patches };
+  }
+  const fixed = beams.length;
   if (env.night || env.dull) {
     // Hanging lamps throw soft cones; by day in dull weather only a hint of them.
     const k = env.night ? 1 : 0.35;
@@ -109,6 +119,7 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
       const [x, z] = [o[0] - S[0] * td, o[2] - S[2] * td];
       if (Math.abs(x - g.x) < g.w / 2 && Math.abs(z - g.z) < g.d / 2 && g.y0 === g.y1) [t, hit, lift] = [td, [0, 1, 0], 0.05];
     }
+    if (works) ({ t, n: hit } = reach(p, o, S, hw, hd));
     if (t < 1.2) return;
     const end = add(o, S, -t);
     beams.push({ c: o, u, v, d: add([0, 0, 0], S, -t), k: k * Math.min(1, 0.35 + face) });
@@ -117,7 +128,7 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
     const [pu, pv] = [flat(u), flat(v)];
     const kk = Math.min(1, 9 / (len(pu) * len(pv) + 1));
     patches.push({ c: add(end, hit, lift), u: pu, v: pv, n: hit, k: k * (0.75 + 0.9 * kk) * (hit[1] ? 1 : 0.7), lamp: false,
-      pieces: land(p, [add(add(o, u, -1), v, -1), add(add(o, u), v, -1), add(add(o, u), v), add(add(o, u, -1), v)], flow, o[1], hw, hd, frameOf(o, u, v, flow)) });
+      pieces: (works ? landFloors : land)(p, [add(add(o, u, -1), v, -1), add(add(o, u), v, -1), add(add(o, u), v), add(add(o, u, -1), v)], flow, o[1], hw, hd, frameOf(o, u, v, flow)) });
   };
   const D = roofPoint(p, 1, 0, 0);
   const A = roofPoint(p, 0, 0, 1);
@@ -140,13 +151,13 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
   for (const w of p.walls) {
     const f = wallFrame(b.w, b.d, w.side);
     const open = (u0: number, u1: number, y0: number, y1: number, k: number) => cast(f.at((u0 + u1) / 2, (y0 + y1) / 2, -TH), add([0, 0, 0], f.r, ((u1 - u0) / 2) * 0.9), [0, ((y1 - y0) / 2) * 0.9, 0], f.n, k);
-    for (const q2 of w.cells) if (q2.y1 > 3) open(q2.u0, q2.u1, q2.y0, q2.y1, 0.6);
+    for (const q2 of w.cells) if (q2.y1 > 3 && !(works && w.cells.length > 40 && (q2.u0 + q2.y0) % 3 < 1.4)) open(q2.u0, q2.u1, q2.y0, q2.y1, 0.6);
     for (const h of w.holes) if (!h.door || h.door.road) open(h.u0, h.u1, Math.max(0.2, h.y0), h.y1, h.door ? 0.5 : 0.8);
   }
   // Only the strongest when there are too many, spread over the hall.
   const size = (m: Beam) => m.k * len(cross(m.u, m.v)) * (m.v[1] > 0 && Math.abs(m.u[1]) < 1e-6 && Math.hypot(m.v[0], m.v[2]) < 1e-6 ? 0.45 : 1);
-  if (beams.length > MOST) {
-    const keep = beams.map((m, i) => [size(m), i]).sort((x, y) => y[0] - x[0]).slice(0, MOST).map((x) => x[1]).sort((x, y) => x - y);
+  if (beams.length - fixed > MOST) {
+    const keep = beams.map((m, i) => [i < fixed ? 1e9 : size(m), i]).sort((x, y) => y[0] - x[0]).slice(0, MOST + fixed).map((x) => x[1]).sort((x, y) => x - y);
     return { beams: keep.map((i) => beams[i]), patches: keep.map((i) => patches[i]) };
   }
   return { beams, patches };
@@ -470,6 +481,8 @@ export function lampMaterial(): THREE.ShaderMaterial {
  * ribbon brings the road up to their light instead.
  */
 export function laneShade(p: SitePlan, env: SiteEnv, light: (q: V, n: V) => V): THREE.Mesh[] {
+  // (No road is laid through a building with floors of its own.)
+  if (isWorks(p.b)) return [];
   return lanesOf(p.b).map((l) => shadeOf(p.b, l.pts, env, light)).filter((m) => m !== null);
 }
 

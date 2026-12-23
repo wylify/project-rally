@@ -20,13 +20,19 @@ import { siteAtlas, siteSheet } from './siteArt';
 import { beamMeshes, beamsOf, laneShade, lightBeams } from './siteBeams';
 import type { Patch } from './siteBeams';
 import { drawDecks, drawItems, drawLamps, drawStructure } from './siteInside';
+import { Ground } from './siteGround';
 import { CELL, roofPoint, sitePlan } from './siteKitPlan';
-import type { SitePlan } from './siteKitPlan';
+import type { Item, SitePlan } from './siteKitPlan';
+import { SLAB, isWorks, levelsOf, openingsIn } from './siteLevels';
 import { TH, drawFloor, drawRoof, drawWalls, wallFrame } from './siteShell';
 import type { SiteEnv } from './siteShell';
 import { Skin, len } from './siteSkin';
 import type { LightAt, V } from './siteSkin';
-import type { SiteBuilding } from './siteTypes';
+import { drawFloors, drawHung, drawStoreys, inlaysOf, lampOn, roomAt } from './siteStoreys';
+import type { Inlay } from './siteStoreys';
+import './siteTypeItems';
+import type { SiteArea, SiteBuilding } from './siteTypes';
+import { areaOf } from './sunPatches';
 
 export type { SiteEnv };
 export { siteSolids, sitePlan } from './siteKitPlan';
@@ -106,7 +112,11 @@ export interface Lamp {
 /** The light inside a building at a point with a normal, in its own frame. */
 export function indoorLight(p: SitePlan, env: SiteEnv, patches: Patch[]): LightAt {
   const { b } = p;
-  const L: Lamp[] = [];
+  const works = isWorks(b);
+  // In a building with floors every storey has a list of its own: nothing shines through a slab.
+  const levels = levelsOf(b);
+  const lists: Lamp[][] = levels.map(() => []);
+  const L = { push: (l: Lamp) => lists[works ? roomAt(b, l.p[1]) : 0].push(l) };
   const sky = skyIn(env);
   const push = (q: V, d: V, area: number, c: V, k: number) => L.push({ p: q, d, c: [c[0] * area * k, c[1] * area * k, c[2] * area * k], r2: area * 0.5 + 3 });
   // Roof glass and holes, two bays to a light in long halls.
@@ -138,16 +148,53 @@ export function indoorLight(p: SitePlan, env: SiteEnv, patches: Patch[]): LightA
       const area = Math.min(40, 4 * Math.abs(len(q.u) * len(q.v)));
       push([q.c[0] + q.n[0] * 0.4, q.c[1] + q.n[1] * 0.4, q.c[2] + q.n[2] * 0.4], q.n, area * q.k, env.sun, 0.075);
     }
-  if (env.night || env.dull) for (const [x, y, z] of p.lamps) L.push({ p: [x, y - 0.1, z], d: [0, -1, 0], c: env.night ? [44, 34, 21] : [9, 7.4, 5.2], r2: 8 });
+  if (works)
+    for (const h of p.hung ?? []) {
+      if (!lampOn(p, env, h.level)) continue;
+      // Under a low ceiling a lamp is close: weaker and wider. By day it only fills in what the windows leave.
+      const low = levels[h.level].top < Infinity;
+      const k = env.night ? (low ? 0.62 : 1) : env.dull ? (low ? 0.42 : 0.24) : levels[h.level].y < -0.5 ? 0.5 : 0.34;
+      L.push({ p: [h.x, h.y - 0.1, h.z], d: [0, -1, 0], c: [44 * k, 34.5 * k, 22 * k], r2: low ? 7 : 8 });
+    }
+  else if (env.night || env.dull) for (const [x, y, z] of p.lamps) L.push({ p: [x, y - 0.1, z], d: [0, -1, 0], c: env.night ? [44, 34, 21] : [9, 7.4, 5.2], r2: 8 });
   // Fire.
   for (const i of p.inside) {
-    if (i.k === 'furnace') L.push({ p: [i.x + Math.sin(i.rot) * (i.d / 2 + 0.5), 1.6, i.z + Math.cos(i.rot) * (i.d / 2 + 0.5)], d: [Math.sin(i.rot), 0.1, Math.cos(i.rot)], c: [15, 6, 1.6], r2: 5 });
+    const glow = GLOW[i.k];
+    if (glow && works) {
+      const [c, s2] = [Math.cos(i.rot), Math.sin(i.rot)];
+      for (const [u, v, w, r, g, bl] of glow(i)) L.push({ p: [i.x + u * c + w * s2, i.y + v, i.z - u * s2 + w * c], d: [0, 0, 0], c: [r, g, bl], r2: 4 });
+    } else if (i.k === 'furnace') L.push({ p: [i.x + Math.sin(i.rot) * (i.d / 2 + 0.5), i.y + 1.6, i.z + Math.cos(i.rot) * (i.d / 2 + 0.5)], d: [Math.sin(i.rot), 0.1, Math.cos(i.rot)], c: [15, 6, 1.6], r2: 5 });
     else if (i.k === 'ladle') L.push({ p: [i.x, i.y + i.h + 0.4, i.z], d: [0, 0, 0], c: [15, 6.4, 1.8], r2: 5 });
-    else if (i.k === 'mill') L.push({ p: [i.x, 1.8, i.z], d: [0, 0, 0], c: [6, 2.2, 0.6], r2: 4 });
+    else if (i.k === 'mill') L.push({ p: [i.x, i.y + 1.8, i.z], d: [0, 0, 0], c: [6, 2.2, 0.6], r2: 4 });
   }
   for (const [x, y, z, k] of b.fires ?? []) L.push({ p: [x, y, z], d: [0, 0, 0], c: [30 * k, 12.5 * k, 3.4 * k], r2: 9 });
-  return lightOf(env, L);
+  if (!works) return lightOf(env, lists[0]);
+  // From the roof down: each opening gives the floor below it what light there is on the floor it is in.
+  const at: ((q: V, n: V) => V)[] = [];
+  for (let i = levels.length - 1; i >= 0; i--) {
+    for (const o of i + 1 < levels.length ? openingsIn(b, i + 1) : []) {
+      const [x, z] = o.pts.reduce((m, q) => [m[0] + q[0] / o.pts.length, m[1] + q[1] / o.pts.length], [0, 0]);
+      const a = Math.min(30, Math.abs(areaOf(o.pts)));
+      const c = at[i + 1]([x, o.y + 1.5, z], [0, 1, 0]);
+      lists[i].push({ p: [x, o.y - SLAB, z], d: [0, -1, 0], c: [c[0] * a * 0.24, c[1] * a * 0.24, c[2] * a * 0.24], r2: a * 0.5 + 3 });
+    }
+    // What comes from all round: little under a floor, next to nothing in a basement.
+    const roof = levels[i].top === Infinity;
+    at[i] = lightOf(env, lists[i], levels[i].y < -0.5 ? 0.3 : roof ? 1 : 0.72);
+  }
+  return (q, n) => at[roomAt(b, q[1])](q, n);
 }
+
+/** Things that glow, of the types' own machines: spots in their frames (across, up, forward) and how strongly, in red, green and blue. */
+const GLOW: Record<string, (i: Item) => [number, number, number, number, number, number][]> = {
+  billets: () => [[0, 1.4, 0, 6, 2.3, 0.6]],
+  mould: (i) => (i.seed % 5 < 2 ? [[0, 1.2, 0, 2.4, 1, 0.3]] : []),
+  cupola: (i) => [[0, 1.6, i.d / 2 + 0.4, 12, 5, 1.4]],
+  boilerwall: (i) => [[-i.w * 0.25, 1.5, i.d / 2 + 0.3, 8, 3.4, 0.9], [i.w * 0.25, 1.5, i.d / 2 + 0.3, 8, 3.4, 0.9]],
+  kilntube: (i) => [[-i.w / 2 - 0.6, i.h - 2.4, 0, 12, 5, 1.5]],
+  glassfurnace: (i) => [0, 1, 2, 3].map((k) => [Math.cos(k * 1.5708) * (i.w * 0.4 + 0.7), 1.8, Math.sin(k * 1.5708) * (i.w * 0.4 + 0.7), 8.5, 4.6, 1.5]),
+  lehr: (i) => [[-i.w / 2 - 0.4, 1.1, 0, 5, 2.1, 0.6]],
+};
 
 /** The light of the sky as it gets indoors. */
 export const skyIn = (env: SiteEnv): V => (env.night ? [env.ambient[0] * 0.8, env.ambient[1] * 0.8, env.ambient[2] * 0.9] : [env.ambient[0] + env.sun[0] * 0.18, env.ambient[1] + env.sun[1] * 0.18, env.ambient[2] + env.sun[2] * 0.18]);
@@ -157,9 +204,9 @@ const LIGHT_CELL = 6;
 const LIGHT_LEAST = 0.012;
 
 /** Light at a point from a list of openings, lamps and fires, with a little from everywhere. Lamps far off count once for a whole cell. */
-export function lightOf(env: SiteEnv, L: Lamp[]): (q: V, n: V) => V {
+export function lightOf(env: SiteEnv, L: Lamp[], all = 1): (q: V, n: V) => V {
   const sky = skyIn(env);
-  const base = env.night ? 0.32 : 0.42;
+  const base = (env.night ? 0.32 : 0.42) * all;
   // Ten numbers a lamp: place, direction, colour, softness.
   const A = new Float64Array(L.flatMap((l) => [...l.p, ...l.d, ...l.c, l.r2]));
   const cells = new Map<number, { near: Int32Array; far: V }>();
@@ -232,7 +279,7 @@ export interface Smoke {
 }
 
 /** Draws one level of detail into two skins, in the building's own frame. */
-export function drawSite(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Skin, light: LightAt, smoke: Smoke[] = []): void {
+export function drawSite(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Skin, light: LightAt, smoke: Smoke[] = [], floors?: { ground: Ground; inlays: Inlay[] }): void {
   const p = sitePlan(b);
   // Buildings nobody drives through are not looked into: no inside at all.
   const open = b.lane !== null || b.doors.some((d) => d.road) || b.look === 'ruin';
@@ -240,7 +287,16 @@ export function drawSite(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, d
   drawWalls(p, sk, dec, env, lod, inner);
   drawRoof(p, sk, env, lod, inner);
   const pen = { p, sk, dec, env, light: inner, smoke };
-  if (inner && lod < 2) {
+  if (inner && lod < 2 && isWorks(b)) {
+    if (floors) drawFloors(pen, floors.ground, floors.inlays, lod === 0);
+    drawStoreys(pen, lod === 0);
+    drawDecks(pen, lod === 0);
+    if (lod === 0) {
+      drawStructure(pen);
+      drawHung(pen);
+      drawItems(pen, p.inside, true);
+    } else drawItems(pen, p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low), true);
+  } else if (inner && lod < 2) {
     drawFloor(p, sk, inner, lod);
     drawDecks(pen, lod === 0);
     if (lod === 0) {
@@ -250,8 +306,11 @@ export function drawSite(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, d
     } else drawItems(pen, p.inside.filter((i) => i.solid && i.h > 2 && !env.low), true);
   }
   // Far off only what makes the outline.
-  drawItems(pen, lod === 0 ? p.outside : p.outside.filter((i) => (lod === 1 ? i.h > 2.4 : i.k === 'stack' || i.k === 'annex' || (i.k === 'tree' && i.seed % 2 === 0))), false);
+  drawItems(pen, lod === 0 ? p.outside : p.outside.filter((i) => (lod === 1 ? i.h > 2.4 : TALL.has(i.k) || (i.k === 'tree' && i.seed % 2 === 0))), false);
 }
+
+/** What still counts in a building's outline far off. */
+const TALL = new Set(['stack', 'annex', 'coalbridge', 'preheater', 'silo', 'headhouse', 'stairtower', 'cone', 'kilnout', 'rooftube', 'icetower', 'sawcyclone', 'watertank', 'boilerhouse', 'dome', 'dryshed', 'burner']);
 
 /** One building with its levels of detail; add `group` to the scene and call `update` once a frame. */
 export class SiteMesh {
@@ -264,7 +323,11 @@ export class SiteMesh {
   private readonly light: LightAt;
   private readonly beams: THREE.Mesh[];
 
-  constructor(readonly b: SiteBuilding, private readonly env: SiteEnv) {
+  private readonly inlays: Inlay[];
+
+  /** `areas`: ground of the works lying in it (those with its id as `inside`), for buildings with `floors`. */
+  constructor(readonly b: SiteBuilding, private readonly env: SiteEnv, areas: SiteArea[] = []) {
+    this.inlays = isWorks(b) ? inlaysOf(b, areas) : [];
     const p = sitePlan(b);
     const { beams, patches } = b.lane || b.look === 'ruin' || b.doors.some((d) => d.road) ? beamsOf(p, env, b.rot) : { beams: [], patches: [] };
     this.light = indoorLight(p, env, patches);
@@ -289,9 +352,11 @@ export class SiteMesh {
 
   private build(lod: number, smoke: Smoke[] = []): THREE.Group {
     const [sk, dec] = [new Skin(), new Skin()];
-    drawSite(this.b, this.env, lod, sk, dec, this.light, smoke);
+    const ground = new Ground();
+    drawSite(this.b, this.env, lod, sk, dec, this.light, smoke, { ground, inlays: this.inlays });
     const g = new THREE.Group();
-    this.triangles[lod] = addSkins(g, this.env, sk, dec);
+    this.triangles[lod] = addSkins(g, this.env, sk, dec) + ground.triangles;
+    if (ground.triangles) g.add(...ground.meshes(this.env));
     g.visible = false;
     this.levels[lod] = g;
     this.group.add(g);

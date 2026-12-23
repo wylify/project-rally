@@ -9,14 +9,17 @@
 // +z on the two sides.
 
 import { stream } from './noise';
+import { HEAD, isWorks, levelAt, levelsOf, overHole } from './siteLevels';
+import { basementWalls, nearSpiral, openingRails, spiralSides, storeyPlan } from './siteStoreyPlan';
 import { ST } from './siteTiles';
+import { crown, dress } from './siteTypeSpecs';
 import type { BuildingLook, SiteBuilding, SiteDeck, SiteDoor, SiteLane } from './siteTypes';
 
 const SALT = 0x51c3a90b;
 
 export type P2 = [number, number];
-type Rng = () => number;
-const pick = <T>(a: readonly T[], q: number): T => a[Math.min(a.length - 1, Math.floor(q * a.length))];
+export type Rng = () => number;
+export const pick = <T>(a: readonly T[], q: number): T => a[Math.min(a.length - 1, Math.floor(q * a.length))];
 
 // ------------------------------------------------------------------ style
 
@@ -48,6 +51,17 @@ export interface Style {
   name: number;
   /** Colour of the lower part of the walls inside. */
   dado: number;
+  /** Steel-framed windows from near the floor to near the eave, not only the upper part. */
+  tall?: boolean;
+  /** How much of a bay a steel-framed window takes (left out: nearly all). */
+  narrow?: number;
+  /** Which rows of windows there are: none, only a strip under the eave, or open sides over a low wall. */
+  lights?: 'none' | 'high' | 'open';
+  /** What the structure is of, where not the look's own. */
+  frame?: 'timber' | 'iron' | 'concrete' | 'steel';
+  /** What the floors of storeys are laid with, and its own walls inside. */
+  boards?: boolean;
+  tiled?: boolean;
 }
 
 const BRICKS = [0xb0573e, 0x9a4c38, 0xa8664a, 0xc08a5c, 0x8a4438, 0xcaa06a, 0x7c4a40, 0xb87858];
@@ -188,6 +202,8 @@ export interface Item {
 export interface Column {
   x: number;
   z: number;
+  /** Its foot, where that is not the ground floor. */
+  y?: number;
   /** Underside of what it carries. */
   h: number;
   t: number;
@@ -213,6 +229,9 @@ export interface SitePlan {
   inside: Item[];
   outside: Item[];
   lamps: [number, number, number][];
+  /** Of a building with floors (`floors`): its lamps with what they hang from, or on poles; and its stair shafts. */
+  hung?: { x: number; y: number; z: number; top: number; level: number; pole: boolean }[];
+  shafts?: { x: number; z: number; w: number; d: number; y0: number; y1: number; rot: number }[];
   /** Height of the crane rails, or 0. */
   crane: number;
   craneAt: number;
@@ -234,7 +253,7 @@ function segDist(x: number, z: number, a: { x: number; z: number }, b: { x: numb
 }
 
 /** Whether something from y0 to y1 at (x, z) is in the way of a lane (`gap`: air left beside it). */
-export function inLane(lane: SiteLane | null, x: number, z: number, y0: number, y1: number, gap = 0.4): boolean {
+export function inLane(lane: SiteLane | null, x: number, z: number, y0: number, y1: number, gap = 0.4, head = Infinity): boolean {
   if (!lane) return false;
   for (let i = 0; i + 1 < lane.pts.length || (i === 0 && lane.pts.length === 1); i++) {
     const a = lane.pts[i];
@@ -242,7 +261,7 @@ export function inLane(lane: SiteLane | null, x: number, z: number, y0: number, 
     const [d, t] = segDist(x, z, a, b);
     if (d > a.half + (b.half - a.half) * t + gap) continue;
     const y = a.y + (b.y - a.y) * t;
-    if (y1 > y - 0.05 && y0 < lane.top) return true;
+    if (y1 > y - 0.05 && y0 < Math.min(lane.top, y + head)) return true;
   }
   return false;
 }
@@ -251,10 +270,13 @@ export function inLane(lane: SiteLane | null, x: number, z: number, y0: number, 
 export const lanesOf = (b: SiteBuilding): SiteLane[] => b.lanes ?? (b.lane ? [b.lane] : []);
 
 /** `inLane` for every way through a building. */
-export const inLanes = (b: SiteBuilding, x: number, z: number, y0: number, y1: number, gap = 0.4): boolean => lanesOf(b).some((l) => inLane(l, x, z, y0, y1, gap));
+export const inLanes = (b: SiteBuilding, x: number, z: number, y0: number, y1: number, gap = 0.4): boolean => lanesOf(b).some((l) => inLane(l, x, z, y0, y1, gap, headOf(b)));
+
+/** The air a way needs: all up to the lane's top, but in a building with floors only what fits under the next one. */
+export const headOf = (b: SiteBuilding): number => (isWorks(b) ? HEAD : Infinity);
 
 /** Points of a turned rectangle, no more than about a metre apart: enough to test it against lanes. */
-function* rectPoints(x: number, z: number, w: number, d: number, rot: number): Generator<P2> {
+export function* rectPoints(x: number, z: number, w: number, d: number, rot: number): Generator<P2> {
   const [c, s] = [Math.cos(rot), Math.sin(rot)];
   const [nu, nv] = [Math.max(1, Math.ceil(w)), Math.max(1, Math.ceil(d))];
   for (let i = 0; i <= nu; i++)
@@ -264,8 +286,8 @@ function* rectPoints(x: number, z: number, w: number, d: number, rot: number): G
     }
 }
 
-const deckY = (k: SiteDeck, z: number) => k.y0 + ((k.y1 - k.y0) * (z - (k.z - k.d / 2))) / (k.d || 1);
-const onDeck = (k: SiteDeck, x: number, z: number, gap = 0) => Math.abs(x - k.x) < k.w / 2 + gap && Math.abs(z - k.z) < k.d / 2 + gap;
+export const deckY = (k: SiteDeck, z: number) => k.y0 + ((k.y1 - k.y0) * (z - (k.z - k.d / 2))) / (k.d || 1);
+export const onDeck = (k: SiteDeck, x: number, z: number, gap = 0) => Math.abs(x - k.x) < k.w / 2 + gap && Math.abs(z - k.z) < k.d / 2 + gap;
 
 /** A door's position and the direction out of it. */
 export function doorAt(b: SiteBuilding, d: SiteDoor): { x: number; z: number; nx: number; nz: number } {
@@ -298,6 +320,7 @@ export function sitePlan(b: SiteBuilding): SitePlan {
 function make(b: SiteBuilding): SitePlan {
   const r = stream(b.seed | 0, SALT);
   const style = styleOf(b, r);
+  dress(style, b, stream(b.seed | 0, SALT ^ 0x3b1d));
   const saw = b.roof === 'saw';
   // Ridges run along the building; the teeth of a saw roof stand across it.
   const longX = b.w > b.d;
@@ -310,8 +333,12 @@ function make(b: SiteBuilding): SitePlan {
   for (let i = 0; i <= n; i++) p.ts.push(-T / 2 + (T * i) / n);
   roofCells(p, r);
   walls(p, r);
-  columns(p);
-  insideItems(p, stream(b.seed | 0, SALT ^ 0x77a1));
+  if (isWorks(b)) storeyPlan(p, stream(b.seed | 0, SALT ^ 0x77a1));
+  else {
+    columns(p);
+    insideItems(p, stream(b.seed | 0, SALT ^ 0x77a1));
+  }
+  if (b.type && !b.plain) crown(p, stream(b.seed | 0, SALT ^ 0x15e7));
   outsideItems(p, stream(b.seed | 0, SALT ^ 0x2c95));
   return p;
 }
@@ -515,10 +542,22 @@ function windows(p: SitePlan, w: WallPlan, r: Rng): void {
   const rows: { y0: number; y1: number; tile: number }[] = [];
   const foot = style.look === 'brick' || style.look === 'ruin' ? 0.9 : Math.max(style.plinth + 0.1, 1);
   const high = eave - style.band - foot;
-  if (storeys > 1) {
+  const levels = isWorks(b) ? levelsOf(b).filter((l) => l.y > -0.5) : [];
+  if (style.lights === 'open') rows.push({ y0: 1.25, y1: eave - 0.5, tile: -1 });
+  else if (style.lights === 'high') rows.push({ y0: eave - style.band - 1.9, y1: eave - style.band - 0.1, tile: ST.WORKS });
+  else if (style.lights === 'none') void 0;
+  else if (levels.length > 1)
+    // One row to a floor, whatever `storeys` says: no window may be cut by a floor.
+    levels.forEach((l, i) => {
+      const last = i === levels.length - 1;
+      const top = last ? eave - style.band : l.top - 0.35;
+      rows.push({ y0: l.y + (i ? 0.9 : foot), y1: Math.min(top, l.y + 5.6), tile: last ? style.win2 : style.win });
+    });
+  else if (storeys > 1) {
     const sh = (eave - style.band) / storeys;
     for (let i = 0; i < storeys; i++) rows.push({ y0: Math.max(i * sh, i ? 0 : 0.5), y1: (i + 1) * sh, tile: i === storeys - 1 ? style.win2 : style.win });
-  } else if (high > 1.6) {
+  } else if (style.tall) rows.push({ y0: foot + 0.3, y1: eave - style.band - 0.2, tile: style.win });
+  else if (high > 1.6) {
     const tall = style.win === ST.ARCH ? style.bay * 1.25 : style.win === ST.WORKS ? 3.6 : style.bay;
     if (high > tall + 3.4) {
       // A tall hall: big windows below, a second row high up.
@@ -536,7 +575,15 @@ function windows(p: SitePlan, w: WallPlan, r: Rng): void {
       const glassy = style.win === ST.WORKS || style.win === ST.RIBBON;
       const m = style.win === ST.RIBBON ? 0 : glassy ? 0.35 : 0.15;
       let [u0, u1, y0, y1] = [a + m, c - m, row.y0, row.y1];
-      if (row.tile === ST.WORKS) y0 = Math.max(y0, y1 - 4.4);
+      if (row.tile < 0) {
+        if (!cutsDoor(b, w.side, u0, u1, y0, y1) && !blank) w.holes.push({ u0: u0 + 0.1, u1: u1 - 0.1, y0, y1: Math.min(y1, topAt(w.roof, u0, u1) - 0.4), door: null });
+        continue;
+      }
+      if (style.narrow && row.tile === ST.WORKS) {
+        const k = ((c - a) * (1 - style.narrow)) / 2;
+        [u0, u1] = [a + k, c - k];
+      }
+      if (row.tile === ST.WORKS && !style.tall) y0 = Math.max(y0, y1 - 4.4);
       // A tile is one window: keep its shape within a fifth or so of what was painted.
       const wide = u1 - u0;
       const want = row.tile === ST.WORKS ? y1 - y0 : row.tile === ST.RIBBON ? Math.min(y1 - y0, 4.5) : Math.min(y1 - y0, wide * 1.3);
@@ -554,7 +601,7 @@ function windows(p: SitePlan, w: WallPlan, r: Rng): void {
         w.holes.push({ u0: u0 + k, u1: u1 - k, y0: y0 + (y1 - y0) * 0.14, y1: y1 - (y1 - y0) * 0.16, door: null });
         continue;
       }
-      const [nu, nv] = row.tile === ST.WORKS ? [Math.max(1, Math.round((u1 - u0) / 4)), Math.max(0.6, Math.round((y1 - y0) / 0.8) / 5)] : [1, 1];
+      const [nu, nv] = row.tile === ST.WORKS ? [style.narrow ? Math.max(1, Math.round((u1 - u0) / 0.8)) / 5 : Math.max(1, Math.round((u1 - u0) / 4)), Math.max(0.6, Math.round((y1 - y0) / 0.8) / 5)] : [1, 1];
       w.cells.push({ u0, u1, y0, y1, tile: row.tile, nu, nv, recess: row.tile === ST.WORKS ? (style.look === 'concrete' ? 0.28 : 0.14) : 0 });
     }
   }
@@ -608,7 +655,7 @@ function roll(kinds: Kind[], r: Rng): Kind {
 }
 
 /** Whether the crown of a tree `h` m tall at (x, z) keeps off road doors and the ways past them. */
-function crownClear(b: SiteBuilding, x: number, z: number, h: number): boolean {
+export function crownClear(b: SiteBuilding, x: number, z: number, h: number): boolean {
   for (let k = 0; k < 8; k++) {
     const [px, pz] = [x + Math.cos(k * 0.7854) * h * 0.52, z + Math.sin(k * 0.7854) * h * 0.52];
     if (atDoor(b, px, pz, 0, h, 0, 22, 0.3) || (b.clear ?? []).some((l) => inLane(l, px, pz, 0, h, 0.3))) return false;
@@ -617,14 +664,17 @@ function crownClear(b: SiteBuilding, x: number, z: number, h: number): boolean {
 }
 
 /** Whether a turned box stands clear of lanes, doors, decks, columns and what is there already. */
-function free(p: SitePlan, it: Omit<Item, 'seed' | 'k' | 'solid'>, others: Item[], inside: boolean): boolean {
+export function free(p: SitePlan, it: Omit<Item, 'seed' | 'k' | 'solid'>, others: Item[], inside: boolean): boolean {
   const { b } = p;
   const [y0, y1] = [it.y, it.y + it.h];
   const lanes = [...lanesOf(b), ...(b.clear ?? [])];
+  const works = inside && isWorks(b);
+  const level = works ? levelAt(b, y0) : 0;
   for (const [x, z] of rectPoints(it.x, it.z, it.w, it.d, it.rot)) {
     if (inside && (Math.abs(x) > b.w / 2 - 0.45 || Math.abs(z) > b.d / 2 - 0.45)) return false;
     if (!inside && Math.abs(x) < b.w / 2 - 0.02 && Math.abs(z) < b.d / 2 - 0.02) return false;
-    if (lanes.some((l) => inLane(l, x, z, y0, y1, 0.55))) return false;
+    if (lanes.some((l) => inLane(l, x, z, y0, y1, 0.55, headOf(b)))) return false;
+    if (works && (overHole(b, level, x, z, 0.5) || nearSpiral(b, x, z, y0, y1, 0.5) || p.shafts?.some((q) => y1 > q.y0 && y0 < q.y1 && Math.abs(x - q.x) < q.w / 2 + 0.3 && Math.abs(z - q.z) < q.d / 2 + 0.3))) return false;
     if (atDoor(b, x, z, y0, y1, inside ? 7 : 0, inside ? 0 : 22, 1.2)) return false;
     if (b.decks.some((k) => onDeck(k, x, z, 0.2) && y1 > Math.min(k.y0, k.y1, deckY(k, z)) - 0.45 && y0 < Math.max(k.y0, k.y1) + 1.2)) return false;
   }
@@ -640,6 +690,7 @@ function free(p: SitePlan, it: Omit<Item, 'seed' | 'k' | 'solid'>, others: Item[
     }
   }
   if (inside) for (const c of p.columns) {
+    if (works && ((c.y ?? 0) >= y1 || c.h <= y0)) continue;
     const [dx, dz] = [c.x - it.x, c.z - it.z];
     const [cc, s] = [Math.cos(it.rot), Math.sin(it.rot)];
     if (Math.abs(dx * cc - dz * s) < it.w / 2 + c.t / 2 && Math.abs(dx * s + dz * cc) < it.d / 2 + c.t / 2) return false;
@@ -763,7 +814,7 @@ function outsideItems(p: SitePlan, r: Rng): void {
   const ruin = b.look === 'ruin';
   const big = b.w * b.d > 260;
   // The most telling things first, so that they find room.
-  if (big && !modern && r() < 0.8) {
+  if (big && !modern && !b.type && r() < 0.8) {
     const h = b.h * (1.7 + r() * 0.9) + 5;
     const w = Math.min(4.4, 2 + h * 0.07);
     tries(8, () => by('stack', Math.floor(r() * 4), spot(1, w), 0, w, h, w));
@@ -823,7 +874,7 @@ export interface SiteSolid {
   hd: number;
   y0: number;
   y1: number;
-  kind: 'column' | 'machine' | 'outside' | 'post' | 'rail';
+  kind: 'column' | 'machine' | 'outside' | 'post' | 'rail' | 'wall';
 }
 
 /** Posts under decks, where nothing drives below them. */
@@ -838,9 +889,12 @@ export function deckPosts(p: SitePlan): Column[] {
         const x = k.x + (i / nx - 0.5) * (k.w - 0.6);
         const z = k.z + (j / nz - 0.5) * (k.d - 0.6);
         const h = deckY(k, z) - 0.3;
-        if (h < 0.5 || inLanes(b, x, z, 0, h, 0.35) || atDoor(b, x, z, 0, h, 3, 3)) continue;
-        if (out.some((c) => Math.hypot(c.x - x, c.z - z) < 1.6) || b.decks.some((q) => q !== k && onDeck(q, x, z) && deckY(q, z) < h - 0.4)) continue;
-        out.push({ x, z, h, t: 0.3 });
+        // They stand on the floor next under the deck.
+        const y = isWorks(b) ? levelsOf(b)[levelAt(b, h)].y : 0;
+        if (h - y < 0.5 || inLanes(b, x, z, y, h, 0.35) || atDoor(b, x, z, y, h, 3, 3)) continue;
+        if (isWorks(b) && (overHole(b, levelAt(b, h), x, z, 0.2) || nearSpiral(b, x, z, y, h, 0.2))) continue;
+        if (out.some((c) => Math.hypot(c.x - x, c.z - z) < 1.6) || b.decks.some((q) => q !== k && onDeck(q, x, z) && deckY(q, z) < h - 0.4 && deckY(q, z) > y - 0.5)) continue;
+        out.push({ x, z, h, t: 0.3, ...(y ? { y } : {}) });
       }
   }
   return out;
@@ -860,21 +914,42 @@ export function deckRails(b: SiteBuilding): { a: [number, number, number]; b: [n
   return out;
 }
 
+/** What stands on legs: only these can be hit, [across, along, half width, half depth] about its middle. */
+export const POSTS: Record<string, (i: Item) => [number, number, number, number][]> = {
+  coalbridge: (i) => trestles(i).map((v) => [0, v, i.w / 2, 0.35]),
+  kilnout: (i) => Array.from({ length: Math.max(2, Math.round(i.w / 11)) + 1 }, (_, k, n = Math.max(2, Math.round(i.w / 11))) => [(k / n - 0.5) * (i.w - 4), 0, 0.9, 1.6]),
+};
+
+/** Where the trestles of a sloping conveyor stand, along it from its middle: every ten metres, none where it is at the ground. */
+export const trestles = (i: Item): number[] => {
+  const n = Math.max(1, Math.round(i.d / 10));
+  return Array.from({ length: n }, (_, k) => -i.d / 2 + (i.d * (k + 0.6)) / n);
+};
+
 /** Everything of the building a car can reach that is not one of its walls or decks. */
 export function siteSolids(b: SiteBuilding): SiteSolid[] {
   const p = sitePlan(b);
   const [c, s] = [Math.cos(b.rot), Math.sin(b.rot)];
   const out: SiteSolid[] = [];
   const put = (x: number, z: number, rot: number, hw: number, hd: number, y0: number, y1: number, kind: SiteSolid['kind']) => out.push({ x: b.x + x * c + z * s, z: b.z - x * s + z * c, rot: b.rot + rot, hw, hd, y0: b.y + y0, y1: b.y + y1, kind });
-  for (const q of p.columns) put(q.x, q.z, 0, q.t / 2 + 0.05, q.t / 2 + 0.05, 0, q.h, 'column');
-  for (const q of deckPosts(p)) put(q.x, q.z, 0, q.t / 2, q.t / 2, 0, q.h, 'post');
-  for (const q of deckRails(b)) {
+  for (const q of p.columns) put(q.x, q.z, 0, q.t / 2 + 0.05, q.t / 2 + 0.05, q.y ?? 0, q.h, 'column');
+  for (const q of deckPosts(p)) put(q.x, q.z, 0, q.t / 2, q.t / 2, q.y ?? 0, q.h, 'post');
+  if (isWorks(b)) {
+    for (const q of p.shafts ?? []) put(q.x, q.z, 0, q.w / 2, q.d / 2, q.y0, q.y1, 'wall');
+    for (const [x, z, rot, hw, hd, y0, y1] of basementWalls(b)) put(x, z, rot, hw, hd, y0, y1, 'wall');
+    for (const [x, z, rot, hw, hd, y0, y1] of spiralSides(b)) put(x, z, rot, hw, hd, y0, y1, 'rail');
+  }
+  for (const q of [...deckRails(b), ...openingRails(b)]) {
     const [dx, dz] = [q.b[0] - q.a[0], q.b[2] - q.a[2]];
     put((q.a[0] + q.b[0]) / 2, (q.a[2] + q.b[2]) / 2, Math.atan2(dx, dz), 0.06, Math.hypot(dx, dz) / 2, Math.min(q.a[1], q.b[1]), Math.max(q.a[1], q.b[1]) + 1.1, 'rail');
   }
   for (const [list, kind] of [[p.inside, 'machine'], [p.outside, 'outside']] as [Item[], SiteSolid['kind']][])
     for (const i of list) {
       if (!i.solid) continue;
+      if (POSTS[i.k]) {
+        for (const [u, v, hw, hd] of POSTS[i.k](i)) put(i.x + Math.cos(i.rot) * u + Math.sin(i.rot) * v, i.z - Math.sin(i.rot) * u + Math.cos(i.rot) * v, i.rot, hw, hd, i.y, i.y + i.h, kind);
+        continue;
+      }
       if (i.k === 'bridge') {
         // Only its far post stands on the ground.
         const m = i.d / 2 - 0.9;

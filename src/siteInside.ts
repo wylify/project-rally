@@ -7,6 +7,7 @@ import { stream } from './noise';
 import { PIC, ST } from './siteArt';
 import { atDoor, CELL, deckPosts, deckRails, inLanes, roofPoint, roofY } from './siteKitPlan';
 import type { Item, SitePlan } from './siteKitPlan';
+import { HEAD, isWorks, levelsOf } from './siteLevels';
 import { chimney } from './siteLandmarks';
 import { Skin, shade } from './siteSkin';
 import type { LightAt, V } from './siteSkin';
@@ -33,9 +34,10 @@ export function drawStructure(q: Pen): void {
   const { b, style, P, ts, prof } = p;
   sk.light = light;
   const R = (s: number, y: number, t: number) => roofPoint(p, s, y, t);
-  const wood = style.look === 'brick' && b.roof === 'gable' && P < 18;
+  const wood = style.frame ? style.frame === 'timber' : style.look === 'brick' && b.roof === 'gable' && P < 18;
   const [st, sh] = wood ? [ST.WOOD, 0x8a6a4a] : [ST.STEEL, style.steel];
-  for (const c of p.columns) {
+  // (Buildings with floors have theirs from siteStoreys.ts.)
+  for (const c of isWorks(b) ? [] : p.columns) {
     if (wood || style.look === 'steel' || style.look === 'modern') {
       // An H of steel, or a cast-iron look for brick halls: a post with plates.
       sk.set(ST.STEEL, sh);
@@ -171,7 +173,8 @@ function crane(q: Pen): void {
   const [cx, , cz] = R(s, 0, t);
   sk.box(cx, y + 0.42, cz, 1.9, 0.6, 1.9, 0);
   const [x, z] = [cx, cz];
-  let low = Math.max(2.6, y * 0.42);
+  const base = isWorks(b) ? levelsOf(b)[levelsOf(b).length - 1].y : 0;
+  let low = isWorks(b) ? Math.max(base + HEAD + 0.4, y - 4) : Math.max(2.6, y * 0.42);
   const deck = Math.max(0, ...b.decks.map((k) => (Math.abs(x - k.x) < k.w / 2 + 1.5 && Math.abs(z - k.z) < k.d / 2 + 1.5 ? Math.max(k.y0, k.y1) + 2.6 : 0)));
   low = Math.max(low, deck);
   for (const i of p.inside) if (Math.hypot(i.x - x, i.z - z) < Math.hypot(i.w, i.d) / 2 + 1.4) low = Math.max(low, i.y + i.h + 0.5);
@@ -212,8 +215,8 @@ export function drawDecks(q: Pen, near: boolean): void {
     const c = (x: number, z: number, o: number): V => [x, (z === z0 ? k.y0 : k.y1) - o, z];
     sk.set(concrete ? ST.CONC : ST.STEEL, concrete ? 0x9a988e : 0x747a7c);
     const n: V = [0, 1, 0];
-    // The road is laid 3 cm over it.
-    sk.poly([c(x0, z0, 0), c(x1, z0, 0), c(x1, z1, 0), c(x0, z1, 0)], n);
+    // The road is laid 3 cm over it; in a building with floors, its floor.
+    if (!isWorks(b)) sk.poly([c(x0, z0, 0), c(x1, z0, 0), c(x1, z1, 0), c(x0, z1, 0)], n);
     if (Math.min(k.y0, k.y1) > 0.4 || Math.abs(k.y1 - k.y0) > 0.5) sk.poly([c(x0, z0, t), c(x1, z0, t), c(x1, z1, t), c(x0, z1, t)], [0, -1, 0]);
     sk.set(ST.STEEL, concrete ? 0x8a8880 : p.style.steel);
     sk.poly([c(x0, z0, t), c(x0, z1, t), c(x0, z1, 0), c(x0, z0, 0)], [-1, 0, 0]);
@@ -232,15 +235,16 @@ export function drawDecks(q: Pen, near: boolean): void {
   if (!near) return;
   for (const c of deckPosts(p)) {
     sk.set(concrete ? ST.CONC : ST.STEEL, concrete ? 0x98968c : p.style.steel);
-    sk.box(c.x, c.h / 2, c.z, c.t, c.h, c.t, 12);
+    const y = c.y ?? 0;
+    sk.box(c.x, (y + c.h) / 2, c.z, c.t, c.h - y, c.t, 12);
     sk.set(ST.STEEL, 0xe0b428);
-    sk.box(c.x, 0.7, c.z, c.t + 0.04, 0.9, c.t + 0.04, 12);
+    sk.box(c.x, y + 0.7, c.z, c.t + 0.04, 0.9, c.t + 0.04, 12);
   }
   for (const e of deckRails(b)) rail(sk, e.a, e.b);
 }
 
 /** Posts, two bars and a yellow toe board from a to b. */
-function rail(sk: Skin, a: V, b: V): void {
+export function rail(sk: Skin, a: V, b: V): void {
   const L = Math.hypot(b[0] - a[0], b[2] - a[2]);
   const n = Math.max(1, Math.round(L / 2));
   const at = (i: number, h: number): V => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n + h, a[2] + ((b[2] - a[2]) * i) / n];
