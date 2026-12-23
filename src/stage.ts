@@ -1745,14 +1745,23 @@ export class Stage implements Track {
     const headings: number[] = [];
     const coast = this.coast;
 
+    const widest = Math.max(beside, conflictR);
     const conflicts = (px: number, pz: number, idx: number): boolean => {
       const cx = Math.floor(px / 50);
       const cz = Math.floor(pz / 50);
       for (let i = -2; i <= 2; i++)
         for (let j = -2; j <= 2; j++) {
+          // (Asked for every metre of every try: squares and points out of reach are left out first.)
+          const ex = Math.max(0, (cx + i) * 50 - px, px - (cx + i + 1) * 50);
+          const ez = Math.max(0, (cz + j) * 50 - pz, pz - (cz + j + 1) * 50);
+          if (ex * ex + ez * ez > widest * widest) continue;
           const list = hash.get((cx + i + 1000) * 4096 + (cz + j + 1000));
           if (!list) continue;
           for (const k of list) {
+            const ddx = xs[k] - px;
+            const ddz = zs[k] - pz;
+            const dd = ddx * ddx + ddz * ddz;
+            if (dd >= widest * widest) continue;
             // Recent road may be close (a hairpin's legs), but never on top of
             // this: a tight run of corners must not loop back across itself.
             const recent = k > idx - recentFor;
@@ -1760,10 +1769,8 @@ export class Stage implements Track {
             // Leaving the top of the switchbacks, their legs are close by on purpose.
             const sw = this.switchbacks;
             if (sw && idx < sw.b + 220 && k >= sw.a - 120 && k <= sw.b) continue;
-            const ddx = xs[k] - px;
-            const ddz = zs[k] - pz;
             const r = recent ? beside : conflictR;
-            if (ddx * ddx + ddz * ddz < r * r) return true;
+            if (dd < r * r) return true;
           }
         }
       return false;
