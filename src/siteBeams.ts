@@ -11,8 +11,11 @@
 import * as THREE from 'three';
 import { ROAD_LIFT } from './ground';
 import { carLights, retroUniforms, roadRim } from './retro';
-import { CELL, lanesOf, roofPoint } from './siteKitPlan';
+import { aisleEdge, RIBBON } from './siteInside';
+import { CELL, laneRows, lanesOf, roofPoint } from './siteKitPlan';
 import type { SitePlan } from './siteKitPlan';
+import { isWorks } from './siteLevels';
+import { landFloors, lampCones, reach } from './siteStoreys';
 import { add, cross, dot, len, norm, sub } from './siteSkin';
 import type { V } from './siteSkin';
 import { TH, wallFrame } from './siteShell';
@@ -70,6 +73,14 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
   const patches: Patch[] = [];
   const { b } = p;
   const [hw, hd] = [b.w / 2 - TH, b.d / 2 - TH];
+  const works = isWorks(b);
+  if (works) {
+    const q = lampCones(p, env, hw, hd);
+    beams.push(...q.beams);
+    patches.push(...q.patches);
+    if (env.night || env.dull) return { beams, patches };
+  }
+  const fixed = beams.length;
   if (env.night || env.dull) {
     // Hanging lamps throw soft cones; by day in dull weather only a hint of them.
     const k = env.night ? 1 : 0.35;
@@ -109,6 +120,7 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
       const [x, z] = [o[0] - S[0] * td, o[2] - S[2] * td];
       if (Math.abs(x - g.x) < g.w / 2 && Math.abs(z - g.z) < g.d / 2 && g.y0 === g.y1) [t, hit, lift] = [td, [0, 1, 0], 0.05];
     }
+    if (works) ({ t, n: hit } = reach(p, o, S, hw, hd));
     if (t < 1.2) return;
     const end = add(o, S, -t);
     beams.push({ c: o, u, v, d: add([0, 0, 0], S, -t), k: k * Math.min(1, 0.35 + face) });
@@ -117,7 +129,7 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
     const [pu, pv] = [flat(u), flat(v)];
     const kk = Math.min(1, 9 / (len(pu) * len(pv) + 1));
     patches.push({ c: add(end, hit, lift), u: pu, v: pv, n: hit, k: k * (0.75 + 0.9 * kk) * (hit[1] ? 1 : 0.7), lamp: false,
-      pieces: land(p, [add(add(o, u, -1), v, -1), add(add(o, u), v, -1), add(add(o, u), v), add(add(o, u, -1), v)], flow, o[1], hw, hd, frameOf(o, u, v, flow)) });
+      pieces: (works ? landFloors : land)(p, [add(add(o, u, -1), v, -1), add(add(o, u), v, -1), add(add(o, u), v), add(add(o, u, -1), v)], flow, o[1], hw, hd, frameOf(o, u, v, flow)) });
   };
   const D = roofPoint(p, 1, 0, 0);
   const A = roofPoint(p, 0, 0, 1);
@@ -140,13 +152,13 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
   for (const w of p.walls) {
     const f = wallFrame(b.w, b.d, w.side);
     const open = (u0: number, u1: number, y0: number, y1: number, k: number) => cast(f.at((u0 + u1) / 2, (y0 + y1) / 2, -TH), add([0, 0, 0], f.r, ((u1 - u0) / 2) * 0.9), [0, ((y1 - y0) / 2) * 0.9, 0], f.n, k);
-    for (const q2 of w.cells) if (q2.y1 > 3) open(q2.u0, q2.u1, q2.y0, q2.y1, 0.6);
+    for (const q2 of w.cells) if (q2.y1 > 3 && !(works && w.cells.length > 40 && (q2.u0 + q2.y0) % 3 < 1.4)) open(q2.u0, q2.u1, q2.y0, q2.y1, 0.6);
     for (const h of w.holes) if (!h.door || h.door.road) open(h.u0, h.u1, Math.max(0.2, h.y0), h.y1, h.door ? 0.5 : 0.8);
   }
   // Only the strongest when there are too many, spread over the hall.
   const size = (m: Beam) => m.k * len(cross(m.u, m.v)) * (m.v[1] > 0 && Math.abs(m.u[1]) < 1e-6 && Math.hypot(m.v[0], m.v[2]) < 1e-6 ? 0.45 : 1);
-  if (beams.length > MOST) {
-    const keep = beams.map((m, i) => [size(m), i]).sort((x, y) => y[0] - x[0]).slice(0, MOST).map((x) => x[1]).sort((x, y) => x - y);
+  if (beams.length - fixed > MOST) {
+    const keep = beams.map((m, i) => [i < fixed ? 1e9 : size(m), i]).sort((x, y) => y[0] - x[0]).slice(0, MOST + fixed).map((x) => x[1]).sort((x, y) => x - y);
     return { beams: keep.map((i) => beams[i]), patches: keep.map((i) => patches[i]) };
   }
   return { beams, patches };
@@ -334,6 +346,20 @@ const beamUniforms = { uBeam: { value: new THREE.Vector3(1, 0.9, 0.7) }, uLamp: 
 let beamMat: THREE.ShaderMaterial | null = null;
 let patchMat: THREE.ShaderMaterial | null = null;
 
+function patchMaterial(): THREE.ShaderMaterial {
+  patchMat ??= new THREE.ShaderMaterial({ uniforms: { ...beamUniforms, ...carUniforms }, vertexShader: patchVertex, fragmentShader: patchFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -160 });
+  return patchMat;
+}
+
+function beamMaterial(): THREE.ShaderMaterial {
+  beamMat ??= new THREE.ShaderMaterial({ uniforms: beamUniforms, vertexShader: beamVertex, fragmentShader: beamFragment, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor });
+  beamMat.forceSinglePass = true;
+  return beamMat;
+}
+
+/** The materials of shafts, cones and patches of light. */
+export const beamMaterials = (): THREE.ShaderMaterial[] => [beamMaterial(), patchMaterial(), lampMaterial()];
+
 /** Colours the shafts for the stage's light. */
 export function lightBeams(env: SiteEnv): void {
   const m = Math.max(env.sun[0], env.sun[1], env.sun[2], 0.01);
@@ -470,39 +496,31 @@ export function lampMaterial(): THREE.ShaderMaterial {
  * ribbon brings the road up to their light instead.
  */
 export function laneShade(p: SitePlan, env: SiteEnv, light: (q: V, n: V) => V): THREE.Mesh[] {
+  // (No road is laid through a building with floors of its own.)
+  if (isWorks(p.b)) return [];
   return lanesOf(p.b).map((l) => shadeOf(p.b, l.pts, env, light)).filter((m) => m !== null);
 }
 
-/** How far past its driving width a road's broken edge is counted from (m; `half` in stageMesh.ts): the same, or light falls beside the stones. */
-const RIBBON = 0.9;
 /** How far the light on a floor lies above it, and above the road on it (m). */
 const LAID = 0.05;
 const ABOVE = LAID - ROAD_LIFT;
 
 function shadeOf(b: SitePlan['b'], pts: SiteLane['pts'], env: SiteEnv, light: (q: V, n: V) => V): THREE.Mesh | null {
   const across = 6;
-  const rows: Shade[][] = [];
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const [a, c] = [pts[i], pts[i + 1]];
-    const n = Math.max(1, Math.ceil(Math.hypot(c.x - a.x, c.z - a.z) / 2.5));
-    for (let k = i ? 1 : 0; k <= n; k++) {
-      const t = k / n;
-      // Sideways at a joint: halfway between the two legs.
-      const [f, g] = [pts[Math.max(0, k === 0 ? i - 1 : i)], pts[Math.min(pts.length - 1, k === n ? i + 2 : i + 1)]];
-      const l = Math.hypot(g.x - f.x, g.z - f.z) || 1;
-      const [nx, nz] = [(g.z - f.z) / l, -(g.x - f.x) / l];
-      const y0 = a.y + (c.y - a.y) * t;
-      const [x, y, z, h] = [a.x + (c.x - a.x) * t, y0, a.z + (c.z - a.z) * t, a.road !== undefined ? a.road + ((c.road ?? a.road) - a.road) * t + (!env.night ? 0.15 : y0 > 0.3 ? -0.35 : RIBBON) : a.half + (c.half - a.half) * t + 0.5];
-      rows.push(Array.from({ length: across + 1 }, (_, q) => {
-        const o = ((q / across) * 2 - 1) * h;
-        const P: V = [x + nx * o, y + LAID, z + nz * o];
-        // Out of the doors the shade ends within a step.
-        const out = Math.max(Math.abs(P[0]) - b.w / 2 + 0.3, Math.abs(P[2]) - b.d / 2 + 0.3, 0);
-        // (A deck's surface ends on a line, not in crumbs.)
-        return [P, Math.min(1, out / 0.6), y0 > 0.3 ? 0.5 : 0.5 - Math.abs(q / across - 0.5)];
-      }));
-    }
-  }
+  const rows = laneRows(pts, 2.5).map((r): Shade[] => {
+    // Up to the slab that lies over the road's edge (siteInside.ts `drawAisle`), else to the edge itself.
+    const slab = aisleEdge(b, r.x, r.y, r.z, r.road);
+    const h = slab !== null ? slab - 0.03 : r.road !== undefined ? r.road + (!env.night ? 0.15 : r.y > 0.3 ? -0.35 : RIBBON) : r.half + 0.5;
+    return Array.from({ length: across + 1 }, (_, q) => {
+      const o = ((q / across) * 2 - 1) * h;
+      const P: V = [r.x + r.nx * o, r.y + LAID, r.z + r.nz * o];
+      // Out of the doors the shade ends within a step.
+      const out = Math.max(Math.abs(P[0]) - b.w / 2 + 0.3, Math.abs(P[2]) - b.d / 2 + 0.3, 0);
+      // (A deck's surface ends on a line, not in crumbs.)
+      const whole = r.road !== undefined ? 2 * (r.road + RIBBON) : 2 * h;
+      return [P, Math.min(1, out / 0.6), r.y > 0.3 ? 0.5 : 0.5 - Math.abs(o) / whole];
+    });
+  });
   return shadeRibbon(rows, env, light);
 }
 
@@ -562,7 +580,7 @@ export function beamMeshes(beams: Beam[], patches: Patch[], all?: Room): THREE.M
   boxGeo ??= new THREE.BoxGeometry(2, 2, 1).translate(0, 0, 0.5);
   if (patches.some((q) => !q.pieces || q.pieces.length)) {
     // Brightens what lies under it by its own colour, so the floor's pattern stays.
-    patchMat ??= new THREE.ShaderMaterial({ uniforms: { ...beamUniforms, ...carUniforms }, vertexShader: patchVertex, fragmentShader: patchFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -160 });
+    const patchMat = patchMaterial();
     const m = new THREE.Mesh(patchGeometry(patches, all), patchMat);
     m.renderOrder = 3;
     out.push(m);
@@ -570,8 +588,7 @@ export function beamMeshes(beams: Beam[], patches: Patch[], all?: Room): THREE.M
   if (beams.length) {
     // Boxes made left-handed by their axes would swap front and back faces.
     const fixed = beams.map((m) => ({ ...m, room: m.room ?? all!, u: dot(cross(m.u, m.v), m.d) < 0 ? ([-m.u[0], -m.u[1], -m.u[2]] as V) : m.u }));
-    beamMat ??= new THREE.ShaderMaterial({ uniforms: beamUniforms, vertexShader: beamVertex, fragmentShader: beamFragment, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor });
-    beamMat.forceSinglePass = true;
+    const beamMat = beamMaterial();
     const m = new THREE.Mesh(instanced(boxGeo, fixed), beamMat);
     m.renderOrder = 6;
     out.push(m);

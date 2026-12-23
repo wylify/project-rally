@@ -5,8 +5,10 @@
 
 import { stream } from './noise';
 import { PIC, ST } from './siteArt';
-import { atDoor, CELL, deckPosts, deckRails, inLanes, roofPoint, roofY } from './siteKitPlan';
+import { atDoor, CELL, deckPosts, deckRails, inLanes, laneRows, lanesOf, roofPoint, roofY } from './siteKitPlan';
 import type { Item, SitePlan } from './siteKitPlan';
+import type { SiteBuilding } from './siteTypes';
+import { HEAD, isWorks, levelsOf } from './siteLevels';
 import { chimney } from './siteLandmarks';
 import { Skin, shade } from './siteSkin';
 import type { LightAt, V } from './siteSkin';
@@ -28,14 +30,16 @@ export interface Pen {
 
 // ------------------------------------------------------------------ structure
 
-export function drawStructure(q: Pen): void {
+/** `from`, `to`: only the trusses of these frames (great halls are built bit by bit); the first part has all the rest. */
+export function drawStructure(q: Pen, from = 0, to = Infinity): void {
   const { p, sk, light } = q;
   const { b, style, P, ts, prof } = p;
   sk.light = light;
   const R = (s: number, y: number, t: number) => roofPoint(p, s, y, t);
-  const wood = style.look === 'brick' && b.roof === 'gable' && P < 18;
+  const wood = style.frame ? style.frame === 'timber' : style.look === 'brick' && b.roof === 'gable' && P < 18;
   const [st, sh] = wood ? [ST.WOOD, 0x8a6a4a] : [ST.STEEL, style.steel];
-  for (const c of p.columns) {
+  // (Buildings with floors have theirs from siteStoreys.ts.)
+  for (const c of isWorks(b) || from ? [] : p.columns) {
     if (wood || style.look === 'steel' || style.look === 'modern') {
       // An H of steel, or a cast-iron look for brick halls: a post with plates.
       sk.set(ST.STEEL, sh);
@@ -68,7 +72,7 @@ export function drawStructure(q: Pen): void {
   };
   const inner = P / 2 - 0.4;
   const clip = (s: number) => Math.max(-inner, Math.min(inner, s));
-  for (let i = 0; i < ts.length; i++) {
+  for (let i = from; i < Math.min(to, ts.length); i++) {
     const t = Math.max(-p.T / 2 + 0.5, Math.min(p.T / 2 - 0.5, ts[i]));
     const gone = (s: number) => prof.some((g, j) => Math.min(g.s0, g.s1) < s + 1e-3 && Math.max(g.s0, g.s1) > s - 1e-3 && p.cells[j][Math.min(i, ts.length - 2)] === CELL.GONE && p.cells[j][Math.max(0, i - 1)] === CELL.GONE);
     sk.set(st, sh);
@@ -122,14 +126,14 @@ export function drawStructure(q: Pen): void {
         const f = (k + 0.5) / n;
         const [s, y] = [g.s0 + (g.s1 - g.s0) * f, g.y0 + (g.y1 - g.y0) * f - 0.07];
         if (Math.abs(s) > inner) continue;
-        for (let i = 0; i + 1 < ts.length; i++) {
+        for (let i = from; i + 1 < ts.length && i < to; i++) {
           const gone = p.cells[j][i] === CELL.GONE;
           if (gone && (j * 5 + i * 3 + k + b.seed) % 3) continue;
           if (free(s, y - 0.1, y + 0.1, (ts[i] + ts[i + 1]) / 2)) sk.beam(R(s, y, Math.max(-p.T / 2 + 0.3, ts[i])), R(s, y, Math.min(p.T / 2 - 0.3, ts[i + 1])), 0.12);
         }
       }
     });
-  if (p.crane) crane(q);
+  if (p.crane && !from) crane(q);
 }
 
 function crane(q: Pen): void {
@@ -171,7 +175,8 @@ function crane(q: Pen): void {
   const [cx, , cz] = R(s, 0, t);
   sk.box(cx, y + 0.42, cz, 1.9, 0.6, 1.9, 0);
   const [x, z] = [cx, cz];
-  let low = Math.max(2.6, y * 0.42);
+  const base = isWorks(b) ? levelsOf(b)[levelsOf(b).length - 1].y : 0;
+  let low = isWorks(b) ? Math.max(base + HEAD + 0.4, y - 4) : Math.max(2.6, y * 0.42);
   const deck = Math.max(0, ...b.decks.map((k) => (Math.abs(x - k.x) < k.w / 2 + 1.5 && Math.abs(z - k.z) < k.d / 2 + 1.5 ? Math.max(k.y0, k.y1) + 2.6 : 0)));
   low = Math.max(low, deck);
   for (const i of p.inside) if (Math.hypot(i.x - x, i.z - z) < Math.hypot(i.w, i.d) / 2 + 1.4) low = Math.max(low, i.y + i.h + 0.5);
@@ -198,6 +203,63 @@ function crane(q: Pen): void {
   }
 }
 
+/** How far past its driving width a road's broken edge reaches, and which share of its whole width the slab lies over (m). */
+export const RIBBON = 0.9;
+const COVERED = 0.15;
+
+/** Where the slab along a road through a hall begins, from the road's middle; null where it has none (on ramps and decks, out of the doors). */
+export function aisleEdge(b: SiteBuilding, x: number, y: number, z: number, road: number | undefined): number | null {
+  if (road === undefined || y > 0.1 || Math.abs(x) > b.w / 2 + 0.02 || Math.abs(z) > b.d / 2 + 0.02) return null;
+  return (road + RIBBON) * (1 - 2 * COVERED);
+}
+
+/**
+ * The road is laid by the stage and ends in crumbs, which under a roof look
+ * wrong and glitter in the lamplight. A clean slab with a painted line lies
+ * over its edges in halls, so that a marked aisle leads through.
+ */
+export function drawAisle(q: Pen): void {
+  const { p, sk, light } = q;
+  const { b } = p;
+  if (isWorks(b)) return;
+  sk.light = light;
+  const r = stream(b.seed, 0x3a77);
+  const paint = b.care > 0.4 ? [0xd8b040, 0xe0dccc, 0xd8b040][b.seed % 3] : 0xb09a58;
+  for (const l of lanesOf(b)) {
+    const rows = laneRows(l.pts, 1.6);
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const [m, n] = [rows[i], rows[i + 1]];
+      // A leg that starts out of doors is cut at the wall.
+      const at = (t: number) => ({ x: m.x + (n.x - m.x) * t, y: m.y + (n.y - m.y) * t, z: m.z + (n.z - m.z) * t, nx: m.nx + (n.nx - m.nx) * t, nz: m.nz + (n.nz - m.nz) * t, road: m.road === undefined || n.road === undefined ? undefined : m.road + (n.road - m.road) * t });
+      const on = (t: number) => {
+        const e = at(t);
+        return aisleEdge(b, e.x, e.y, e.z, e.road) !== null;
+      };
+      let [t0, t1] = [0, 1];
+      if (!on(0) && !on(1)) continue;
+      for (let k = 0; k < 7 && !(on(0) && on(1)); k++) {
+        const t = (t0 + t1) / 2;
+        if (on(0) === on(t)) t0 = t;
+        else t1 = t;
+      }
+      const [u, v] = on(0) && on(1) ? [at(0), at(1)] : on(0) ? [at(0), at(t0)] : [at(t1), at(1)];
+      const inner = (e: typeof u) => aisleEdge(b, e.x, e.y, e.z, e.road)!;
+      const P = (e: typeof u, o: number, y: number): V => [e.x + e.nx * o, e.y + y, e.z + e.nz * o];
+      for (const sd of [-1, 1]) {
+        const [a, c] = [inner(u), inner(v)];
+        // (Past the last of the crumbs, which wander by a quarter of a metre.)
+        const wide = 0.52;
+        sk.set(ST.CONC, shade(0x9a968a, 0.94 + (i % 2) * 0.05));
+        sk.poly([P(u, sd * a, AISLE), P(v, sd * c, AISLE), P(v, sd * c * (1 + wide), AISLE), P(u, sd * a * (1 + wide), AISLE)], [0, 1, 0]);
+        // Its edge toward the road, and the line on it, worn away here and there.
+        sk.set(ST.CONC, 0x6a675e).poly([P(u, sd * a, 0), P(v, sd * c, 0), P(v, sd * c, AISLE), P(u, sd * a, AISLE)], [-sd * u.nx, 0, -sd * u.nz]);
+        if (r() < 0.72 + b.care * 0.28) sk.set(ST.PANEL, shade(paint, 0.85 + r() * 0.2)).poly([P(u, sd * (a + 0.12), AISLE + 0.006), P(v, sd * (c + 0.12), AISLE + 0.006), P(v, sd * (c + 0.28), AISLE + 0.006), P(u, sd * (a + 0.28), AISLE + 0.006)], [0, 1, 0]);
+      }
+    }
+  }
+}
+const AISLE = 0.062;
+
 // ------------------------------------------------------------------ decks
 
 export function drawDecks(q: Pen, near: boolean): void {
@@ -212,8 +274,8 @@ export function drawDecks(q: Pen, near: boolean): void {
     const c = (x: number, z: number, o: number): V => [x, (z === z0 ? k.y0 : k.y1) - o, z];
     sk.set(concrete ? ST.CONC : ST.STEEL, concrete ? 0x9a988e : 0x747a7c);
     const n: V = [0, 1, 0];
-    // The road is laid 3 cm over it.
-    sk.poly([c(x0, z0, 0), c(x1, z0, 0), c(x1, z1, 0), c(x0, z1, 0)], n);
+    // The road is laid 3 cm over it; in a building with floors, its floor.
+    if (!isWorks(b)) sk.poly([c(x0, z0, 0), c(x1, z0, 0), c(x1, z1, 0), c(x0, z1, 0)], n);
     if (Math.min(k.y0, k.y1) > 0.4 || Math.abs(k.y1 - k.y0) > 0.5) sk.poly([c(x0, z0, t), c(x1, z0, t), c(x1, z1, t), c(x0, z1, t)], [0, -1, 0]);
     sk.set(ST.STEEL, concrete ? 0x8a8880 : p.style.steel);
     sk.poly([c(x0, z0, t), c(x0, z1, t), c(x0, z1, 0), c(x0, z0, 0)], [-1, 0, 0]);
@@ -229,18 +291,21 @@ export function drawDecks(q: Pen, near: boolean): void {
       if (y > 0.6 && ![x0, k.x, x1].some((x) => inLanes(b, x, z, y - 0.12, y + 0.1, 0))) sk.beam([x0 + 0.05, y, z], [x1 - 0.05, y, z], 0.16, 0.24);
     }
   }
-  if (!near) return;
+  if (!near && !isWorks(b)) return;
   for (const c of deckPosts(p)) {
     sk.set(concrete ? ST.CONC : ST.STEEL, concrete ? 0x98968c : p.style.steel);
-    sk.box(c.x, c.h / 2, c.z, c.t, c.h, c.t, 12);
+    const y = c.y ?? 0;
+    sk.box(c.x, (y + c.h) / 2, c.z, c.t, c.h - y, c.t, 12);
+    if (!near) continue;
     sk.set(ST.STEEL, 0xe0b428);
-    sk.box(c.x, 0.7, c.z, c.t + 0.04, 0.9, c.t + 0.04, 12);
+    sk.box(c.x, y + 0.7, c.z, c.t + 0.04, 0.9, c.t + 0.04, 12);
   }
+  if (!near) return;
   for (const e of deckRails(b)) rail(sk, e.a, e.b);
 }
 
 /** Posts, two bars and a yellow toe board from a to b. */
-function rail(sk: Skin, a: V, b: V): void {
+export function rail(sk: Skin, a: V, b: V): void {
   const L = Math.hypot(b[0] - a[0], b[2] - a[2]);
   const n = Math.max(1, Math.round(L / 2));
   const at = (i: number, h: number): V => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n + h, a[2] + ((b[2] - a[2]) * i) / n];

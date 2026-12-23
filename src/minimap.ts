@@ -15,6 +15,9 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => 
 const BG: [number, number, number, number] = [8, 8, 10, 184];
 const SEA: [number, number, number, number] = [30, 78, 118, 205];
 const WHITE: [number, number, number, number] = [255, 255, 255, 255];
+/** Buildings of a works: solid ones, and those the road runs through. */
+const HOUSE: [number, number, number, number] = [84, 86, 94, 215];
+const HALL: [number, number, number, number] = [44, 46, 54, 205];
 
 type Layer = { canvas: HTMLCanvasElement; g: CanvasRenderingContext2D };
 
@@ -132,10 +135,25 @@ export class Minimap {
       g.lineWidth = 1.5;
       g.lineCap = 'round';
       g.lineJoin = 'round';
+      // The buildings of a works, in the green channel.
+      const site = track.sites?.find((s) => progress > s.a - AHEAD && progress < s.b + BEHIND);
+      for (const h of site?.buildings ?? []) {
+        if ((h.x - car.p.x) ** 2 + (h.z - car.p.z) ** 2 > 260 ** 2) continue;
+        const [c, n] = [Math.cos(h.rot), Math.sin(h.rot)];
+        g.fillStyle = h.lane ? 'rgb(0,120,0)' : 'rgb(0,255,0)';
+        g.beginPath();
+        for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+          const [a1, b1] = [(u * h.w) / 2, (v * h.d) / 2];
+          g.lineTo(px(h.x + a1 * c + b1 * n, h.z - a1 * n + b1 * c), py(h.x + a1 * c + b1 * n, h.z - a1 * n + b1 * c));
+        }
+        g.closePath();
+        g.fill();
+      }
       const STEP = 3;
-      for (let i = a; i < b; i += STEP) {
+      // (From the far end, so that the nearer stretch lies on top; what is on another floor than the car only faintly.)
+      for (let i = b - ((b - a) % STEP || STEP); i >= a; i -= STEP) {
         const j = Math.min(b, i + STEP);
-        const f = alphaAt(Math.round((i + j) / 2));
+        const f = alphaAt(Math.round((i + j) / 2)) * (site && Math.abs(track.ys[i] - car.p.y) > 3 ? 0.4 : 1);
         if (f <= 0.02) continue;
         g.strokeStyle = `rgb(${Math.round(f * 255)},0,0)`;
         g.beginPath();
@@ -202,6 +220,7 @@ export class Minimap {
           o[k + 2] = top[k + 2];
           o[k + 3] = 255;
         } else if (road[k + 3] > 90 && road[k] / 255 > BAYER[(x & 3) + (y & 3) * 4]) put(k, WHITE);
+        else if (road[k + 3] > 200 && road[k] < 40 && road[k + 1] > 60) put(k, road[k + 1] > 180 ? HOUSE : HALL);
         else if (sea && sea[k + 3] > 127) put(k, SEA);
         else put(k, BG);
       }

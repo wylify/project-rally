@@ -57,6 +57,7 @@ import { TireMarks } from './tireMarks';
 import { CHANGELOG, VERSION, markSeen, unseenReleases } from './version';
 import type { Release } from './version';
 import { Precip } from './precip';
+import { WayFollower } from './worksProgress';
 import type { SiteScene } from './siteScene';
 import { HallCover } from './hallCover';
 import { Petals } from './petals';
@@ -398,6 +399,7 @@ let world: Biome = BIOMES[0]; // the current biome as dressed for the conditions
 let raceTime = 0;
 let countdown = 0;
 let progress = 0;
+const follower = new WayFollower();
 let lastGood = 0;
 let splitIdx = 0;
 let splits: number[] = [];
@@ -3681,11 +3683,13 @@ function simStep(inp: DriveInput): void {
     if (progress > maxProgress) maxProgress = progress;
     if (stage.surfaceAt(car.p.x, car.p.z).onRoad && car.up.y > 0.7) lastGood = progress;
   } else {
-  const idx = stage.nearestIndex(car.p.x, car.p.z);
-  if (idx >= 0 && Math.abs(idx - progress) < 150) {
+  // (A works' way folds over and beside itself, and may be left and joined again: worksProgress.ts.)
+  const works = stage.sites?.length && WayFollower.near(stage, progress) ? follower : null;
+  const idx = works ? works.step(stage, car, progress, DT) : stage.nearestIndex(car.p.x, car.p.z);
+  if (idx >= 0 && (works || Math.abs(idx - progress) < 150)) {
     progress = idx;
     if (progress > maxProgress) maxProgress = progress;
-    if (stage.surfaceAt(car.p.x, car.p.z).onRoad && car.up.y > 0.7) lastGood = idx;
+    if (stage.surfaceAt(car.p.x, car.p.z).onRoad && car.up.y > 0.7 && (!works || works.off < 9)) lastGood = idx;
   }
   }
   if (state === 'running') checkWrongWay();
@@ -3696,7 +3700,7 @@ function simStep(inp: DriveInput): void {
     // the finish counts only once all are passed (the hint says so).
     if ((progress >= stage.finishIndex || trailRun.crossedFinish(prevP, car.p)) && trailRun.canFinish()) finishRun();
   } else if (state === 'running') {
-    while (splitIdx < stage.checkpoints.length && progress >= stage.checkpoints[splitIdx] && progress - stage.checkpoints[splitIdx] < 40) {
+    while (splitIdx < stage.checkpoints.length && progress >= stage.checkpoints[splitIdx] && (progress - stage.checkpoints[splitIdx] < 40 || !!stage.sites?.length)) {
       splits.push(raceTime);
       const el = $('split');
       const prevBest = best?.splits[splitIdx];
@@ -3824,7 +3828,7 @@ function frame(now: number): void {
   if (state !== 'menu') {
     (stageGroup?.userData.terrain as TerrainStream | undefined)?.update(car.p.x, car.p.z);
     const sites = stageGroup?.userData.sites as SiteScene | null | undefined;
-    if (state === 'countdown') sites?.ready();
+    if (state === 'countdown') sites?.ready(car.p, 9);
     sites?.update(chase.camera.position);
   }
   if (input.consume('KeyT')) gui._hidden ? (gui.show(), debugEl.classList.remove('hidden')) : (gui.hide(), debugEl.classList.add('hidden'));
@@ -4151,7 +4155,9 @@ function checkWrongWay(): void {
   // Trail: a car cutting across between gates may cross the route against
   // its heading, so it is the wrong way only when also heading away from the
   // next gate.
-  const against = trailRun ? trailRun.wrongWay(car, progress) : sp > 3 && (vx * stage.dxs[i] + vz * stage.dzs[i]) / (sp * Math.hypot(stage.dxs[i], stage.dzs[i]) || 1) < -0.5;
+  // (Round a works off its way, it may well go the other way for a while.)
+  const astray = !!stage.sites?.length && WayFollower.near(stage, progress) && follower.off > 9;
+  const against = astray ? false : trailRun ? trailRun.wrongWay(car, progress) : sp > 3 && (vx * stage.dxs[i] + vz * stage.dzs[i]) / (sp * Math.hypot(stage.dxs[i], stage.dzs[i]) || 1) < -0.5;
   wrongWayTime = against ? wrongWayTime + DT : Math.max(0, wrongWayTime - DT * 3);
   if (wrongWayTime > 1.2) {
     if (!wrongWayShown) {
@@ -4349,7 +4355,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { car, input, mudFx, tireMarks, petals, audio, get era2Life() { return era2Life; }, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(i + 4); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, get setPieces() { return setPieces; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
+(window as unknown as { game: unknown }).game = { load(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }) { loadTrack(spec, fixed); startRun(); }, sites: () => stageGroup?.userData.sites as SiteScene | null, car, input, mudFx, tireMarks, petals, audio, get era2Life() { return era2Life; }, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(i + 4); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, get ghost() { return ghostMesh; }, get splits() { return splits; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, get setPieces() { return setPieces; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

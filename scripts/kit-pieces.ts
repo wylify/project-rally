@@ -1,11 +1,12 @@
 // What the checks of the factory kit share: triangles of a skin, and pieces that touch nothing.
-import { doorAt, inLane, lanesOf } from '../src/siteKitPlan';
+import { doorAt, headOf, inLane, lanesOf } from '../src/siteKitPlan';
+import type { Ground } from '../src/siteGround';
 import type { Skin } from '../src/siteSkin';
 import type { SiteBuilding } from '../src/siteTypes';
 
 export type Tri = [number, number, number, number, number, number, number, number, number];
 
-export function triangles(s: Skin): Tri[] {
+export function triangles(s: Skin | Ground): Tri[] {
   const [p, f] = [s.corners, s.faces];
   const out: Tri[] = [];
   for (let i = 0; i < f.length; i += 3) out.push([0, 1, 2].flatMap((k) => [p[f[i + k] * 3], p[f[i + k] * 3 + 1], p[f[i + k] * 3 + 2]]) as Tri);
@@ -27,7 +28,7 @@ export function* points(t: Tri, step: number): Generator<[number, number, number
  * within a few centimetres of each other (a 0.3 m grid of points on them, with
  * its neighbours), and every group must reach the ground.
  */
-export function floating(tris: Tri[], ground = 0.25): string[] {
+export function floating(tris: Tri[], ground = 0.25, basement = 0): string[] {
   const parent = tris.map((_, i) => i);
   const find = (i: number): number => {
     while (parent[i] !== i) i = parent[i] = parent[parent[i]];
@@ -63,7 +64,7 @@ export function floating(tris: Tri[], ground = 0.25): string[] {
       if (y < g.y) [g.y, g.at] = [y, t];
     }
   });
-  return [...low.values()].filter((g) => g.y > ground).map((g) => `${g.n} triangles float ${g.y.toFixed(2)} m up near ${g.at.slice(0, 3).map((v) => v.toFixed(1)).join(', ')}`);
+  return [...low.values()].filter((g) => g.y > ground || (basement > 0 && g.y < -1.3 && g.y > ground - basement)).map((g) => `${g.n} triangles float ${g.y.toFixed(2)} m up near ${g.at.slice(0, 3).map((v) => v.toFixed(1)).join(', ')}`);
 }
 
 /** Whether a point is in the clear space of the building's lane or of a road door. */
@@ -79,7 +80,7 @@ export function blocked(b: SiteBuilding, x: number, y: number, z: number): strin
       if (Math.hypot(x - p.x - dx * t, z - p.z - dz * t) < p.half + 0.5) floors.push(p.y + (q.y - p.y) * t);
     }
   for (const l of lanesOf(b)) {
-    if (!inLane({ ...l, top: l.top - 0.02 }, x, z, y, y, -0.02)) continue;
+    if (!inLane({ ...l, top: l.top - 0.02 }, x, z, y, y, -0.02, headOf(b) - 0.3)) continue;
     // Where a ramp begins its foot is a wedge: 35 cm is what a deck's edge may show.
     if (!floors.some((f) => Math.abs(y - f) <= 0.35)) return `lane (y ${l.pts[0].y.toFixed(1)})`;
   }

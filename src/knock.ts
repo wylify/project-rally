@@ -49,6 +49,8 @@ export interface KindSpec {
   topple?: boolean;
   /** Struck, it booms like a hollow drum (era-2 traffic cones): 0..1 loudness at full speed. */
   boom?: number;
+  /** It may stand on one of several floors over each other: a car on a lower one drives under it. */
+  floors?: boolean;
 }
 
 /** How far the car's roof stands above its centre (m). */
@@ -482,11 +484,10 @@ export class Knockables {
     for (let ix = cx - 1; ix <= cx + 1; ix++)
       for (let iz = cz - 1; iz <= cz + 1; iz++) {
         const cell = this.grid.get(cellKey(ix, iz));
-        if (!cell) continue;
-        for (const it of cell) {
+        for (const it of cell ?? []) {
           if (it.knocked || bottom > it.y + it.kind.h * it.s) continue;
           // (A town's things can stand up on a pad, well over the road the car is on.)
-          if (it.parts[0]?.range && car.p.y + ROOF < it.y) continue;
+          if ((it.kind.floors || it.parts[0]?.range) && car.p.y + ROOF < it.y) continue;
           const r = it.kind.r * it.s;
           for (let k = 0; k < it.legs.length; k += 2) {
             const dx = it.legs[k] - car.p.x;
