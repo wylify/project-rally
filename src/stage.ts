@@ -658,6 +658,9 @@ export function iceAtFor(seed: number, amount: number, x: number, z: number): bo
 
 export const TOWN_SURFACE: Surface = { name: 'tarmac', grip: 1.0, rolling: 0.012, slipPeak: 0.14, falloff: 0.78, bumpiness: 0.008 };
 
+/** Room beside the way through a works that the camera cares about (m), and over how far it narrows and widens. */
+const SITE_ROOM = 13;
+const ROOM_EASE = 7;
 /** How far past the length asked for the last hand-made site may carry a stage (m). */
 const SITE_LATE = 330;
 
@@ -1072,6 +1075,21 @@ export class Stage implements Track {
         left[i] = s.left[i - s.a];
         right[i] = s.right[i - s.a];
       }
+    // (The camera's room narrows and widens gently: by the narrowest spot near by, then evened out over as far.)
+    for (const s of this.sites) for (const side of [left, right]) {
+      const own = side.slice(s.a, s.b + 1).map((v) => Math.min(v, SITE_ROOM));
+      const least = own.map((_, i) => Math.min(...own.subarray(Math.max(0, i - ROOM_EASE), i + ROOM_EASE + 1)));
+      for (let i = s.a; i <= s.b; i++) {
+        if (side[i] >= OPEN) continue;
+        let [sum, k] = [0, 0];
+        for (let d = -ROOM_EASE; d <= ROOM_EASE; d++) {
+          const w = ROOM_EASE + 1 - Math.abs(d);
+          sum += (least[i - s.a + d] ?? least[i - s.a]) * w;
+          k += w;
+        }
+        side[i] = sum / k;
+      }
+    }
     this.bank = new Float32Array(n);
     this.walls = new RoadWalls(this, left, right, -1000, n + 1000);
     this.walls.sites = true;

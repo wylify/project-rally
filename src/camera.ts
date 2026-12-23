@@ -765,7 +765,9 @@ export class ChaseCamera {
       const yAt = this.roadPoint(stage, at, this.hr).y;
       // The car stands this much higher when the camera is under it (a slope).
       const climb = this.roadPoint(stage, this.clampS(stage, at + dir * back), this.hr).y - yAt;
-      const room = Math.max(h - BEAM_GAP - 0.2 - climb - above, 0.5);
+      // (Up a works' ramp out of a tunnel, the view of the car itself passes lower under its mouth.)
+      const dip = stage.sites?.length ? clamp(climb * 0.4, 0, 0.4) : 0;
+      const room = Math.max(h - BEAM_GAP - 0.2 - climb - dip - above, 0.5);
       const near = smoothstep(lead, lead * 0.35, ahead) * smoothstep(4, 0, past);
       const need = (want - room) * near;
       if (need <= most) return;
