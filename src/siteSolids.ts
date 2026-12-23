@@ -115,7 +115,9 @@ export function siteColliders(s: Lifted, inner = true): Obstacle[] {
       for (const q of siteSolids(b)) {
         // (Inside a building that is one solid box to the car nothing can be hit. The rails of its ramps are the works' own.)
         if ((!b.lane && (q.kind === 'column' || q.kind === 'machine')) || q.kind === 'rail') continue;
-        boxed(q, q.hw, q.hd, q.y0 > b.y + 0.1 ? q.y0 : q.y0 - ROOTS, q.y1);
+        // (Posts end well under the slope they carry: their heads are not to stop who drives up it.)
+        const y1 = q.kind === 'post' ? q.y1 - 1 : q.y1;
+        if (y1 > q.y0) boxed(q, q.hw, q.hd, q.y0 > b.y + 0.1 ? q.y0 : q.y0 - ROOTS, y1);
       }
   for (const f of s.fence) {
     const n = Math.max(1, Math.ceil(Math.abs(f.y1 - f.y0) / 1.2));
