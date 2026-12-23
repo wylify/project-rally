@@ -385,8 +385,8 @@ const film = /* glsl */ `
         float rd = length(uv), much = vFloor.y;
         float edge = rd + (n1 * 0.55 + n2 * 0.3 + n3 * 0.15 - 0.5) * 0.75;
         if (vFloor.x < 0.5) { // Oil
-          alpha = much * smoothstep(0.95, 0.35, edge) * 0.82;
-          wetness = 0.8;
+          alpha = much * smoothstep(0.95, 0.35, edge) * 0.62;
+          wetness = 0.6;
         } else if (vFloor.x < 1.5) { // Water
           float s = smoothstep(0.82, 0.74, edge);
           alpha = max(s * 0.72, smoothstep(1.05, 0.8, edge) * 0.4) * min(1.0, much * 1.6);

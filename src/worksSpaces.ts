@@ -574,7 +574,7 @@ function speedway(L: Lay, how: 'avenue' | 'stacks' | 'bench'): boolean {
     }
     // Pipes and belts cross overhead, lamps stand along it.
     for (let v = L.n(24, 40); v < len - 20; v += L.n(44, 70)) L.prop('pipe', 0, v, half * 2, 1.8, 2, { y: L.n(6, 7) });
-    for (let v = 14, k = 0; v < len - 10; v += 34, k++) L.good('mast', (k % 2 ? 1 : -1) * (half - 0.9), v, 0.5, 9, 0.5, k % 2 ? -Math.PI / 2 : Math.PI / 2);
+    for (let v = 14, k = 0; v < len - 10; v += 34, k++) L.good('mast', (k % 2 ? 1 : -1) * (half - 0.9), v, 0.5, 9, 0.5, k % 2 ? Math.PI / 2 : -Math.PI / 2);
   } else if (how === 'stacks') {
     const k = L.k.kind === 'warehouse' ? 'containers' : L.k.kind === 'scrapyard' ? 'scrap' : L.k.kind === 'steelworks' ? pick(['slabs', 'beams', 'tubes'], L.r()) : pick(['pallets', 'heap'], L.r());
     for (const sd of [-1, 1])
@@ -583,7 +583,7 @@ function speedway(L: Lay, how: 'avenue' | 'stacks' | 'bench'): boolean {
         fill(L, sd * (half + 0.4), v, sd * (half + D - 0.4), e, L.r() < 0.8 ? k : undefined);
         v = e + L.n(1.5, 5);
       }
-    for (let v = 18, q = 0; v < len - 10; v += 40, q++) L.good('mast', (q % 2 ? 1 : -1) * (half - 0.7), v, 0.5, 11, 0.5, q % 2 ? -Math.PI / 2 : Math.PI / 2);
+    for (let v = 18, q = 0; v < len - 10; v += 40, q++) L.good('mast', (q % 2 ? 1 : -1) * (half - 0.7), v, 0.5, 9, 0.5, q % 2 ? Math.PI / 2 : -Math.PI / 2);
   } else {
     // Boulders come down off the face, and what is loaded there.
     for (let v = 12; v < len - 10; v += L.n(18, 34)) {

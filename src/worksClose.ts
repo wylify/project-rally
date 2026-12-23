@@ -25,6 +25,8 @@ import { fill, stock } from './worksSpaces';
 const SAVES = 1.7;
 /** A car never leaves the marked way for less than this (s): off line, over rough ground, back on. */
 const LOSS = 0.5;
+/** Half the room one of these takes, along and across (m). */
+const SINGLE: Record<string, [number, number]> = { truck: [4.8, 1.4], container: [6.2, 1.3], beams: [5.8, 1.3], slabpile: [3.8, 1.3], coils: [2.4, 2.2], skip: [3.1, 1.3], car: [2.3, 1] };
 /** Speed away from the marked way (m/s). */
 const OFF = 18;
 
@@ -403,6 +405,52 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
       else if (!stock(L, odds([['crates', 2], ['pallets', 2], ['drums', 1], ['spools', 1], ['pipes', 1], ['coils', k.kind === 'steelworks' ? 3 : 0], ['slabpile', k.kind === 'steelworks' ? 3 : 0]] as [string, number][], r()), -w / 2, -d / 2, w / 2, d / 2, 2)) L.things('boxes', 0, 0, 3);
     }
   }
+
+  // ---- lamps along the way, by turns left and right, and single things on open ground beside it
+  const standsOn = (x: number, z: number, R: number) => taken.some((e) => Math.hypot(e.x - x, e.z - z) < e.r + R) || L.buildings.some((b) => { const p = toLocal(b, x, z); return Math.abs(p.x) < b.w / 2 + R && Math.abs(p.z) < b.d / 2 + R; });
+  const inDrop = (x: number, z: number, R: number) => L.drops.some((e) => Math.hypot(e.x - x, e.z - z) < e.hd + R);
+  const posts: { x: number; z: number }[] = L.goods.filter((g) => g.k === 'mast');
+  for (let i = 14, side = 1; i < way.xs.length - 14; i += 6) {
+    const p = L.pads[on[i]];
+    if (p.inside >= 0 || p.a !== p.b || Math.abs(way.up[i]) > 0.1) continue;
+    for (const s of [side, -side]) {
+      const h = way.heads[i];
+      let put = false;
+      for (const d of [2.6, 1.7, 4.4, 1.2]) {
+        const o = way.hw[i] + d;
+        const [x, z] = [way.xs[i] - Math.cos(h) * s * o, way.zs[i] + Math.sin(h) * s * o];
+        if (posts.some((q) => Math.hypot(q.x - x, q.z - z) < 25) || standsOn(x, z, 0.5) || inDrop(x, z, 1) || near.gap(x, z, ys[i], 4.6).d < 1 || !inside(p, x, z, -0.4)) continue;
+        frame(x, z, Math.atan2(way.xs[i] - x, way.zs[i] - z), on[i]);
+        L.good('mast', 0, 0, 0.5, 9, 0.5);
+        posts.push({ x, z });
+        taken.push({ x, z, r: 0.4 });
+        side = -s;
+        put = true;
+        break;
+      }
+      if (put) break;
+    }
+  }
+  L.pads.forEach((p, i) => {
+    if (p.closed || p.a !== p.b || p.inside >= 0 || p.space >= own) return;
+    const tries = Math.round((p.hw * p.hd * 4) / (k.digs ? 48 : 110));
+    for (let q = 0; q < tries; q++) {
+      const m = toWorldAt(p, (r() * 2 - 1) * (p.hw - 2.5), (r() * 2 - 1) * (p.hd - 2.5));
+      const what = odds(k.strew, r());
+      const size = 1.4 + r() * r() * 3.4;
+      const R = what === 'stone' ? size / 2 : what === 'heap' ? 2.6 + r() * 1.6 : what === 'truck' ? 5 : what === 'container' ? 6.3 : what === 'beams' ? 6 : what === 'slabpile' ? 4 : 3;
+      const g = near.gap(m.x, m.z, H[p.a], 4.6).d;
+      if (g < R + 1.8 + (what === 'stone' ? 0 : 1.4) || standsOn(m.x, m.z, R + 0.8) || inDrop(m.x, m.z, R) || !inside(p, m.x, m.z, -R * 0.7)) continue;
+      taken.push({ ...m, r: R });
+      frame(m.x, m.z, p.rot + (what === 'truck' || r() < 0.4 ? r() * 6.28 : Math.round(r() * 4) * (Math.PI / 2)), i);
+      if (what === 'stone') L.prop('heap', 0, 0, size, size * (0.8 + r() * 0.3), size * (0.45 + r() * 0.3));
+      else if (what === 'heap') L.prop('heap', 0, 0, R * 1.9, R * 1.9, R * (0.55 + r() * 0.35));
+      else {
+        const [a, b] = SINGLE[what] ?? [2.9, 1.8];
+        stock(L, what, -a, -b, a, b, 2);
+      }
+    }
+  });
 
   // ---- fences, and what parts one space's ground from another's
   const fence: Parts['fence'] = [];

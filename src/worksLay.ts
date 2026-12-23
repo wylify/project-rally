@@ -86,6 +86,8 @@ export interface WorksKind {
   yard: [FloorKind, number][];
   /** What stands about, for filling space: names from `FILLS`. */
   fill: [string, number][];
+  /** What stands about singly on open ground beside the way: goods with their odds (`stone`: a boulder). */
+  strew: [string, number][];
   /** Markers it may use: solid ones, and ones that give. */
   hard: SiteMarker['kind'][];
   soft: SiteMarker['kind'][];
