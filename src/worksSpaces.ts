@@ -1246,14 +1246,15 @@ function under(L: Lay, how: 'cutting' | 'basement' | 'tunnel'): boolean {
     L.pads.push({ ...L.pads[p], ...q });
   } else sides(v1, v2);
   L.on = p;
-  L.floorAt(L.rect(-half, v1, half, v2), -H, deep, inside === -2 ? -1 : inside, -1);
+  // (A basement is as wide as its house: its own walls hold the ground back.)
+  const deepW = how === 'basement' ? W / 2 : half;
+  L.floorAt(L.rect(-deepW, v1, deepW, v2), -H, deep, inside === -2 ? -1 : inside, -1);
   // Its walls, from the floor up to the ground and a rail on top where it is open.
   const w = how === 'cutting' ? H : H - 0.3;
   for (const s of [-1, 1]) {
     L.wall(EASE.map(([t]) => [s * lane, 4 + run * t]).filter((_, i) => i === 0 || i === EASE.length - 1) as [number, number][], [0, 0], [0, -H]);
     L.wall([[s * lane, v2], [s * lane, len - 4]], [0, 0], [-H, 0]);
-    L.wall([[s * half, v1], [s * half, v2]], [-H + w, -H + w], [-H, -H]);
-    if (half > lane + 0.1) for (const v of [v1, v2]) L.wall([[s * lane, v], [s * half, v]], [-0.3, -0.3], [-H, -H]);
+    if (how !== 'basement') L.wall([[s * half, v1], [s * half, v2]], [-H + w, -H + w], [-H, -H]);
     const top: [number, number][][] = how === 'cutting' ? [[[s * (lane + 0.4), 3], [s * (lane + 0.4), len - 3]]] : [[[s * (lane + 0.4), 3], [s * (lane + 0.4), v1 - 0.2]], [[s * (lane + 0.4), v2 + 0.2], [s * (lane + 0.4), len - 3]]];
     for (const q of top) L.line('rail', q);
   }
