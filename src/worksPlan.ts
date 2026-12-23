@@ -266,7 +266,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
     // One flat-out stretch to a large works, two to a huge one.
     if (q.fast) {
       const had = L.used.filter((u) => SPACES[u]?.fast).length;
-      if (len < 660 || had >= (len > 1500 ? 2 : 1) || (had && left > len * 0.45)) return 0;
+      if (len < (k.marks ? 520 : 660) || had >= (len > 1500 ? 2 : 1) || (had && left > len * 0.45)) return 0;
       w *= had ? 2 : (4 + (done / len) * 6) * (hills ? 5 : 1);
     }
     // Nothing that takes far more way than is left.

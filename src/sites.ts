@@ -184,7 +184,7 @@ export interface SiteOptions {
 
 /** The kinds of works each landscape builds, with their odds. A new kind: worksKinds.ts, and its odds here. */
 export const SITE_KINDS: Record<string, [SiteKind, number][]> = {
-  ironworks: [['steelworks', 1], ['brickworks', 1], ['scrapyard', 1], ['warehouse', 1], ['quarry', 1.5], ['power', 1.1], ['foundry', 1], ['cement', 1], ['mill', 1], ['sawmill', 1], ['modern', 1.15], ['ruin', 1], ['railyard', 1.05]],
+  ironworks: [['steelworks', 1], ['brickworks', 1], ['scrapyard', 1], ['warehouse', 1], ['quarry', 1.5], ['power', 1.1], ['foundry', 1], ['cement', 1.35], ['mill', 1], ['sawmill', 1], ['modern', 1.15], ['ruin', 1], ['railyard', 1.05]],
   docks: [['warehouse', 2.4], ['brickworks', 2], ['scrapyard', 2], ['steelworks', 1.7], ['quarry', 1.4]],
 };
 
@@ -494,7 +494,7 @@ const GAP = 90;
 const SIZES: [number, number, number][] = [[300, 450, 1.8], [430, 780, 4], [780, 1350, 4], [1350, 2100, 3], [2100, 3100, 2.2]];
 
 /** Kinds that want room (m of way): in a shorter quarry there is one way down, across and up. */
-const LEAST: Partial<Record<SiteKind, number>> = { quarry: 560, power: 460, cement: 420, railyard: 460, modern: 460 };
+const LEAST: Partial<Record<SiteKind, number>> = { quarry: 560, power: 460, cement: 560, railyard: 460, modern: 460 };
 
 /** Fills about `share` of a stage `length` m long. Its own stream: nothing else rolls it. `kinds`: these works, in this order. */
 export function scheduleSites(seed: number, biome: string, length: number, share: number, fixed?: readonly SiteKind[]): SiteSchedule {
