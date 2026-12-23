@@ -117,6 +117,21 @@ const INLAND: Record<string, Draw> = {
   },
   coolingtower: ({ sk }, i) => coolingTower(sk, 0, 0, 0, i.h, i.w / 2 / 1.03, pick([0xb8b2a6, 0xaaa8a2, 0xc0bab0], (i.seed % 7) / 7)),
   bigstack: ({ sk }, i) => chimney(sk, 0, 0, 0, i.h, i.w / 2, { kind: 'concrete', hex: 0xb0aca2, seg: 16, rings: true }),
+  // A chimney nobody has lit for years: its head gone, ivy up its foot.
+  deadstack({ sk, dec, env }, i) {
+    const R = i.w / 2;
+    const hex = pick([0x9a5442, 0xa8664a, 0x8a4438], (i.seed % 7) / 7);
+    sk.set(ST.BRICK, hex).turned(0, 0, [[R, -0.8], [R, 2.6], [R * 0.84, 3], [R * 0.6, i.h * 0.93]], 12);
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * TAU;
+      const y = i.h * (0.93 + rough(k, i.seed % 97, 1) * 0.07);
+      sk.set(ST.BRICK, shade(hex, 0.8 + rough(k, 2, 5) * 0.3)).box(Math.sin(a) * R * 0.52, (i.h * 0.9 + y) / 2, Math.cos(a) * R * 0.52, R * 0.32, y - i.h * 0.9, R * 0.3);
+    }
+    sk.set(ST.STEEL, 0x6a4a3a);
+    for (const t of [0.3, 0.55, 0.78]) sk.turned(0, 0, [[R * (0.88 - t * 0.27), i.h * t], [R * (0.88 - t * 0.27), i.h * t + 0.25]], 12);
+    void env;
+    for (const [x, z] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) dec.set(0, 0xffffff).picture([x * (R + 0.12) - z * R * 0.8, -0.1, z * (R + 0.12) - x * R * 0.8], [z * R * 1.6, 0, x * R * 1.6], [0, 2.8, 0], [x, 0, z], PIC.IVY);
+  },
   portal({ sk }, i, r) {
     // A gate of lattice over the lane, strings of insulators hanging from it, wires on to the next.
     const [a, h] = [i.w / 2 - 0.4, i.h];
@@ -203,11 +218,11 @@ const INLAND: Record<string, Draw> = {
   runner({ sk }, i, r) {
     // A trough of iron running to its moulds, bright at one end and duller on the way.
     const n = Math.max(2, Math.round(i.d / 5));
-    for (const s of [-1, 1]) box(sk, ST.CONC, 0x4c4440, s * (i.w / 2 - 0.16), 0.34, 0, 0.32, 0.74, i.d);
+    for (const s of [-1, 1]) box(sk, ST.CONC, 0x4c4440, s * (i.w / 2 - 0.12), 0.2, 0, 0.24, 0.5, i.d);
     for (let k = 0; k < n; k++) {
       const t = k / n;
-      sk.glow = [3.2 - t * 1.7, 1.6 - t * 1.15, 0.5 - t * 0.4];
-      sk.set(ST.RUBBLE, 0xffc070).poly([[-i.w / 2 + 0.3, 0.42, (t - 0.5) * i.d], [i.w / 2 - 0.3, 0.42, (t - 0.5) * i.d], [i.w / 2 - 0.3, 0.42, (t + 1 / n - 0.5) * i.d], [-i.w / 2 + 0.3, 0.42, (t + 1 / n - 0.5) * i.d]], [0, 1, 0]);
+      sk.glow = [3.6 - t * 1.5, 1.9 - t * 1.2, 0.6 - t * 0.45];
+      sk.set(ST.RUBBLE, 0xffc070).poly([[-i.w / 2 + 0.22, 0.44, (t - 0.5) * i.d], [i.w / 2 - 0.22, 0.44, (t - 0.5) * i.d], [i.w / 2 - 0.22, 0.44, (t + 1 / n - 0.5) * i.d], [-i.w / 2 + 0.22, 0.44, (t + 1 / n - 0.5) * i.d]], [0, 1, 0]);
       sk.glow = null;
       if (k % 2) box(sk, ST.STEEL, 0x2e2a28, 0, 0.62, (t + 0.5 / n - 0.5) * i.d + (r() - 0.5), i.w * 0.9, 0.1, 0.5, 0);
     }
@@ -368,6 +383,8 @@ const INLAND: Record<string, Draw> = {
     const rows = Math.max(2, Math.round(i.h / (R * 1.74)));
     for (let y = 0; y < rows; y++) {
       const n = Math.max(1, Math.floor(i.d / (R * 2.04)) - y);
+      // (The dark between the logs.)
+      if (n > 2) box(sk, ST.WOOD, 0x4a3828, 0, R + y * R * 1.74, 0, i.w - 1.7, R * 1.76, (n - 1) * R * 2.04, y < rows - 1 ? 12 : 8);
       for (let k = 0; k < n; k++) {
         const z = (k - (n - 1) / 2) * R * 2.04;
         const [o, f, b] = [(r() - 0.5) * 0.7, 0.8 + r() * 0.2, shade(pick([0x7a5a3e, 0x6a4a34, 0x8a6a4a], r()), 0.85 + r() * 0.3)];
@@ -721,7 +738,7 @@ const INLAND: Record<string, Draw> = {
   crag({ sk, env }, i) {
     // A cut face of rock along the way (front +z), ledges on it, turf and a slope down behind.
     const [L, h, d] = [i.w, i.h, i.d];
-    const stone = pick([0x9a9082, 0x8a8478, 0xa89478, 0x86807a], ((i.seed >> 3) % 40) / 40);
+    const stone = pick([0x9a9082, 0x8a8478, 0xa89478, 0x86807a], (i.seed % 320) / 320);
     const nu = Math.max(2, Math.round(L / 3));
     const nv = Math.max(3, Math.round(h / 2.1));
     const s = i.seed % 977;
@@ -768,7 +785,7 @@ export const INLAND_GOODS: Readonly<Record<string, Draw>> = INLAND;
 export function smokeOf(g: SiteGood): SmokeSource[] {
   const up = (y: number, r: number, kind: SmokeSource['kind'], u = 0, v = 0): SmokeSource => ({ x: g.x + u * Math.cos(g.rot) + v * Math.sin(g.rot), y: g.y + y, z: g.z - u * Math.sin(g.rot) + v * Math.cos(g.rot), r, kind });
   switch (g.k) {
-    case 'coolingtower': return [up(g.h, g.w * 0.26, 'steam')];
+    case 'coolingtower': return [up(g.h, g.w * 0.15, 'steam')];
     case 'bigstack': return [up(g.h + 0.4, g.w * 0.3, 'smoke')];
     case 'preheat': return [up(g.h + 7.2, 1, 'steam', -g.w * 0.32, -g.d * 0.36)];
     case 'shaftfurnace': return [up(g.h + 0.3, 0.9, 'smoke', g.w * 0.2)];

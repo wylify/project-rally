@@ -90,6 +90,8 @@ export interface SiteBuilding {
   plain?: boolean;
   /** A floor below the ground floor, this far down (m). Openings in the ground floor are `holes` at y 0. */
   basement?: number;
+  /** Dark inside: no glass in its roof, a strip of windows under the eaves at most. */
+  dim?: boolean;
   /** Openings in a deck, an upper storey's floor or the ground floor at height `y`: the car may drop through where `drop`. */
   holes?: { x: number; z: number; w: number; d: number; y: number; drop: boolean }[];
   /** Winding ramps: middle, radius of the centre line, half width, heights, where they start (rad, 0 = +z) and how far they turn (+ left). */

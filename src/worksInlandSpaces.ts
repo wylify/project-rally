@@ -68,11 +68,13 @@ function crestOf(L: Lay, floor: FloorKind, ridge: string, text: string): boolean
 }
 
 /** Floors round a sunken basin (u0..u1, v0..v1) on a bare pad, water in it, its walls and a rail round it. */
-function pool(L: Lay, p: number, u0: number, v0: number, u1: number, v1: number, bed: FloorKind = 'sand', deep = 1.7, railed: readonly number[] = [0, 1, 2, 3]): void {
+function pool(L: Lay, p: number, u0: number, v0: number, u1: number, v1: number, bed: FloorKind = 'sand', deep = 1.1, railed: readonly number[] = [0, 1, 2, 3]): void {
   const f = L.deck(u0, v0, u1, v1, -deep, bed);
   f.p = p;
   const m = L.at((u0 + u1) / 2, (v0 + v1) / 2);
   f.films.push({ kind: 'water', x: m.x, z: m.z, r: Math.hypot(u1 - u0, v1 - v0) / 2, k: 1 });
+  // (Not drawn: keeps goods out of the water.)
+  L.good('pool', (u0 + u1) / 2, (v0 + v1) / 2, u1 - u0, 0.1, v1 - v0, 0, -deep, false);
   const ring: [number, number][] = [[u0, v0], [u0, v1], [u1, v1], [u1, v0], [u0, v0]];
   for (let i = 0; i < 4; i++) {
     L.wall([ring[i], ring[i + 1]], [0, 0], [-deep, -deep]);
@@ -269,7 +271,7 @@ function castHall(L: Lay): boolean {
   const D = pitch * (n + 1) - 1;
   const h = L.n(13, 15);
   if (!L.claim(-a, 0, W - a, D, -0.6, h + 5)) return false;
-  L.hall(-a, 0, W - a, D, h, { type: 'foundry', working: true, care: L.n(0.25, 0.4), roof: 'monitor' }, pick(['sand', 'cinder', 'sand'], L.r()));
+  L.hall(-a, 0, W - a, D, h, { type: 'foundry', working: true, care: L.n(0.25, 0.4), dim: true, roof: 'monitor' }, pick(['sand', 'cinder', 'sand'], L.r()));
   L.call('hall', 'INTO FOUNDRY, ROUND FURNACES', 18, D);
   L.to(0, 2, 12, { hw: 3.8 });
   const [left, right] = [0, W - 2 * a];
@@ -302,7 +304,7 @@ function runnerHall(L: Lay): boolean {
   const W = a + hw + 12;
   const h = L.n(8.4, 9.6);
   if (!L.claim(-a, 0, W - a, D, -0.6, h + 4)) return false;
-  L.hall(-a, 0, W - a, D, h, { type: 'foundry', working: true, care: L.n(0.25, 0.4), roof: 'gable' }, pick(['cinder', 'slab', 'plate'], L.r()));
+  L.hall(-a, 0, W - a, D, h, { type: 'foundry', working: true, care: L.n(0.25, 0.4), dim: true, roof: 'gable' }, pick(['cinder', 'slab', 'plate'], L.r()));
   L.call('hall', 'INTO CASTING HALL, FLAT OUT', 20, D);
   L.to(0, 3, 60, { hw });
   bowTo(L, D, -L.n(1.2, 1.9));
@@ -310,8 +312,8 @@ function runnerHall(L: Lay): boolean {
   const u = s * (hw + 3.2);
   for (let v = 12; v < D - 30; v += 46) {
     const e = Math.min(D - 10, v + 38);
-    L.good('runner', u, (v + e) / 2, 1.7, 0.7, e - v);
-    if (W - a - u > 6) stockRow(L, 'flasks', u + 2.4, v, W - a - 0.9, e - 2);
+    L.good('runner', u, (v + e) / 2, 2.4, 0.7, e - v);
+    if (W - a - u > 6) stockRow(L, 'flasks', u + 3, v, W - a - 0.9, e - 2);
   }
   return L.exit(0, D);
 }
@@ -325,7 +327,7 @@ function pitHall(L: Lay): boolean {
   const D = P * 2 + L.n(46, 56);
   const h = L.n(11, 14);
   if (!L.claim(-half, 0, half, D, -0.6, h + 5)) return false;
-  L.hall(-half, 0, half, D, h, { type: 'foundry', working: true, care: L.n(0.25, 0.4) }, 'sand');
+  L.hall(-half, 0, half, D, h, { type: 'foundry', working: true, care: L.n(0.25, 0.4), dim: true }, 'sand');
   L.call('hall', 'INTO FOUNDRY, ROUND PITS', 18, D);
   const [v1, v2] = [D * 0.29, D * 0.71];
   const q = off * 0.52;
@@ -498,7 +500,7 @@ function millCanal(L: Lay): boolean {
   const p = L.pad(-out, 0, U, V + hw + 2.5, kind, { bare: true });
   L.floorAt(L.rect(-out, 0, U, v0), 0, kind, -1, 0);
   L.floorAt(L.rect(-out, v1, U, V + hw + 2.5), 0, kind, -1, 0);
-  pool(L, p, -out, v0, U, v1, 'dirt', 1.9, []);
+  pool(L, p, -out, v0, U, v1, 'dirt', 1.2, []);
   for (const v of [v0 - 0.4, v1 + 0.4]) {
     L.line('rail', [[-out + 0.3, v], [-B, v]]);
     L.line('rail', [[B, v], [U - 0.3, v]]);
@@ -561,7 +563,7 @@ function millPond(L: Lay): boolean {
   const g = hw + 1.6 + (r - hw - 1.6) * 0.3;
   const [u0, v0, u1, v1] = [g, 6, U - 5, V - g];
   for (const q of [[-out, 0, U, v0], [-out, v1, U, V + out], [-out, v0, u0, v1], [u1, v0, U, v1]]) L.floorAt(L.rect(q[0], q[1], q[2], q[3]), 0, kind, -1, 0);
-  pool(L, p, u0, v0, u1, v1, 'dirt', 1.6);
+  pool(L, p, u0, v0, u1, v1, 'dirt', 0.95);
   L.on = p;
   L.to(0, 3, 14, { hw }).to(0, V, r);
   trees(L, 'parktree', -out + 0.6, 4, -hw - 2, V, 60, [6, 9]);
@@ -628,9 +630,9 @@ function logPond(L: Lay): boolean {
   const g = hw + 1.6 + (r - hw - 1.6) * 0.3;
   const [u0, v0, u1, v1] = [g, 6, U - 5, V - g];
   for (const q of [[-out, 0, U, v0], [-out, v1, U, V + out], [-out, v0, u0, v1], [u1, v0, U, v1]]) L.floorAt(L.rect(q[0], q[1], q[2], q[3]), 0, 'dirt', -1, 0);
-  pool(L, p, u0, v0, u1, v1, 'dirt', 1.5);
+  pool(L, p, u0, v0, u1, v1, 'dirt', 0.95);
   L.on = p;
-  L.good('lograft', (u0 + u1) / 2, (v0 + v1) / 2, u1 - u0 - 3, 0.4, v1 - v0 - 3, 0, -1.35, false);
+  L.good('lograft', (u0 + u1) / 2, (v0 + v1) / 2, u1 - u0 - 3, 0.4, v1 - v0 - 3, 0, -0.8, false);
   L.to(0, 3, 14, { hw }).to(0, V, r);
   trees(L, 'spruce', -out + 0.4, 3, -hw - 2.2, V + 2, 34, [9, 15]);
   trees(L, 'spruce', 4, V + hw + 2.2, U - 3, V + out - 0.4, 34, [9, 15]);
@@ -847,7 +849,7 @@ function grove(L: Lay): boolean {
 }
 
 // ---------------------------------------------------------------- freight yard
-const CARS: readonly (readonly [string, number])[] = [['boxcar', 4], ['tankcar', 2], ['hoppercar', 2.4], ['wagon', 1.4]];
+const CARS: readonly (readonly [string, number])[] = [['boxcar', 4], ['tankcar', 2], ['hoppercar', 2.4]];
 const CAR = 12.6;
 
 /** A track with what stands on it: wagons coupled in strings, buffers at its ends. */
@@ -862,7 +864,7 @@ function siding(L: Lay, u: number, v0: number, v1: number, full: number, only?: 
       continue;
     }
     if (L.r() < 0.3) k = kind();
-    L.good(k, u, v + CAR / 2, 2.9, k === 'boxcar' ? 4.2 : k === 'wagon' ? 3 : 3.9, k === 'wagon' ? 11.4 : CAR);
+    L.good(k, u, v + CAR / 2, 2.9, k === 'boxcar' ? 4.2 : 3.9, CAR);
   }
 }
 
@@ -924,6 +926,23 @@ function roundhouse(L: Lay): boolean {
   return L.exit(u1, V, 90);
 }
 
+/** Through the goods shed: wagons along one wall, then along the other. */
+function goodsShed(L: Lay): boolean {
+  const n = 5 + Math.floor(L.r() * 3);
+  const D = n * (CAR + 0.25) + 6;
+  const h = L.n(8.5, 11);
+  const [half, hw] = [10.5, wide(L, 3.6)];
+  if (!L.claim(-half, 0, half, D, -0.6, h + 4)) return false;
+  L.hall(-half, 0, half, D, h, { type: 'warehouse', roof: pick(['gable', 'monitor'], L.r()), look: pick(['brick', 'steel'], L.r()) }, pick(['cobbles', 'slab', 'cobbles'], L.r()));
+  L.call('hall', 'INTO GOODS SHED', 16, D);
+  const m = D / 2;
+  const s = L.r() < 0.5 ? 1 : -1;
+  L.to(0, 2, 20, { hw }).to(-s * 3.6, 9, 22).to(-s * 3.6, m - 8, 22).to(s * 3.6, m + 9, 22).to(s * 3.6, D - 5, 20);
+  siding(L, s * 7, 1, m - 1, 1.1);
+  siding(L, -s * 7, m + 3, D - 1, 1.1);
+  return L.exit(s * 3.6, D);
+}
+
 /** Over from lane to lane between three strings of wagons. */
 function strings(L: Lay): boolean {
   const hw = wide(L, 4.4);
@@ -947,10 +966,14 @@ function strings(L: Lay): boolean {
 // ---------------------------------------------------------------- the land itself, for every inland works
 /** Rock along a side of the way, piece by piece; `s` 1: on the right. */
 function crags(L: Lay, s: number, u: number, v0: number, v1: number, h: [number, number], d: number): void {
+  // (One stone to a works: siteKitInland.ts takes its colour from the seed's last three hundred and twenty.)
+  const stone = (L.goods.find((g) => g.k === 'crag')?.seed ?? L.seed()) % 320;
   for (let v = v0; v < v1 - 5; ) {
     let e = Math.min(v1, v + L.n(11, 18));
     if (v1 - e < 7) e = v1;
     L.good('crag', s * (u + d / 2 + L.n(0, 0.8)), (v + e) / 2, e - v + 2.4, L.n(...h), d, (s * Math.PI) / 2, -0.3);
+    const g = L.goods[L.goods.length - 1];
+    g.seed += stone - (g.seed % 320);
     v = e;
   }
 }
@@ -1019,7 +1042,7 @@ export const INLAND_SPACES: Record<string, Space> = {
   castHall: S(118, 0.1, castHall, IN),
   runnerHall: S(174, 1, runnerHall, { ...IN, ...FAST }),
   pitHall: S(76, 0.4, pitHall, IN),
-  cupolas: S(62, 0.3, (L) => corner(L, { r: [15, 19], hw: 4.2, out: 3, only: 'cupolas', floor: pick(['cinder', 'sand', 'cobbles'], L.r()) })),
+  cupolas: S(62, 0.3, (L) => corner(L, { r: [15, 19], hw: 4.2, out: 3, only: 'cupolas', floor: pick(['cinder', 'cinder', 'cobbles'], L.r()) })),
   flaskLane: S(84, 0.4, (L) => (L.r() < 0.5 ? zed(L, 'flasks') : slalom(L, 'flasks'))),
   kilnRun: S(196, 1, kilnRun, FAST),
   siloCanyon: S(84, 0.7, siloCanyon),
@@ -1046,6 +1069,7 @@ export const INLAND_SPACES: Record<string, Space> = {
   sidings: S(252, 1, sidings, FAST),
   roundhouse: S(92, 0.5, roundhouse),
   strings: S(112, 0.7, strings),
+  goodsShed: S(82, 0.8, goodsShed, IN),
   hump: S(74, 0.9, (L) => crestOf(L, 'gravel', 'ashridge', 'OVER SHUNTING HUMP'), { levels: 'over' }),
   rockCut: S(84, 0.9, rockCut),
   ledge: S(92, 0.9, ledge),

@@ -51,6 +51,7 @@ const PARTS: Record<string, (g: Pick<SiteGood, 'w' | 'd' | 'h' | 'seed'>) => Sol
   gascone: (g) => [post(0, 0, g.w / 2, g.h)],
   bigsilo: (g) => [post(0, 0, g.w / 2, g.h)],
   watertower: (g) => [post(0, 0, 2.2, g.h)],
+  deadstack: (g) => [post(0, 0, g.w / 2, g.h)],
   kiln: (g) => kilnPiers(g).map((z) => box(0, z, 1.5, 1.3, g.h - KILN_R)),
   /** Four legs and nothing between them. */
   preheat: (g) => [-1, 1].flatMap((i) => [-1, 1].map((j) => box(i * (g.w / 2 - 0.7), j * (g.d / 2 - 0.7), 0.7, 0.7, g.h))),
@@ -61,6 +62,7 @@ const PARTS: Record<string, (g: Pick<SiteGood, 'w' | 'd' | 'h' | 'seed'>) => Sol
   /** A roof on posts, open all round; `seed` even: no post in the middle row. */
   polebarn: (g) => barnPosts(g).map(([x, z]) => box(x, z, 0.24, 0.24, g.h)),
   track: () => [],
+  pool: () => [],
   /** Standing walls of a roofless hall, whatever is left of them. */
   shellwall: (g) => [box(0, 0, g.w / 2, 0.4, g.h)],
   /** An arch over the way between two pieces of wall. */
@@ -108,6 +110,11 @@ const LONG = new Set(['coalridge', 'ashridge', 'clinkerridge', 'barkridge', 'log
 /** The ground a thing takes, as circles in the frame it lies in. */
 export function circlesOf(g: SiteGood): { x: number; z: number; r: number }[] {
   const at = (x: number, z: number, r: number) => ({ x: g.x + x * Math.cos(g.rot) + z * Math.sin(g.rot), z: g.z - x * Math.sin(g.rot) + z * Math.cos(g.rot), r });
+  if (g.k === 'pool') {
+    // (Water: nothing is set down in it.)
+    const [a, b] = [Math.max(1, Math.ceil(g.w / 6)), Math.max(1, Math.ceil(g.d / 6))];
+    return Array.from({ length: a * b }, (_, i) => at((((i % a) + 0.5) / a - 0.5) * g.w, ((Math.floor(i / a) + 0.5) / b - 0.5) * g.d, 3.6));
+  }
   const parts = partsOf(g);
   if (parts) return parts.map((q) => at(q.x, q.z, q.round ? q.hw : Math.hypot(q.hw, q.hd)));
   if (!LONG.has(g.k)) return [{ x: g.x, z: g.z, r: Math.hypot(g.w, g.d) / 2 }];

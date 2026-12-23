@@ -1025,13 +1025,15 @@ export class Stage implements Track {
   /** A rock face behind some of the works, where no road is in its way. */
   private raiseCliff(s: SitePlan): void {
     const r = stream(s.seed, 0x4e14);
-    if (s.pit || !s.soft || (this.schedule?.hilly ?? 0) < 0.22 || r() > (s.hills ? 0.62 : 0.4)) return;
+    // (Inland there is rock behind most of them, and close; but for those that lie on the flat.)
+    const near = this.biome.id === 'ironworks' && s.kind !== 'railyard' && s.kind !== 'modern';
+    if (s.pit || !s.soft || (this.schedule?.hilly ?? 0) < 0.22 || r() > (near ? 0.92 : s.hills ? 0.62 : 0.4)) return;
     const c = s.claim;
     let best: Cliff | null = null;
     let most = 0;
     for (let t = 0; t < 12; t++) {
       const a = r() * Math.PI * 2;
-      const [ux, uz, h, half, gap] = [Math.sin(a), Math.cos(a), 15 + r() * 17, 85 + r() * 80, 12 + r() * 14];
+      const [ux, uz, h, half, gap] = [Math.sin(a), Math.cos(a), 15 + r() * 17, 85 + r() * 80, near ? 6 + r() * 9 : 12 + r() * 14];
       // How far the works reaches that way, in lanes across it.
       const D = 10;
       const n = Math.ceil(half / D);

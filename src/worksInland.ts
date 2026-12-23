@@ -119,7 +119,7 @@ const INLAND: Partial<Record<SiteKind, WorksKind>> = {
     kind: 'foundry', name: 'FOUNDRY',
     spaces: { runnerHall: 5, castHall: 5, pitHall: 5, cupolas: 4, flaskLane: 3, crest: 1.4, hairpin: 1, zed: 0.8, courtyard: 1, archway: 1.4, alleyCorner: 1, twoHalls: 1.4, grade: 1.4, dockHall: 1, basement: 1.4, mezzanine: 1, gallery: 1, bridge: 1.4, rampDown: 1.4, hallDrop: 2, kicker: 0.6 },
     hall: { looks: [['brick', 3], ['steel', 4]], roofs: [['monitor', 4], ['gable', 2]], h: [9, 12], floor: [['sand', 3], ['cinder', 2], ['plate', 1]], care: [0.25, 0.45], working: 1, types: [['foundry', 6], ['boiler', 0.6]] },
-    yard: [['cinder', 4], ['sand', 1.4], ['cobbles', 1.6], ['broken', 1]],
+    yard: [['cinder', 5], ['cobbles', 1.6], ['broken', 1]],
     fill: [['flasks', 5], ['slagpots', 2], ['cupolas', 1.6], ['house', 2.4], ['heap', 1.6], ['coal', 1], ['chimney', 0.8]],
     strew: [['flasks', 3], ['heap', 2.4], ['skip', 2], ['slabpile', 1], ['drums', 1]],
     hard: ['concrete', 'rail'], soft: ['tape', 'board'],
@@ -140,7 +140,7 @@ const INLAND: Partial<Record<SiteKind, WorksKind>> = {
     size: 1.06, width: 1.02, dense: 0.6, indoors: 0.2, fence: ['panels', 'mesh'],
     levels: [['flat', 2.4], ['up', 3], ['high', 1.6], ['under', 1]],
     posts: ['bigsilo', 'clinker', 'bigsilo', 'house'], lean: [['pallets', 4], ['crates', 1], ['pipes', 1]], stands: ['clinker', 'pallets'], work: ['fan', 'steam', 'press'],
-    names: [6, 0], wash: [1.2, 1.17, 1.1], marks: [M('preheat', [15, 17], [50, 62]), M('bigsilo', [14, 16], [34, 42]), M('bigsilo', [14, 16], [34, 42], { odds: 0.7 })],
+    names: [6, 0], wash: [1.1, 1.19, 1.27], marks: [M('preheat', [15, 17], [50, 62]), M('bigsilo', [14, 16], [34, 42]), M('bigsilo', [14, 16], [34, 42], { odds: 0.7 })],
   },
   // Old brick, five floors of it, on the water.
   mill: {
@@ -175,7 +175,7 @@ const INLAND: Partial<Record<SiteKind, WorksKind>> = {
     kind: 'modern', name: 'MODERN PLANT',
     spaces: { boulevard: 6, greatHall: 1.4, parkBend: 6, roundabout: 4, sweeper: 2, sway: 2, dockRow: 2.4, dockHall: 2, longHall: 2.4, coolingHall: 1, cutting: 2.4, parking: 2.4, roofDeck: 2, spiralDown: 1, rampDown: 1, jumpDown: 1, gallery: 0.8, bridge: 1.4, slideYard: 2, grade: 1 },
     hall: { looks: [['modern', 1]], roofs: [['flat', 5], ['saw', 1]], h: [8.5, 11.5], floor: [['polished', 1]], care: [0.92, 1], working: 1, types: [['modern', 1]] },
-    yard: [['tarmac', 6], ['slab', 1]],
+    yard: [['tarmac', 1]],
     fill: [['park', 6], ['cars', 3], ['house', 2.4], ['trucks', 2], ['flags', 0.7]],
     strew: [['car', 3], ['truck', 1], ['container', 0.6]],
     hard: ['rail'], soft: ['plastic', 'cones'],
@@ -195,13 +195,13 @@ const INLAND: Partial<Record<SiteKind, WorksKind>> = {
     hard: ['tires', 'concrete'], soft: ['tape'],
     size: 1, width: 1, dense: 0.4, indoors: 0.12, fence: ['brick', 'sheet'],
     levels: [['flat', 3], ['under', 1.4]],
-    posts: ['wall', 'birches', 'chimney', 'wall'], lean: [['drums', 2], ['pallets', 1]], stands: ['drums', 'pallets'], work: ['steam'],
-    names: [5, 7, 9], marks: [M('chimney', [6, 7], [22, 32]), M('hollow', [24, 30], [11, 15], { floor: 'grass' }), M('birches', [18, 26], [8, 12], { floor: 'grass' })],
+    posts: ['wall', 'birches', 'wall'], lean: [['drums', 2], ['pallets', 1]], stands: ['drums', 'pallets'], work: ['steam'],
+    names: [5, 7, 9], marks: [M('deadstack', [6, 7], [26, 36]), M('hollow', [24, 30], [11, 15], { floor: 'grass' }), M('birches', [18, 26], [8, 12], { floor: 'grass' })],
   },
   // Wide and flat: gravel, wagons for walls, signals against the sky.
   railyard: {
     kind: 'railyard', name: 'FREIGHT YARD',
-    spaces: { sidings: 6, roundhouse: 6, strings: 5, hump: 3, railShed: 4, dockHall: 3, wagons: 1, sweeper: 2, sway: 1, craneBay: 1.4, slideYard: 1.4, dock: 1.4, grade: 0.6, cutting: 1.6, turnHall: 0.6 },
+    spaces: { sidings: 6, roundhouse: 6, strings: 5, hump: 3, goodsShed: 4, dockHall: 3, sweeper: 2, sway: 1, craneBay: 1.4, slideYard: 1.4, dock: 1.4, grade: 0.6, cutting: 1.6, turnHall: 0.6 },
     hall: { looks: [['brick', 3], ['steel', 2]], roofs: [['gable', 3], ['monitor', 2]], h: [8, 11], floor: [['cobbles', 2], ['slab', 2], ['broken', 1]], care: [0.4, 0.7], working: 0.6, types: [['warehouse', 1]] },
     yard: [['gravel', 6], ['cinder', 2], ['cobbles', 0.8]],
     fill: [['boxcars', 6], ['hoppers', 4], ['containers', 1], ['coal', 1], ['house', 0.8], ['crates', 0.6]],
@@ -210,7 +210,7 @@ const INLAND: Partial<Record<SiteKind, WorksKind>> = {
     size: 1.1, width: 1.1, dense: 0.4, indoors: 0.2, fence: ['mesh', 'panels'],
     levels: [['flat', 5], ['under', 1.4]],
     posts: ['boxcars', 'hoppers', 'house', 'boxcars'], lean: [['crates', 3], ['pallets', 2], ['spools', 1]], stands: ['crates', 'pallets'], work: ['sparks', 'steam'],
-    names: [10, 8], marks: [M('watertower', [10, 11], [18, 22]), M('signalbox', [9, 11], [9, 10.5], { d: [6, 7] }), M('hoppers', [27, 40], [4, 4], { d: [10, 14] })],
+    names: [10], marks: [M('watertower', [10, 11], [18, 22]), M('signalbox', [9, 11], [9, 10.5], { d: [6, 7] }), M('hoppers', [27, 40], [4, 4], { d: [10, 14] })],
   },
 };
 // (Its own spaces before the ones every works has: they are what tells it apart.)
