@@ -4,6 +4,8 @@
 import type { Obstacle, ObstacleBox } from './stage';
 import { toWorldAt } from './sites';
 import { siteSolids } from './siteKitPlan';
+import { machineSolids } from './siteMachines';
+import type { Post } from './worksSpans';
 import type { SiteBuilding, SiteDoor, SiteMarker } from './siteTypes';
 import type { Lifted } from './worksGround';
 
@@ -56,6 +58,10 @@ export function wallPieces(b: SiteBuilding, side: 0 | 1 | 2 | 3): [number, numbe
 const LINE: Partial<Record<SiteMarker['kind'], [number, number]>> = { concrete: [0.86, 0.26], rail: [0.95, 0.09], tires: [0.9, 0.34], board: [1.5, 0.08], plastic: [0.8, 0.22] };
 /** How far under its foot a thing on the ground still stops a car: ground is never quite even (m). */
 const ROOTS = 0.5;
+
+/** The posts under decks in the open. */
+export const postColliders = (posts: readonly Post[]): Obstacle[] =>
+  posts.map((p) => ({ x: p.x, z: p.z, r: 0.42, kind: 'wall', scale: 1, box: { cx: p.x, cz: p.z, ux: p.n[0], uz: p.n[1], hw: 0.3, hd: 0.3 }, y0: p.y0 - ROOTS, y1: p.y1 - 0.6 }));
 
 /** Everything of a works at its real height that a car runs into. `inner`: also what the kit puts into its buildings. */
 export function siteColliders(s: Lifted, inner = true): Obstacle[] {
@@ -111,6 +117,9 @@ export function siteColliders(s: Lifted, inner = true): Obstacle[] {
       wall(out, a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[0] + (b[0] - a[0]) * g, a[1] + (b[1] - a[1]) * g, 0.12, foot - ROOTS, top);
     }
   }
+  if (inner)
+    // Machines at work. (Their cranes hang from the halls.)
+    for (const m of s.machines) if (m.kind !== 'crane') for (const q of machineSolids(m)) boxed(q, q.hw, q.hd, q.y0, q.y1);
   if (inner)
     // Machines, columns and stores in the buildings, and what leans on them.
     for (const b of s.buildings)

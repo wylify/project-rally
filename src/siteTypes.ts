@@ -78,8 +78,14 @@ export interface SiteBuilding {
   /** Other ways the road takes close by, in the building's own frame: annexes, chimneys and trees keep off them.
    *  (Straight ahead of a road door, 22 m are kept clear without being asked.) */
   clear?: SiteLane[];
+  /** A travelling crane of the works' own (`SiteMachine`) runs under its roof: the kit hangs none. */
+  crane?: boolean;
+  /** What the works itself has put in it (its frame, heights over its ground floor): the kit's own things keep off. */
+  taken?: { x: number; z: number; rot: number; hw: number; hd: number; y0: number; y1: number }[];
   /** Fires that light it from inside: x, y, z in its own frame, and how strong. */
   fires?: [number, number, number, number][];
+  /** Cars drive over its flat roof: a floor of the works lies on it, and nothing of its own stands up there. */
+  roofFloor?: boolean;
   /** Nothing leans on it or stands around it: only the building itself. */
   plain?: boolean;
   /** A floor below the ground floor, this far down (m). Openings in the ground floor are `holes` at y 0. */

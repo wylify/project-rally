@@ -49,9 +49,10 @@ import { cameraClear, planKit } from './cityKit';
 import type { CityPlan } from './cityBlocks';
 import { Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
 import type { DeckLayer } from './expressway';
-import { OPEN, boundsOf, fromSite, layOn, outside, overAt, placeSite, planSite, scheduleSites, settleSite, shiftSite, siteAt, toLocal, toWorldAt } from './sites';
+import { OPEN, SITE_KINDS, boundsOf, fromSite, layOn, outside, overAt, placeSite, planSite, scheduleSites, settleSite, shiftSite, siteAt, toLocal, toWorldAt } from './sites';
 import type { SitePlan, SiteRect, SiteSchedule } from './sites';
-import { siteColliders } from './siteSolids';
+import { postColliders, siteColliders } from './siteSolids';
+import { spansOf } from './worksSpans';
 import type { SiteKind } from './siteTypes';
 import { FloorSurfaces } from './worksFloors';
 import { softened } from './worksGround';
@@ -1086,6 +1087,7 @@ export class Stage implements Track {
     this.tapes = this.tapes.filter(([x, z, u, v]) => !off({ x, z }) && !off({ x: u, z: v }));
     for (const s of this.sites) {
       for (const o of siteColliders(s.lifted!)) this.addObstacle(o);
+      for (const o of postColliders(spansOf(s.works, s.buildings, (x, z) => this.groundAt(x, z)).posts)) this.addObstacle(o);
     }
     this.floorKinds = new FloorSurfaces(this.biome);
   }
@@ -1978,7 +1980,10 @@ export class Stage implements Track {
     let siteSum = 0;
     /** Site number `nextSite` from here on. False if nothing of it fits. */
     const layPlannedSite = (): boolean => {
-      const { kind, o } = plan!.sites[nextSite];
+      const { o } = plan!.sites[nextSite];
+      let { kind } = plan!.sites[nextSite];
+      // (One between them found no room: two of a kind would follow each other.)
+      if (!spec.works && this.sites.at(-1)?.kind === kind) kind = SITE_KINDS[this.biome.id].map(([k]) => k).find((k) => k !== kind && k !== 'quarry' && k !== plan!.sites[nextSite + 1]?.kind) ?? kind;
       const start = xs.length;
       // The way it was planned, turned over, and (where it stays stuck) the short version.
       const again = { ...o, seed: o.seed + (siteTries >> 2) + this.worksTry * 101, len: siteTries > 9 ? Math.max(260, Math.round(o.len * (siteTries > 22 ? 0.45 : 0.65))) : o.len };

@@ -385,8 +385,8 @@ const film = /* glsl */ `
         float rd = length(uv), much = vFloor.y;
         float edge = rd + (n1 * 0.55 + n2 * 0.3 + n3 * 0.15 - 0.5) * 0.75;
         if (vFloor.x < 0.5) { // Oil
-          alpha = much * smoothstep(0.95, 0.35, edge) * 0.82;
-          wetness = 0.8;
+          alpha = much * smoothstep(0.95, 0.35, edge) * 0.62;
+          wetness = 0.6;
         } else if (vFloor.x < 1.5) { // Water
           float s = smoothstep(0.82, 0.74, edge);
           alpha = max(s * 0.72, smoothstep(1.05, 0.8, edge) * 0.4) * min(1.0, much * 1.6);
@@ -679,8 +679,20 @@ const fragment = /* glsl */ `
           float ahead = dot(vWorld - uHeadPos, uHeadDir);
           if (ahead > 0.0) light += vec3(2.6 * refl) * (uHead * max(uHeadLamps.x, uHeadLamps.y) * smoothstep(0.86, 0.975, ahead / dh) / (1.0 + dh * dh * 0.00012));
         }
-        light += carLight(vWorld, N);
+        #ifdef SITE
+          // Indoors the headlights help where it is dark; what the hall's own light shows already they hardly change.
+          vec3 beam = carLight(vWorld, N);
+          if (vLight.x > -0.5) beam *= mix(0.72, 0.16, smoothstep(0.14, 0.6, max(vLight.r, vLight.g)));
+          light += beam;
+        #else
+          light += carLight(vWorld, N);
+        #endif
         vec3 c = base * light;
+        #ifdef SITE
+          // Pale concrete and white walls get bright, never so bright that they glare (the picture's glow begins at 0.86).
+          float peak = max(c.r, max(c.g, c.b));
+          if (peak > 0.55) c *= (0.55 + 0.26 * (1.0 - exp((0.55 - peak) / 0.4))) / peak;
+        #endif
         #ifdef LIFT
           // A cool self-light that grows as the sun goes: none at noon (sun luminance 0.85), full at night.
           c += base * uLift * (1.0 - smoothstep(0.3, 0.75, dot(uSunColor, vec3(0.33)))) * vec3(0.55, 0.62, 0.8);

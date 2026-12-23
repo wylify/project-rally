@@ -221,14 +221,16 @@ export interface AreaOptions {
   only?: (x: number, z: number) => boolean;
   /** The buildings, whose own floors take the areas inside them. Their heading is the pattern's. */
   heading?: number;
+  /** The light on it, where it lies under ground. */
+  lightAt?: LightAt;
   skip?: (a: SiteArea) => boolean;
 }
 
 /** Draws the open ground of a works. */
 export function drawAreas(g: Ground, w: SiteWorks, seed: number, o: AreaOptions = {}): void {
   const list = w.areas.filter((a) => a.inside < 0 && !o.skip?.(a));
-  g.light = null;
   for (const a of list) {
+    g.light = (a.level ?? 0) < 0 ? o.lightAt ?? null : null;
     const r = stream(seed + a.id * 131, 0x2f6b);
     const layer = layerOf(a.kind);
     const rot = o.heading ?? headingOf(a.poly);
@@ -251,13 +253,13 @@ export function drawAreas(g: Ground, w: SiteWorks, seed: number, o: AreaOptions 
     };
     const lay = (pts: P2[], up: number): V[] => pts.map(([x, z]) => [x, y(x, z) + ROAD_LIFT + up, z]);
     const parts = convexParts(a.poly.map(into));
-    for (const poly of gridded(parts, 24)) if (mine(poly)) g.floor(lay(poly, 0), layer, tint);
+    for (const poly of gridded(parts, g.light ? 3 : 24)) if (mine(poly)) g.floor(lay(poly, 0), layer, tint);
     // ---- its edges: loose ground runs out over what is firmer, firm ground breaks off into the grass
     const turn = Math.sign(areaOf(a.poly)) || 1;
     a.poly.forEach((p, i) => {
       const q = a.poly[(i + 1) % a.poly.length];
       const L = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      if (L < 0.3) return;
+      if (L < 0.3 || (a.level ?? 0) !== 0) return;
       const out: P2 = [((q[1] - p[1]) / L) * turn, (-(q[0] - p[0]) / L) * turn];
       const n = Math.max(1, Math.round(L / 6));
       for (let k = 0; k < n; k++) {
@@ -285,6 +287,7 @@ export function drawAreas(g: Ground, w: SiteWorks, seed: number, o: AreaOptions 
         g.patch(kind, x, z, f.r * 2, deep, turn, y, Math.min(1, 0.3 + f.k * 0.7), hex, convexParts(b.poly.map(into)));
     }
   }
+  g.light = null;
   g.at();
 }
 

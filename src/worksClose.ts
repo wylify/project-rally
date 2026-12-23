@@ -11,7 +11,7 @@ import { roundness, siteColliders } from './siteSolids';
 import { toLocal, toWorldAt } from './sites';
 import type { SiteRect } from './sites';
 import type { Obstacle } from './stage';
-import type { SiteDoor, SiteLane, SiteMarker } from './siteTypes';
+import type { SiteBuilding, SiteDoor, SiteLane, SiteMarker } from './siteTypes';
 import { Floors } from './worksFloors';
 import { lift, padY, terraceHeights } from './worksGround';
 import type { Parts } from './worksGround';
@@ -25,6 +25,8 @@ import { fill, stock } from './worksSpaces';
 const SAVES = 1.7;
 /** A car never leaves the marked way for less than this (s): off line, over rough ground, back on. */
 const LOSS = 0.5;
+/** Half the room one of these takes, along and across (m). */
+const SINGLE: Record<string, [number, number]> = { truck: [4.8, 1.4], container: [6.2, 1.3], beams: [5.8, 1.3], slabpile: [3.8, 1.3], coils: [2.4, 2.2], skip: [3.1, 1.3], car: [2.3, 1] };
 /** Speed away from the marked way (m/s). */
 const OFF = 18;
 
@@ -404,6 +406,52 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
     }
   }
 
+  // ---- lamps along the way, by turns left and right, and single things on open ground beside it
+  const standsOn = (x: number, z: number, R: number) => taken.some((e) => Math.hypot(e.x - x, e.z - z) < e.r + R) || L.buildings.some((b) => { const p = toLocal(b, x, z); return Math.abs(p.x) < b.w / 2 + R && Math.abs(p.z) < b.d / 2 + R; });
+  const inDrop = (x: number, z: number, R: number) => L.drops.some((e) => Math.hypot(e.x - x, e.z - z) < e.hd + R);
+  const posts: { x: number; z: number }[] = L.goods.filter((g) => g.k === 'mast');
+  for (let i = 14, side = 1; i < way.xs.length - 14; i += 6) {
+    const p = L.pads[on[i]];
+    if (p.inside >= 0 || p.a !== p.b || Math.abs(way.up[i]) > 0.1) continue;
+    for (const s of [side, -side]) {
+      const h = way.heads[i];
+      let put = false;
+      for (const d of [2.6, 1.7, 4.4, 1.2]) {
+        const o = way.hw[i] + d;
+        const [x, z] = [way.xs[i] - Math.cos(h) * s * o, way.zs[i] + Math.sin(h) * s * o];
+        if (posts.some((q) => Math.hypot(q.x - x, q.z - z) < 25) || standsOn(x, z, 0.5) || inDrop(x, z, 1) || near.gap(x, z, ys[i], 4.6).d < 1 || !inside(p, x, z, -0.4)) continue;
+        frame(x, z, Math.atan2(way.xs[i] - x, way.zs[i] - z), on[i]);
+        L.good('mast', 0, 0, 0.5, 9, 0.5);
+        posts.push({ x, z });
+        taken.push({ x, z, r: 0.4 });
+        side = -s;
+        put = true;
+        break;
+      }
+      if (put) break;
+    }
+  }
+  L.pads.forEach((p, i) => {
+    if (p.closed || p.a !== p.b || p.inside >= 0 || p.space >= own) return;
+    const tries = Math.round((p.hw * p.hd * 4) / (k.digs ? 48 : 110));
+    for (let q = 0; q < tries; q++) {
+      const m = toWorldAt(p, (r() * 2 - 1) * (p.hw - 2.5), (r() * 2 - 1) * (p.hd - 2.5));
+      const what = odds(k.strew, r());
+      const size = 1.4 + r() * r() * 3.4;
+      const R = what === 'stone' ? size / 2 : what === 'heap' ? 2.6 + r() * 1.6 : what === 'truck' ? 5 : what === 'container' ? 6.3 : what === 'beams' ? 6 : what === 'slabpile' ? 4 : 3;
+      const g = near.gap(m.x, m.z, H[p.a], 4.6).d;
+      if (g < R + 1.8 + (what === 'stone' ? 0 : 1.4) || standsOn(m.x, m.z, R + 0.8) || inDrop(m.x, m.z, R) || !inside(p, m.x, m.z, -R * 0.7)) continue;
+      taken.push({ ...m, r: R });
+      frame(m.x, m.z, p.rot + (what === 'truck' || r() < 0.4 ? r() * 6.28 : Math.round(r() * 4) * (Math.PI / 2)), i);
+      if (what === 'stone') L.prop('heap', 0, 0, size, size * (0.8 + r() * 0.3), size * (0.45 + r() * 0.3));
+      else if (what === 'heap') L.prop('heap', 0, 0, R * 1.9, R * 1.9, R * (0.55 + r() * 0.35));
+      else {
+        const [a, b] = SINGLE[what] ?? [2.9, 1.8];
+        stock(L, what, -a, -b, a, b, 2);
+      }
+    }
+  });
+
   // ---- fences, and what parts one space's ground from another's
   const fence: Parts['fence'] = [];
   const seams: Parts['seams'] = [];
@@ -571,10 +619,24 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
     if (!b.lane || b.h < 7.5 || b.decks.length || !b.working) continue;
     frame(b.x, b.z, b.rot, b.p);
     const w = b.w / 2 - 1;
-    if (r() < 0.55) L.machine('crane', 0, -b.d / 4, b.w - 1.4, 2.6, 1.6, b.h - 2, [0, b.d / 4, b.h - 2]);
-    if (r() < 0.5) L.machine(k.kind === 'steelworks' ? pick(['sparks', 'pour', 'press'] as const, r()) : pick(['press', 'fan', 'steam'] as const, r()), -w + 1.4, (r() - 0.5) * b.d * 0.6, 2, 2, 3);
+    if (r() < 0.55) {
+      L.machine('crane', 0, -b.d / 4, b.w - 1.4, 2.6, 1.6, b.h - 2, [0, b.d / 4, b.h - 2]);
+      b.crane = true;
+    }
+    // By a wall, wherever nothing stands and nothing drives.
+    const n = Math.min(3, Math.round((b.w * b.d) / 700) + (r() < 0.5 ? 1 : 0));
+    for (let i = 0, t = 0; i < n && t < 14; t++) {
+      const side = r() < 0.5 ? 1 : -1;
+      const [u, v] = r() < 0.7 ? [side * (w - 1.2), (r() - 0.5) * (b.d - 7)] : [(r() - 0.5) * (b.w - 7), side * (b.d / 2 - 2.4)];
+      const q = L.at(u, v);
+      const y = padY(L.pads[b.p], H, b.x, b.z);
+      if (near.gap(q.x, q.z, y, 4.6).d < 2.6 || [...L.goods, ...L.props, ...L.machines, ...L.loose].some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 2.4 + ('w' in o ? Math.hypot(o.w, o.d) / 2 : 1))) continue;
+      L.machine(k.kind === 'steelworks' ? pick(['sparks', 'pour', 'press', 'sparks'] as const, r()) : pick(['press', 'fan', 'steam', 'sparks'] as const, r()), u, v, 2, 2, 3);
+      i++;
+    }
   }
   now = lift(parts(), H);
+  takenIn(L, now);
   const solid = new Solids().add(siteColliders(now, false));
   const free2 = (side: number) => way.xs.map((x, i) => {
     const [ux, uz] = [-Math.cos(way.heads[i]) * side, Math.sin(way.heads[i]) * side];
@@ -592,6 +654,28 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
   for (let i = 1; i < n; i++) way.hw[i] = Math.min(way.hw[i], way.hw[i - 1] + 0.2);
   for (let i = n - 2; i >= 0; i--) way.hw[i] = Math.min(way.hw[i], way.hw[i + 1] + 0.2);
   return { parts: parts(), halls, shut, open, left, right, markers: [...new Set([...L.hard, ...L.soft])] };
+}
+
+/** Tells every building what of the works stands in it. */
+function takenIn(L: Lay, now: ReturnType<typeof lift>): void {
+  now.buildings.forEach((b, i) => {
+    if (!b.floors) return;
+    const taken: NonNullable<SiteBuilding['taken']> = [];
+    const put = (x: number, z: number, rot: number, hw: number, hd: number, y0: number, y1: number) => {
+      const p = toLocal(b, x, z);
+      if (Math.abs(p.x) < b.w / 2 + hw && Math.abs(p.z) < b.d / 2 + hd && y1 > b.y - (b.basement ?? 0) - 0.5 && y0 < b.y + b.h) taken.push({ x: p.x, z: p.z, rot: rot - b.rot, hw, hd, y0: y0 - b.y, y1: y1 - b.y });
+    };
+    for (const g of now.goods) put(g.x, g.z, g.rot, g.w / 2, g.d / 2, g.y, g.y + g.h);
+    for (const g of now.props) put(g.x, g.z, g.rot, g.w / 2, g.d / 2, g.y, g.y + g.h);
+    for (const g of now.machines) if (g.kind !== 'crane') put(g.x, g.z, g.rot, Math.max(1.3, g.w / 2), Math.max(1.2, g.d / 2), g.y, g.y + g.h);
+    for (const g of now.loose) put(g.x, g.z, g.rot, 0.7 * g.n, 0.9, g.y, g.y + 1.2);
+    for (const m of now.markers)
+      for (let k = 0; k + 1 < m.pts.length; k++) {
+        const [p, q] = [m.pts[k], m.pts[k + 1]];
+        put((p[0] + q[0]) / 2, (p[2] + q[2]) / 2, Math.atan2(q[0] - p[0], q[2] - p[2]), 0.45, Math.hypot(q[0] - p[0], q[2] - p[2]) / 2 + 0.2, Math.min(p[1], q[1]), Math.max(p[1], q[1]) + 1.1);
+      }
+    L.buildings[i].taken = taken;
+  });
 }
 
 // ---------------------------------------------------------------- the search for shortcuts

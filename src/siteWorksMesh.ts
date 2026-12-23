@@ -15,7 +15,8 @@ import { smokeFor } from './industrySky';
 import type { knock as Knock } from './knock';
 import { retroMaterial, retroUniforms } from './retro';
 import { drawEdges, edgeRailings, edgeSolids, edgesOf } from './siteEdges';
-import { Ground, areaY, drawAreas, drawWear } from './siteGround';
+import { beamMaterials } from './siteBeams';
+import { Ground, areaY, drawAreas, drawWear, groundMaterials } from './siteGround';
 import { SiteMesh, siteMaterials, siteSolids } from './siteKit';
 import type { SiteEnv } from './siteKit';
 import type { SiteSolid } from './siteKitPlan';
@@ -26,7 +27,10 @@ import { drawFar, drawPiece, loosePieces, markerPieces, markerSolids } from './s
 import type { TapeRun, WorksPiece } from './siteMarkers';
 import { Skin } from './siteSkin';
 import type { LightAt, V } from './siteSkin';
+import { drawSpans, tunnelLight } from './siteSpans';
 import type { SiteBuilding, SiteWorks } from './siteTypes';
+import { inTunnel, spansOf } from './worksSpans';
+import type { Spans } from './worksSpans';
 
 /** Side of a patch (m), how far its near part shows, and its plain part. */
 const PATCH = 56;
@@ -69,6 +73,8 @@ export interface WorksOptions {
   from?: { x: number; z: number };
   /** Draw the chimneys' smoke as well (default). Else take it from `smoke`. */
   smoke?: boolean;
+  /** Height of the ground beside the works. */
+  land?: (x: number, z: number) => number;
 }
 
 interface Patch {
@@ -97,21 +103,36 @@ export class WorksMesh {
   private readonly patches: Patch[] = [];
   private readonly byId = new Map<number, SiteBuilding>();
   private readonly made = new Map<number, SiteMesh>();
+  readonly spans: Spans;
+  private readonly under: ((p: V, n: V) => V) | null;
+  private sorted = false;
 
   constructor(readonly works: SiteWorks, readonly buildings: SiteBuilding[], private readonly env: SiteEnv, private readonly o: WorksOptions = {}) {
     for (const b of buildings) this.byId.set(b.id, b);
+    this.spans = spansOf(works, buildings, o.land);
+    this.under = tunnelLight(this.spans, env);
     const first = works.wear[0];
     const at = o.from ?? (first ? { x: first[0], z: first[2] } : { x: 0, z: 0 });
     for (const b of buildings) this.todo.push({ d: Math.hypot(b.x - at.x, b.z - at.z) - Math.max(b.w, b.d) / 2, name: `building ${b.id}`, run: () => void this.hall(b) });
+    this.at = at;
     this.plan(at);
-    this.todo.sort((p, q) => p.d - q.d);
-    if (o.smoke !== false) this.todo.push({ d: Infinity, name: 'smoke', run: () => smokeFor(this.group, this.smoke) });
+    if (o.smoke !== false) this.todo.push({ d: 1e9, name: 'smoke', run: () => smokeFor(this.group, this.smoke) });
+  }
+
+  private readonly at: { x: number; z: number };
+
+  /** Something else to be built at (x, z) when its turn comes: what belongs to the works but not to the kit. */
+  later(name: string, x: number, z: number, run: () => void, more = 0): void {
+    this.todo.push({ d: Math.hypot(x - this.at.x, z - this.at.z) + more, name, run });
+    this.sorted = false;
   }
 
   /** Builds for about `ms` milliseconds. True once there is nothing left to do. */
   ready(ms = Infinity): boolean {
     const t0 = performance.now();
     let t = t0;
+    if (!this.sorted) this.todo.sort((p, q) => p.d - q.d);
+    this.sorted = true;
     while (this.todo.length) {
       const job = this.todo.shift()!;
       job.run();
@@ -127,8 +148,17 @@ export class WorksMesh {
 
   /** Once a frame. `ms`: how long it may go on building. */
   update(camera: { x: number; y: number; z: number }, ms = 3): void {
+    const until = performance.now() + ms;
     if (this.todo.length) this.ready(ms);
-    for (const h of this.halls) h.update(camera);
+    // (One after the other, the nearest first: together the parts of several halls would cost a frame.)
+    for (const h of this.halls) h.gone = h.distance(camera);
+    this.halls.sort((p, q) => p.gone - q.gone);
+    for (const h of this.halls) {
+      const t = performance.now();
+      h.update(camera, t < until);
+      const took = performance.now() - t;
+      if (took > 8) this.slow.push([`detail of ${h.b.id}`, Math.round(took)]);
+    }
     const t = retroUniforms.uTime.value;
     const k = this.env.low ? 0.7 : 1;
     for (const p of this.patches) {
@@ -146,6 +176,17 @@ export class WorksMesh {
         o.position.set(m.at.x + x * c + z * s, m.at.y + o.position.y, m.at.z - x * s + z * c);
       }
     }
+  }
+
+  /** Goes on for `ms` with the finer levels of its buildings, nearest to `camera` first. True once all within `reach` are there. */
+  prepare(camera: { x: number; z: number }, reach: number, ms: number): boolean {
+    const until = performance.now() + ms;
+    for (const lod of [1, 0])
+      for (const h of this.halls) {
+        if ((lod === 0 && !h.b.lane) || h.distance(camera) > reach) continue;
+        while (h.prepareStep(lod)) if (performance.now() > until) return false;
+      }
+    return true;
   }
 
   get triangles(): number {
@@ -172,7 +213,8 @@ export class WorksMesh {
   }
 
   /** The light at a spot in the works: of the building it lies in, or none (the open sky). */
-  private lightAt(x: number, y: number, z: number): LightAt {
+  lightAt(x: number, y: number, z: number): LightAt {
+    if (this.under && this.spans.tunnels.some((t) => inTunnel(t, x, y, z, 0.3))) return this.under;
     const b = roofed({ x, z }, this.buildings);
     if (b && y < b.y + b.h + 0.5) {
       const h = this.hall(b);
@@ -200,6 +242,8 @@ export class WorksMesh {
     }
     for (const q of w.wear) cell(q[0], q[2]);
     for (const e of edgesOf(w)) cell((e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2);
+    for (const g of this.spans.girders) cell((g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2);
+    for (const p of [...this.spans.posts, ...this.spans.tunnels]) cell(p.x, p.z);
     w.markers.forEach((m, i) => {
       const q = markerPieces(m, w.style, i);
       for (const p of q.pieces) cell(p.x, p.z)[p.knock ? 'loose' : 'solid'].push(p);
@@ -217,7 +261,7 @@ export class WorksMesh {
       const d = Math.hypot(c.x - at.x, c.z - at.z) - PATCH * 0.7;
       const job = (more: number, name: string, run: () => void) => this.todo.push({ d: d + more, name, run });
       job(0, 'ground', () => this.ground(patch, only));
-      job(6, 'solid', () => this.solid(patch, c.solid, only));
+      for (let i = 0; i === 0 || i < c.solid.length; i += 60) job(6, 'solid', () => this.solid(patch, c.solid.slice(i, i + 60), only, i === 0));
       for (let i = 0; i < c.loose.length; i += 40) job(12, 'loose', () => this.loose(patch, c.loose.slice(i, i + 40), i ? [] : c.tapes));
       if (!c.loose.length && c.tapes.length) job(12, 'loose', () => this.loose(patch, [], c.tapes));
       if (c.machines.length) job(18, 'machines', () => this.machines(patch, c.machines));
@@ -235,7 +279,7 @@ export class WorksMesh {
     const [g, wear] = [new Ground(), new Ground()];
     // (Ground named as inside something that draws no floors lies here like any other.)
     const open = w.areas.some((a) => a.inside >= 0 && !this.floors(a.inside)) ? { ...w, areas: w.areas.map((a) => (a.inside >= 0 && !this.floors(a.inside) ? { ...a, inside: -1 } : a)) } : w;
-    drawAreas(g, open, w.style.seed, { only });
+    drawAreas(g, open, w.style.seed, { only, lightAt: this.under });
     const lit = (q: V, n: V): V => {
       const l = this.lightAt(q[0], q[1], q[2]);
       return l ? l(q, n) : [-1, 0, 0];
@@ -258,7 +302,8 @@ export class WorksMesh {
     }
   }
 
-  private solid(p: Patch, list: WorksPiece[], only: (x: number, z: number) => boolean): void {
+  /** `first`: with the edges and decks of the patch, not only the pieces of `list`. */
+  private solid(p: Patch, list: WorksPiece[], only: (x: number, z: number) => boolean, first: boolean): void {
     const [sk, dec, far] = [new Skin(), new Skin(), new Skin()];
     for (const q of list) {
       sk.light = dec.light = far.light = this.lightAt(q.x, q.y + 0.4, q.z);
@@ -267,8 +312,16 @@ export class WorksMesh {
     }
     sk.light = dec.light = far.light = null;
     const [slope, slopeFar] = [new Ground(), new Ground()];
-    drawEdges(sk, dec, slope, this.works, true, only);
-    drawEdges(far, new Skin(), slopeFar, this.works, false, only);
+    if (!first) {
+      this.skins(p.near, sk, dec);
+      this.skins(p.plain, far, new Skin());
+      p.triangles += sk.triangles + dec.triangles;
+      return;
+    }
+    drawEdges(sk, dec, slope, this.works, true, only, this.under);
+    drawEdges(far, new Skin(), slopeFar, this.works, false, only, this.under);
+    drawSpans(sk, slope, this.spans, this.works.style.seed, true, only, this.under);
+    drawSpans(far, new Ground(), this.spans, this.works.style.seed, false, only, this.under);
     this.skins(p.near, sk, dec);
     this.skins(p.plain, far, new Skin());
     for (const m of slope.meshes(this.env)) p.near.add(m);
@@ -353,4 +406,19 @@ export class WorksMesh {
     for (const q of puffMeshes(puffs)) p.near.add(q);
     p.triangles += sk.triangles;
   }
+}
+
+/** One hidden triangle of every material a works is drawn with, for making their shaders ahead (memory.ts `warmShaders`). */
+export function worksSample(env: SiteEnv): THREE.Group {
+  const out = new THREE.Group();
+  out.visible = false;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(9, 3));
+  g.userData.keep = true;
+  tapeMat ??= retroMaterial({ side: THREE.DoubleSide, flutter: true });
+  const m = siteMaterials(env);
+  for (const q of [m.skin, m.decal, ...groundMaterials(env), ...groundMaterials(env, true), tapeMat, ...beamMaterials()]) out.add(new THREE.Mesh(g, q));
+  const p = { p: [0, 0, 0] as V, v: [0, 1, 0] as V, n: 1, r: 0, every: 1, on: 1, phase: 0, lit: 0 };
+  out.add(...puffMeshes([{ ...p, kind: 'sparks' }, { ...p, kind: 'steam' }]));
+  return out;
 }

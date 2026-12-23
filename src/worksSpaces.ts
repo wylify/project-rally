@@ -31,6 +31,8 @@ export interface Space {
   len: number;
   /** Quick (1) to slow (0). */
   pace: number;
+  /** Long and all but straight: flat out. A large works gets one, a small one none. */
+  fast?: boolean;
   put(L: Lay): boolean;
 }
 
@@ -465,7 +467,8 @@ function basin(L: Lay): boolean {
   const hw = wide(L, 4.4);
   const out = hw + 2.2;
   const [U, V] = [L.n(34, 54), L.n(34, 54)];
-  if (!L.claim(-out, 0, U, V + out)) return false;
+  // (Deep enough that no tunnel runs through under its bottom.)
+  if (!L.claim(-out, 0, U, V + out, -2.5)) return false;
   const kind = yard(L);
   const p = L.pad(-out, 0, U, V + out, kind, { bare: true });
   const g = hw + 1.6;
@@ -541,7 +544,73 @@ function dockRow(L: Lay): boolean {
   return L.exit(0, len);
 }
 
+/** A long lane, all but straight: `avenue` between the works' houses, `stacks` between what lies in store, `bench` along the foot of a rock face. */
+function speedway(L: Lay, how: 'avenue' | 'stacks' | 'bench'): boolean {
+  const hw = wide(L, 5.4);
+  const len = L.n(178, 250);
+  const half = hw + (how === 'bench' ? 4 : 3.2);
+  const D = how === 'avenue' ? L.n(13, 22) : how === 'stacks' ? L.n(9, 14) : 0;
+  const pit = how === 'bench';
+  if (pit && L.depth > -4) return false;
+  if (!L.claim(-half - D, 0, half + D, len, pit ? -16 : -0.6, pit ? 10 : 16, pit)) return false;
+  if (pit) L.pad(-half, 0, half, len, pick(['gravel', 'dirt', 'sand'], L.r()), { rim: 11 });
+  else L.pad(-half - (how === 'stacks' ? D : 0), 0, half + (how === 'stacks' ? D : 0), len, yard(L));
+  // Never quite straight: a long bow to one side and back, taken without lifting.
+  const s = L.r() < 0.5 ? 1 : -1;
+  const bow = L.n(2, 3) * s;
+  L.call('narrows', how === 'avenue' ? 'WORKS AVENUE, FLAT OUT' : how === 'stacks' ? 'LONG LANE, FLAT OUT' : 'ALONG ROCK FACE, FLAT OUT', 10, 60);
+  L.to(0, 4, 60, { hw }).to(bow, len * 0.36, 420).to(bow, len * 0.62, 420).to(0, len - 5, 60);
+  if (how === 'avenue') {
+    for (const sd of [-1, 1]) {
+      let at = 2;
+      while (at < len - 12) {
+        let e = Math.min(len - 2, at + L.n(20, 46));
+        if (len - 2 - e < 14) e = len - 2;
+        // (A gap now and then, with something in it.)
+        if (L.r() < 0.18 && e - at < 30) fill(L, sd * (half + 0.6), at + 1, sd * (half + D), e - 1);
+        else L.building(sd * half, at + 0.1, sd * (half + D * L.n(0.7, 1)), e - 0.1, L.n(6.5, 14), { plain: true });
+        at = e;
+      }
+    }
+    // Pipes and belts cross overhead, lamps stand along it.
+    for (let v = L.n(24, 40); v < len - 20; v += L.n(44, 70)) L.prop('pipe', 0, v, half * 2, 1.8, 2, { y: L.n(6, 7) });
+    for (let v = 14, k = 0; v < len - 10; v += 34, k++) L.good('mast', (k % 2 ? 1 : -1) * (half - 0.9), v, 0.5, 9, 0.5, k % 2 ? Math.PI / 2 : -Math.PI / 2);
+  } else if (how === 'stacks') {
+    const k = L.k.kind === 'warehouse' ? 'containers' : L.k.kind === 'scrapyard' ? 'scrap' : L.k.kind === 'steelworks' ? pick(['slabs', 'beams', 'tubes'], L.r()) : pick(['pallets', 'heap'], L.r());
+    for (const sd of [-1, 1])
+      for (let v = 3; v < len - 14; ) {
+        const e = Math.min(len - 3, v + L.n(24, 52));
+        fill(L, sd * (half + 0.4), v, sd * (half + D - 0.4), e, L.r() < 0.8 ? k : undefined);
+        v = e + L.n(1.5, 5);
+      }
+    for (let v = 18, q = 0; v < len - 10; v += 40, q++) L.good('mast', (q % 2 ? 1 : -1) * (half - 0.7), v, 0.5, 9, 0.5, q % 2 ? Math.PI / 2 : -Math.PI / 2);
+  } else {
+    // Boulders come down off the face, and what is loaded there.
+    for (let v = 12; v < len - 10; v += L.n(18, 34)) {
+      const sd = L.r() < 0.7 ? -s : s;
+      L.prop('heap', sd * (half - 1.4) - (sd * 0), v, L.n(2.2, 3.4), L.n(2.2, 3.4), L.n(1, 1.9));
+    }
+  }
+  return L.exit(0, len);
+}
+
 // ---------------------------------------------------------------- halls
+/** Flat out through a hall that seems to have no end. */
+function greatHall(L: Lay): boolean {
+  const hw = wide(L, 5);
+  const D = L.n(150, 205);
+  const W = L.n(25, 34);
+  const h = Math.max(12, L.n(...L.k.hall.h) * 1.15);
+  const a = W * L.n(0.4, 0.6);
+  if (!L.claim(-a, 0, W - a, D, -0.6, h + 4)) return false;
+  L.hall(-a, 0, W - a, D, h);
+  L.call('hall', 'INTO LONG HALL, FLAT OUT', 20, D);
+  const bow = L.n(1.6, 2.6) * (W - a > a ? 1 : -1);
+  L.to(0, 3, 60, { hw }).to(bow, D * 0.35, 420).to(bow, D * 0.65, 420).to(0, D - 4, 60);
+  if (L.k.kind === 'steelworks') for (const v of [0.3, 0.7]) L.prop('furnace', (W - a > a ? 1 : -1) * ((W - a > a ? W - a : a) - 4.4), D * v, 4.6, 7.5, 7);
+  return L.exit(0, D);
+}
+
 /** What stands in a hall and has to be driven round. */
 function machineAt(L: Lay, u: number, v: number, w: number, d: number): void {
   const k = L.k.kind;
@@ -770,7 +839,7 @@ function dock(L: Lay, indoors: boolean): boolean {
     L.call('ramp', 'UP INTO DOCK HALL', 14, run);
     const b = L.hall(-half - side, 5 + run, half + side, end, h, { roof: 'flat' });
     L.deck(-half, 5 + run, half, end, H, b.floors![0].kind, b.id);
-    L.into(b, -half, 5 + run, half, end, H, H, 2 | 8);
+    L.into(b, -half, 5 + run, half, end, H, H, b.floors![0].kind);
     L.pad(-half - side, end, half + side, end + land, kind);
     L.on = b.p;
   } else {
@@ -837,7 +906,7 @@ function gallery(L: Lay): boolean {
   L.on = b.p;
   const kind: FloorKind = pick(['plate', 'grating', 'plate', floor], L.r());
   L.deck(B - half, 0, B + half, D, H, kind, b.id);
-  L.into(b, B - half, 0, B + half, D, H, H, 2 | 8);
+  L.into(b, B - half, 0, B + half, D, H, H, kind);
   rails(L, half, D, 0, H, H, B);
   L.to(B, D * 0.5, 20);
   return L.exit(B, 0, 180);
@@ -861,11 +930,11 @@ function mezzanine(L: Lay): boolean {
   const wideTo = half + shift;
   L.call('hall', drop ? 'INTO HALL, UP AND DROP' : 'INTO HALL, UP TO MEZZANINE', 16, D);
   L.ramp(-half, 7, half, top, 0, H, 'slab', b.id);
-  L.into(b, -half, 7, half, top, 0, H, 2 | 8);
+  L.into(b, -half, 7, half, top, 0, H);
   rails(L, half, 7, top, 0, H);
   const kind: FloorKind = pick(['plate', 'slab', 'grating'], L.r());
   L.deck(-half, top, wideTo, top + flat, H, kind, b.id);
-  L.into(b, -half, top, wideTo, top + flat, H, H, 0);
+  L.into(b, -half, top, wideTo, top + flat, H, H, kind);
   L.line('rail', [[half - 0.2, top + 0.2], [wideTo - 0.2, top + 0.2], [wideTo - 0.2, top + flat - 0.2]], H);
   L.line('rail', [[-half + 0.2, top], [-half + 0.2, top + flat - 0.2], [shift - half + 0.2, top + flat - 0.2]], H);
   L.to(0, 7, 14, { hw: 3.6, up: 0 }).to(0, top + 1, 14, { up: H });
@@ -876,7 +945,7 @@ function mezzanine(L: Lay): boolean {
     L.to(shift, D - 4, 14, { up: 0, hw: 4 });
   } else {
     L.ramp(shift - half, top + flat, shift + half, top + flat + run, H, 0, 'slab', b.id);
-    L.into(b, shift - half, top + flat, shift + half, top + flat + run, H, 0, 2 | 8);
+    L.into(b, shift - half, top + flat, shift + half, top + flat + run, H, 0);
     rails(L, half, top + flat, top + flat + run, H, 0, shift);
     L.to(shift, top + flat, 14, { up: H }).to(shift, top + flat + run, 14, { up: 0 });
   }
@@ -913,7 +982,7 @@ function spiral(L: Lay, y1: number): boolean {
   const flat = (u0: number, a: number, u1: number, b: number, y: number) => {
     if (y > 0.5) {
       L.deck(u0, a, u1, b, y, kind, id.id);
-      L.into(id, u0, a, u1, b, y, y, 0);
+      L.into(id, u0, a, u1, b, y, y, kind);
     }
   };
   flat(-half, 0, half, c[1], y0);
@@ -993,15 +1062,15 @@ function parking(L: Lay): boolean {
   // First ramp along the way in, landing at the far end, second ramp back, landing over the way in.
   const k: FloorKind = 'slab';
   L.ramp(-half, land, half, land + run, 0, F, k, b.id);
-  L.into(b, -half, land, half, land + run, 0, F, 2 | 8);
+  L.into(b, -half, land, half, land + run, 0, F);
   L.deck(-a, land + run, B + a, D, F, k, b.id);
-  L.into(b, -a, land + run, B + a, D, F, F, 0);
+  L.into(b, -a, land + run, B + a, D, F, F, k);
   L.ramp(B - half, land + run, B + half, land, F, 2 * F, k, b.id);
-  L.into(b, B - half, land, B + half, land + run, 2 * F, F, 2 | 8);
+  L.into(b, B - half, land, B + half, land + run, 2 * F, F);
   L.deck(-a, 0, B + a, land, 2 * F, k, b.id);
-  L.into(b, -a, 0, B + a, land, 2 * F, 2 * F, 0);
+  L.into(b, -a, 0, B + a, land, 2 * F, 2 * F, k);
   L.deck(-half, land, half, D, 2 * F, k, b.id);
-  L.into(b, -half, land, half, D, 2 * F, 2 * F, 2 | 8);
+  L.into(b, -half, land, half, D, 2 * F, 2 * F, k);
   rails(L, half, land, land + run, 0, F);
   rails(L, half, land + run, land, F, 2 * F, B);
   rails(L, half, land, D, 2 * F, 2 * F);
@@ -1062,7 +1131,7 @@ function roofDeck(L: Lay): boolean {
   const [U, V] = [r + L.n(8, 18), r + L.n(8, 18)];
   if (!L.claim(-out, 0, U, V + out, -0.6, y + 5)) return false;
   L.pad(-out, 0, U, V + out, yard(L));
-  const b = L.building(-out, 0, U, V + out, y - 0.12, { roof: 'flat', plain: true, storeys: Math.max(1, Math.round(y / 4.4)), look: pick(['concrete', 'brick', 'modern'], L.r()) });
+  const b = L.building(-out, 0, U, V + out, y - 0.12, { roof: 'flat', roofFloor: true, plain: true, storeys: Math.max(1, Math.round(y / 4.4)), look: pick(['concrete', 'brick', 'modern'], L.r()) });
   L.call('narrows', 'OVER ROOF', 14, 20);
   L.deck(-out, 0, U, V + out, y, pick(['tarmac', 'slab', 'gravel'], L.r()));
   void b;
@@ -1089,7 +1158,7 @@ function loft(L: Lay): boolean {
   const b = L.hall(-a, 0, W - a, D, h, { storeys: 2 });
   L.call('hall', 'INTO UPPER FLOOR', 16, D);
   L.deck(-a, 0, W - a, D, y, kind, b.id);
-  L.into(b, -a, 0, W - a, D, y, y, 0);
+  // (A whole storey: the kit makes it one of its own.)
   b.floors!.push({ y, kind });
   const s = W - a > a ? 1 : -1;
   const go = s * Math.min(6.5, (s > 0 ? W - a : a) - hw - 1.6);
@@ -1149,9 +1218,9 @@ function drop(L: Lay, indoors: boolean): boolean {
   L.ramp(-half, a, half, a + run, y, lip, kind, id);
   L.deck(-half, a + run, half, b, lip, kind, id);
   if (hall) {
-    L.into(hall, -half, 0, half, a, y, y, 2 | 8);
-    L.into(hall, -half, a, half, a + run, y, lip, 2 | 8);
-    L.into(hall, -half, a + run, half, b, lip, lip, 2 | 8);
+    L.into(hall, -half, 0, half, a, y, y, kind);
+    L.into(hall, -half, a, half, a + run, y, lip);
+    L.into(hall, -half, a + run, half, b, lip, lip, kind);
   }
   rails(L, half, 0, a, y, y);
   rails(L, half, a, a + run, y, lip);
@@ -1188,7 +1257,8 @@ function gapBridge(L: Lay): boolean {
   L.calls.push({ at: L.pts.length - 1, before: 30, kind: 'jump', text: 'JUMP OVER GAP, FLAT OUT', length: 24 });
   L.jumps.push(L.pts.length - 1);
   L.to(0, a + gap + 0.6, 14, { up: low }).to(0, a + gap + 16, 14, { up: low }).to(0, a + gap + 16 + run, 14, { up: 0 }).to(0, len - 2, 14, { hw: 4.4 });
-  // (The second half stands on posts: whoever fell drives out to the side and along it.)
+  // (The second half stands on posts: whoever fell drives out to the side and along it. Nothing else is put there.)
+  for (let v = a; v < len; v += 12) L.drops.push(L.rect(-half - 1.5, v, half + side, v + 14));
   return L.exit(0, len);
 }
 
@@ -1246,14 +1316,15 @@ function under(L: Lay, how: 'cutting' | 'basement' | 'tunnel'): boolean {
     L.pads.push({ ...L.pads[p], ...q });
   } else sides(v1, v2);
   L.on = p;
-  L.floorAt(L.rect(-half, v1, half, v2), -H, deep, inside === -2 ? -1 : inside, -1);
+  // (A basement is as wide as its house: its own walls hold the ground back.)
+  const deepW = how === 'basement' ? W / 2 : half;
+  L.floorAt(L.rect(-deepW, v1, deepW, v2), -H, deep, inside === -2 ? -1 : inside, -1);
   // Its walls, from the floor up to the ground and a rail on top where it is open.
   const w = how === 'cutting' ? H : H - 0.3;
   for (const s of [-1, 1]) {
     L.wall(EASE.map(([t]) => [s * lane, 4 + run * t]).filter((_, i) => i === 0 || i === EASE.length - 1) as [number, number][], [0, 0], [0, -H]);
     L.wall([[s * lane, v2], [s * lane, len - 4]], [0, 0], [-H, 0]);
-    L.wall([[s * half, v1], [s * half, v2]], [-H + w, -H + w], [-H, -H]);
-    if (half > lane + 0.1) for (const v of [v1, v2]) L.wall([[s * lane, v], [s * half, v]], [-0.3, -0.3], [-H, -H]);
+    if (how !== 'basement') L.wall([[s * half, v1], [s * half, v2]], [-H + w, -H + w], [-H, -H]);
     const top: [number, number][][] = how === 'cutting' ? [[[s * (lane + 0.4), 3], [s * (lane + 0.4), len - 3]]] : [[[s * (lane + 0.4), 3], [s * (lane + 0.4), v1 - 0.2]], [[s * (lane + 0.4), v2 + 0.2], [s * (lane + 0.4), len - 3]]];
     for (const q of top) L.line('rail', q);
   }
@@ -1375,6 +1446,10 @@ export const SPACES: Record<string, Space> = {
   hallDrop: { from: 'up', indoors: true, len: 78, pace: 0.7, levels: 'down', put: (L) => drop(L, true) },
   spiralDown: { from: 'up', indoors: true, len: 130, pace: 0.4, levels: 'down', put: (L) => spiral(L, 0) },
   gapBridge: { from: 'up', len: 90, pace: 0.9, levels: 'down', put: gapBridge },
+  avenue: { from: 'ground', len: 215, pace: 1, fast: true, put: (L) => speedway(L, 'avenue') },
+  stackLane: { from: 'ground', len: 215, pace: 1, fast: true, put: (L) => speedway(L, 'stacks') },
+  benchRun: { from: 'ground', len: 215, pace: 1, fast: true, put: (L) => speedway(L, 'bench') },
+  greatHall: { from: 'ground', indoors: true, len: 178, pace: 1, fast: true, put: greatHall },
   benchDown: { from: 'ground', len: 90, pace: 0.7, levels: 'down', put: (L) => bench(L, true) },
   benchUp: { from: 'ground', len: 90, pace: 0.7, levels: 'up', put: (L) => bench(L, false) },
   pitFloor: { from: 'ground', len: 100, pace: 0.8, put: pitFloor },

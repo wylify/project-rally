@@ -630,7 +630,7 @@ export function drawRoof(p: SitePlan, sk: Skin, env: SiteEnv, lod: number, light
       run(v, b.h + 0.2, 0.42, (q) => Math.abs(prof[q].s0 - v) < 1e-6 || Math.abs(prof[q].s1 - v) < 1e-6);
     }
   }
-  if (lod > 0 || b.look === 'ruin') return;
+  if (lod > 0 || b.look === 'ruin' || b.roofFloor) return;
   // Ventilators along the ridge, or boxes on a flat roof.
   const r = stream(b.seed, 0x6b31);
   const n = Math.round(T / 9);

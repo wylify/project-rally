@@ -8,8 +8,8 @@ import { envOf } from './siteKit';
 import type { SiteEnv } from './siteKit';
 import type { SiteScene } from './siteScene';
 import type { V } from './siteSkin';
-import { toLocal } from './sites';
 import type { Stage } from './stage';
+import { spansOf } from './worksSpans';
 import { HALL_ROOF, HALL_WALL } from './yards';
 
 /** Light on the car in the plain halls over the road (industryHall.ts), against outdoors. */
@@ -21,8 +21,11 @@ export class HallCover {
 
   constructor(private readonly stage: Stage, private readonly scene: SiteScene | null) {
     this.env = envOf(stage.biome);
-    for (const s of stage.sites)
+    for (const s of stage.sites) {
       for (const b of s.buildings) if (b.lane || b.look !== 'ruin') this.boxes.push({ x: b.x, z: b.z, rot: b.rot, hw: b.w / 2 - 0.1, hd: b.d / 2 - 0.1, top: b.y + b.h });
+      // Passages under ground.
+      for (const t of spansOf(s.works, s.buildings).tunnels) this.boxes.push({ x: t.x, z: t.z, rot: t.rot, hw: t.hw, hd: t.hl, top: t.y1 + 0.2 });
+    }
     // The halls of the road follow it: a box to every 16 m, over a metre into the next.
     for (const h of stage.yards?.halls ?? [])
       for (let i = h.a; i < h.b; i += 16) {
@@ -40,14 +43,10 @@ export class HallCover {
   /** Fits the light on the car to where it is, over a few tenths of a second. */
   light(car: { x: number; y: number; z: number }, dt: number): void {
     let to: V = [1, 1, 1];
-    const hall = this.scene?.halls.find(({ b }) => {
-      if (!b.lane) return false;
-      const q = toLocal(b, car.x, car.z);
-      return Math.abs(q.x) < b.w / 2 && Math.abs(q.z) < b.d / 2;
-    });
-    if (hall) {
+    const lit = this.scene?.lightAt(car.x, car.y + 0.8, car.z);
+    if (lit) {
       const p: V = [car.x, car.y + 0.8, car.z];
-      const [a, b, c] = [hall.lightAt(p, [0, 1, 0]), hall.lightAt(p, [1, 0, 0]), hall.lightAt(p, [-1, 0, 0])];
+      const [a, b, c] = [lit(p, [0, 1, 0]), lit(p, [1, 0, 0]), lit(p, [-1, 0, 0])];
       const e = this.env;
       const k = [0, 1, 2].map((q) => (a[q] * 0.5 + (b[q] + c[q]) * 0.25) / (e.ambient[q] + e.sun[q] * 0.55));
       // Mostly how bright it is, a little of the colour: the car keeps its paint.

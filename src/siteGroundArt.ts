@@ -57,8 +57,8 @@ function spot(k: number, u: number, v: number, x: number, y: number, w: number[]
     }
     case 4: { // Cinder: red-brown burnt bits in black ash.
       worley(u, v, 26, 77, w);
-      const s = w[2] > 0.72 ? hex(0x8a4c36) : w[2] > 0.5 ? hex(0x6a5048) : hex(0x4c4543);
-      return mul(s, 1.15 - w[0] * 0.7 + soft * 0.5 + grit * 0.16);
+      const s = w[2] > 0.86 ? hex(0x6c4a3e) : w[2] > 0.5 ? hex(0x584a45) : hex(0x4c4543);
+      return mul(s, 1.08 - w[0] * 0.5 + soft * 0.6 + grit * 0.14);
     }
     case 5: { // Trodden dirt with a few stones and dried ruts.
       const c = mul(mix(hex(0x7a6248), hex(0x5e4a37), clamp(0.5 + soft * 2, 0, 1)), 1 + grit * 0.13 + (pfbm(u, v, 12, 44, 3) - 0.5) * 0.35);
@@ -107,8 +107,8 @@ function spot(k: number, u: number, v: number, x: number, y: number, w: number[]
     }
     case 11: { // Tarmac, patched and sealed.
       let c = mul(hex(0x5c5d60), 1 + soft * 0.5 + grit * 0.22);
-      const p = pnoise(Math.floor(u * 5), Math.floor(v * 4), 5, 9, 4);
-      if (p > 0.72) c = mul(c, 0.87);
+      // (One long patch where a trench was dug: more of them would lie there as a checkerboard.)
+      if (v > 0.18 && v < 0.27) c = mul(c, u % 0.5 < 0.006 || v < 0.186 || v > 0.264 ? 0.7 : 0.9);
       const crack = ridged(u, v, 4, 33, 4);
       if (crack > 0.875) c = mul(c, 0.72);
       return c;
@@ -134,7 +134,7 @@ function spot(k: number, u: number, v: number, x: number, y: number, w: number[]
       return mul(hex(0xb4bcc6), 0.94 + soft * 0.24 + grit * 0.04);
     default: { // Grass and weeds between stones.
       const t = pfbm(u, v, 18, 21, 3);
-      return mul(mix(hex(0x66703c), hex(0x4a5a30), t), 0.75 + t * 0.55 + soft * 0.5 + grit * 0.25);
+      return mul(mix(hex(0x5c6640), hex(0x4a5636), t), 0.75 + t * 0.55 + soft * 0.5 + grit * 0.25);
     }
   }
 }

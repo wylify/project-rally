@@ -320,7 +320,8 @@ function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Sk
     if (floors) steps.push(() => drawFloors(pen, floors.ground, floors.inlays, lod === 0));
     steps.push(() => drawStoreys(pen, lod === 0), () => drawDecks(pen, lod === 0));
     if (lod === 0) {
-      steps.push(() => (drawStructure(pen), drawHung(pen)));
+      for (let i = 0; i < p.ts.length; i += 12) steps.push(() => drawStructure(pen, i, i + 12));
+      steps.push(() => drawHung(pen));
       items(p.inside);
     } else items(p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low));
   } else if (inner && lod < 2) {
@@ -385,12 +386,12 @@ export class SiteMesh {
   }
 
   /** Levels being made, part by part. */
-  private readonly due: ({ sk: Skin; dec: Skin; ground: Ground; over: Skin; steps: (() => void)[] } | null)[] = [null, null, null];
+  private readonly due: ({ sk: Skin; dec: Skin; ground: Ground; over: Skin; steps: (() => void)[]; g: THREE.Group; meshes: number } | null)[] = [null, null, null];
 
   private begin(lod: number, smoke: Smoke[] = []): void {
     if (this.due[lod]) return;
     const [sk, dec, ground, over] = [new Skin(), new Skin(), new Ground(), new Skin()];
-    this.due[lod] = { sk, dec, ground, over, steps: siteSteps(this.b, this.env, lod, sk, dec, this.light, smoke, { ground, inlays: this.inlays }, over) };
+    this.due[lod] = { sk, dec, ground, over, g: new THREE.Group(), meshes: 0, steps: siteSteps(this.b, this.env, lod, sk, dec, this.light, smoke, { ground, inlays: this.inlays }, over) };
   }
 
   /** Does the next part of a level; the last one makes its meshes. */
@@ -398,12 +399,17 @@ export class SiteMesh {
     const due = this.due[lod]!;
     const step = due.steps.shift();
     if (step) return step(), null;
+    const { sk, dec, ground, over, g } = due;
+    // Its meshes one after the other too: a great hall's take as long as any other part of it.
+    if (due.meshes++ === 0) return void addSkins(g, this.env, sk, new Skin()), null;
+    if (due.meshes === 2) {
+      addSkins(g, this.env, new Skin(), dec);
+      const slab = over.geometry();
+      if (slab) g.add(new THREE.Mesh(slab, aisleMaterial(this.env)));
+      return null;
+    }
     this.due[lod] = null;
-    const { sk, dec, ground, over } = due;
-    const g = new THREE.Group();
-    this.triangles[lod] = addSkins(g, this.env, sk, dec) + ground.triangles + over.triangles;
-    const slab = over.geometry();
-    if (slab) g.add(new THREE.Mesh(slab, aisleMaterial(this.env)));
+    this.triangles[lod] = sk.triangles + dec.triangles + ground.triangles + over.triangles;
     if (ground.triangles) g.add(...ground.meshes(this.env, true));
     g.visible = false;
     this.levels[lod] = g;
@@ -431,16 +437,25 @@ export class SiteMesh {
     return isWorks(this.b);
   }
 
-  /** Shows the level of detail that suits the camera; builds at most one a call (of a works building: one part). */
-  update(camera: { x: number; y: number; z: number }): void {
+  /** Its distance when last asked, for sorting. */
+  gone = 0;
+
+  /** How far a spot is from its walls (m). */
+  distance(q: { x: number; z: number }): number {
     const { b } = this;
-    const [dx, dz] = [camera.x - b.x, camera.z - b.z];
+    const [dx, dz] = [q.x - b.x, q.z - b.z];
     const [c, s] = [Math.cos(b.rot), Math.sin(b.rot)];
-    const d = Math.hypot(Math.max(0, Math.abs(dx * c - dz * s) - b.w / 2), Math.max(0, Math.abs(dx * s + dz * c) - b.d / 2));
+    return Math.hypot(Math.max(0, Math.abs(dx * c - dz * s) - b.w / 2), Math.max(0, Math.abs(dx * s + dz * c) - b.d / 2));
+  }
+
+  /** Shows the level of detail that suits the camera; builds at most one a call (of a works building: one part). */
+  update(camera: { x: number; z: number }, build = true): void {
+    const d = this.distance(camera);
     const k = this.env.low ? 0.65 : 1;
     const want = d < SITE_LOD[0] * k ? 0 : d < SITE_LOD[1] * k ? 1 : 2;
     const make = (l: number) => (this.parts ? this.prepareStep(l) : this.build(l));
-    if (!this.levels[want]) make(want);
+    if (!build && this.levels[2]) void 0;
+    else if (!this.levels[want]) make(want);
     else if (d < SITE_LOD[want === 2 ? 1 : 0] * k * 1.35 && want > 0 && !this.levels[want - 1]) make(want - 1);
     const shown = this.levels[want] ? want : this.levels.findIndex((g, i) => g && i > want);
     this.levels.forEach((g, i) => g && (g.visible = i === shown));

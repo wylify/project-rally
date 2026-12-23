@@ -8,11 +8,11 @@ import type { WorksPiece } from './siteMarkers';
 import { PIC } from './siteArt';
 import { areaY } from './siteGround';
 import type { Ground } from './siteGround';
-import { MORE } from './siteGroundArt';
+import { LOOSE, MORE, layerOf } from './siteGroundArt';
 import { insideOf } from './siteLevels';
 import { ST } from './siteTiles';
 import { shade } from './siteSkin';
-import type { Skin, V } from './siteSkin';
+import type { LightAt, Skin, V } from './siteSkin';
 import type { SiteStep, SiteWorks } from './siteTypes';
 
 /** One straight stretch of an edge. `low`: the side (+1 or -1 along `n`) the ground lies lower on, 0 where nobody can tell. */
@@ -152,7 +152,7 @@ export function edgeSolids(w: SiteWorks): SiteSolid[] {
 }
 
 /** Draws the edges that `only` picks (by their middle). `near`: with buttresses, stairs, plants. */
-export function drawEdges(sk: Skin, dec: Skin, ground: Ground, w: SiteWorks, near: boolean, only: (x: number, z: number) => boolean): void {
+export function drawEdges(sk: Skin, dec: Skin, ground: Ground, w: SiteWorks, near: boolean, only: (x: number, z: number) => boolean, light: LightAt = null): void {
   // One way of building walls to a works, or two that alternate.
   const way = w.style.seed % 4;
   for (const e of edgesOf(w)) {
@@ -161,17 +161,26 @@ export function drawEdges(sk: Skin, dec: Skin, ground: Ground, w: SiteWorks, nea
     const T = (u: number) => e.top[0] + ((e.top[1] - e.top[0]) * u) / e.L;
     const F = (u: number) => T(u) - heightAt(e, u);
     const r = stream(e.seed, 0x91c);
-    if (e.kind === 'bank') bank(sk, dec, ground, e, P, T, F, r, near);
+    sk.light = dec.light = light;
+    if (e.kind === 'bank') bank(sk, dec, ground, e, P, T, F, r, near, heapOf(w, e));
     else if (e.kind === 'rock') rock(sk, e, T, F, near);
     else wall(sk, dec, e, way, P, T, F, r, near);
   }
+  sk.light = dec.light = null;
+}
+
+/** What a bank is thrown up of: the loose stuff that lies on it, else it is grown over. */
+function heapOf(w: SiteWorks, e: Edge): number {
+  const [x, z, y] = [(e.a[0] + e.b[0]) / 2 - e.n[0] * e.low * 0.4, (e.a[1] + e.b[1]) / 2 - e.n[1] * e.low * 0.4, (e.top[0] + e.top[1]) / 2];
+  const a = w.areas.find((q) => insideOf(q.poly, x, z) && Math.abs(areaY(q, x, z) - y) < 0.4);
+  return a && LOOSE[layerOf(a.kind)] ? layerOf(a.kind) : MORE.GRASS;
 }
 
 type At = (u: number, y: number, o?: number) => V;
 type Run = (u: number) => number;
 
 function wall(sk: Skin, dec: Skin, e: Edge, way: number, P: At, T: Run, F: Run, r: () => number, near: boolean): void {
-  const [tile, hex] = ([[ST.CONC, 0xa8a498], [ST.BRICK, 0xa06a54], [ST.RUBBLE, 0xa09a8c], [ST.SHEET, 0x8a6048]] as const)[way];
+  const [tile, hex] = ([[ST.CONC, 0xa8a498], [ST.BRICK, 0xa06a54], [ST.CONC, 0x8c8a80], [ST.SHEET, 0x8a6048]] as const)[way];
   const n = Math.max(1, Math.round(e.L / 4));
   const half = 0.2;
   for (let i = 0; i < n; i++) {
@@ -227,7 +236,7 @@ function wall(sk: Skin, dec: Skin, e: Edge, way: number, P: At, T: Run, F: Run, 
   for (let k = 0; k <= 4; k++) sk.beam(P(u0 + (dir * run * k) / 4, y0 + (h * k) / 4, o1), P(u0 + (dir * run * k) / 4, y0 + (h * k) / 4 + 1, o1), 0.06);
 }
 
-function bank(sk: Skin, dec: Skin, ground: Ground, e: Edge, P: At, T: Run, F: Run, r: () => number, near: boolean): void {
+function bank(sk: Skin, dec: Skin, ground: Ground, e: Edge, P: At, T: Run, F: Run, r: () => number, near: boolean, layer: number): void {
   const n = Math.max(1, Math.round(e.L / 3));
   const s = e.low || 1;
   const N: V = [e.n[0] * s, 0, e.n[1] * s];
@@ -239,10 +248,10 @@ function bank(sk: Skin, dec: Skin, ground: Ground, e: Edge, P: At, T: Run, F: Ru
     const out = (q: number) => Math.min(q * 1.25, 3.4) * s;
     const [m0, m1] = [T(u) - h * 0.6, T(v) - k * 0.6];
     const hex = shade(0xffffff, 0.94 + ((e.seed + i) % 3) * 0.03);
-    ground.floor([P(u, T(u) + 0.03, 0), P(v, T(v) + 0.03, 0), P(v, m1, out(k) * 0.42), P(u, m0, out(h) * 0.42)], MORE.GRASS, hex);
-    ground.floor([P(u, m0, out(h) * 0.42), P(v, m1, out(k) * 0.42), P(v, F(v) - 0.05, out(k)), P(u, F(u) - 0.05, out(h))], MORE.GRASS, shade(hex, 0.92));
+    ground.floor([P(u, T(u) + 0.03, 0), P(v, T(v) + 0.03, 0), P(v, m1, out(k) * 0.42), P(u, m0, out(h) * 0.42)], layer, hex);
+    ground.floor([P(u, m0, out(h) * 0.42), P(v, m1, out(k) * 0.42), P(v, F(v) - 0.05, out(k)), P(u, F(u) - 0.05, out(h))], layer, shade(hex, 0.92));
     if (!near) continue;
-    for (let q = 0; q < 2; q++) if (r() < 0.75) {
+    for (let q = 0; q < 2; q++) if (r() * (layer === MORE.GRASS ? 1 : 2.2) < 0.75 && r() < 0.75) {
       const [t, o] = [u + r() * (v - u), 0.2 + r() * 0.6];
       const y = T(t) - heightAt(e, t) * Math.min(1, o * 1.15);
       dec.set(0, 0xffffff).picture(P(t - 0.8, y - 0.1, out(heightAt(e, t)) * o), [e.d[0] * 1.6, 0, e.d[1] * 1.6], [N[0] * -0.15, 0.7 + r() * 0.3, N[2] * -0.15], N, PIC.WEEDS);
@@ -255,6 +264,8 @@ function rock(sk: Skin, e: Edge, T: Run, F: Run, near: boolean): void {
   const step = near ? 2 : 6;
   const n = Math.max(1, Math.round(e.L / step));
   const deep = Math.max(heightAt(e, 0), heightAt(e, e.L));
+  // (Hardly a step: the floors themselves show it.)
+  if (deep < 0.45) return;
   const m = Math.max(1, Math.min(6, Math.round(deep / (near ? 1.4 : 3.5))));
   for (const s of e.low ? [e.low] : [1, -1]) {
     // Broken in ledges: every corner stands out a little of its own (the same for the stretch next to it).
@@ -264,7 +275,7 @@ function rock(sk: Skin, e: Edge, T: Run, F: Run, near: boolean): void {
       const [x, z] = [e.a[0] + e.d[0] * u, e.a[1] + e.d[1] * u];
       const q = hash2(Math.round(x * 4) + j * 131, Math.round(z * 4), 0x39);
       const o = (j === 0 ? 0.02 : 0.1 + q * 0.75) * s;
-      return [x + e.n[0] * o, j === 0 ? y + 0.03 : y + (q - 0.5) * 0.4, z + e.n[1] * o];
+      return [x + e.n[0] * o, j === 0 ? y + 0.03 : Math.min(y + (q - 0.5) * 0.4, T(u)), z + e.n[1] * o];
     };
     for (let i = 0; i < n; i++)
       for (let j = 0; j < m; j++) {
