@@ -11,7 +11,8 @@
 import type { SiteRect } from './sites';
 import type { SiteGood } from './siteYard';
 import type { SiteProp, SitePropKind } from './sites';
-import type { BuildingLook, FloorKind, SiteArea, SiteBuilding, SiteDeck, SiteKind, SiteLoose, SiteMachine, SiteMarker, SiteRoof, SiteSpiral, SiteStep } from './siteTypes';
+import type { BuildingType, BuildingLook, FloorKind, SiteArea, SiteBuilding, SiteDeck, SiteKind, SiteLoose, SiteMachine, SiteMarker, SiteRoof, SiteSpiral, SiteStep } from './siteTypes';
+import { stream } from './noise';
 import type { WayPt } from './worksRoute';
 
 /** Something that stands on pad `p`: its heights are counted from there. */
@@ -69,6 +70,8 @@ export interface HallStyle {
   floor: [FloorKind, number][];
   care: [number, number];
   working: number;
+  /** What its buildings are for. */
+  types: [BuildingType, number][];
 }
 
 /** What makes a kind of works. */
@@ -298,6 +301,8 @@ export class Lay {
     const look = o.look ?? odds(st.looks, this.r());
     const care = look === 'modern' ? 0.95 : look === 'ruin' ? this.n(0.25, 0.5) : this.n(st.care[0], st.care[1]);
     const b: On<SiteBuilding> = { id: this.id++, x: q.x, z: q.z, y: 0, rot: q.rot, w: q.hw * 2, d: q.hd * 2, h, look, roof: odds(st.roofs, this.r()), storeys: look !== 'steel' && h > 7.5 ? Math.max(1, Math.round(h / 4.2)) : 1, care, working: this.r() < st.working, doors: [], decks: [], lane: null, seed: this.seed(), p: this.on, ...o };
+    // (By its own seed: nothing else is rolled differently for it.)
+    b.type ??= b.look === 'ruin' ? 'ruin' : odds(st.types, stream(b.seed, 0x7e9)());
     this.buildings.push(b);
     return b;
   }

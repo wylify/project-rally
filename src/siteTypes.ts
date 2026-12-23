@@ -12,6 +12,11 @@ export type SiteKind =
 export type BuildingLook = 'brick' | 'steel' | 'concrete' | 'modern' | 'ruin';
 export type SiteRoof = 'gable' | 'monitor' | 'saw' | 'flat';
 
+/** What a building is for: gives it its silhouette and what stands in it (siteTypeSpecs.ts). `look` still says what its walls are made of. */
+export type BuildingType =
+  | 'steelworks' | 'foundry' | 'turbine' | 'boiler' | 'kiln' | 'silos' | 'mill' | 'glass' | 'sawmill' | 'warehouse' | 'crusher'
+  | 'brickworks' | 'scrap' | 'modern' | 'ruin' | 'quaystore' | 'fishhall' | 'grain' | 'boatshed';
+
 /** An opening in a wall. `side`: 0 front (+z), 1 right (+x), 2 back, 3 left; `at`: along that wall from its middle,
  *  toward the building's +x on sides 0 and 2, toward its +z on sides 1 and 3. */
 export interface SiteDoor {
@@ -56,6 +61,8 @@ export interface SiteBuilding {
   /** Eave height over `y`. */
   h: number;
   look: BuildingLook;
+  /** What it is for. Left out: a plain hall of its `look`, as in v1. */
+  type?: BuildingType;
   roof: SiteRoof;
   storeys: number;
   /** 0 a ruin, 1 well kept. Roofs are whole, or have holes with torn edges, but always rest on the walls. */
