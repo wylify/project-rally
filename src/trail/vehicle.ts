@@ -15,7 +15,7 @@
 
 import { Vehicle, defaultParams } from '../vehicle';
 import type { VehicleGeometry, VehicleParams } from '../vehicle';
-import { DEFAULT_HANDBRAKE, HANDBRAKES, PLAIN_HANDBRAKE } from '../handbrake';
+import { DEFAULT_HANDBRAKE, HANDBRAKES } from '../handbrake';
 
 export const BUGGY_GEOMETRY: VehicleGeometry = {
   wheelX: 0.95,
@@ -92,7 +92,7 @@ export function buggyParams(): VehicleParams {
 /** Makes `car` the buggy (layout and setup). */
 export function makeBuggy(car: Vehicle): Vehicle {
   Object.assign(car.params, buggyParams());
-  car.handbrake = PLAIN_HANDBRAKE;
+  car.handbrake = HANDBRAKES[DEFAULT_HANDBRAKE];
   car.setGeometry(BUGGY_GEOMETRY);
   return car;
 }

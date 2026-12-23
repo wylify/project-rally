@@ -11,8 +11,11 @@
 //            the largest slide on the way
 //   tilt     the most it leans in any of it (degrees; over 45 = rolling)
 // (caught, slide and tilt also at 120 km/h, with and without gas, on keys, touch and pad)
+//   buggy=1  the trail buggy in place of the rally cars, Plain against Firmer
+//   park=1   instead: how far the car creeps with the lever held on flat and slopes
 import { Vehicle } from '../src/vehicle.ts';
 import { CARS } from '../src/cars/specs.ts';
+import { makeBuggy } from '../src/trail/vehicle.ts';
 import { HANDBRAKES, PLAIN_HANDBRAKE, DEFAULT_HANDBRAKE } from '../src/handbrake.ts';
 import type { Handbrake } from '../src/handbrake.ts';
 import type { Surface } from '../src/biomes.ts';
@@ -46,11 +49,13 @@ function pad(surface: Surface) {
 const args = Deno.args.filter((a) => !a.includes('='));
 const trace = Deno.args.find((a) => a.startsWith('trace='))?.slice(6);
 const ALL: Record<string, Handbrake> = { before: PLAIN_HANDBRAKE, ...HANDBRAKES };
-const ids = trace ? [trace] : args.length ? args : Object.keys(ALL);
+const buggy = Deno.args.includes('buggy=1');
+const ids = trace ? [trace] : args.length ? args : buggy ? ['before', 'firmer'] : Object.keys(ALL);
+const newCar = () => (buggy ? makeBuggy(new Vehicle()) : new Vehicle());
 
 function rig(surface: Surface, hand: Handbrake, tuning: object) {
   const st = pad(surface);
-  const car = new Vehicle();
+  const car = newCar();
   Object.assign(car.params, tuning);
   car.updateInertia();
   car.handbrake = hand;
@@ -105,6 +110,35 @@ function hairpin(surface: Surface, hand: Handbrake, tuning: object, kmh: number,
   return { out, turned, caught: Math.max(0, caught), slide, after: Math.abs(yaw) - turned, tilt: r.tilt() };
 }
 
+/** Lever held on a slope (grade: rise per metre; +z is uphill for positive), from standing or from rolling. */
+function park(surface: Surface, hand: Handbrake, tuning: object, grade: number, kmh = 0) {
+  const st = pad(surface) as unknown as Record<string, unknown>;
+  const k = Math.hypot(1, grade);
+  st.heightAt = st.physicsHeightAt = (_x: number, z: number) => z * grade;
+  st.normalAt = (_x: number, _z: number, o: { x: number; y: number; z: number }) => ((o.x = 0), (o.y = 1 / k), (o.z = -grade / k), o);
+  st.ys = Array.from({ length: N }, (_, i) => i * grade);
+  const car = newCar();
+  Object.assign(car.params, tuning);
+  car.updateInertia();
+  car.handbrake = hand;
+  car.reset(st as never, 20);
+  const step = (handbrake: number, throttle = 0) => car.step(DT, { steer: 0, throttle, brake: 0, handbrake }, st as never);
+  if (kmh) for (let t = 0; t < 30 && car.speed * 3.6 < kmh; t += DT) step(0, 1);
+  for (let t = 0; t < 8; t += DT) step(1);
+  const z = car.p.z;
+  for (let t = 0; t < 5; t += DT) step(1);
+  return { drift: car.p.z - z, kmh: car.speed * 3.6 };
+}
+
+if (Deno.args.includes('park=1')) {
+  for (const [name, s] of Object.entries(SURFACES))
+    for (const grade of [0, 0.08, -0.08, 0.18, -0.18]) {
+      const a = park(s, HANDBRAKES.firmer, {}, grade), b = park(s, HANDBRAKES.firmer, {}, grade, 30);
+      console.log(name.padEnd(12), String(grade).padStart(6), 'standing', a.drift.toFixed(3), 'm', a.kmh.toFixed(2), 'km/h | from 30', b.drift.toFixed(3), 'm', b.kmh.toFixed(2), 'km/h');
+    }
+  Deno.exit(0);
+}
+
 if (trace) {
   for (const th of [0, 1]) for (const v of [40, 60]) {
     console.log(`-- ${trace}, tarmac, ${v} km/h, throttle ${th}`);
@@ -113,8 +147,8 @@ if (trace) {
   Deno.exit(0);
 }
 
-const tunings = [...new Map(CARS.map((c) => [JSON.stringify(c.tuning), c])).values()];
-console.log(`${CARS.length} rally cars, ${tunings.length} different setup${tunings.length > 1 ? 's' : ''} (${tunings.map((c) => c.id).join(', ')})`);
+const tunings: { id: string; tuning: object }[] = buggy ? [{ id: 'buggy', tuning: {} }] : [...new Map(CARS.map((c) => [JSON.stringify(c.tuning), c])).values()];
+console.log(buggy ? 'trail buggy' : `${CARS.length} rally cars, ${tunings.length} different setup${tunings.length > 1 ? 's' : ''} (${tunings.map((c) => c.id).join(', ')})`);
 let bad = 0;
 const fault = (s: string) => (bad++, console.log('FAIL', s));
 for (const id of ids) {
@@ -139,9 +173,9 @@ for (const id of ids) {
       console.log(name.padEnd(12), a.m.toFixed(1).padStart(7), g.kmh > 2 ? `  ${g.kmh.toFixed(0)} km/h`.padEnd(9) : `${g.m.toFixed(0)} m`.padStart(7).padEnd(9), '|', cells.join(''), ' '.repeat(20), '|', caught.toFixed(1).padStart(6), slide.toFixed(0).padStart(7), tilt.toFixed(0).padStart(6));
       if (tilt > 45) fault(`${id}: rolls on ${name}`);
       if (id !== 'before' && caught >= 4) fault(`${id}: not caught on ${name}`);
-      if (id === 'firmer' && name === 'tarmac' && (a.m < 34.5 || a.m > 38.5)) fault('firmer: 35-38 m wanted');
-      if (id === 'rally' && name === 'tarmac' && (a.m < 25 || a.m > 30)) fault('rally: 25-30 m wanted');
-      if (id === 'arcade' && name === 'tarmac' && (a.m < 16 || a.m > 20)) fault('arcade: 16-20 m wanted');
+      if (!buggy && id === 'firmer' && name === 'tarmac' && (a.m < 31 || a.m > 34)) fault('firmer: 31-34 m wanted');
+      if (!buggy && id === 'rally' && name === 'tarmac' && (a.m < 25 || a.m > 30)) fault('rally: 25-30 m wanted');
+      if (!buggy && id === 'arcade' && name === 'tarmac' && (a.m < 16 || a.m > 20)) fault('arcade: 16-20 m wanted');
     }
 }
 console.log(bad ? `\n${bad} faults` : '\nno faults');

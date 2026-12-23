@@ -20,11 +20,11 @@ export interface Handbrake {
   carry: number;
 }
 
-/** As it was up to 0.28, and still is on the trail buggy: rear wheels locked, nothing else. */
+/** As it was up to 0.28: rear wheels locked, nothing else (the bench's `before`). */
 export const PLAIN_HANDBRAKE: Handbrake = { name: 'Plain', drag: 0, slideFree: 0, build: 0, swing: 1, angle: 1, cut: 0, carry: 0 };
 
 export const HANDBRAKES = {
-  firmer: { name: 'Firmer', drag: 0.17, slideFree: 1, build: 0, swing: 1, angle: 1, cut: 0, carry: 0 },
+  firmer: { name: 'Firmer', drag: 0.22, slideFree: 1, build: 0, swing: 1, angle: 1, cut: 0, carry: 0 },
   rally: { name: 'Rally', drag: 0.4, slideFree: 1, build: 0.6, swing: 1.1, angle: 1, cut: 1, carry: 0.6 },
   arcade: { name: 'Arcade', drag: 0.9, slideFree: 0.9, build: 0, swing: 1.6, angle: 1.15, cut: 0, carry: 0.35 },
 } satisfies Record<string, Handbrake>;
