@@ -275,6 +275,14 @@ export const lanesOf = (b: SiteBuilding): SiteLane[] => b.lanes ?? (b.lane ? [b.
 /** `inLane` for every way through a building. */
 export const inLanes = (b: SiteBuilding, x: number, z: number, y0: number, y1: number, gap = 0.4): boolean => lanesOf(b).some((l) => inLane(l, x, z, y0, y1, gap, headOf(b)));
 
+/** Whether something of the works' own stands at (x, z) between two heights. */
+export const takenAt = (b: SiteBuilding, x: number, z: number, y0: number, y1: number, gap: number): boolean =>
+  !!b.taken?.some((t) => {
+    if (t.y0 >= y1 || t.y1 <= y0) return false;
+    const [c, s, dx, dz] = [Math.cos(t.rot), Math.sin(t.rot), x - t.x, z - t.z];
+    return Math.abs(dx * c - dz * s) < t.hw + gap && Math.abs(dx * s + dz * c) < t.hd + gap;
+  });
+
 /** The air a way needs: all up to the lane's top, but in a building with floors only what fits under the next one. */
 export const headOf = (b: SiteBuilding): number => (isWorks(b) ? HEAD : Infinity);
 
@@ -680,6 +688,7 @@ export function free(p: SitePlan, it: Omit<Item, 'seed' | 'k' | 'solid'>, others
     if (!inside && Math.abs(x) < b.w / 2 - 0.02 && Math.abs(z) < b.d / 2 - 0.02) return false;
     // (Outside no floor lies over a way: all of the height the works asks for is kept free, whatever terrace the way is on.)
     if (inLanes(b, x, z, y0, y1, 0.55) || b.clear?.some((l) => inLane(l, x, z, y0, y1, 0.55))) return false;
+    if (inside && takenAt(b, x, z, y0, y1, 0.25)) return false;
     if (works && (overHole(b, level, x, z, 0.5) || nearSpiral(b, x, z, y0, y1, 0.5) || p.shafts?.some((q) => y1 > q.y0 && y0 < q.y1 && Math.abs(x - q.x) < q.w / 2 + 0.3 && Math.abs(z - q.z) < q.d / 2 + 0.3))) return false;
     if (atDoor(b, x, z, y0, y1, inside ? 7 : 0, inside ? 0 : 22, 1.2)) return false;
     if (b.decks.some((k) => onDeck(k, x, z, 0.2) && y1 > Math.min(k.y0, k.y1, deckY(k, z)) - 0.45 && y0 < Math.max(k.y0, k.y1) + 1.2)) return false;

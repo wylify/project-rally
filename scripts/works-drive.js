@@ -93,14 +93,17 @@ export async function drive({ to = Infinity, grip = 0.75, dt = 1 / 60, each } = 
   g.input.update = (d) => ({ ...own(d), ...(g.state === 'running' ? pilot() : { steer: 0, throttle: 0, brake: 0, handbrake: 0 }) });
   const slow = [];
   const all = [];
-  let most = 0, mostAt = 0, calls = 0, hits = [], still = 0, resets = [], frames = 0, last = -9, tardy = [];
+  let most = 0, mostAt = 0, calls = 0, hits = [], still = 0, resets = [], frames = 0, last = -9, tardy = [], known = 0, made = g.renderer.info.programs.length;
   const from = g.progress;
   while (g.progress < Math.min(to, st.finishIndex) && frames < 60 * 900) {
     const f = step(dt);
     frames++;
     if (g.state === 'running') {
       all.push(f.ms);
-      if (f.ms > 20) slow.push([Math.round(f.ms), g.progress]);
+      const jobs = (g.sites()?.works ?? []).flatMap((w) => w.mesh.slow);
+      const shaders = g.renderer.info.programs.length;
+      if (f.ms > 20) slow.push([Math.round(f.ms), g.progress, jobs.slice(known).map((j) => j.join(' ')).join(', '), shaders - made ? `${shaders - made} shaders` : '']);
+      [known, made] = [jobs.length, shaders];
       if (f.tris > most) [most, mostAt] = [f.tris, g.progress];
       calls = Math.max(calls, f.calls);
       if (g.car.impact > 3 && g.raceTime - last > 1) hits.push(g.progress), (last = g.raceTime);

@@ -6,7 +6,7 @@
 
 import { HEAD, insideOf, levelAt, levelsOf, overHole, rims, spiralAt } from './siteLevels';
 import type { Level } from './siteLevels';
-import { atDoor, deckY, free, inLanes, lanesOf, onDeck, rectPoints, roofPoint } from './siteKitPlan';
+import { atDoor, deckY, free, inLanes, lanesOf, onDeck, rectPoints, roofPoint, takenAt } from './siteKitPlan';
 import type { Item, Rng, SitePlan } from './siteKitPlan';
 import { programFor } from './siteTypeSpecs';
 import type { Kind } from './siteTypeSpecs';
@@ -118,7 +118,7 @@ export function storeyPlan(p: SitePlan, r: Rng): void {
   // The way's highest spot in the hall under the roof decides whether a crane has room.
   const high = Math.max(last.y, ...lanesOf(b).flatMap((l) => l.pts.map((q) => q.y)), ...b.decks.map((d) => Math.max(d.y0, d.y1)));
   const rail = b.h - 1.5;
-  if (b.look !== 'modern' && b.look !== 'ruin' && b.roof !== 'saw' && !p.valleys.length && p.P > 11 && p.P < 32 && rail - 1.3 > high + HEAD && style.frame !== 'timber') p.crane = rail;
+  if (!b.crane && b.look !== 'modern' && b.look !== 'ruin' && b.roof !== 'saw' && !p.valleys.length && p.P > 11 && p.P < 32 && rail - 1.3 > high + HEAD && style.frame !== 'timber') p.crane = rail;
   if (p.crane) p.craneAt = p.ts[0] + p.T * (0.2 + 0.6 * r());
   levels.forEach((l, i) => fill(p, r, l, i, levels));
   galleries(p, r);
@@ -140,7 +140,7 @@ function shaft(p: SitePlan, r: Rng, levels: Level[]): void {
     const [sw, sd] = turned ? [d, w] : [w, d];
     let ok = true;
     for (const [px, pz] of rectPoints(x, z, sw, sd, 0)) {
-      if (inLanes(b, px, pz, y0, y1, 0.7) || atDoor(b, px, pz, y0, y1, 6, 0, 0.8) || nearSpiral(b, px, pz, y0, y1, 0.5) || levels.some((_, i) => overHole(b, i, px, pz, 0.7)) || b.decks.some((q) => onDeck(q, px, pz, 0.7))) ok = false;
+      if (inLanes(b, px, pz, y0, y1, 0.7) || takenAt(b, px, pz, y0, y1, 0.3) || atDoor(b, px, pz, y0, y1, 6, 0, 0.8) || nearSpiral(b, px, pz, y0, y1, 0.5) || levels.some((_, i) => overHole(b, i, px, pz, 0.7)) || b.decks.some((q) => onDeck(q, px, pz, 0.7))) ok = false;
       if (!ok) break;
     }
     if (!ok) continue;
@@ -167,7 +167,7 @@ function columnsOf(p: SitePlan, levels: Level[]): void {
         if (valley && b.roof === 'saw' && k % 2) continue;
         const [x, , z] = roofPoint(p, s, 0, ts[k]);
         const h = under ? l.top : valley ? b.h - 0.5 : b.h;
-        if (inLanes(b, x, z, l.y, h, t * 0.75 + 0.15) || atDoor(b, x, z, l.y, h, 5, 0, 0.3)) continue;
+        if (inLanes(b, x, z, l.y, h, t * 0.75 + 0.15) || atDoor(b, x, z, l.y, h, 5, 0, 0.3) || takenAt(b, x, z, l.y, h, t / 2 + 0.05)) continue;
         if (overHole(b, i, x, z, t) || (under && overHole(b, i + 1, x, z, t)) || nearSpiral(b, x, z, l.y, h, t)) continue;
         if (b.decks.some((d) => onDeck(d, x, z, t) && Math.max(d.y0, d.y1) > l.y + 0.3 && Math.min(d.y0, d.y1) < h - 0.3)) continue;
         if (p.shafts!.some((q) => Math.abs(x - q.x) < q.w / 2 + t && Math.abs(z - q.z) < q.d / 2 + t && h > q.y0 && l.y < q.y1)) continue;
@@ -312,6 +312,7 @@ function lamps(p: SitePlan, levels: Level[]): void {
         if (under ? overHole(b, i + 1, x, z, 0.5) : p.prof.some((g, j) => s >= Math.min(g.s0, g.s1) - 1e-6 && s <= Math.max(g.s0, g.s1) + 1e-6 && !g.face && p.cells[j][Math.max(0, Math.min(p.ts.length - 2, p.ts.findIndex((q) => q > t) - 1))] >= 2)) continue;
         // (With what they hang from: a way may run between lamp and roof.)
         const up = under ? y + 0.4 : b.h;
+        if (takenAt(b, x, z, y - 0.3, y + 0.3, 0.5)) continue;
         if (inLanes(b, x, z, y - 0.15, up, 0.5) || nearSpiral(b, x, z, y - 0.2, up, 0.3)) continue;
         if (b.decks.some((d) => onDeck(d, x, z, 0.4) && Math.max(d.y0, d.y1) > y - 2.4 && Math.min(d.y0, d.y1) < y + 0.4)) continue;
         if (p.shafts!.some((q) => Math.abs(x - q.x) < q.w / 2 + 0.5 && Math.abs(z - q.z) < q.d / 2 + 0.5 && y > q.y0 && y < q.y1 + 0.3)) continue;
@@ -339,7 +340,7 @@ function lamps(p: SitePlan, levels: Level[]): void {
           const o = e * (a.half + (c.half - a.half) * t + 1);
           const [x, z] = [a.x + (c.x - a.x) * t + ((c.z - a.z) / L) * o, a.z + (c.z - a.z) * t - ((c.x - a.x) / L) * o];
           const y = Math.min(y0 + 4.9, levels[k].top - 0.45, b.h - 0.5);
-          if (Math.abs(x) > b.w / 2 - 0.9 || Math.abs(z) > b.d / 2 - 0.9 || inLanes(b, x, z, base, y, 0.4) || overHole(b, k, x, z, 0.4) || nearSpiral(b, x, z, base, y, 0.3) || p.hung!.some((q) => Math.hypot(q.x - x, q.z - z) < apart && q.level === k)) continue;
+          if (Math.abs(x) > b.w / 2 - 0.9 || Math.abs(z) > b.d / 2 - 0.9 || inLanes(b, x, z, base, y, 0.4) || takenAt(b, x, z, base, y, 0.2) || overHole(b, k, x, z, 0.4) || nearSpiral(b, x, z, base, y, 0.3) || p.hung!.some((q) => Math.hypot(q.x - x, q.z - z) < apart && q.level === k)) continue;
           if (b.decks.some((d) => onDeck(d, x, z, 0.4) && Math.min(d.y0, d.y1) < y + 0.3 && Math.max(d.y0, d.y1) > base - 0.2) || p.inside.some((q) => q.solid && Math.hypot(q.x - x, q.z - z) < Math.min(q.w, q.d) / 2 + 0.4 && Math.abs(q.y - base) < 1)) continue;
           p.hung!.push({ x, y, z, top: base, level: k, pole: true });
           side = -e;

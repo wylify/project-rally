@@ -11,7 +11,7 @@ import { roundness, siteColliders } from './siteSolids';
 import { toLocal, toWorldAt } from './sites';
 import type { SiteRect } from './sites';
 import type { Obstacle } from './stage';
-import type { SiteDoor, SiteLane, SiteMarker } from './siteTypes';
+import type { SiteBuilding, SiteDoor, SiteLane, SiteMarker } from './siteTypes';
 import { Floors } from './worksFloors';
 import { lift, padY, terraceHeights } from './worksGround';
 import type { Parts } from './worksGround';
@@ -571,10 +571,24 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
     if (!b.lane || b.h < 7.5 || b.decks.length || !b.working) continue;
     frame(b.x, b.z, b.rot, b.p);
     const w = b.w / 2 - 1;
-    if (r() < 0.55) L.machine('crane', 0, -b.d / 4, b.w - 1.4, 2.6, 1.6, b.h - 2, [0, b.d / 4, b.h - 2]);
-    if (r() < 0.5) L.machine(k.kind === 'steelworks' ? pick(['sparks', 'pour', 'press'] as const, r()) : pick(['press', 'fan', 'steam'] as const, r()), -w + 1.4, (r() - 0.5) * b.d * 0.6, 2, 2, 3);
+    if (r() < 0.55) {
+      L.machine('crane', 0, -b.d / 4, b.w - 1.4, 2.6, 1.6, b.h - 2, [0, b.d / 4, b.h - 2]);
+      b.crane = true;
+    }
+    // By a wall, wherever nothing stands and nothing drives.
+    const n = Math.min(3, Math.round((b.w * b.d) / 700) + (r() < 0.5 ? 1 : 0));
+    for (let i = 0, t = 0; i < n && t < 14; t++) {
+      const side = r() < 0.5 ? 1 : -1;
+      const [u, v] = r() < 0.7 ? [side * (w - 1.2), (r() - 0.5) * (b.d - 7)] : [(r() - 0.5) * (b.w - 7), side * (b.d / 2 - 2.4)];
+      const q = L.at(u, v);
+      const y = padY(L.pads[b.p], H, b.x, b.z);
+      if (near.gap(q.x, q.z, y, 4.6).d < 2.6 || [...L.goods, ...L.props, ...L.machines, ...L.loose].some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 2.4 + ('w' in o ? Math.hypot(o.w, o.d) / 2 : 1))) continue;
+      L.machine(k.kind === 'steelworks' ? pick(['sparks', 'pour', 'press', 'sparks'] as const, r()) : pick(['press', 'fan', 'steam', 'sparks'] as const, r()), u, v, 2, 2, 3);
+      i++;
+    }
   }
   now = lift(parts(), H);
+  takenIn(L, now);
   const solid = new Solids().add(siteColliders(now, false));
   const free2 = (side: number) => way.xs.map((x, i) => {
     const [ux, uz] = [-Math.cos(way.heads[i]) * side, Math.sin(way.heads[i]) * side];
@@ -592,6 +606,28 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
   for (let i = 1; i < n; i++) way.hw[i] = Math.min(way.hw[i], way.hw[i - 1] + 0.2);
   for (let i = n - 2; i >= 0; i--) way.hw[i] = Math.min(way.hw[i], way.hw[i + 1] + 0.2);
   return { parts: parts(), halls, shut, open, left, right, markers: [...new Set([...L.hard, ...L.soft])] };
+}
+
+/** Tells every building what of the works stands in it. */
+function takenIn(L: Lay, now: ReturnType<typeof lift>): void {
+  now.buildings.forEach((b, i) => {
+    if (!b.floors) return;
+    const taken: NonNullable<SiteBuilding['taken']> = [];
+    const put = (x: number, z: number, rot: number, hw: number, hd: number, y0: number, y1: number) => {
+      const p = toLocal(b, x, z);
+      if (Math.abs(p.x) < b.w / 2 + hw && Math.abs(p.z) < b.d / 2 + hd && y1 > b.y - (b.basement ?? 0) - 0.5 && y0 < b.y + b.h) taken.push({ x: p.x, z: p.z, rot: rot - b.rot, hw, hd, y0: y0 - b.y, y1: y1 - b.y });
+    };
+    for (const g of now.goods) put(g.x, g.z, g.rot, g.w / 2, g.d / 2, g.y, g.y + g.h);
+    for (const g of now.props) put(g.x, g.z, g.rot, g.w / 2, g.d / 2, g.y, g.y + g.h);
+    for (const g of now.machines) if (g.kind !== 'crane') put(g.x, g.z, g.rot, Math.max(1.3, g.w / 2), Math.max(1.2, g.d / 2), g.y, g.y + g.h);
+    for (const g of now.loose) put(g.x, g.z, g.rot, 0.7 * g.n, 0.9, g.y, g.y + 1.2);
+    for (const m of now.markers)
+      for (let k = 0; k + 1 < m.pts.length; k++) {
+        const [p, q] = [m.pts[k], m.pts[k + 1]];
+        put((p[0] + q[0]) / 2, (p[2] + q[2]) / 2, Math.atan2(q[0] - p[0], q[2] - p[2]), 0.45, Math.hypot(q[0] - p[0], q[2] - p[2]) / 2 + 0.2, Math.min(p[1], q[1]), Math.max(p[1], q[1]) + 1.1);
+      }
+    L.buildings[i].taken = taken;
+  });
 }
 
 // ---------------------------------------------------------------- the search for shortcuts
