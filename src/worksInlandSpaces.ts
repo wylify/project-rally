@@ -41,6 +41,8 @@ function trees(L: Lay, k: string, u0: number, v0: number, u1: number, v1: number
 function lawn(L: Lay, u0: number, v0: number, u1: number, v1: number): void {
   if (Math.abs(u1 - u0) < 1.5 || v1 - v0 < 1.5) return;
   L.floorAt(L.rect(Math.min(u0, u1), v0, Math.max(u0, u1), v1), 0.07, 'grass', -1, 0);
+  // (Nothing is parked on it.)
+  L.good('pool', (u0 + u1) / 2, (v0 + v1) / 2, Math.abs(u1 - u0), 0.1, v1 - v0, 0, 0, false);
 }
 
 /** Up over a heap and down its other side, with a view from the top. */
@@ -72,7 +74,8 @@ function pool(L: Lay, p: number, u0: number, v0: number, u1: number, v1: number,
   const f = L.deck(u0, v0, u1, v1, -deep, bed);
   f.p = p;
   const m = L.at((u0 + u1) / 2, (v0 + v1) / 2);
-  f.films.push({ kind: 'water', x: m.x, z: m.z, r: Math.hypot(u1 - u0, v1 - v0) / 2, k: 1 });
+  // (Twice over: one alone is a puddle with dry edges.)
+  for (const k of [1.5, 1.1]) f.films.push({ kind: 'water', x: m.x, z: m.z, r: (Math.hypot(u1 - u0, v1 - v0) / 2) * k, k: 1 });
   // (Not drawn: keeps goods out of the water.)
   L.good('pool', (u0 + u1) / 2, (v0 + v1) / 2, u1 - u0, 0.1, v1 - v0, 0, -deep, false);
   const ring: [number, number][] = [[u0, v0], [u0, v1], [u1, v1], [u1, v0], [u0, v0]];
@@ -364,8 +367,8 @@ function kilnRun(L: Lay): boolean {
   g.seed = Math.floor(g.seed / 10) * 10 + miss;
   L.call('narrows', 'ALONG KILN, UNDER IT', 12, 60);
   // (Steep enough across that both piers stay clear.)
-  const t = off * 1.16;
-  L.to(0, 4, 40, { hw }).to(0, m - t, 44, { hw: 4.3 }).to(off * 2, m + t, 44).to(off * 2, len - 5, 40, { hw });
+  const t = off * 1.9;
+  L.to(0, 4, 40, { hw }).to(0, m - t, 72, { hw: 4.3 }).to(off * 2, m + t, 72).to(off * 2, len - 5, 40, { hw });
   rowOf(L, 3, len - 3, [16, 34], [2, 6], (s, a, b) => fill(L, s < 0 ? -half - 0.3 : off * 2 + half + 0.3, a, s < 0 ? -half - D + 0.5 : off * 2 + half + D - 0.5, b, L.r() < 0.4 ? 'bigsilo' : undefined));
   // What lies where the way does not go keeps it from cutting across.
   if (m - t - 20 > lead) fill(L, off * 2 - 2, 4, off * 2 + hw, m - t - 16, 'clinker');
@@ -500,7 +503,7 @@ function millCanal(L: Lay): boolean {
   const p = L.pad(-out, 0, U, V + hw + 2.5, kind, { bare: true });
   L.floorAt(L.rect(-out, 0, U, v0), 0, kind, -1, 0);
   L.floorAt(L.rect(-out, v1, U, V + hw + 2.5), 0, kind, -1, 0);
-  pool(L, p, -out, v0, U, v1, 'dirt', 1.2, []);
+  pool(L, p, -out, v0, U, v1, 'coal', 1.2, []);
   for (const v of [v0 - 0.4, v1 + 0.4]) {
     L.line('rail', [[-out + 0.3, v], [-B, v]]);
     L.line('rail', [[B, v], [U - 0.3, v]]);
@@ -563,7 +566,7 @@ function millPond(L: Lay): boolean {
   const g = hw + 1.6 + (r - hw - 1.6) * 0.3;
   const [u0, v0, u1, v1] = [g, 6, U - 5, V - g];
   for (const q of [[-out, 0, U, v0], [-out, v1, U, V + out], [-out, v0, u0, v1], [u1, v0, U, v1]]) L.floorAt(L.rect(q[0], q[1], q[2], q[3]), 0, kind, -1, 0);
-  pool(L, p, u0, v0, u1, v1, 'dirt', 0.95);
+  pool(L, p, u0, v0, u1, v1, 'coal', 0.95);
   L.on = p;
   L.to(0, 3, 14, { hw }).to(0, V, r);
   trees(L, 'parktree', -out + 0.6, 4, -hw - 2, V, 60, [6, 9]);
@@ -630,7 +633,7 @@ function logPond(L: Lay): boolean {
   const g = hw + 1.6 + (r - hw - 1.6) * 0.3;
   const [u0, v0, u1, v1] = [g, 6, U - 5, V - g];
   for (const q of [[-out, 0, U, v0], [-out, v1, U, V + out], [-out, v0, u0, v1], [u1, v0, U, v1]]) L.floorAt(L.rect(q[0], q[1], q[2], q[3]), 0, 'dirt', -1, 0);
-  pool(L, p, u0, v0, u1, v1, 'dirt', 0.95);
+  pool(L, p, u0, v0, u1, v1, 'coal', 0.95);
   L.on = p;
   L.good('lograft', (u0 + u1) / 2, (v0 + v1) / 2, u1 - u0 - 3, 0.4, v1 - v0 - 3, 0, -0.8, false);
   L.to(0, 3, 14, { hw }).to(0, V, r);

@@ -5,6 +5,8 @@
 import * as d from '/scripts/works-drive.js';
 const T = await import('/src/tracks.ts');
 const g = window.game;
+/** The one copy of the driver there may be: two would each hold back the other's frames. */
+export { d };
 
 /** A stage of just these works; null: whatever its seed gives. */
 export async function load(works, seed, length, time = 'noon', weather = 'clear', season = 'summer') {
