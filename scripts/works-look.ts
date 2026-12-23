@@ -14,6 +14,22 @@ import { SITE_KINDS } from '../src/sites.ts';
 import { Stage } from '../src/stage.ts';
 import { biomeById, specFromSeed, withLevels } from '../src/tracks.ts';
 
+/** Is there any land at (x, z), or is it cut open over something dug (worksCut.ts)? */
+function landDrawn(st: Stage, x: number, z: number): boolean {
+  const c = st.worksCut?.cell(Math.floor(x / 2.5), Math.floor(z / 2.5));
+  if (!c) return true;
+  const [u, v] = [x / 2.5 - Math.floor(x / 2.5), z / 2.5 - Math.floor(z / 2.5)];
+  return c.pieces.some((p) => {
+    let [neg, pos] = [false, false];
+    p.forEach((a, i) => {
+      const b = p[(i + 1) % p.length];
+      const s = (b[0] - a[0]) * (v - a[1]) - (b[1] - a[1]) * (u - a[0]);
+      if (s < -0.02) neg = true;
+      if (s > 0.02) pos = true;
+    });
+    return !(neg && pos);
+  });
+}
 const text = (k: string, d: string) => Deno.args.find((a) => a.startsWith(k + '='))?.split('=')[1] ?? d;
 const [SEEDS, FROM, ONLY] = [Number(text('seeds', '6')), Number(text('from', '0')), Number(text('seed', '-1'))];
 const NAMES = Deno.args.includes('names');
@@ -100,7 +116,7 @@ for (const biome of text('land', '') ? [text('land', '')] : Object.keys(SITE_KIN
             const h = heights(x, z);
             if (!h.some((e) => Math.abs(e - top - ROAD_LIFT) < 0.1)) none.push(`${a.kind} ${a.id} in ${a.inside} level ${a.level ?? 0} at ${x.toFixed(0)}, ${z.toFixed(0)}: ${h.length ? (h.reduce((p, e) => (Math.abs(e - top) < Math.abs(p - top) ? e : p)) - top).toFixed(2) : 'nothing'}`);
             if (h.some((e) => e > top + ROAD_LIFT + 0.1 && e < top + 1.6) && s.works.wear.some((w) => Math.abs(w[1] - top) < 0.5 && Math.hypot(w[0] - x, w[2] - z) < 1.2)) hidden.push(`${a.kind} ${a.id} in ${a.inside} at ${x.toFixed(1)}, ${z.toFixed(1)}: ${h.map((e) => (e - top).toFixed(2)).join(' ')}`);
-            if (st.groundAt(x, z) > y - 0.02 && (a.level ?? 0) <= 0) land.push(`${a.kind} ${a.id} in ${a.inside} by ${(st.groundAt(x, z) - y).toFixed(2)}`);
+            if (st.groundAt(x, z) > y - 0.02 && (a.level ?? 0) <= 0 && landDrawn(st, x, z)) land.push(`${a.kind} ${a.id} in ${a.inside} by ${(st.groundAt(x, z) - y).toFixed(2)}`);
           }
       }
       // Anything drawn from knee to roof height of the car over the middle of the way.

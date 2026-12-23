@@ -207,14 +207,16 @@ function quarry(k: WorksKind, seed: number, len: number, mirror: 1 | -1, q: numb
   if (len > 760 && r() < 0.6) extra();
   const late = len > 960 && r() < 0.5;
   const pitLen = Math.max(380, len - done - 40 - (late ? 70 : 0));
-  const pit = layPit(L, Math.floor(r() * 2 ** 30), pitLen, r, styleFor(pitLen, q));
+  const style = styleFor(pitLen, q);
+  // (Up one hillside there is only so much way.)
+  const pit = layPit(L, Math.floor(r() * 2 ** 30), style === 'hillside' ? Math.min(pitLen, 620 + r() * 330) : pitLen, r, style);
   if (!pit) return null;
   if (late) extra();
   if (!freeOut(L) || !wayOut(L, k)) return null;
   const way = wayWith(L, pit);
   const { moves } = pit.plan;
   // Varied, near the length asked for; up and down more than round and round.
-  let score = new Set(moves).size * 0.45 + (moves.includes('jump') ? 0.8 : 0) - (Math.abs(way.xs.length - len) / len) * 5;
+  let score = new Set(moves).size * 0.45 + (moves.includes('jump') ? 0.8 : 0) + (moves.includes('benchRoad') ? 1.4 : 0) - (Math.abs(way.xs.length - len) / len) * 5;
   score -= Math.abs(Math.atan2(Math.sin(L.cur.h), Math.cos(L.cur.h))) * 0.3 + (way.zs[way.zs.length - 1] < 0 ? 1.5 : 0);
   return { L, way, levels: 'under', score, pit };
 }
@@ -261,7 +263,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
     if (q.fast) {
       const had = L.used.filter((u) => SPACES[u]?.fast).length;
       if (len < 660 || had >= (len > 1500 ? 2 : 1) || (had && left > len * 0.45)) return 0;
-      w *= had ? 2 : 4 + (done / len) * 6;
+      w *= had ? 2 : (4 + (done / len) * 6) * (hills ? 5 : 1);
     }
     // Nothing that takes far more way than is left.
     if (q.len > left + 70 && !up) return 0;
@@ -301,7 +303,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
       const undo = L.mark_();
       if (wayOut(L, k)) {
         const way = sampleWay(L.pts);
-        return { L, way, levels, score: rate(L, way, k, len, levels) + (hills ? Math.min(1, L.used.filter((u) => CLIMBS.has(u)).length / Math.max(1, Math.round(len / 190))) * 5 : 0) };
+        return { L, way, levels, score: rate(L, way, k, len, levels) + (hills ? Math.min(1, L.used.filter((u) => CLIMBS.has(u)).length / Math.max(1, Math.round(len / 190))) * (len < 480 ? 2 : 5) : 0) };
       }
       undo();
     }
@@ -361,6 +363,10 @@ function rate(L: Lay, way: Way, k: WorksKind, len: number, levels: Levels): numb
   score -= Math.abs(way.xs.length - len) / len * 4;
   const inside = L.floors.filter((f) => f.inside >= 0).length ? names.filter((n) => SPACES[n].indoors).reduce((s, n) => s + SPACES[n].len, 0) / way.xs.length : 0;
   score -= Math.abs(inside - k.indoors) * 2.5;
+  // Corners enough: a street straight up the hill is soon seen.
+  let bends = 0;
+  for (let i = 6; i < way.heads.length; i += 6) bends += Math.abs(Math.atan2(Math.sin(way.heads[i] - way.heads[i - 6]), Math.cos(way.heads[i] - way.heads[i - 6])));
+  score -= Math.max(0, (len < 480 ? 5.2 : 4.4) - bends) * 2.2;
   // Always a building to drive through.
   if (!L.used.some((u) => SPACES[u]?.indoors)) score -= 9;
   // Straight on for long.
@@ -373,7 +379,7 @@ function rate(L: Lay, way: Way, k: WorksKind, len: number, levels: Levels): numb
   // (But for the stretch that is meant to be.)
   const fast = names.some((n) => SPACES[n].fast);
   score -= Math.max(0, Math.max(run, way.xs.length - last) - (fast ? 270 : 70)) * 0.03;
-  if (len > 800) score += fast ? 1.6 : 0;
+  if (len > 760) score += fast ? 3.2 : 0;
   if (levels !== 'flat' && !names.some((n) => SPACES[n].levels)) score -= 1.5;
   // Folded up rather than one long line; its way out not back where it came in.
   const n = way.xs.length - 1;
@@ -402,13 +408,13 @@ export function planWorks(b: WorksBrief): Works | null {
   let best: Layout | null = null;
   let found = 0;
   // (Of few spaces there are few best ways to lay them: chance has more of a say in small works.)
-  const luck = b.len < 700 ? 2.2 : 0.8;
+  const luck = b.len < 700 ? 3.4 : b.hills ? 1.4 : 0.8;
   // (Tries go on while the best one has too much of another works on the stage.)
   const sort = r();
   if (k.digs)
     for (let i = 0; i < 40 && found < 2; i++) {
       // (Which kind it is, is settled first: else the easiest one to lay out would win. After many tries any will do.)
-      const l = quarry(k, Math.floor(r() * 2 ** 31), b.len, b.mirror ? -1 : 1, i < 24 ? sort : 0);
+      const l = quarry(k, Math.floor(r() * 2 ** 31), b.len, b.mirror ? -1 : 1, i < 8 ? sort : 0);
       if (!l) continue;
       found++;
       if (!best || l.score > best.score) best = l;

@@ -58,6 +58,8 @@ export function wallPieces(b: SiteBuilding, side: 0 | 1 | 2 | 3): [number, numbe
 const LINE: Partial<Record<SiteMarker['kind'], [number, number]>> = { concrete: [0.86, 0.26], rail: [0.95, 0.09], tires: [0.9, 0.34], board: [1.5, 0.08], plastic: [0.8, 0.22], berm: [0.95, 0.55] };
 /** How far under its foot a thing on the ground still stops a car: ground is never quite even (m). */
 const ROOTS = 0.5;
+/** ...and a house, which may stand at the edge of its terrace, the bank going down beside it. */
+const FOOTING = 1.8;
 
 /** The posts under decks in the open. */
 export const postColliders = (posts: readonly Post[]): Obstacle[] =>
@@ -150,7 +152,7 @@ export function siteColliders(s: Lifted, inner = true): Obstacle[] {
       for (let i = 0; i < nx; i++)
         for (let j = 0; j < nz; j++) {
           const p = toWorldAt(b, ((i + 0.5) / nx - 0.5) * b.w, ((j + 0.5) / nz - 0.5) * b.d);
-          out.push({ ...p, r: Math.min(b.w / nx, b.d / nz) / 2, kind: 'house', scale: 1, box, y0: b.y - (b.basement ? 0.2 : ROOTS), y1: b.y + b.h });
+          out.push({ ...p, r: Math.min(b.w / nx, b.d / nz) / 2, kind: 'house', scale: 1, box, y0: b.y - (b.basement ? 0.2 : FOOTING), y1: b.y + b.h });
         }
       continue;
     }

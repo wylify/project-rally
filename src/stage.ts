@@ -2088,7 +2088,8 @@ export class Stage implements Track {
       return true;
     };
     // Hand-made sites (sites.ts): each set down whole when its turn comes, wherever there is room.
-    const plan = spec.sites ? (this.schedule ??= scheduleSites(spec.seed, this.biome.id, spec.length, spec.sites, spec.works)) : null;
+    if (spec.sites) this.schedule ??= scheduleSites(spec.seed, this.biome.id, spec.length, spec.sites, spec.works);
+    const plan = this.schedule && { sites: this.schedule.sites.slice(), gaps: this.schedule.gaps.slice() };
     let nextSite = 0;
     let siteDue = plan?.sites.length ? 80 + plan.gaps[0] : Infinity;
     let siteTries = 0;
@@ -2104,15 +2105,20 @@ export class Stage implements Track {
       const again = { ...o, seed: o.seed + (siteTries >> 2) + this.worksTry * 101, len: siteTries > 9 ? Math.max(260, Math.round(o.len * (siteTries > 22 ? 0.45 : 0.65))) : o.len };
       const turned = { ...again, mirror: !o.mirror };
       // (By the sea the one that keeps nearer to the shore first.)
-      const inland = (v: typeof again) => {
-        const w = planWorks({ kind, ...v });
-        if (!w) return Infinity;
-        const m = w.way.xs.length - 1;
-        const [f, g] = [{ x, z, rot: h }, h + w.way.heads[m]];
-        const [p, q] = [toWorldAt(f, w.way.xs[m], w.way.zs[m]), toWorldAt(f, w.way.xs[m >> 1], w.way.zs[m >> 1])];
-        return coast!.inland(p.x, p.z) + coast!.inland(p.x + Math.sin(g) * 150, p.z + Math.cos(g) * 150) + coast!.inland(q.x, q.z);
-      };
-      for (const v of coast && inland(turned) < inland(again) ? [turned, again] : [again, turned]) {
+      let first = [again, turned];
+      const guess = coast && planWorks({ kind, ...again });
+      if (guess) {
+        // (Turned over is the same way on the other side.)
+        const m = guess.way.xs.length - 1;
+        const inland = (side: 1 | -1) => {
+          const f = { x, z, rot: h };
+          const g = h + guess.way.heads[m] * side;
+          const [p, q] = [toWorldAt(f, guess.way.xs[m] * side, guess.way.zs[m]), toWorldAt(f, guess.way.xs[m >> 1] * side, guess.way.zs[m >> 1])];
+          return coast.inland(p.x, p.z) + coast.inland(p.x + Math.sin(g) * 150, p.z + Math.cos(g) * 150) + coast.inland(q.x, q.z);
+        };
+        if (inland(-1) < inland(1)) first = [turned, again];
+      }
+      for (const v of first) {
         const w = planWorks({ kind, ...v });
         if (!w) continue;
         // (Its ground first; all the rest of it only where that fits.)
@@ -2206,6 +2212,14 @@ export class Stage implements Track {
           siteTries = 0;
           // Lateness (and a shorter version) is made up for by the road up to the next one.
           siteSum += laid ? this.sites[this.sites.length - 1].xs.length : 0;
+          // (Laid in short versions for want of room, or not at all: one more, or the stage would be mostly road.)
+          const lack = spec.length * 0.6 - siteSum;
+          if (nextSite === plan!.sites.length && nextSite < this.schedule!.sites.length + 2 && !spec.works && siteSum < spec.length * 0.52) {
+            const at = SITE_KINDS[this.biome.id].map(([q]) => q).filter((q) => q !== 'quarry' && q !== this.sites.at(-1)?.kind);
+            const o = this.schedule!.sites[0].o;
+            plan!.sites.push({ kind: at[(spec.seed + nextSite) % at.length], o: { ...o, seed: o.seed + 7717 * (nextSite + 1), len: clamp(lack, 320, 1200), others: [] } });
+            plan!.gaps.splice(nextSite, 0, 110);
+          }
           siteDue = nextSite < plan!.sites.length ? Math.max(xs.length + 80, 80 + siteSum + plan!.gaps.slice(0, nextSite + 1).reduce((a, g) => a + g, 0)) : Infinity;
           target = Math.max(target, xs.length + (siteDue < Infinity ? 200 : 110));
           continue;

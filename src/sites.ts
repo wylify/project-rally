@@ -181,7 +181,7 @@ export interface SiteOptions {
 /** The kinds of works each landscape builds, with their odds. A new kind: worksKinds.ts, and its odds here. */
 export const SITE_KINDS: Record<string, [SiteKind, number][]> = {
   ironworks: [['steelworks', 3], ['brickworks', 2], ['scrapyard', 2], ['warehouse', 1.2], ['quarry', 2.2]],
-  docks: [['warehouse', 3], ['brickworks', 2], ['scrapyard', 2], ['steelworks', 1.4], ['quarry', 1.2]],
+  docks: [['warehouse', 2.4], ['brickworks', 2], ['scrapyard', 2], ['steelworks', 1.7], ['quarry', 1.4]],
 };
 
 // ---------------------------------------------------------------- a works as a site
@@ -479,7 +479,7 @@ export interface SiteSchedule {
 const FIRST_GAP = 130;
 const GAP = 90;
 /** Sizes of works (m of way), with their odds. */
-const SIZES: [number, number, number][] = [[260, 430, 2], [430, 780, 4], [780, 1350, 4], [1350, 2100, 3], [2100, 2900, 1.4]];
+const SIZES: [number, number, number][] = [[300, 450, 1.8], [430, 780, 4], [780, 1350, 4], [1350, 2100, 3], [2100, 3100, 2.2]];
 
 /** Kinds that want room (m of way): in a shorter quarry there is one way down, across and up. */
 const LEAST: Partial<Record<SiteKind, number>> = { quarry: 560 };

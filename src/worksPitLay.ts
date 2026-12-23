@@ -65,7 +65,7 @@ export function layPit(L: Lay, seed: number, len: number, r: () => number, style
     if (!p) continue;
     // About as long as asked for, and never dull.
     const kinds = new Set(p.plan.moves).size;
-    const off = Math.abs(p.len - len) / len - kinds * 0.05 - (p.plan.moves.includes('jump') ? 0.2 : 0) - (p.plan.moves.includes('hairpin') ? 0.08 : 0);
+    const off = Math.abs(p.len - len) / len - kinds * 0.05 - (p.plan.moves.includes('jump') ? 0.2 : 0) - (p.plan.moves.includes('hairpin') ? 0.08 : 0) - (p.plan.moves.includes('benchRoad') ? 0.3 : 0);
     if (best && off >= best.off) {
       n++;
       continue;
@@ -196,7 +196,20 @@ export function dressPit(L: Lay, way: Way, pit: LaidPit, r: () => number): PitFi
     for (let i = i0, last = i0 - 9; i <= i1; i++) {
       const lip = i < i1 && Math.abs(way.up[i + 1] - way.up[i]) > 0.8;
       const foot = i > i0 && Math.abs(way.up[i] - way.up[i - 1]) > 0.8;
-      if (foot) flush();
+      if (foot) {
+        flush();
+        // (Begun a little under the lip: else one slips out between the two.)
+        const [x, z] = side(Math.max(i0, i - 3), s, way.hw[i] + off);
+        run.push([x, way.up[i], z]);
+        // Under a jump it is heaped up twice as high: a car comes from above there.
+        const high: SiteMarker['pts'] = [];
+        for (let q = i - 3; q <= Math.min(i1, i + 15); q += 3) {
+          const j = Math.max(i0, q);
+          const [u, v] = side(j, s, way.hw[Math.max(i, j)] + off + 0.7);
+          high.push([u, way.up[Math.max(i, j)] + 0.8, v]);
+        }
+        L.markers.push({ kind: 'berm', solid: true, pts: high, p: pad });
+      }
       if (!lip && !foot && i !== i1 && i - last < 4) continue;
       const [x, z] = side(i, s, way.hw[i] + off);
       run.push([x, way.up[i], z]);

@@ -368,8 +368,8 @@ export function planPit(seed: number, style: PitStyle, len: number): PitWay | nu
   // (Wide enough for two cells of the terrain: narrower faces turn to saw teeth.)
   const face = rise / 1.75 + 0.4;
   // The core: an uneven round of five to seven corners.
-  const corners = 5 + Math.floor(r() * 3);
-  const [A, B] = small ? [n(14, 28), n(8, 15)] : [n(34, 78), n(15, 30)];
+  const corners = (small ? 5 : 4) + Math.floor(r() * 3);
+  const [A, B] = small ? [n(14, 28), n(8, 15)] : [n(56, 104), n(15, 30)];
   const spin = r() * 6.28;
   const core: P2[] = [];
   for (let i = 0; i < corners; i++) {
@@ -437,9 +437,11 @@ export function planPit(seed: number, style: PitStyle, len: number): PitWay | nu
       const q = r();
       const g = n(0.095, 0.13);
       const halfTurn = k + up >= 0 ? Math.abs(ring(k + up) - W.e) / 2 : 99;
-      if (last !== 'run' && last !== '' && q < (hill ? 0.2 : 0.34)) {
-        const flat = !small && !fast && r() < 0.6;
-        const L = flat ? n(115, 190) : n(24, 70) * long;
+      // (Flat out where the bench runs straight.)
+      const straight = !small && fast < 2 && !(W.seg % 2) && W.room() > 88 ? W.room() : 0;
+      if (last !== 'run' && last !== '' && (q < (hill ? 0.2 : 0.34) || (straight && r() < 0.8))) {
+        const flat = straight > 0;
+        const L = flat ? Math.min(straight + n(4, 22), 210) : n(24, 70) * long;
         if (flat) {
           fast++;
           W.calls.push({ at: W.dots.length, before: 6, kind: 'narrows', text: 'BENCH ROAD, FLAT OUT', length: 50 });

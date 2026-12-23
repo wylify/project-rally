@@ -248,7 +248,9 @@ const stagesOf = (land: string, n: number): Stage[] =>
 function lost(st: Stage, car: Vehicle): string | null {
   if (!Number.isFinite(car.p.x + car.p.y + car.p.z)) return 'not a number';
   st.level = car.p.y;
-  if (car.p.y < st.heightAt(car.p.x, car.p.z) - 0.9) return 'under the floor';
+  // (On the land beside a terrace a car may lie across a steep bank, its middle a little under the slope.)
+  const y = st.heightAt(car.p.x, car.p.z);
+  if (car.p.y < y - (Math.abs(y - st.groundAt(car.p.x, car.p.z)) < 0.01 && !st.sites.some((s) => s.floors && Number.isFinite(s.floors.at(car.p.x, car.p.z, y + 0.3))) ? 1.3 : 0.9)) return 'under the floor';
   for (const s of st.sites) for (const b of s.buildings) if (!b.lane) {
     const l = toLocal(b, car.p.x, car.p.z);
     if (Math.abs(l.x) < b.w / 2 - 1 && Math.abs(l.z) < b.d / 2 - 1 && car.p.y > b.y && car.p.y < b.y + b.h - 1.5) return `inside building ${b.id} (${s.kind})`;
