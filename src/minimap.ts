@@ -2,6 +2,7 @@
 // Drawn on a coarse grid and scaled up with hard pixel edges to match the
 // game's retro look; the road's faded ends are ordered-dithered.
 
+import type { SiteRect } from './sites';
 import type { Track } from './stage';
 import type { Vehicle } from './vehicle';
 
@@ -97,6 +98,23 @@ export class Minimap {
       g.closePath();
       g.fillStyle = '#fff';
       g.fill();
+      // A harbor works has made its own shore: land up to the quay, water before it.
+      const patch = (q: SiteRect, u0: number, u1: number, hd: number) => {
+        const [c, n] = [Math.cos(q.rot), Math.sin(q.rot)];
+        g.beginPath();
+        for (const [u, v] of [[u0, -hd], [u1, -hd], [u1, hd], [u0, hd]]) g.lineTo(px(q.x + u * c + v * n, q.z - u * n + v * c), py(q.x + u * c + v * n, q.z - u * n + v * c));
+        g.closePath();
+        g.fill();
+      };
+      for (const s of track.sites ?? []) {
+        if (!s.harbor || progress < s.a - AHEAD || progress > s.b + AHEAD) continue;
+        const { quay, side, wets } = s.harbor;
+        g.globalCompositeOperation = 'destination-out';
+        patch(quay, 0, -side * 260, quay.hd + 30);
+        g.globalCompositeOperation = 'source-over';
+        for (const w of wets) patch(w, -w.hw, w.hw, w.hd);
+        patch(quay, side * 20, side * 400, quay.hd - 10);
+      }
     }
 
     // Rivers, drawn as water too (their width to scale, never thinner than a line).
