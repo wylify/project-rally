@@ -98,7 +98,17 @@ const DRY: Record<string, number> = {
   undergrowth: 0.55,
   clay: 0.8,
   scree: 0.56,
+  // The floors of a works (worksFloors.ts).
+  'polished concrete': 0.84,
+  'broken concrete': 0.88,
+  'cinder gravel': 0.74,
+  'dirt gravel': 0.78,
+  'coal gravel': 0.66,
+  'steel plate': 0.8,
+  'steel grating': 0.9,
 };
+/** Hard floors, by the last word of their name. */
+const HARD = new Set(['tarmac', 'concrete', 'plate', 'grating']);
 const SAND = new Set(['sand', 'soft sand', 'sandy grass', 'sand road']);
 const MUD = new Set(['mud pool', 'puddle', 'red mud', 'peat', 'wet grass', 'wet clay', 'moss']);
 const SNOW = new Set(['packed snow', 'deep snow']);
@@ -127,7 +137,7 @@ export function classify(s: Surface): { cls: SurfaceClass; wet: number } {
   if (words[0] === 'dusty' || words[0] === 'sandy') wet = 0;
   else if (words[0] === 'slushy') wet = 1;
   else if (words[0] === 'muddy' || words[0] === 'leafy' || words[0] === 'damp' || words[0] === 'wet') wet = Math.max(wet, 0.5);
-  return { cls: base === 'tarmac' || base === 'concrete' ? 'tarmac' : 'loose', wet };
+  return { cls: HARD.has(words[words.length - 1]) ? 'tarmac' : 'loose', wet };
 }
 
 function modFor(tire: TireSpec, s: Surface): Mod {

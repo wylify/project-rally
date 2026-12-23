@@ -689,6 +689,8 @@ export class ChaseCamera {
       for (const o of k ? stage.obstaclesNear(x, z, this.near) : stage.obstaclesNear(cp.x, cp.z, this.near)) {
         if (!o.box || o.kind !== 'house') continue;
         if (o.y1 !== undefined ? o.y1 < y - 0.3 : o.h !== undefined && o.h < 2) continue;
+        // (One that stands on the ground over a basement is not in the way down there.)
+        if (o.y0 !== undefined && o.y0 > cp.y + 1.2) continue;
         t = Math.min(t, boxEnters(o.box, cp.x, cp.z, x, z, margin));
       }
     return t;

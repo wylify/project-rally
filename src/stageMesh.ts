@@ -1463,7 +1463,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     for (const pv of stage.paving) cuts.add(Math.max(0, Math.min(rows - 1, Math.round(pv.from / step))));
     // ...and where it runs on to a bridge deck and off it again.
     // ...and where it leaves the ground for a raised road, drawn apart (cityMesh.ts).
-    const raised = (r: number) => !!stage.decks?.parts.some((e) => r * step >= e.a - 1 && (r + 1) * step <= e.b + 1);
+    // ...or a works, whose floors are its road (worksScene.ts).
+    const raised = (r: number) => !!stage.decks?.parts.some((e) => r * step >= e.a - 1 && (r + 1) * step <= e.b + 1) || stage.onWorks(r * step + 1);
     for (let r = 1; r < rows; r++) if (raised(r) !== raised(r - 1)) cuts.add(r);
     for (let r = 1; r < rows; r++) if (onBridge(r * step) !== onBridge((r - 1) * step)) cuts.add(onBridge(r * step) ? r : r - 1);
     const ends = [...cuts].sort((p, q) => p - q);
