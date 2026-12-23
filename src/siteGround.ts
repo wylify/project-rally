@@ -28,6 +28,8 @@ export class Ground {
   private readonly a = { pos: [] as number[], nor: [] as number[], col: [] as number[], uv: [] as number[], fl: [] as number[], lit: [] as number[], idx: [] as number[] };
   private readonly b = { pos: [] as number[], nor: [] as number[], col: [] as number[], uv: [] as number[], fl: [] as number[], lit: [] as number[], idx: [] as number[] };
   light: LightAt = null;
+  /** Colour over all floors: the dust of a works, over 1 where it is pale. */
+  wash: readonly [number, number, number] | null = null;
   private o: [number, number, number, number, number] = [0, 0, 0, 1, 0];
 
   /** The frame of what follows, as in `Skin`. */
@@ -55,7 +57,8 @@ export class Ground {
     const N: V = [n[0] * c + n[2] * s, n[1], -n[0] * s + n[2] * c];
     m.pos.push(...w);
     m.nor.push(...N);
-    m.col.push(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
+    const q = m === this.a ? this.wash : null;
+    m.col.push((((hex >> 16) & 255) / 255) * (q?.[0] ?? 1), (((hex >> 8) & 255) / 255) * (q?.[1] ?? 1), ((hex & 255) / 255) * (q?.[2] ?? 1));
     m.uv.push(u, v);
     m.fl.push(k, e);
     const l = this.light ? this.light(w, N) : null;

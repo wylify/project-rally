@@ -8,6 +8,7 @@ import { machineSolids } from './siteMachines';
 import type { Post } from './worksSpans';
 import type { SiteBuilding, SiteDoor, SiteMarker } from './siteTypes';
 import type { Lifted } from './worksGround';
+import { partsOf } from './worksInlandShapes';
 
 /** Goods of the yard that are round heaps or drums. */
 const ROUND = new Set(['heap', 'sand', 'holder']);
@@ -83,6 +84,16 @@ export function siteColliders(s: Lifted, inner = true): Obstacle[] {
   for (const g of s.goods) {
     if (!g.solid) continue;
     const [y0, y1] = [g.y - ROOTS, g.y + g.h];
+    const parts = partsOf(g);
+    if (parts) {
+      // (More than one box: legs, posts, piers.)
+      for (const q of parts) {
+        const c = toWorldAt(g, q.x, q.z);
+        if (q.round) out.push({ ...c, r: q.hw, kind: 'house', scale: 1, y0: g.y + q.y0 - ROOTS, y1: g.y + q.y1 });
+        else boxed({ ...c, rot: g.rot + (q.rot ?? 0) }, q.hw, q.hd, g.y + q.y0 - ROOTS, g.y + q.y1);
+      }
+      continue;
+    }
     if (ROUND.has(g.k)) out.push({ x: g.x, z: g.z, r: (Math.max(g.w, g.d) / 2) * (g.k === 'holder' ? 1 : 0.85), kind: 'house', scale: 1, y0, y1 });
     else if (g.k === 'gantry') {
       // Only its two pairs of legs stand on the ground.

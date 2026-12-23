@@ -101,6 +101,33 @@ export interface WorksKind {
   fence: ('panels' | 'brick' | 'sheet' | 'mesh')[];
   /** Digs into the land: big steps in level are meant. */
   digs?: boolean;
+  // ---- the inland kinds' own (worksInland.ts); left out: as ever
+  /** Odds for how many floors it uses. */
+  levels?: ['flat' | 'up' | 'under' | 'high', number][];
+  /** What stands either side of the way in, what leans on its walls, what has to be driven round in its halls. */
+  posts?: string[];
+  lean?: [string, number][];
+  stands?: string[];
+  /** Machines at work in its halls. */
+  work?: SiteMachine['kind'][];
+  /** Which names it may bear over its gate (siteArt.ts). */
+  names?: number[];
+  /** Colour laid over its open ground, 1 as it is. */
+  wash?: [number, number, number];
+  /** A quarry with a haul road to go flat out on. */
+  haul?: boolean;
+  /** Big things seen from afar, first ones first. */
+  marks?: Mark[];
+}
+
+/** A big thing beside the works that tells from afar what it is: goods or a filling, how much ground it takes, how high. */
+export interface Mark {
+  k: string;
+  w: [number, number];
+  d: [number, number];
+  h: [number, number];
+  floor?: FloorKind;
+  odds?: number;
 }
 
 export type Rng = () => number;

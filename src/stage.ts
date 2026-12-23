@@ -50,7 +50,7 @@ import { cameraClear, planKit } from './cityKit';
 import type { CityPlan } from './cityBlocks';
 import { Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
 import type { DeckLayer } from './expressway';
-import { OPEN, SITE_KINDS, boundsOf, fromSite, layOn, outside, overAt, placeSite, planSite, scheduleSites, settleSite, shiftSite, siteAt, toLocal, toWorldAt } from './sites';
+import { OPEN, SITE_KINDS, spareKind, boundsOf, fromSite, layOn, outside, overAt, placeSite, planSite, scheduleSites, settleSite, shiftSite, siteAt, toLocal, toWorldAt } from './sites';
 import type { SitePlan, SiteRect, SiteSchedule } from './sites';
 import { postColliders, siteColliders } from './siteSolids';
 import { spansOf } from './worksSpans';
@@ -2139,7 +2139,7 @@ export class Stage implements Track {
       const { o } = plan!.sites[nextSite];
       let { kind } = plan!.sites[nextSite];
       // (One between them found no room: two of a kind would follow each other.)
-      if (!spec.works && this.sites.at(-1)?.kind === kind) kind = SITE_KINDS[this.biome.id].map(([k]) => k).find((k) => k !== kind && k !== 'quarry' && k !== plan!.sites[nextSite + 1]?.kind) ?? kind;
+      if (!spec.works && this.sites.at(-1)?.kind === kind) kind = spareKind(this.biome.id, o.seed, (k) => k === kind || k === plan!.sites[nextSite + 1]?.kind) ?? kind;
       const start = xs.length;
       // The way it was planned, turned over, and (where it stays stuck) the short version.
       const again = { ...o, seed: o.seed + (siteTries >> 2) + this.worksTry * 101, len: siteTries > 9 ? Math.max(260, Math.round(o.len * (siteTries > 22 ? 0.45 : 0.65))) : o.len };

@@ -6,6 +6,8 @@
 // A site is written in its own frame: the road enters at (0, 0) heading +z and
 // the driver's right is -x. Its heights are known once it has a place: `settle`.
 
+import { after } from './worksInland';
+import { overOf } from './worksInlandShapes';
 import type { RoadKind } from './features';
 import { clamp, stream } from './noise';
 import { severityOf } from './roadgen';
@@ -176,11 +178,13 @@ export interface SiteOptions {
   others?: readonly (readonly string[])[];
   /** Built up and down a hill. */
   hills?: boolean;
+  /** With the inland landscape's own spaces: rock beside the way, one stretch more to go flat out (worksInland.ts). */
+  inland?: boolean;
 }
 
 /** The kinds of works each landscape builds, with their odds. A new kind: worksKinds.ts, and its odds here. */
 export const SITE_KINDS: Record<string, [SiteKind, number][]> = {
-  ironworks: [['steelworks', 3], ['brickworks', 2], ['scrapyard', 2], ['warehouse', 1.2], ['quarry', 2.2]],
+  ironworks: [['steelworks', 1], ['brickworks', 1], ['scrapyard', 1], ['warehouse', 1], ['quarry', 1.5], ['power', 1.1], ['foundry', 1], ['cement', 1], ['mill', 1], ['sawmill', 1], ['modern', 1.15], ['ruin', 1], ['railyard', 1.05]],
   docks: [['warehouse', 2.4], ['brickworks', 2], ['scrapyard', 2], ['steelworks', 1.7], ['quarry', 1.4]],
 };
 
@@ -246,7 +250,7 @@ export function planSite(kind: SiteKind, o: SiteOptions): SitePlan | null {
     goods: closed.parts.goods,
     style: styleOf(w),
     past: { shut: closed.shut, open: closed.open },
-    works: { areas: [], steps: [], markers: [], loose: [], machines: [], wear: [], style: { markers: closed.markers, care: 0.5, seed: o.seed, ...(pit ? { stone: pitStone(o.seed).beds[0] } : {}) } },
+    works: { areas: [], steps: [], markers: [], loose: [], machines: [], wear: [], style: { markers: closed.markers, care: 0.5, seed: o.seed, ...(pit ? { stone: pitStone(o.seed).beds[0] } : {}), ...(w.k.wash ? { wash: w.k.wash } : {}) } },
     parts: closed.parts,
     rects,
     ...(pit ? { pit } : {}),
@@ -271,7 +275,7 @@ function styleOf(w: Works): SiteStyle {
   const r = stream(w.brief.seed, 0x3ad9);
   const one = <T>(a: readonly T[]): T => a[Math.floor(r() * a.length)];
   const [lo, hi] = w.k.hall.care;
-  return { fence: one(w.k.fence), paint: one(PAINT), steel: one(STEEL), name: Math.floor(r() * 7), care: lo + r() * (hi - lo) };
+  return { fence: one(w.k.fence), paint: one(PAINT), steel: one(STEEL), name: w.k.names ? one(w.k.names) : Math.floor(r() * 7), care: lo + r() * (hi - lo) };
 }
 
 /** The rectangle all of it fits into, and each piece of its ground. */
@@ -336,6 +340,14 @@ function roofsOf(s: SitePlan): SiteRoofOver[] {
         const l = toLocal(q, s.xs[i], s.zs[i]);
         return Math.abs(l.x) < q.w / 2 && Math.abs(l.z) < q.d / 2 ? q.y - s.rise[i] : 0;
       });
+  // What of the inland kinds passes over it (worksInlandShapes.ts).
+  for (const g of s.goods ?? []) {
+    const o = overOf(g);
+    if (o) span((i) => {
+      const l = toLocal(g, s.xs[i], s.zs[i]);
+      return Math.abs(l.x) < o.hw && Math.abs(l.z) < o.hd + 0.6 ? g.y + o.y - s.rise[i] : 0;
+    });
+  }
   // Floors, ramps and the ground itself over a stretch below. (Pads differ by terrace only: as far as they lie over each other they are one.)
   const p = s.parts;
   const areas = p.floors.map((f) => ({ ...f }));
@@ -482,7 +494,7 @@ const GAP = 90;
 const SIZES: [number, number, number][] = [[300, 450, 1.8], [430, 780, 4], [780, 1350, 4], [1350, 2100, 3], [2100, 3100, 2.2]];
 
 /** Kinds that want room (m of way): in a shorter quarry there is one way down, across and up. */
-const LEAST: Partial<Record<SiteKind, number>> = { quarry: 560 };
+const LEAST: Partial<Record<SiteKind, number>> = { quarry: 560, power: 460, cement: 420, railyard: 460, modern: 460 };
 
 /** Fills about `share` of a stage `length` m long. Its own stream: nothing else rolls it. `kinds`: these works, in this order. */
 export function scheduleSites(seed: number, biome: string, length: number, share: number, fixed?: readonly SiteKind[]): SiteSchedule {
@@ -490,6 +502,7 @@ export function scheduleSites(seed: number, biome: string, length: number, share
   // (The same number gives other works in each landscape.)
   const r = stream(seed, biome === 'docks' ? 0x2d0c5 : 0x517e5);
   const out: SiteSchedule = { sites: [], gaps: [], hilly: 0 };
+  const inland = biome === 'ironworks';
   if (!kinds?.length || share <= 0) return out;
   // More of a stage in works on some, more open land on others.
   const goal = fixed ? length * share : length * clamp(share * (0.98 + r() * 0.3), 0.6, 0.92);
@@ -510,7 +523,7 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     if (!fixed && (left < 240 || room < 260)) break;
     // Neighbours of another kind, and of another size.
     const used = out.sites.map((s) => s.kind);
-    const kind = fixed?.[k] ?? pickOdds(kinds.map(([q, w]) => [q, q === used[k - 1] || Math.min(left * 1.15, room) < (LEAST[q] ?? 0) ? 0 : w / (1 + 5 * used.filter((u) => u === q).length)] as const), r());
+    const kind = fixed?.[k] ?? pickOdds(kinds.map(([q, w]) => [q, q === used[k - 1] || Math.min(left * 1.15, room) < (LEAST[q] ?? 0) ? 0 : (w * (inland ? after(used[k - 1], q) : 1)) / (1 + 5 * used.filter((u) => u === q).length)] as const), r());
     let size = pickOdds(SIZES.map(([lo, , w], i) => [i, i === last || lo > Math.min(left * 1.15, room) ? 0 : w] as const), r());
     if (!fixed && size < 0) size = 0;
     const [lo, hi] = SIZES[Math.max(0, size)];
@@ -526,7 +539,7 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     let plan: Works | null = null;
     const up = hills();
     for (let t = 0; t < 4; t++) {
-      const v: SiteOptions = { seed: Math.floor(r() * 2 ** 31), len: Math.round(Math.min(len, Math.max(260, room)) * (1 - 0.12 * Math.min(5, missed))), mirror: r() < 0.5, others: have.slice(), hills: up };
+      const v: SiteOptions = { seed: Math.floor(r() * 2 ** 31), len: Math.round(Math.min(len, Math.max(260, room)) * (1 - 0.12 * Math.min(5, missed))), mirror: r() < 0.5, others: have.slice(), hills: up || (kind === 'sawmill' && hilly > 0.12), ...(inland ? { inland } : {}) };
       // (Its way only: what closes it off is built where it is really laid.)
       const p = planWorks({ kind, ...v });
       if (!p) continue;
@@ -548,6 +561,14 @@ export function scheduleSites(seed: number, biome: string, length: number, share
   const all = parts.reduce((a, v) => a + v, 0);
   out.gaps = parts.map((v, k) => (k === 0 ? FIRST_GAP : GAP) + (spare * v) / all);
   return out;
+}
+
+/** Another kind for a works that found no room, or one more at the end: none that `not` rules out. */
+export function spareKind(biome: string, seed: number, not: (k: SiteKind) => boolean): SiteKind | undefined {
+  const all = SITE_KINDS[biome].map(([k]) => k);
+  // (Of the inland landscape's many a different one each time.)
+  const from = biome === 'ironworks' ? Math.abs(seed) % all.length : 0;
+  return [...all.slice(from), ...all.slice(0, from)].find((k) => k !== 'quarry' && !not(k));
 }
 
 function pickOdds<T>(list: readonly (readonly [T, number])[], q: number): T {

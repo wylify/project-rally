@@ -121,7 +121,7 @@ export interface SiteSpiral {
 // All in world metres once a site is set down, in its own frame before.
 
 export type FloorKind =
-  | 'slab' | 'polished' | 'broken' | 'gravel' | 'cinder' | 'dirt' | 'sand' | 'coal' | 'plate' | 'grating' | 'cobbles' | 'tarmac';
+  | 'slab' | 'polished' | 'broken' | 'gravel' | 'cinder' | 'dirt' | 'sand' | 'coal' | 'plate' | 'grating' | 'cobbles' | 'tarmac' | 'grass';
 
 /** A piece of ground of one kind, level or evenly sloping: height at (x, z) is y + gx (x - x0) + gz (z - z0), (x0, z0) its first corner. */
 export interface SiteArea {
@@ -193,7 +193,7 @@ export interface SiteWorks {
   /** The driven line, for faint wear: x, y, z and how strongly (0-1). */
   wear: [number, number, number, number][];
   /** Which kinds of marker, colours and age this works uses; the colour of a quarry's stone. */
-  style: { markers: SiteMarker['kind'][]; care: number; seed: number; stone?: number };
+  style: { markers: SiteMarker['kind'][]; care: number; seed: number; stone?: number; wash?: [number, number, number] };
   /** Winding ramps, heights absolute: the same as on their building, with what they are made of. (G1) */
   spirals?: (SiteSpiral & { kind: FloorKind; inside: number })[];
 }

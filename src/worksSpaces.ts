@@ -40,7 +40,7 @@ export interface Space {
 
 // ---------------------------------------------------------------- filling ground
 type Row = { w: number; h: number; d: number; gu: number; gv: number; tiers: number; keep: number };
-const ROWS: Record<string, Row> = {
+export const ROWS: Record<string, Row> = {
   slabpile: { w: 7.4, h: 1.5, d: 2.4, gu: 0.8, gv: 0.8, tiers: 2, keep: 0.94 },
   beams: { w: 11.4, h: 1.3, d: 2.4, gu: 0.9, gv: 0.9, tiers: 1, keep: 0.95 },
   coils: { w: 4.6, h: 2, d: 2, gu: 0.6, gv: 0.6, tiers: 1, keep: 0.95 },
@@ -57,7 +57,7 @@ const ROWS: Record<string, Row> = {
   wagon: { w: 11.4, h: 3, d: 2.8, gu: 1, gv: 1.8, tiers: 1, keep: 1 },
 };
 /** Goods drawn with their length along z: turned a quarter. */
-const LENGTHWAYS = new Set(['truck', 'car', 'wagon']);
+export const LENGTHWAYS = new Set(['truck', 'car', 'wagon']);
 
 /** Rows of one thing over a rectangle, lying along its longer side. */
 export function stock(L: Lay, k: string, u0: number, v0: number, u1: number, v1: number, tiers = 9): boolean {
@@ -85,7 +85,7 @@ export function stock(L: Lay, k: string, u0: number, v0: number, u1: number, v1:
 }
 
 /** Ways to fill a rectangle with something solid; false where it does not fit. `hi`: the height it takes. */
-const FILLS: Record<string, { min: number; hi: number; put(L: Lay, u0: number, v0: number, u1: number, v1: number): boolean }> = {
+export const FILLS: Record<string, { min: number; hi: number; put(L: Lay, u0: number, v0: number, u1: number, v1: number): boolean }> = {
   slabs: { min: 3, hi: 4, put: (L, ...a) => stock(L, 'slabpile', ...a) },
   beams: { min: 3, hi: 3, put: (L, ...a) => stock(L, 'beams', ...a) },
   coils: { min: 3, hi: 3, put: (L, ...a) => stock(L, 'coils', ...a) },
@@ -635,7 +635,8 @@ function greatHall(L: Lay): boolean {
 /** What stands in a hall and has to be driven round. */
 function machineAt(L: Lay, u: number, v: number, w: number, d: number): void {
   const k = L.k.kind;
-  if (k === 'steelworks' && L.r() < 0.7) L.prop('furnace', u, v, Math.min(5, w), Math.min(8, d), 8);
+  if (L.k.stands) fill(L, u - w / 2, v - d / 2, u + w / 2, v + d / 2, pick(L.k.stands, L.r()));
+  else if (k === 'steelworks' && L.r() < 0.7) L.prop('furnace', u, v, Math.min(5, w), Math.min(8, d), 8);
   else if (k === 'warehouse' || k === 'scrapyard') fill(L, u - w / 2, v - d / 2, u + w / 2, v + d / 2, pick(['crates', 'coils', 'pallets', 'skip'], L.r()));
   else L.prop('box', u, v, w, d, L.n(2.6, 4.2));
 }
@@ -1429,3 +1430,5 @@ export const SPACES: Record<string, Space> = {
   stackLane: { from: 'ground', len: 215, pace: 1, fast: true, put: (L) => speedway(L, 'stacks') },
   greatHall: { from: 'ground', indoors: true, len: 178, pace: 1, fast: true, put: greatHall },
 };
+
+export { corner, dock, greatHall, hairpin, jump, longHall, rails, slalom, sway, turnHall, wide, yard, zed };

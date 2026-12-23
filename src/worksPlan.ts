@@ -10,7 +10,7 @@
 import { stream } from './noise';
 import { close } from './worksClose';
 import type { Closed } from './worksClose';
-import { KINDS } from './worksKinds';
+import { kindFor } from './worksInland';
 import { Lay, odds, overlap, pick } from './worksLay';
 import type { Call, Pad, WorksKind } from './worksLay';
 import { layPit, styleFor, wayWith } from './worksPitLay';
@@ -38,6 +38,8 @@ export interface WorksBrief {
   others?: readonly (readonly string[])[];
   /** On hilly ground: many terraces, streets climbing from one to the next. */
   hills?: boolean;
+  /** With the inland landscape's own spaces (worksInland.ts). */
+  inland?: boolean;
 }
 
 /** How much of two works is the same spaces, 0 to 1. */
@@ -123,7 +125,7 @@ function wayIn(L: Lay, k: WorksKind): number {
     const [deep, half] = [20 + r() * 6, 17];
     L.claim(-half, 0, half, deep, -0.6, 40);
     L.pad(-half, 0, half, deep, kind);
-    const what = k.digs ? 'heap' : pick(['tank', 'chimney', 'house', 'tank'], r());
+    const what = k.digs ? 'heap' : pick(k.posts ?? ['tank', 'chimney', 'house', 'tank'], r());
     for (const s of [-1, 1]) fill(L, s * 6, 3, s * (half - 0.6), deep - 3, what);
     L.to(0, 1, 14, { hw: 4.2 }).to(0, deep - 1);
     L.exit(0, deep);
@@ -187,10 +189,10 @@ function quarry(k: WorksKind, seed: number, len: number, mirror: 1 | -1, q: numb
   const L = new Lay(r, k);
   let done = begin(L, k);
   /** One of the kind's own spaces, if one fits. */
-  const extra = () => {
+  const extra = (only?: string) => {
     const list = Object.entries(k.spaces);
     for (let t = 0; t < 6; t++) {
-      const name = odds(list, r());
+      const name = only ?? odds(list, r());
       const undo = L.mark_();
       const cur = { ...L.cur };
       L.s = (r() < 0.5 ? mirror : -mirror) as 1 | -1;
@@ -204,14 +206,16 @@ function quarry(k: WorksKind, seed: number, len: number, mirror: 1 | -1, q: numb
       L.cur = cur;
     }
   };
-  if (len > 760 && r() < 0.6) extra();
+  const haul = k.haul && len > 820;
+  if (haul) extra('haulRoad');
+  else if (len > 760 && r() < 0.6) extra();
   const late = len > 960 && r() < 0.5;
   const pitLen = Math.max(380, len - done - 40 - (late ? 70 : 0));
   const style = styleFor(pitLen, q);
   // (Up one hillside there is only so much way.)
   const pit = layPit(L, Math.floor(r() * 2 ** 30), style === 'hillside' ? Math.min(pitLen, 620 + r() * 330) : pitLen, r, style);
   if (!pit) return null;
-  if (late) extra();
+  if (late) extra(haul && !L.used.includes('haulRoad') ? 'haulRoad' : undefined);
   if (!freeOut(L) || !wayOut(L, k)) return null;
   const way = wayWith(L, pit);
   const { moves } = pit.plan;
@@ -396,12 +400,12 @@ const made = new Map<string, Works | null>();
 /** The works of a brief. The same brief always gives the same works; null where none was found (hardly ever). */
 export function planWorks(b: WorksBrief): Works | null {
   const others = b.others ?? [];
-  const key = `${b.kind} ${b.seed} ${Math.round(b.len)} ${b.mirror ? 1 : 0}${b.hills ? 'h' : ''} ${others.map((o) => o.join(' ')).join('|')}`;
+  const key = `${b.kind} ${b.seed} ${Math.round(b.len)} ${b.mirror ? 1 : 0}${b.hills ? 'h' : ''}${b.inland ? 'i' : ''} ${others.map((o) => o.join(' ')).join('|')}`;
   if (made.has(key)) return made.get(key)!;
-  const k = KINDS[b.kind];
+  const k = kindFor(b.kind, b.inland);
   if (!k) throw new Error(`No works of kind ${b.kind} yet`);
   const r = stream(b.seed, 0x77a1);
-  let levels = odds<Levels>(LEVELS[b.kind] ?? [['flat', 1]], r());
+  let levels = odds<Levels>(k.levels ?? LEVELS[b.kind] ?? [['flat', 1]], r());
   if (b.len < 420 && (levels === 'up' || levels === 'high') && r() < 0.6) levels = 'flat';
   if (levels === 'high' && b.len < 560) levels = 'up';
   const known = new Set(others.flat());
