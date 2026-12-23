@@ -9,6 +9,7 @@
 import { stream } from './noise';
 import { siteColliders } from './siteSolids';
 import { toLocal } from './sites';
+import type { SiteRect } from './sites';
 import type { Obstacle } from './stage';
 import type { SiteDoor, SiteLane, SiteMarker } from './siteTypes';
 import { Floors } from './worksFloors';
@@ -104,6 +105,29 @@ class Solids {
   }
 }
 
+/** How far a thing stands from the edge of the way at its own height (m; under 0: in it). */
+function fromWay(L: Lay, way: Way, on: number[], o: SiteRect & { y0: number; y1: number; p: number }, round = false): number {
+  let d = 9;
+  const reach = o.hw + o.hd + 12;
+  for (let i = 0; i < way.xs.length; i++) {
+    if (Math.abs(way.xs[i] - o.x) > reach || Math.abs(way.zs[i] - o.z) > reach) continue;
+    if (o.y0 > way.up[i] + 1.8 || o.y1 < way.up[i] + 0.15 || L.pads[on[i]].a !== L.pads[o.p].a) continue;
+    if (round) d = Math.min(d, Math.hypot(way.xs[i] - o.x, way.zs[i] - o.z) - Math.max(o.hw, o.hd) * 0.85 - way.hw[i]);
+    else {
+      const p = toLocal(o, way.xs[i], way.zs[i]);
+      d = Math.min(d, Math.hypot(Math.max(0, Math.abs(p.x) - o.hw), Math.max(0, Math.abs(p.z) - o.hd)) - way.hw[i]);
+    }
+  }
+  return d;
+}
+
+/** Whatever a space or its neighbour has put too far into the way goes. (Spaces keep it free themselves; corners cut shorter than planned may not.) */
+function clearWay(L: Lay, way: Way, on: number[]): void {
+  const box = (o: { x: number; z: number; rot: number; w: number; d: number; h: number; y: number; p: number }) => ({ x: o.x, z: o.z, rot: o.rot, hw: o.w / 2, hd: o.d / 2, y0: o.y, y1: o.y + o.h, p: o.p });
+  L.goods = L.goods.filter((g) => !g.solid || g.k === 'gantry' || fromWay(L, way, on, box(g), g.k === 'heap' || g.k === 'sand' || g.k === 'holder') > -0.4);
+  L.props = L.props.filter((q) => q.kind === 'pipe' || q.kind === 'bridge' || fromWay(L, way, on, box(q), q.kind === 'heap' || q.kind === 'stack' || q.kind === 'tank') > -0.4);
+}
+
 /** Doors where the way goes through the walls, the stretches inside, the lanes kept free. */
 function doors(L: Lay, way: Way, on: number[]): Closed['halls'] {
   const n = way.xs.length;
@@ -162,6 +186,21 @@ function doors(L: Lay, way: Way, on: number[]): Closed['halls'] {
     }
     b.lane = lanes[0] ?? null;
     if (lanes.length > 1) b.lanes = lanes;
+    // Where the way passes close by outside: nothing leans on the building there.
+    const clear: SiteLane[] = [];
+    let run: SiteLane | null = null;
+    for (let i = 0; i < n; i += 2) {
+      const p = toLocal(b, way.xs[i], way.zs[i]);
+      const e = Math.max(Math.abs(p.x) - b.w / 2, Math.abs(p.z) - b.d / 2);
+      if (e <= 0 || e > 13 || L.pads[on[i]].a !== L.pads[b.p].a) {
+        run = null;
+        continue;
+      }
+      if (!run) clear.push((run = { pts: [], top: 0 }));
+      run.pts.push({ x: p.x, z: p.z, y: way.up[i], half: way.hw[i] + 0.8, road: way.hw[i] });
+      run.top = Math.max(run.top, way.up[i] + 4.8);
+    }
+    if (clear.length) b.clear = clear;
   }
   return out;
 }
@@ -238,7 +277,16 @@ const along = (s: Side, t: number, o: number) => ({ x: s.x + Math.cos(s.h) * t +
 // ---------------------------------------------------------------- all of it
 export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
   const r = stream(seed, 0x51de);
-  const on = way.next.map((j) => L.pts[j].p);
+  // (The pad under it: the next point's, or still the last one's where a slope runs on.)
+  const on = way.next.map((j, i) => {
+    const under = (p: number) => inside(L.pads[p], way.xs[i], way.zs[i], 0.02);
+    const [q, last] = [L.pts[j].p, L.pts[j - 1]?.p ?? L.pts[j].p];
+    if (under(q)) return q;
+    if (under(last)) return last;
+    const own = L.pads.findIndex((o, k) => o.space === L.pads[q].space && under(k));
+    return own >= 0 ? own : q;
+  });
+  clearWay(L, way, on);
   const flat = () => 0;
   const H = terraceHeights({ pads: L.pads, terraces: L.terraces, ties: L.ties, digs: L.digs }, flat);
   const ys = way.xs.map((x, i) => padY(L.pads[on[i]], H, x, way.zs[i]) + way.up[i]);

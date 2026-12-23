@@ -229,8 +229,13 @@ function hairpin(L: Lay, only?: string, round = false): boolean {
   L.to(2 * r, V, r);
   L.to(2 * r, 3, 14);
   const g = hw + 1.4;
-  if (round) fill(L, g, 2, 2 * r - g, V - g + r * 0.3, only);
-  else fill(L, g, 1, 2 * r - g, V - g - 0.5, only);
+  // (The bend is a half circle about (r, V - r): what stands in it stays within.)
+  const k = (r - g) * 0.72;
+  if (round) fill(L, r - k, V - r - k, r + k, V - r + k, only);
+  else {
+    fill(L, g, 1, 2 * r - g, V - r, only);
+    fill(L, r - k, V - r + 0.4, r + k, V - r + k, only);
+  }
   return L.exit(2 * r, 0, 180);
 }
 
@@ -249,8 +254,8 @@ function slalom(L: Lay, only?: string): boolean {
   for (let i = 0; i < n; i++, side = -side) {
     const v = 12 + step * (i + 0.5);
     L.to(-side * off, v - 3.5, 19).to(-side * off, v + 3.5, 19);
-    const e = -side * (off - hw - 1);
-    fill(L, side * (half - 0.4), v - 4, e, v + 4, only);
+    const e = -side * (off - hw - 1.7);
+    fill(L, side * (half - 0.4), v - 3, e, v + 3, only);
   }
   L.to(0, len - 4, 16);
   return L.exit(0, len);
@@ -319,8 +324,10 @@ function zed(L: Lay, only?: string): boolean {
   L.to(0, 3, 14, { hw });
   L.to(0, a, r).to(b, a, r).to(b, c - 3, 14);
   const g = hw + 1.4;
-  fill(L, g, 0.6, b + out - 0.6, a - g, only);
-  fill(L, -out + 0.6, a + g, b - g, c - 0.6, only);
+  // (Cut back where the way takes the inside of its corner.)
+  const e = g + (r - g) * 0.3;
+  fill(L, e, 0.6, b + out - 0.6, a - e, only);
+  fill(L, -out + 0.6, a + e, b - e, c - 0.6, only);
   return L.exit(b, c);
 }
 
@@ -1259,7 +1266,7 @@ function pitFloor(L: Lay): boolean {
   const g = hw + 2;
   if (back) {
     L.to(0, V, r).to(2 * r, V, r).to(2 * r, 4, 16);
-    fill(L, g + 1, 3, 2 * r - g - 1, V - 4, 'heap');
+    fill(L, g + 1, 3, 2 * r - g - 1, V - r + (r - g) * 0.4, 'heap');
     return L.exit(2 * r, 0, 180);
   }
   L.to(0, V, r);

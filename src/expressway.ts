@@ -214,7 +214,7 @@ export class RoadWalls {
   /** How far the camera at least stays from the walls, by sample: more where awnings,
    *  balconies and signs stand out over them (cityKit.ts). */
   clear: Float32Array | null = null;
-  /** Only some stretches have sides, and a car can get outside them (sites.ts). */
+  /** Only some stretches have sides, there only to keep the camera clear of what stands beside the way, and a car can get outside them (sites.ts). */
   sites = false;
 
   /** No solid sides at sample i (between the sites of an industrial stage). */
@@ -275,6 +275,7 @@ export class RoadWalls {
   /** Brings a point (the camera) back inside the walls, `gap` m from them. */
   keep(p: THREE.Vector3 | { x: number; z: number }, near: number, gap: number): void {
     const w = this.across(near, p.x, p.z);
+    if (this.sites && (w.q > w.right + 2.5 || -w.q > w.left + 2.5)) return;
     if (this.clear) gap = Math.min(Math.max(gap, this.clear[w.i]), Math.min(w.left, w.right) * 0.5);
     const off = clamp(w.q, -(w.left - gap), w.right - gap) - w.q;
     p.x += w.nx * off;

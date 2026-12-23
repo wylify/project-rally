@@ -1020,7 +1020,8 @@ export class Vehicle {
     this.q.normalize();
 
     this.collideObstacles(stage, dt);
-    if (stage.walls) this.collideWalls(stage.walls, stage);
+    // (In a works everything solid stands there itself: worksGround.ts.)
+    if (stage.walls && !stage.walls.sites) this.collideWalls(stage.walls, stage);
     this.impact *= Math.exp(-dt * 6);
   }
 
@@ -1198,14 +1199,6 @@ export class Vehicle {
     if (m.i < 0 || walls.open(m.i) || (this.p.x - m.x) ** 2 + (this.p.z - m.z) ** 2 > 9) m.i = stage.nearestIndex(this.p.x, this.p.z);
     if (m.i < 0) return;
     m.i = walls.track(m.i, this.p.x, this.p.z);
-    if (walls.sites) {
-      // Come round from outside a site: these are not the walls it is between.
-      const w = walls.across(m.i, this.p.x, this.p.z);
-      if (w.q > w.right + 3 || -w.q > w.left + 3) {
-        m.i = -1;
-        return;
-      }
-    }
     m.x = this.p.x;
     m.z = this.p.z;
     const f = tmp.a.set(0, 0, 1).applyQuaternion(this.q);

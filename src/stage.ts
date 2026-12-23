@@ -1089,6 +1089,14 @@ export class Stage implements Track {
   }
   private floorKinds: FloorSurfaces | null = null;
 
+  /** Does the road's sample i lie on (or fly over) the floors of a works? */
+  onWorks(i: number): boolean {
+    const s = this.siteOf(i);
+    if (!s?.floors) return false;
+    if (i >= s.a + s.gates[0] && i <= s.a + s.gates[1]) return true;
+    return !Number.isNaN(s.floors.at(this.xs[i], this.zs[i], NaN));
+  }
+
   /** The floor of a works under (x, z) at the height asked about, and which works; null outside them. */
   worksFloor(x: number, z: number): SitePlan | null {
     for (const s of this.sites) {
