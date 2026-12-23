@@ -552,6 +552,25 @@ export function gantryGroup(color: number, label: string, w = GANTRY_W): THREE.G
   return g;
 }
 
+/** A split where no gantry fits (up on a deck, in a hall): a board on a post at either side, on what the road runs between.
+ *  Behind the edge a car is held at, so nothing knocks them over. */
+function splitBoards(root: THREE.Object3D, stage: Stage, i: number, color: number, label: string): void {
+  const mat = retroMaterial({ spec: 0.3, gloss: 30 });
+  const face = retroMaterial({ map: T.splitTexture(label, '#' + new THREE.Color(color).getHexString()), unlit: true, texGain: 1 });
+  for (const side of [-1, 1] as const) {
+    const p = stage.sideOf(i, side, (side > 0 ? stage.walls!.right : stage.walls!.left)[i] + 0.3);
+    // The board reaches away from the road. (Seen by the one who comes up to it, right is right.)
+    const out = side * 0.3;
+    const g = new THREE.Group();
+    g.position.set(p.x, stage.ys[i], p.z);
+    g.rotation.y = Math.atan2(stage.dxs[i], stage.dzs[i]) + Math.PI;
+    g.add(new THREE.Mesh(colorGeo(new THREE.BoxGeometry(0.14, 3.1, 0.14).translate(0, 1.3, 0), 0x333338), mat));
+    g.add(new THREE.Mesh(colorGeo(new THREE.BoxGeometry(1.46, 1.5, 0.08).translate(out, 2.25, 0.11), color), mat));
+    g.add(new THREE.Mesh(colorGeo(new THREE.PlaneGeometry(1.4, 1.44).translate(out, 2.25, 0.16), 0xffffff), face));
+    root.add(g);
+  }
+}
+
 interface GantryRoad {
   xs: ArrayLike<number>;
   ys: ArrayLike<number>;
@@ -1958,7 +1977,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   // ---------------------------------------------------------------- gantries
   const gantry = (index: number, color: number, label: string) => placeGantry(root, stage, index, color, label);
   gantry(stage.startIndex, 0x2a7a3a, 'START');
-  stage.checkpoints.forEach((c, i) => gantry(c, 0x2a4a9a, `SPLIT ${i + 1}`));
+  stage.checkpoints.forEach((c, i) => (stage.splitMarks[i] === 'boards' ? splitBoards(root, stage, c, 0x2a4a9a, `SPLIT ${i + 1}`) : gantry(c, 0x2a4a9a, `SPLIT ${i + 1}`)));
   gantry(stage.finishIndex, 0xb02a2a, 'FINISH');
 
   return root;

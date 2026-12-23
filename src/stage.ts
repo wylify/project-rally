@@ -49,7 +49,7 @@ import { cameraClear, planKit } from './cityKit';
 import type { CityPlan } from './cityBlocks';
 import { Decks, Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
 import type { DeckLayer } from './expressway';
-import { OPEN, outside, placeSite, planSite, scheduleSites, settleSite, siteAt, siteGround } from './sites';
+import { OPEN, outside, placeSite, planSite, scheduleSites, settleSite, siteAt, siteGround, toLocal } from './sites';
 import type { SitePlan, SiteSchedule } from './sites';
 import { siteColliders } from './siteSolids';
 import { furnish } from './siteYard';
@@ -57,6 +57,8 @@ import { placeSurfaces } from './industrySurfaces';
 import { dressService, endsHeight, junctionHeights, onJunctionOf, padWeight } from './ends';
 
 export const ROAD_HALF = 3.7;
+/** What marks the end of a sector: a gantry over the road, or a pair of boards beside it. */
+export type SplitMark = 'gantry' | 'boards';
 /** How readily each landscape shows bare rock (0..1). */
 export const ROCKINESS: Record<string, number> = { alpine: 1, desert: 0.9, moor: 0.85, coast: 0.7, lakes: 0.6, forest: 0.45, beach: 0.35, farmland: 0.25 };
 const CELL = 2.5;
@@ -753,6 +755,8 @@ export class Stage implements Track {
   /** First sample of the run-out straight the finish line stands on. */
   private runOutAt = 0;
   checkpoints: number[] = [];
+  /** What stands at each of them. */
+  splitMarks: SplitMark[] = [];
 
   /** The twistiness, elevation and hairpin width the road is built to. */
   readonly levels: Levels;
@@ -794,7 +798,11 @@ export class Stage implements Track {
     this.fitRelief(levels);
     if (this.sites.length) this.levelSites();
     const span = this.finishIndex - this.startIndex;
-    this.checkpoints = [0.25, 0.5, 0.75].map((f) => this.gantrySpot(Math.round(this.startIndex + span * f)));
+    for (const f of [0.25, 0.5, 0.75]) {
+      const m = this.splitSpot(Math.round(this.startIndex + span * f), Math.floor((span / 4) * 0.02));
+      this.checkpoints.push(m.i);
+      this.splitMarks.push(m.mark);
+    }
     this.computeWidths();
     this.pickFeatures();
     this.clearStone();
@@ -848,6 +856,7 @@ export class Stage implements Track {
     this.placeVistas(mulberry32(spec.seed * 59 + 17));
     this.levelPads();
     if (this.sites.length) this.dressSites();
+    this.settleBoards();
     this.placePuddles(rng);
     this.placeMud();
     this.notes.sort((a, c) => a.index - c.index);
@@ -884,6 +893,7 @@ export class Stage implements Track {
     this.runOutAt = laid.finish - 50;
     const span = this.finishIndex - this.startIndex;
     this.checkpoints = [0.25, 0.5, 0.75].map((f) => Math.round(this.startIndex + span * f));
+    this.splitMarks = this.checkpoints.map(() => 'gantry');
     const y = Math.round(terrainRawFor(this.biome, this.xs[0], this.zs[0]));
     const ground = cityBox(this.xs, this.zs);
     this.cityGround = { box: ground, at: cityLevel(ground, laid, y) };
@@ -1093,20 +1103,63 @@ export class Stage implements Track {
     }
   }
 
-  /** The nearest place to sample i where a gantry can span the road: outside, on the ground, the road neither wide nor bent. */
-  private gantrySpot(i: number): number {
-    const fits = (j: number): boolean => {
-      const s = this.siteOf(j, 6);
-      if (!s) return true;
-      const k = j - s.a;
-      for (let d = -8; d <= 8; d++) {
-        const q = clamp(k + d, 0, s.xs.length - 1);
-        if (Math.abs(s.rise[q]) > 0.01 || s.hw[q] > 4.6 || Math.abs(s.heads[q] - s.heads[clamp(k, 0, s.xs.length - 1)]) > 0.02) return false;
-      }
-      return !s.roofs.some((o) => j > o.a - 12 && j < o.b + 12) && !s.tracks.some((t) => t.crosses && Math.hypot((t.x0 + t.x1) / 2 - this.xs[j], (t.z0 + t.z1) / 2 - this.zs[j]) < 8) && j > s.a + 45 && j < s.b - 45;
-    };
-    for (let d = 0; d < 600; d++) for (const g of [i + d, i - d]) if (fits(g)) return g;
-    return i;
+  /** Is sample j of a site out of the way of doors, crossing tracks and what hangs over the road, by `pad`? */
+  private siteClear(s: SitePlan, j: number, pad: number, indoors: boolean): boolean {
+    return !s.roofs.some((o) => j > o.a - pad && j < o.b + pad && !(indoors && o.walled && j > o.a + pad && j < o.b - pad)) &&
+      !s.tracks.some((t) => t.crosses && Math.hypot((t.x0 + t.x1) / 2 - this.xs[j], (t.z0 + t.z1) / 2 - this.zs[j]) < 8);
+  }
+
+  /** Can a gantry span the road at j: outside, on the ground, the road neither wide nor bent? */
+  private gantryFits(j: number, end = 45): boolean {
+    const s = this.siteOf(j, 6);
+    if (!s) return true;
+    const k = j - s.a;
+    for (let d = -8; d <= 8; d++) {
+      const q = clamp(k + d, 0, s.xs.length - 1);
+      if (Math.abs(s.rise[q]) > 0.01 || s.hw[q] > 4.6 || Math.abs(s.heads[q] - s.heads[clamp(k, 0, s.xs.length - 1)]) > 0.02) return false;
+    }
+    return this.siteClear(s, j, 12, false) && j > s.a + end && j < s.b - end;
+  }
+
+  /** Can a pair of boards stand on the road's sides at j, on whichever level it runs? */
+  private boardsFit(j: number): boolean {
+    const s = this.siteOf(j);
+    if (!s) return false;
+    // (Both sides need something to carry them, and no wall in their place.)
+    const low = (side: number) => s.edges.some((e) => e.side === side && e.a <= j - 3 && e.b >= j + 3 && (e.kind === 'rail' || e.kind === 'guard' || e.kind === 'barrier'));
+    if (!low(-1) || !low(1) || !this.siteClear(s, j, 5, true)) return false;
+    const k = j - s.a;
+    const y = s.y + s.rise[k];
+    return [-1, 1].every((side) => [-0.2, 0.3, 0.8, 1.35].every((o) => {
+      const { x, z } = this.sideOf(j, side, (side > 0 ? s.right : s.left)[k] + o);
+      return !s.buildings.some((b) => {
+        const q = toLocal(b, x, z);
+        const e = Math.max(Math.abs(q.x) - b.w / 2, Math.abs(q.z) - b.d / 2);
+        return e < 0.7 && (e > -0.7 || !s.halls.some((h) => h.id === b.id && j > h.a && j < h.b));
+      }) && !s.props.some((b) => {
+        const q = toLocal(b, x, z);
+        return Math.abs(q.x) < b.w / 2 + 0.2 && Math.abs(q.z) < b.d / 2 + 0.2 && b.y + b.h > y + 1.4;
+      }) && !this.obstaclesNear(x, z, this.tmpObs).some((q) => (q.y1 ?? Infinity) > y + 1.4 && (q.y0 ?? -Infinity) < y + 3.1 && (q.box ? inObstacleBox(q, x, z, 0.1) : Math.hypot(q.x - x, q.z - z) < q.r + 0.1));
+    }));
+  }
+
+  /** Where a split goes: within `most` samples of sample i, so that the sectors stay equal. A gantry where one fits, else
+   *  boards beside the road, else a gantry closer to where a site begins than looks best. */
+  private splitSpot(i: number, most: number): { i: number; mark: SplitMark } {
+    for (const [mark, fits] of [['gantry', (g: number) => this.gantryFits(g)], ['boards', (g: number) => this.boardsFit(g)], ['gantry', (g: number) => this.gantryFits(g, 0)]] as const)
+      for (let d = 0; d <= most; d++) for (const g of [i + d, i - d]) if (fits(g)) return { i: g, mark };
+    return { i, mark: 'boards' };
+  }
+
+  /** Moves split boards clear of what has been put into the halls and yards since they were planned. */
+  private settleBoards(): void {
+    const span = this.finishIndex - this.startIndex;
+    this.checkpoints.forEach((c, k) => {
+      if (this.splitMarks[k] !== 'boards' || this.boardsFit(c)) return;
+      const even = Math.round(this.startIndex + (span * (k + 1)) / 4);
+      const most = Math.floor((span / 4) * 0.024);
+      for (let d = 0; d <= most; d++) for (const g of [even + d, even - d]) if (this.boardsFit(g)) return void (this.checkpoints[k] = g);
+    });
   }
 
   /** Brake streaks before the slow corners and the worn line through them. */

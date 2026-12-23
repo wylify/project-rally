@@ -12,7 +12,7 @@
 
 import * as THREE from 'three';
 import type { Vehicle } from './vehicle';
-import type { Obstacle, Track as Stage } from './stage';
+import type { Obstacle, SplitMark, Track as Stage } from './stage';
 import { clamp, lerp, smoothstep } from './noise';
 import { TUNNEL_VAULT } from './features';
 import type { Fabric, Link } from './fabric';
@@ -181,6 +181,7 @@ interface OverheadRoad {
   startIndex?: number;
   finishIndex?: number;
   checkpoints?: number[];
+  splitMarks?: SplitMark[];
   city?: { kit: { signs: { i: number; y0: number; over: boolean }[] } | null } | null;
 }
 
@@ -228,7 +229,7 @@ function overheadsNear(stage: Stage, lo: number, hi: number, out: Overhead[]): O
   };
   gantry(road.startIndex);
   gantry(road.finishIndex);
-  for (const i of road.checkpoints ?? []) gantry(i);
+  for (const [k, i] of (road.checkpoints ?? []).entries()) if (road.splitMarks?.[k] !== 'boards') gantry(i);
   return out;
 }
 

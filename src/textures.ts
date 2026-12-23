@@ -1124,6 +1124,25 @@ export function bannerTexture(label: string, bg: string, fg = '#fff', w = 256, h
   return toTexture(c, false);
 }
 
+/** A split's board: the word over a big number. */
+export function splitTexture(label: string, bg: string): THREE.Texture {
+  const [word, no] = label.split(' ');
+  const [c, ctx] = makeCanvas(64, 64);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.strokeStyle = ctx.fillStyle = '#fff';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(2.5, 2.5, 59, 59);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 17px Impact, "Arial Black", sans-serif';
+  ctx.fillText(word, 32, 13);
+  ctx.font = 'bold 44px Impact, "Arial Black", sans-serif';
+  ctx.fillText(no, 32, 41);
+  grime(ctx, 64, 64, 71, false);
+  return toTexture(c, false);
+}
+
 /** Italian cypress: a tall, dark, narrow flame of tight foliage on a short trunk. */
 export function cypressCard(seed: number, col: number, col2: number, trunk: number, snow: boolean): THREE.Texture {
   const W = 64;

@@ -52,9 +52,10 @@ const t00 = performance.now();
 if (part('ground')) {
   for (const biome of Object.keys(SITE_KINDS)) {
     console.log(`\n== ${biome} ==`);
-    const joint = new Tally(), steep = new Tally(), hole = new Tally(), layer = new Tally(), onRoad = new Tally(), inSite = new Tally(), legs = new Tally(), track = new Tally(), short = new Tally(), marks = new Tally(), bare = new Tally(), water = new Tally(), over = new Tally();
+    const joint = new Tally(), steep = new Tally(), hole = new Tally(), layer = new Tally(), onRoad = new Tally(), inSite = new Tally(), legs = new Tally(), track = new Tally(), short = new Tally(), marks = new Tally(), bare = new Tally(), water = new Tally(), over = new Tally(), sector = new Tally(), boardAt = new Tally();
     const shares: number[] = [];
     const lengths: number[] = [];
+    let uneven = 0, gantries = 0, boards = 0;
     let slope = 0, sites = 0, crossed = 0, tracks = 0, checked = 0, decks = 0, worstMs = 0, extra = 0;
     for (let q = 0; q < SEEDS; q++) {
       const seed = ONLY >= 0 ? ONLY : 1000 + q * 7919;
@@ -88,7 +89,31 @@ if (part('ground')) {
           if (kink > 0.03) steep.add(`${at(i)} kink ${(kink * 100).toFixed(1)} %`);
         }
       }
-      for (const c of [st.startIndex, st.finishIndex, ...st.checkpoints]) if (st.decks?.on(c) || st.sites.some((s) => s.halls.some((h) => c > h.a - 5 && c < h.b + 5))) marks.add(`${at(c)} gantry on a deck or indoors`);
+      // The sectors, and what marks their ends.
+      const ends = [st.startIndex, ...st.checkpoints, st.finishIndex];
+      for (let k = 0; k < 4; k++) uneven = Math.max(uneven, Math.abs(((ends[k + 1] - ends[k]) * 4) / driven - 1));
+      if (ends.some((e, k) => k && Math.abs(((e - ends[k - 1]) * 4) / driven - 1) > 0.05)) sector.add(`${seed}: ${ends.slice(1).map((e, k) => e - ends[k]).join(' / ')} m`);
+      st.checkpoints.forEach((c, k) => {
+        if (st.splitMarks[k] !== 'boards') return void gantries++;
+        boards++;
+        for (const side of [-1, 1]) {
+          if (limit(st, c, side) >= OPEN) boardAt.add(`${at(c)} nothing to stand on`);
+          for (const o of [-0.1, 0.3, 0.8, 1.3]) {
+            const p = st.sideOf(c, 1, side * (limit(st, c, side) + o));
+            for (const q of st.obstaclesNear(p.x, p.z, [])) {
+              const top = q.y1 ?? (q.kind === 'house' || q.kind === 'wall' ? Infinity : st.terrainRaw(q.x, q.z) + (q.h ?? 1.5));
+              if (top > st.ys[c] + 1.5 && (q.y0 ?? -Infinity) < st.ys[c] + 3 && (q.box ? inObstacleBox(q, p.x, p.z, 0.05) : Math.hypot(q.x - p.x, q.z - p.z) < q.r + 0.05)) boardAt.add(`${at(c)} in a ${q.kind}`);
+            }
+            for (const s of st.sites) for (const b of s.buildings) {
+              const l = toLocal(b, p.x, p.z);
+              const e = Math.max(Math.abs(l.x) - b.w / 2, Math.abs(l.z) - b.d / 2);
+              if (Math.abs(e) < 0.6 || (e < 0 && !s.halls.some((h) => h.id === b.id && c > h.a && c < h.b))) boardAt.add(`${at(c)} in the wall of building ${b.id}`);
+            }
+            for (const s of st.sites) for (const r of s.roofs) if (c >= r.a - 1 && c <= r.b + 1 && r.h < 3.2) boardAt.add(`${at(c)} under something low`);
+          }
+        }
+      });
+      for (const c of [st.startIndex, st.finishIndex, ...st.checkpoints.filter((_, k) => st.splitMarks[k] !== 'boards')]) if (st.decks?.on(c) || st.sites.some((s) => s.halls.some((h) => c > h.a - 5 && c < h.b + 5))) marks.add(`${at(c)} gantry on a deck or indoors`);
       const obs: Obstacle[] = [];
       for (const s of st.sites) {
         decks += s.decks.length;
@@ -196,7 +221,9 @@ if (part('ground')) {
     over.say('things in each other', 'none');
     inSite.say('strangers on site ground', 'none');
     track.say('tracks', `${tracks}, ${crossed} across the road, all level and ending in buildings`);
-    marks.say('start, splits, finish', 'on open ground');
+    marks.say('start, splits, finish', 'gantries on open ground');
+    sector.say('equal sectors', `at most ${(uneven * 100).toFixed(1)} % off an even quarter`);
+    boardAt.say('split boards', `${boards} pairs beside ${gantries} gantries, all on the road's sides and clear of walls`);
     water.say('water', 'none in the way');
     bare.say('old rails, halls, straw', 'none');
     console.log(`     stages up to ${extra.toFixed(0)} m longer than asked, slowest built in ${worstMs.toFixed(0)} ms`);
