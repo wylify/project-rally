@@ -12,6 +12,11 @@ export type SiteKind =
 export type BuildingLook = 'brick' | 'steel' | 'concrete' | 'modern' | 'ruin';
 export type SiteRoof = 'gable' | 'monitor' | 'saw' | 'flat';
 
+/** What a building is for: gives it its silhouette and what stands in it (siteTypeSpecs.ts). `look` still says what its walls are made of. */
+export type BuildingType =
+  | 'steelworks' | 'foundry' | 'turbine' | 'boiler' | 'kiln' | 'silos' | 'mill' | 'glass' | 'sawmill' | 'warehouse' | 'crusher'
+  | 'brickworks' | 'scrap' | 'modern' | 'ruin' | 'quaystore' | 'fishhall' | 'grain' | 'boatshed';
+
 /** An opening in a wall. `side`: 0 front (+z), 1 right (+x), 2 back, 3 left; `at`: along that wall from its middle,
  *  toward the building's +x on sides 0 and 2, toward its +z on sides 1 and 3. */
 export interface SiteDoor {
@@ -56,6 +61,8 @@ export interface SiteBuilding {
   /** Eave height over `y`. */
   h: number;
   look: BuildingLook;
+  /** What it is for. Left out: a plain hall of its `look`, as in v1. */
+  type?: BuildingType;
   roof: SiteRoof;
   storeys: number;
   /** 0 a ruin, 1 well kept. Roofs are whole, or have holes with torn edges, but always rest on the walls. */
@@ -81,7 +88,12 @@ export interface SiteBuilding {
   holes?: { x: number; z: number; w: number; d: number; y: number; drop: boolean }[];
   /** Winding ramps: middle, radius of the centre line, half width, heights, where they start (rad, 0 = +z) and how far they turn (+ left). */
   spirals?: SiteSpiral[];
-  /** What its floors are made of; the ground floor first, then by height. */
+  /**
+   * Its floors, lowest first (a basement's at -`basement`). Given at all: the kit draws every floor itself, with no road
+   * laid over it. One over the ground at a height where no level deck lies is a whole storey from wall to wall; where a
+   * deck lies, it says what the deck is made of. Storeys want 4.8 m or more from floor to floor. Ramps and spirals open
+   * the floors they pass through by themselves (`openingsOf` in siteLevels.ts); `holes` are for all other openings.
+   */
   floors?: { y: number; kind: FloorKind }[];
   seed: number;
 }
