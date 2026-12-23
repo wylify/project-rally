@@ -11,11 +11,11 @@ import { stream } from './noise';
 import { close } from './worksClose';
 import type { Closed } from './worksClose';
 import { KINDS } from './worksKinds';
-import { Lay, odds, overlap } from './worksLay';
+import { Lay, odds, overlap, pick } from './worksLay';
 import type { Call, Pad, WorksKind } from './worksLay';
 import { sampleWay, tightest } from './worksRoute';
 import type { Way } from './worksRoute';
-import { SPACES } from './worksSpaces';
+import { SPACES, fill } from './worksSpaces';
 import type { SiteRect } from './sites';
 import type { SiteKind } from './siteTypes';
 
@@ -81,6 +81,68 @@ const LEVELS: Partial<Record<SiteKind, [Levels, number][]>> = {
 /** No corner of the way is tighter (m). */
 const TIGHT = 7.4;
 
+/** How one comes into a works: the first thing seen of it, so there are five. Returns how deep it is (m). */
+function wayIn(L: Lay, k: WorksKind): number {
+  const r = L.r;
+  const kind = odds(k.yard, r());
+  const how = odds([['yard', 2], ['house', k.kind === 'scrapyard' || k.digs ? 0.8 : 2.6], ['park', k.digs ? 0.6 : 1.8], ['towers', 1.6], ['chicane', 1.6]] as ['yard' | 'house' | 'park' | 'towers' | 'chicane', number][], r());
+  L.gates = how;
+  if (how === 'house') {
+    // Through the gatehouse.
+    const [v, d, W] = [5 + r() * 5, 7 + r() * 5, 22 + r() * 20];
+    const a = W * (0.3 + r() * 0.4);
+    const deep = v + d + 8 + r() * 6;
+    L.claim(-a, 0, W - a, deep, -0.6, 16);
+    L.pad(-8, 0, 8, v, kind);
+    L.to(0, 1, 14, { hw: 4.2 });
+    L.hall(-a, v, W - a, v + d, 8.5 + r() * 4, { storeys: 2, roof: r() < 0.5 ? 'gable' : 'flat', plain: true }, kind);
+    L.to(0, v - 1, 14, { hw: 3.5 }).to(0, v + d + 1, 14);
+    L.pad(-8, v + d, 8, deep, kind);
+    L.to(0, deep - 1, 14, { hw: 4 });
+    L.exit(0, deep);
+    return deep;
+  }
+  if (how === 'park') {
+    // Across the car park before it, between what is parked there.
+    const [deep, half] = [28 + r() * 16, 17 + r() * 5];
+    L.claim(-half, 0, half, deep);
+    L.pad(-half, 0, half, deep, k.digs ? kind : 'tarmac');
+    for (const s of [-1, 1]) fill(L, s * 6.6, 4, s * (half - 0.8), deep - 3, r() < 0.6 ? 'cars' : 'trucks');
+    L.to(0, 1, 14, { hw: 4.6 }).to(0, deep - 1);
+    L.exit(0, deep);
+    return deep;
+  }
+  if (how === 'towers') {
+    // Between two big things of the works' own.
+    const [deep, half] = [20 + r() * 6, 17];
+    L.claim(-half, 0, half, deep, -0.6, 40);
+    L.pad(-half, 0, half, deep, kind);
+    const what = k.digs ? 'heap' : pick(['tank', 'chimney', 'house', 'tank'], r());
+    for (const s of [-1, 1]) fill(L, s * 6, 3, s * (half - 0.6), deep - 3, what);
+    L.to(0, 1, 14, { hw: 4.2 }).to(0, deep - 1);
+    L.exit(0, deep);
+    return deep;
+  }
+  if (how === 'chicane') {
+    // Round barriers set across it.
+    const deep = 38 + r() * 8;
+    L.claim(-9.5, 0, 9.5, deep);
+    L.pad(-9.5, 0, 9.5, deep, kind);
+    const s = r() < 0.5 ? 1 : -1;
+    L.to(0, 1, 14, { hw: 3.8 }).to(s * 3.6, deep * 0.33, 24).to(-s * 3.6, deep * 0.66, 24).to(0, deep - 5, 24);
+    L.line(pick(k.hard, r()), [[-s * 1.6, deep * 0.3], [-s * 9, deep * 0.3]]);
+    L.line(pick(k.hard, r()), [[s * 1.6, deep * 0.66], [s * 9, deep * 0.66]]);
+    L.exit(0, deep);
+    return deep;
+  }
+  const [deep, half] = [12 + r() * 8, 7 + r() * 5];
+  L.claim(-half, 0, half, deep);
+  L.pad(-half, 0, half, deep, kind);
+  L.to(0, 1, 14, { hw: 4.2 }).to(0, deep - 1);
+  L.exit(0, deep);
+  return deep;
+}
+
 /** One try: spaces put down until the way is long enough and leads out. Null: stuck. */
 function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 1 | -1, known: ReadonlySet<string>): Layout | null {
   const r = stream(seed, 0x3a4b);
@@ -90,12 +152,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
   // The road in: nothing is built there.
   L.claims.push({ x: 0, z: LEAD - FREE / 2, rot: 0, hw: 11, hd: FREE / 2, y0: -30, y1: 40, terrace: -1, space: 0 });
   L.cur.z = LEAD;
-  const deep = 12 + r() * 8;
-  const half = 7 + r() * 5;
-  L.claim(-half, 0, half, deep);
-  L.pad(-half, 0, half, deep, odds(k.yard, r()));
-  L.to(0, 1, 14, { hw: 4.2 }).to(0, deep - 1);
-  L.exit(0, deep);
+  const deep = wayIn(L, k);
 
   // The ground it is to fill: about as wide as deep, so that the way folds up and comes by itself again.
   const span = Math.sqrt(len * (k.digs ? 62 : 52)) * (0.9 + r() * 0.35);
@@ -127,6 +184,12 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
     if (name === last) return 0;
     w /= (1 + n * 5) * (L.used.slice(-4).includes(name) ? 4 : 1) * (known.has(name) ? 3.5 : 1);
     const left = len - done;
+    // One flat-out stretch to a large works, two to a huge one.
+    if (q.fast) {
+      const had = L.used.filter((u) => SPACES[u]?.fast).length;
+      if (len < 660 || had >= (len > 1500 ? 2 : 1) || (had && left > len * 0.45)) return 0;
+      w *= had ? 2 : 4 + (done / len) * 6;
+    }
     // Nothing that takes far more way than is left.
     if (q.len > left + 70 && !up) return 0;
     // Under a roof and in the open by turns, about as much as the kind wants.
@@ -192,7 +255,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
         for (const s of [s0, -s0 as 1 | -1]) {
           L.s = (s * mirror) as 1 | -1;
           L.used.push(name);
-          if (SPACES[name].put(L) && roomAhead(L) && tightest(L.pts.slice(Math.max(0, before - 4))) > TIGHT && (len - done < 90 || strays() <= was * 0.8 + 4 || r() < 0.06)) {
+          if (SPACES[name].put(L) && roomAhead(L) && tightest(L.pts.slice(Math.max(0, before - 4))) > TIGHT && (len - done < 90 || strays() <= was * 0.8 + 4 || (SPACES[name].fast && strays() < was + 70) || r() < 0.06)) {
             put = true;
             break;
           }
@@ -241,7 +304,10 @@ function rate(L: Lay, way: Way, k: WorksKind, len: number, levels: Levels): numb
     run = Math.max(run, t.from - last);
     last = t.from + t.len;
   }
-  score -= Math.max(0, Math.max(run, way.xs.length - last) - 70) * 0.03;
+  // (But for the stretch that is meant to be.)
+  const fast = names.some((n) => SPACES[n].fast);
+  score -= Math.max(0, Math.max(run, way.xs.length - last) - (fast ? 270 : 70)) * 0.03;
+  if (len > 800) score += fast ? 1.6 : 0;
   if (levels !== 'flat' && !k.digs && !names.some((n) => SPACES[n].levels)) score -= 1.5;
   if (k.digs && !names.includes('pitFloor')) score -= 3;
   // Folded up rather than one long line; its way out not back where it came in.

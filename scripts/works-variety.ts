@@ -98,6 +98,11 @@ stat('length (m)', (o) => o.len, 2000);
 stat('buildings driven through', (o) => o.through, 9);
 stat('across (m)', (o) => o.wide, 250);
 stat('pace (km/h)', (o) => o.pace, 15);
+{
+  const big = all.filter((o) => o.len > 800);
+  const top = big.map((o) => Math.max(...wayTime(o.w.way, () => 0.85).v.slice(LEAD + 30, -LEAD - 30)) * 3.6);
+  report('fast somewhere', top.filter((v) => v > 105).length < big.length * 0.75 ? ['too few'] : [], `works over 800 m reach ${spread(top)} km/h; ${top.filter((v) => v > 105).length} of ${big.length} over 105`);
+}
 stat('under a roof (%)', (o) => o.indoors * 100, 40);
 const count = <T extends string>(v: T[]) => Object.entries(v.reduce((a, x) => ({ ...a, [x]: (a[x] ?? 0) + 1 }), {} as Record<string, number>)).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ');
 console.log(`     levels: ${count(all.map((o) => o.w.levels))}`);
@@ -112,6 +117,28 @@ console.log(`     ${used.length} spaces: ${used.join(', ')}`);
 const top = Math.max(...used.map((u) => Number(u.split(' ')[1]))) / all.reduce((a, o) => a + o.spaces.length, 0);
 report('no space everywhere', top > 0.12 ? [`${used[0]} is ${(top * 100).toFixed(0)} % of all`] : [], `the commonest is ${(top * 100).toFixed(0)} % of all`);
 report('ways past the markers', all.filter((o) => o.w.closed.open.length).map((o) => `${name(o)} saves ${o.w.closed.open[0].toFixed(1)} s`), `none saves over 2 s (${all.reduce((a, o) => a + o.w.closed.shut, 0)} shut)`);
+
+// ---- the first look: what is met on the first 300 m, 20 stages of each landscape against each other
+{
+  const close: string[] = [];
+  const like: number[] = [];
+  for (const biome of Object.keys(SITE_KINDS)) {
+    const first = Array.from({ length: 20 }, (_, q) => {
+      const plan = scheduleSites(1000 + q * 7919, biome, 2200 + ((q * 811) % 2600), 0.7);
+      const w = planWorks({ kind: plan.sites[0].kind, ...plan.sites[0].o })!;
+      const front = w.closed.parts.buildings.slice(0, 3);
+      const sp = w.L.used.filter((u) => u !== 'gate' && !u.startsWith('~'));
+      return [w.k.kind, w.L.gates, sp[0], sp[1], front[0]?.type ?? '', front[0] ? `${front[0].look} ${front[0].roof}` : '', w.L.pads[0].kind, String(Math.round(plan.gaps[0] / 40)), w.closed.markers.join(' ')];
+    });
+    for (let i = 0; i < first.length; i++) for (let j = i + 1; j < first.length; j++) {
+      const s = first[i].filter((v, k) => v === first[j][k]).length / first[i].length;
+      like.push(s * 100);
+      if (s > 0.7) close.push(`${biome} ${1000 + i * 7919} and ${1000 + j * 7919}: ${(s * 100).toFixed(0)} % (${first[i].join(', ')})`);
+    }
+    console.log(`     ${biome} starts: ${count(first.map((f) => f[0]))}; by ${count(first.map((f) => f[1]))}; first ${count(first.map((f) => f[2]))}`);
+  }
+  report('first 300 m', close, `of nine things a driver meets there, two stages of a landscape share ${spread(like)} %`);
+}
 
 if (SHEET) {
   // A dozen: of every kind the short, the middling and the long.

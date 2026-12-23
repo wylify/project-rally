@@ -135,6 +135,8 @@ export class Lay {
   /** Where a car comes down: kept clear. */
   drops: SiteRect[] = [];
   terraces = 1;
+  /** How one comes in (worksPlan.ts `wayIn`). */
+  gates = 'yard';
   cur: Cursor = { x: 0, z: 0, h: 0, up: 0, terrace: 0 };
   /** The pad things are put on just now. */
   on = 0;
