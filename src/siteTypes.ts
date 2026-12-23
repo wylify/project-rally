@@ -88,7 +88,12 @@ export interface SiteBuilding {
   holes?: { x: number; z: number; w: number; d: number; y: number; drop: boolean }[];
   /** Winding ramps: middle, radius of the centre line, half width, heights, where they start (rad, 0 = +z) and how far they turn (+ left). */
   spirals?: SiteSpiral[];
-  /** What its floors are made of; the ground floor first, then by height. */
+  /**
+   * Its floors, lowest first (a basement's at -`basement`). Given at all: the kit draws every floor itself, with no road
+   * laid over it. One over the ground at a height where no level deck lies is a whole storey from wall to wall; where a
+   * deck lies, it says what the deck is made of. Storeys want 4.8 m or more from floor to floor. Ramps and spirals open
+   * the floors they pass through by themselves (`openingsOf` in siteLevels.ts); `holes` are for all other openings.
+   */
   floors?: { y: number; kind: FloorKind }[];
   seed: number;
 }

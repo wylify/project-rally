@@ -132,6 +132,12 @@ const vertex = /* glsl */ `
     attribute float aEdge;
     varying float vEdge;
   #endif
+  #ifdef GROUND
+    // Floors of generated works (siteGround.ts): the layer of the floor texture and how far its edge is broken away;
+    // with FILM what lies on them: which kind of film and how much of it.
+    attribute vec2 aFloor;
+    varying vec2 vFloor;
+  #endif
   #ifdef GRIME
     attribute vec2 aGrime;
     varying vec2 vGrime;
@@ -163,6 +169,9 @@ const vertex = /* glsl */ `
     #endif
     #ifdef YARD
       vEdge = aEdge;
+    #endif
+    #ifdef GROUND
+      vFloor = aFloor;
     #endif
     #ifdef GRIME
       vGrime = aGrime;
@@ -209,6 +218,13 @@ const vertex = /* glsl */ `
       world.x += sin(uTime * 5.3 + lp) * flutter;
       world.y += sin(uTime * 6.7 + lp * 1.3) * flutter * 0.5;
       world.z += cos(uTime * 4.9 + lp * 0.8) * flutter;
+    #endif
+    #ifdef FLUTTER
+      {
+        float q = world.x * 2.3 + world.z * 1.9;
+        float gust = 0.6 + 0.4 * sin(uTime * 0.9 + q * 0.05);
+        world.xyz += vec3(sin(uTime * 7.1 + q), 0.5 * sin(uTime * 9.3 + q * 1.7), cos(uTime * 6.3 + q * 1.3)) * 0.035 * gust;
+      }
     #endif
     vWorld = world.xyz;
     vNormal = normalize(mat3(modelMatrix) * n);
@@ -335,6 +351,63 @@ export const carLights = /* glsl */ `
   }
 `;
 
+/** The floors of generated works (siteGroundArt.ts), by the metre in their own frame. */
+const floors = /* glsl */ `
+        vec2 q = vWorld.xz;
+        float n1 = rnoise(q * 0.37), n2 = rnoise(q * 1.6);
+        float n = n1 * 0.45 + n2 * 0.33 + rnoise(q * 6.0) * 0.14 + rhash(floor(q * 14.0)) * 0.08;
+        // Loose ground ends in tongues and crumbs, never on a line.
+        if (vFloor.y > 0.01 && n < vFloor.y * 1.06 - 0.03) discard;
+        float layer = floor(vFloor.x + 0.5);
+        vec3 ft = texture(uFloors, vec3(uv, layer)).rgb;
+        base *= ft * uTexGain * (0.78 + 0.3 * n1 + 0.14 * n2);
+        base *= 1.0 - 0.22 * smoothstep(0.12, 0.0, n - vFloor.y) * step(0.02, vFloor.y);
+        if (vLight.x < -0.5) {
+          if (uGroundState.x > 0.0) {
+            // Rain: darker all over, water standing in the hollows.
+            float hollow = smoothstep(0.56, 0.64, n1 * 0.6 + rnoise(q * 0.9 + 4.7) * 0.4);
+            base *= mix(1.0, 0.66, uGroundState.x) * (1.0 - 0.35 * hollow * uGroundState.x);
+            wetness = uGroundState.x * (0.28 + 0.9 * hollow);
+          }
+          if (uGroundState.y > 0.0) {
+            float lie = smoothstep(0.3, 0.42, n1 * 0.55 + n2 * 0.3 + rnoise(q * 5.0) * 0.15 + (uGroundState.y - 0.75));
+            base = mix(base, texture(uFloors, vec3(uv, 14.0)).rgb * uTexGain, lie * uGroundState.y);
+          }
+        }
+        // Sealed floors and tiles shine a little.
+        if (layer == 1.0 || layer == 13.0) wetness = max(wetness, 0.35);
+`;
+
+/** What lies on those floors. `uv` runs from -1 to 1 across it, `vFloor.x` is its kind, `vFloor.y` how much there is. */
+const film = /* glsl */ `
+        vec2 q = vWorld.xz;
+        float n1 = rnoise(q * 0.9), n2 = rnoise(q * 3.1), n3 = rnoise(q * 11.0);
+        float rd = length(uv), much = vFloor.y;
+        float edge = rd + (n1 * 0.55 + n2 * 0.3 + n3 * 0.15 - 0.5) * 0.75;
+        if (vFloor.x < 0.5) { // Oil
+          alpha = much * smoothstep(0.95, 0.35, edge) * 0.82;
+          wetness = 0.8;
+        } else if (vFloor.x < 1.5) { // Water
+          float s = smoothstep(0.82, 0.74, edge);
+          alpha = max(s * 0.72, smoothstep(1.05, 0.8, edge) * 0.4) * min(1.0, much * 1.6);
+          wetness = 1.25 * s;
+        } else if (vFloor.x < 2.5) { // Dust
+          alpha = much * smoothstep(1.05, 0.1, edge) * (0.55 + 0.45 * n3);
+        } else if (vFloor.x < 3.5) { // Wear along the driven line
+          float a = abs(uv.x);
+          float tracks = smoothstep(0.25, 0.1, abs(a - 0.52)) * (0.45 + 0.55 * n2);
+          alpha = much * (tracks * 0.62 + smoothstep(1.0, 0.35, a + (n1 - 0.5) * 0.4) * 0.2) * (0.6 + 0.6 * n1);
+        } else if (vFloor.x < 4.5) { // Shade at the foot of things
+          vec2 e = smoothstep(vec2(0.0), vec2(0.5), 1.0 - abs(uv));
+          alpha = much * e.x * e.y;
+        } else if (vFloor.x < 5.5) { // Paint, worn
+          alpha = much * smoothstep(0.2, 0.42, n1 * 0.3 + n2 * 0.35 + n3 * 0.35) * 0.9;
+        } else { // Grime at the foot of walls and round drains
+          alpha = much * smoothstep(1.0, 0.0, uv.y + (n1 * 0.6 + n2 * 0.4 - 0.5) * 0.7);
+        }
+        if (alpha < 0.012) discard;
+`;
+
 const fragment = /* glsl */ `
   uniform vec3 uAmbient;
   uniform vec3 uGroundAmb;
@@ -362,6 +435,13 @@ const fragment = /* glsl */ `
   #endif
   #ifdef YARD
     varying float vEdge;
+  #endif
+  #ifdef GROUND
+    varying vec2 vFloor;
+    #ifndef FILM
+      uniform highp sampler2DArray uFloors;
+    #endif
+    uniform vec2 uGroundState; // wet by rain, covered by snow (0 to 1)
   #endif
   #ifdef GRIME
     uniform sampler2D uGrime;
@@ -400,7 +480,7 @@ const fragment = /* glsl */ `
     varying vec3 vLight;
     float shash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
   #endif
-  #if defined(ROAD_EDGE) || defined(TERRAIN) || defined(MUD) || defined(YARD)
+  #if defined(ROAD_EDGE) || defined(TERRAIN) || defined(MUD) || defined(YARD) || defined(GROUND)
     ${roadRim}
   #endif
   void main() {
@@ -433,6 +513,15 @@ const fragment = /* glsl */ `
     #ifdef SITE
       vec3 siteGlow = vec3(0.0);
       float siteGlass = 0.0;
+    #endif
+    float alpha = uOpacity;
+    #ifdef GROUND
+      float wetness = 0.0;
+      #ifdef FILM
+        ${film}
+      #else
+        ${floors}
+      #endif
     #endif
     #ifdef RETRO
       // Whole painted faces: gentler than a reflector, so the paint still reads.
@@ -636,6 +725,16 @@ const fragment = /* glsl */ `
         c += siteGlow;
       }
     #endif
+    #ifdef GROUND
+      if (wetness > 0.004) {
+        // Water and wet ground mirror what is above: the sky, or indoors the light of the hall.
+        vec3 Rw = reflect(V, normalize(N + vec3(sin(vWorld.x * 9.0 + uTime * 0.7), 0.0, cos(vWorld.z * 8.0 - uTime * 0.6)) * 0.012));
+        Rw.y = abs(Rw.y);
+        float f0 = 0.05 + 0.75 * pow(1.0 - max(dot(-V, N), 0.0), 3.0);
+        vec3 above = vLight.x > -0.5 ? vLight * vec3(0.62, 0.66, 0.7) : skyColor(Rw);
+        c = mix(c, above, min(0.85, f0 * wetness));
+      }
+    #endif
     #ifdef SELF
       c = mix(c, base, uSelf);
       vec2 onScreen = gl_FragCoord.xy / uSnapRes;
@@ -646,7 +745,7 @@ const fragment = /* glsl */ `
       c = mix(c, fogColorFor(V), fogAmount(dist, vWorld.y));
       c = cloudOver(c, vWorld, dist);
     #endif
-    gl_FragColor = vec4(c, uOpacity);
+    gl_FragColor = vec4(c, alpha);
   }
 `;
 
@@ -671,6 +770,8 @@ export interface RetroOptions {
   foliage?: boolean;
   /** Sway amount; the geometry's local y is the height above the root. */
   wind?: number;
+  /** Barricade tape: shivers a few centimetres on the spot. */
+  flutter?: boolean;
   /** Terrain blend: uMap ground, map2 verge dirt, map3 rock, mix weights in `aMix`. */
   terrain?: { map2: THREE.Texture; map3: THREE.Texture };
   /** With `terrain`: snow and sand ground blended over uMap by the `aKind` weights. */
@@ -680,6 +781,9 @@ export interface RetroOptions {
   roadEdge?: boolean;
   /** Paving of an industrial yard: laid by world position, broken away where `aEdge` (0 whole .. 1 gone) says. */
   yard?: boolean;
+  /** Floors of generated works (siteGround.ts), with `site` for their light indoors: the texture array of floor kinds, or
+   *  null for the films lying on them. `state`: how wet by rain and how snowed over it is outdoors. */
+  ground?: { floors: THREE.DataArrayTexture | null; state: { value: THREE.Vector2 } };
   /** Reflective all over (sign faces): headlights pick it out far off. With an
    *  atlas, single faces are marked instead, by 16 added to their `aCell`. */
   retro?: boolean;
@@ -733,6 +837,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.alphaTest) defines.ALPHATEST = '';
   if (opts.foliage) defines.FOLIAGE = '';
   if (opts.wind) defines.WIND = '';
+  if (opts.flutter) defines.FLUTTER = '';
   if (opts.terrain) defines.TERRAIN = '';
   if (opts.terrain && opts.kinds) defines.KINDS = '';
   if (opts.water) defines.WATER = '';
@@ -750,6 +855,8 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.city) defines.CITY = '';
   if (opts.site) defines.SITE = '';
   if (opts.yard) defines.YARD = '';
+  if (opts.ground) defines.GROUND = '';
+  if (opts.ground && !opts.ground.floors) defines.FILM = '';
   if (opts.self) defines.SELF = '';
   if (opts.street) defines.STREET = '';
   if (opts.side === THREE.DoubleSide) defines.DOUBLE_SIDED = '';
@@ -774,6 +881,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
       ...(opts.mud ? mudUniforms : {}),
       ...(opts.city ? { uCityNight: cityNight } : {}),
       ...(opts.site ? { uSiteNight: opts.site.night } : {}),
+      ...(opts.ground ? { uFloors: { value: opts.ground.floors }, uGroundState: opts.ground.state } : {}),
       ...(opts.self ? { uSelf: opts.self, uSelfTop: { value: opts.selfTop ?? 0 } } : {}),
       ...(opts.street ? { uStreet: streetGlow } : {}),
     },

@@ -107,7 +107,7 @@ export function drawWalls(p: SitePlan, sk: Skin, dec: Skin, env: SiteEnv, lod: n
     const f = wallFrame(b.w, b.d, w.side);
     const L = w.len;
     const holes: Hole[] = [...w.holes, ...w.cells];
-    const low = flatLine(L, -0.8);
+    const low = flatLine(L, Math.min(-0.8, ...w.holes.map((h) => h.y0 - 0.5)));
     // ---- outer face, with a second colour in the band and a solid foot
     const flat = style.wall2 !== style.wall && w.band && style.look === 'steel';
     sk.light = null;
@@ -221,7 +221,7 @@ function doors(p: SitePlan, w: WallPlan, f: WallFrame, sk: Skin, dec: Skin, env:
       if (lod === 2) {
         sk.set(ST.STEEL, 0x1c1e20);
         sk.poly([f.at(h.u0, h.y0, 0), f.at(h.u1, h.y0, 0), f.at(h.u1, h.y1, 0), f.at(h.u0, h.y1, 0)], f.n);
-      } else if (r() < 0.3) {
+      } else if (b.look === 'ruin' && r() < 0.3) {
         // Boarded up, badly.
         sk.set(ST.WOOD, 0x9a8468);
         for (let y = h.y0 + 0.3; y < h.y1 - 0.3; y += 0.62) onWall(sk, f, h.u0 - 0.1, h.u1 + 0.1, y + (r() - 0.5) * 0.12, y + 0.34, 0, 0.05, true);

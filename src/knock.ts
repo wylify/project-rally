@@ -484,8 +484,7 @@ export class Knockables {
     for (let ix = cx - 1; ix <= cx + 1; ix++)
       for (let iz = cz - 1; iz <= cz + 1; iz++) {
         const cell = this.grid.get(cellKey(ix, iz));
-        if (!cell) continue;
-        for (const it of cell) {
+        for (const it of cell ?? []) {
           if (it.knocked || bottom > it.y + it.kind.h * it.s) continue;
           // (A town's things can stand up on a pad, well over the road the car is on.)
           if ((it.kind.floors || it.parts[0]?.range) && car.p.y + ROOF < it.y) continue;
