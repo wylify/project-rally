@@ -216,6 +216,51 @@ function corner(L: Lay, o: { r: [number, number]; hw: number; out: number; only?
   return L.exit(U, V, 90);
 }
 
+/** Nearly straight on past what stands there, left and right, without lifting. */
+function sway(L: Lay): boolean {
+  const hw = wide(L, 5);
+  const by = L.n(7, 11);
+  const len = L.n(92, 128);
+  const half = hw + by / 2 + 3;
+  if (!L.claim(-half, 0, half, len)) return false;
+  L.pad(-half, 0, half, len, yard(L));
+  const [a, b] = [len * 0.24, len * 0.5];
+  const o = by / 2;
+  L.to(0, 4, 40, { hw }).to(-o, a, 62).to(o, b + 8, 62).to(0, len - 6, 40);
+  // What makes it sway, on the inside of either bend.
+  fill(L, -half + 0.5, b - 6, o - hw - 3.4, b + 22);
+  fill(L, half - 0.5, a - 14, -o + hw + 3.4, a + 12);
+  return L.exit(0, len);
+}
+
+/** Up a ramp on the level ground and off its end, over a gap, with all the room to land. */
+function kicker(L: Lay): boolean {
+  const H = L.n(1.5, 2.2);
+  const half = 4.3;
+  const side = L.n(6, 9);
+  const run = H / 0.13;
+  const lead = L.n(16, 26);
+  const lip = lead + run + 6;
+  const len = lip + 40;
+  if (!L.claim(-half - side, 0, half + side, len, -0.6, H + 5)) return false;
+  L.pad(-half - side, 0, half + side, len, yard(L));
+  const kind: FloorKind = pick(['plate', 'slab', 'dirt'], L.r());
+  L.ramp(-half, lead, half, lead + run, 0, H, kind);
+  L.deck(-half, lead + run, half, lip, H, kind);
+  for (const s of [-1, 1]) {
+    L.wall([[s * half, lead], [s * half, lead + run]], [0, H], [0, 0]);
+    L.wall([[s * half, lead + run], [s * half, lip]], [H, H], [0, 0]);
+    // (Not round it: what stands beside the ramp shuts the ground there.)
+    fill(L, s * (half + 1), lead + 2, s * (half + side - 0.5), lip - 2);
+    L.line('concrete', [[s * half, lead + 1], [s * (half + side), lead - 1]], 0);
+  }
+  L.wall([[-half, lip], [half, lip]], [H, H], [0, 0]);
+  L.to(0, 3, 14, { hw: 4.2, up: 0 }).to(0, lead, 14, { hw: 3.6, up: 0 }).to(0, lead + run, 14, { up: H });
+  jump(L, 0, lip, H, 'JUMP OFF RAMP', 36);
+  L.to(0, len - 3, 14, { up: 0, hw: 4.2 });
+  return L.exit(0, len);
+}
+
 /** In one end, back out beside it, round the end of something long. */
 function hairpin(L: Lay, only?: string, round = false): boolean {
   const hw = wide(L, 5);
@@ -1282,6 +1327,9 @@ function pitFloor(L: Lay): boolean {
 export const SPACES: Record<string, Space> = {
   courtyard: { from: 'ground', len: 50, pace: 0.4, put: (L) => corner(L, { r: [12, 17], hw: 4.8, out: 3 }) },
   slideYard: { from: 'ground', len: 75, pace: 0.7, put: (L) => corner(L, { r: [22, 31], hw: 6.6, out: 5 }) },
+  sweeper: { from: 'ground', len: 105, pace: 1, put: (L) => corner(L, { r: [40, 56], hw: 6, out: 4 }) },
+  sway: { from: 'ground', len: 110, pace: 1, put: sway },
+  kicker: { from: 'ground', len: 90, pace: 0.9, levels: 'over', put: kicker },
   slalom: { from: 'ground', len: 85, pace: 0.5, put: (L) => slalom(L) },
   alley: { from: 'ground', len: 55, pace: 0.7, put: (L) => alley(L, false) },
   alleyCorner: { from: 'ground', len: 62, pace: 0.2, put: (L) => alley(L, true) },

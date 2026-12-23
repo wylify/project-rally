@@ -320,6 +320,8 @@ export type { SiteRect };
 /** How much of the land's ups and downs stay under a works, either way of its even slope (m), and how steep that slope is at most. */
 const ROUGH = 2.2;
 const LEAN = 0.028;
+/** What that slope comes to at most from the middle of a works to its corner (m). */
+const RISE = 3.4;
 
 /** The land round one works made gentle: hills stay about it, not under it. */
 export class SoftLand {
@@ -331,7 +333,7 @@ export class SoftLand {
   /** Moved up or down as a whole with its works (m). */
   shift = 0;
 
-  constructor(private readonly claim: SiteRect, land: (x: number, z: number) => number, lowest: number) {
+  constructor(private readonly claim: SiteRect, private readonly rects: readonly SiteRect[], land: (x: number, z: number) => number, lowest: number) {
     const pts: [number, number, number][] = [];
     for (let u = -1; u <= 1; u += 0.2) for (let v = -1; v <= 1; v += 0.2) {
       const p = toWorldAt(claim, u * claim.hw, v * claim.hd);
@@ -344,13 +346,22 @@ export class SoftLand {
     const det = xx * zz - xz * xz || 1;
     let [gx, gz] = [(xh * zz - zh * xz) / det, (zh * xx - xh * xz) / det];
     const g = Math.hypot(gx, gz);
-    if (g > LEAN) [gx, gz] = [(gx * LEAN) / g, (gz * LEAN) / g];
+    // (Across a large one less, or its far ends lie deep in the slope.)
+    const lean = Math.min(LEAN, RISE / Math.hypot(claim.hw, claim.hd));
+    if (g > lean) [gx, gz] = [(gx * lean) / g, (gz * lean) / g];
     this.y = Math.max(mean, lowest);
     [this.gx, this.gz] = [gx, gz];
     let most = 0;
     for (const [x, z, h] of pts) most = Math.max(most, Math.abs(h - mean - gx * x - gz * z));
     this.keep = Math.min(1, ROUGH / Math.max(0.1, most));
     this.reach = clamp(most * 6, 60, 340);
+  }
+
+  /** As `share`, by the ground really built on: which of two works beside each other has the say. */
+  near(x: number, z: number): number {
+    let d = 60;
+    for (const r of this.rects) if ((x - r.x) ** 2 + (z - r.z) ** 2 < (r.hw + r.hd + d) ** 2) d = Math.min(d, outside(r, x, z));
+    return 1 - smoothstep(0, 60, d);
   }
 
   /** How far this has a say at (x, z) (0-1), and what height it wants there given the land's own `h` (`want`). */
@@ -374,7 +385,9 @@ export function softened(list: readonly (SoftLand | null)[], x: number, z: numbe
   for (const s of list) {
     const w = s ? s.share(x, z, h) : 0;
     if (w <= 0) continue;
-    const f = w / (1.002 - w);
+    // (The outlines of neighbours may overlap: the one whose own ground is nearer wins.)
+    const g = list.length > 1 ? Math.min(w, s!.near(x, z)) : w;
+    const f = g / (1.002 - g) + w * 1e-3;
     sum += s!.want * f;
     k += f;
     most = Math.max(most, w);

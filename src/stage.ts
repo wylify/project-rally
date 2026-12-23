@@ -956,6 +956,8 @@ export class Stage implements Track {
   /** The hand-made sites the road runs through, in order. */
   sites: SitePlan[] = [];
   private schedule: SiteSchedule | null = null;
+  /** Other works than planned, after this many tries that had no room for enough of them. */
+  private worksTry = 0;
 
   /** The site whose road sample i is part of (grown by `pad` samples), if any. */
   siteOf(i: number, pad = 0): SitePlan | null {
@@ -1652,7 +1654,9 @@ export class Stage implements Track {
     let aim = 1;
     let best = { aim, attempt: 0, miss: Infinity };
     let laid = -1;
+    const tries: number[] = [];
     for (let attempt = 0; attempt < 16; attempt++) {
+      tries.push(this.worksTry);
       this.generateCentreline(aim, attempt);
       laid = attempt;
       const finish = this.runOutAt + 50;
@@ -1669,15 +1673,19 @@ export class Stage implements Track {
       const long = works ? clamp((finish - this.startIndex - this.spec.length - 450) / 400, 0, 2) : 0;
       const miss = long + few * (works ? 2 : 1) + Math.abs(Math.log((got + 1) / (target + 1))) * (works ? 0.4 : 1) + (onLevel ? 0 : works ? 0.3 : 1) + (short ? 2 : 0) + (dull && !works ? 0.5 : 0);
       if (miss < best.miss) best = { aim, attempt, miss };
+      if (few > 0.06 && attempt % 2 && best.miss > 0.25) this.worksTry++;
       // (By the sea the road often can't turn that sharply: don't keep trying.)
       // (With works most of the stage is theirs: the road between them matters less.)
       if (works && !short && few < 0.01 && !long && attempt >= 3) break;
-      if (works && attempt >= 8 && best.miss < 1) break;
+      if (works && best.miss < (attempt >= 8 ? 1 : attempt >= 1 ? 0.45 : 0)) break;
       if (onLevel && !long && few < (attempt < 6 ? 0.01 : 0.4) && (!dull || (this.coast && attempt >= 5))) break;
       // Gentler steps as it goes: the layout answers the steering only roughly.
       aim = clamp(aim * clamp(((target + 1) / (got + 1)) ** (attempt < 5 ? 0.9 : 0.5), 0.6, 1.7), 0.35, 3);
     }
-    if (laid !== best.attempt) this.generateCentreline(best.aim, best.attempt);
+    if (laid !== best.attempt) {
+      this.worksTry = tries[best.attempt];
+      this.generateCentreline(best.aim, best.attempt);
+    }
   }
 
   /** Degrees per km the road turns outside its sites, or null where hardly any lies outside. */
@@ -1966,7 +1974,7 @@ export class Stage implements Track {
       const { kind, o } = plan!.sites[nextSite];
       const start = xs.length;
       // The way it was planned, turned over, and (where it stays stuck) the short version.
-      const again = { ...o, seed: o.seed + (siteTries >> 2), len: siteTries > 9 ? Math.max(260, Math.round(o.len * (siteTries > 22 ? 0.45 : 0.65))) : o.len };
+      const again = { ...o, seed: o.seed + (siteTries >> 2) + this.worksTry * 101, len: siteTries > 9 ? Math.max(260, Math.round(o.len * (siteTries > 22 ? 0.45 : 0.65))) : o.len };
       for (const v of [again, { ...again, mirror: !o.mirror }]) {
         const w = planWorks({ kind, ...v });
         if (!w) continue;

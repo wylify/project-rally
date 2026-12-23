@@ -32,7 +32,23 @@ export interface WorksBrief {
   len: number;
   /** Turned over, left to right. */
   mirror?: boolean;
+  /** The spaces of the other works on the same stage: it shall have others. */
+  others?: readonly (readonly string[])[];
 }
+
+/** How much of two works is the same spaces, 0 to 1. */
+export function sharedSpaces(a: readonly string[], b: readonly string[]): number {
+  const left = [...b];
+  let n = 0;
+  for (const x of a) {
+    const i = left.indexOf(x);
+    if (i >= 0) (left.splice(i, 1), n++);
+  }
+  return n / Math.max(1, a.length, b.length);
+}
+
+/** The spaces a layout is made of, in order. */
+export const spacesOf = (L: { used: readonly string[] }): string[] => L.used.filter((u) => u !== 'gate' && u[0] !== '~');
 
 /** How a works uses height: `flat`, one floor `up`, things `under` the ground, `high` up. */
 export type Levels = 'flat' | 'up' | 'under' | 'high';
@@ -66,7 +82,7 @@ const LEVELS: Partial<Record<SiteKind, [Levels, number][]>> = {
 const TIGHT = 7.4;
 
 /** One try: spaces put down until the way is long enough and leads out. Null: stuck. */
-function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 1 | -1): Layout | null {
+function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 1 | -1, known: ReadonlySet<string>): Layout | null {
   const r = stream(seed, 0x3a4b);
   const L = new Lay(r, k);
   L.used.push('gate');
@@ -109,7 +125,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
     const last = L.used[L.used.length - 1];
     const n = count(name);
     if (name === last) return 0;
-    w /= (1 + n * 5) * (L.used.slice(-4).includes(name) ? 4 : 1);
+    w /= (1 + n * 5) * (L.used.slice(-4).includes(name) ? 4 : 1) * (known.has(name) ? 3.5 : 1);
     const left = len - done;
     // Nothing that takes far more way than is left.
     if (q.len > left + 70 && !up) return 0;
@@ -124,6 +140,8 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
     const did = (l: string) => L.used.some((u) => SPACES[u]?.levels === l);
     if (up) {
       if (q.levels === 'down') {
+        // (Off the edge rather than down a ramp, where there is room to land.)
+        if (name === 'jumpDown' || name === 'gapBridge' || name === 'hallDrop') w *= 5;
         const m = stack.filter((s) => SPACES[s.name].from === 'up').length;
         w *= left < 60 ? 8 : left < 130 ? 3 : m > 3 ? 3 : m > 0 ? 1 : 0.5;
       } else if (q.levels === 'up') w *= levels === 'high' && left > 200 ? 3 : 0;
@@ -211,6 +229,8 @@ function rate(L: Lay, way: Way, k: WorksKind, len: number, levels: Levels): numb
   const names = L.used.slice(1, -1);
   const kinds = new Set(names).size;
   let score = (kinds / names.length) * 3;
+  // Several things to a small works, and something to jump off.
+  score += Math.min(names.length, 6) * 0.5 + (L.jumps.length ? 0.9 : 0);
   score -= Math.abs(way.xs.length - len) / len * 4;
   const inside = L.floors.filter((f) => f.inside >= 0).length ? names.filter((n) => SPACES[n].indoors).reduce((s, n) => s + SPACES[n].len, 0) / way.xs.length : 0;
   score -= Math.abs(inside - k.indoors) * 2.5;
@@ -238,7 +258,8 @@ const made = new Map<string, Works | null>();
 
 /** The works of a brief. The same brief always gives the same works; null where none was found (hardly ever). */
 export function planWorks(b: WorksBrief): Works | null {
-  const key = `${b.kind} ${b.seed} ${Math.round(b.len)} ${b.mirror ? 1 : 0}`;
+  const others = b.others ?? [];
+  const key = `${b.kind} ${b.seed} ${Math.round(b.len)} ${b.mirror ? 1 : 0} ${others.map((o) => o.join(' ')).join('|')}`;
   if (made.has(key)) return made.get(key)!;
   const k = KINDS[b.kind];
   if (!k) throw new Error(`No works of kind ${b.kind} yet`);
@@ -246,12 +267,15 @@ export function planWorks(b: WorksBrief): Works | null {
   let levels = odds<Levels>(LEVELS[b.kind] ?? [['flat', 1]], r());
   if (b.len < 420 && (levels === 'up' || levels === 'high') && r() < 0.6) levels = 'flat';
   if (levels === 'high' && b.len < 560) levels = 'up';
+  const known = new Set(others.flat());
   let best: Layout | null = null;
   let found = 0;
-  for (let i = 0; i < 60 && found < 10; i++) {
-    const l = chain(k, Math.floor(r() * 2 ** 31), b.len, levels, b.mirror ? -1 : 1);
+  // (Tries go on while the best one has too much of another works on the stage.)
+  for (let i = 0; i < 110 && (found < 10 || (found < 48 && best && others.some((o) => sharedSpaces(spacesOf(best!.L), o) > 0.33))); i++) {
+    const l = chain(k, Math.floor(r() * 2 ** 31), b.len, levels, b.mirror ? -1 : 1, known);
     if (!l) continue;
     found++;
+    for (const o of others) l.score -= Math.max(0, sharedSpaces(spacesOf(l.L), o) - 0.3) * 60;
     if (!best || l.score > best.score) best = l;
   }
   let out: Works | null = null;

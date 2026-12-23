@@ -36,20 +36,27 @@ if (!PART) {
   for (const land of LANDS) jobs.push(['walls', `land=${land}`], ['ways', `land=${land}`]);
   if (ONLY < 0) jobs.push(['drive', 'land=trial'], ['drive', 'land=ready', 'from=0'], ['drive', 'land=ready', 'from=3']);
   let bad = 0;
+  const slow: string[][] = [];
   const work = async () => {
     for (let j = jobs.shift(); j; j = jobs.shift()) {
       const own = j;
-      const { stdout, stderr, success } = await new Deno.Command(Deno.execPath(), { args: ['run', '-A', '--unstable-sloppy-imports', import.meta.filename!, ...own, ...pass.filter((a) => !own.some((o) => o.split('=')[0] === a.split('=')[0]))] }).output();
+      const { stdout, stderr, success } = await new Deno.Command(Deno.execPath(), { args: ['run', '-A', '--unstable-sloppy-imports', import.meta.filename!, ...own, 'busy=1', ...pass.filter((a) => !own.some((o) => o.split('=')[0] === a.split('=')[0]))] }).output();
       const out = new TextDecoder().decode(stdout);
       console.log(`\n#### ${own.join(' ')}\n${out}${success ? '' : new TextDecoder().decode(stderr).slice(0, 1500)}`);
       if (!success) bad++;
+      for (const m of out.matchAll(/^SLOW (\w+) (\d+)/gm)) slow.push(['time', `land=${m[1]}`, `seed=${m[2]}`]);
     }
   };
   await Promise.all(Array.from({ length: 5 }, work));
+  // (Slow beside four others says little: those are timed again with nothing else running.)
+  jobs.push(...slow);
+  await work();
   console.log(`\n======== ${bad ? `${bad} PARTS WITH FAULTS` : 'all parts without faults'} (${((performance.now() - t00) / 1000).toFixed(0)} s)`);
   Deno.exit(bad ? 1 : 0);
 }
 
+/** Longest a stage may take to build, alone on this machine (ms): 2 s more than most did before generated works. */
+const MOST_MS = 3200;
 let faults = 0;
 const report = (name: string, bad: number, note: string) => {
   faults += bad ? 1 : 0;
@@ -63,6 +70,12 @@ const known = (id: string): Stage => {
   const t = withLevels([...TRACKS, ...TRIAL_TRACKS].find((q) => q.id === id)!);
   return new Stage(applySeason(biomeById(t.biome), t.season), t);
 };
+if (PART === 'time') {
+  const t = performance.now();
+  make(LANDS[0], ONLY);
+  const took = performance.now() - t;
+  report('building alone', took > MOST_MS ? 1 : 0, `${LANDS[0]} ${ONLY} took ${took.toFixed(0)} ms`);
+}
 const seedAt = (q: number) => 1000 + (q + FROM) * 7919;
 
 /** Counts of a kind of fault, with the first few places. */
@@ -110,7 +123,7 @@ if (PART === 'ground') {
         if (o && o.a - s.b < 40) twin.add(`${seed} only ${o.a - s.b} m between ${s.kind} and ${o.kind}`);
       });
       const jumps = st.sites.flatMap((s) => s.jumps);
-      const jumping = (i: number) => jumps.some((j) => i >= j - 2 && i <= j + 26);
+      const jumping = (i: number) => jumps.some((j) => i >= j - 2 && i <= j + 9);
       for (let i = 2; i < st.length - 2; i++) {
         const d = Math.hypot(st.xs[i + 1] - st.xs[i], st.zs[i + 1] - st.zs[i]);
         if (Math.abs(d - 1) > 0.12) joint.add(`${at(i)} step of ${d.toFixed(2)} m`);
@@ -198,7 +211,10 @@ if (PART === 'ground') {
           }
         if (st.coast) for (const r of s.rects) if (st.coast.inland(r.x, r.z) < 6) water.add(`${seed} ${s.kind} at the sea`);
       }
-      if (ms[ms.length - 1] > 4500) slow.add(`${seed} took ${ms[ms.length - 1].toFixed(0)} ms`);
+      if (ms[ms.length - 1] > MOST_MS) {
+        if (num('busy', 0)) console.log(`SLOW ${biome} ${seed}`);
+        else slow.add(`${seed} took ${ms[ms.length - 1].toFixed(0)} ms`);
+      }
     }
     const mid = (a: number[]) => [...a].sort((p, r) => p - r)[a.length >> 1];
     share.say('share of works', `${works} on ${shares.length} stages; ${(Math.min(...shares) * 100).toFixed(0)}-${(Math.max(...shares) * 100).toFixed(0)} %, middle ${(mid(shares) * 100).toFixed(0)} %; ${Math.min(...lengths)}-${Math.max(...lengths)} m driven`);

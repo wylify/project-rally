@@ -16,8 +16,7 @@ import { Floors } from './worksFloors';
 import type { Spiral } from './worksFloors';
 import { SoftLand, WorksLand, lift, moveParts, padY, softened, terraceHeights } from './worksGround';
 import type { Lifted, Parts } from './worksGround';
-import { LEAD, planWorks } from './worksPlan';
-import type { Works } from './worksPlan';
+import { LEAD, planWorks, sharedSpaces, spacesOf, type Works } from './worksPlan';
 import type { SampleIndex } from './worksProgress';
 
 /** A deck's structure under its road (m). */
@@ -165,6 +164,8 @@ export interface SiteOptions {
   len: number;
   /** Turned over left to right. */
   mirror?: boolean;
+  /** Spaces of the works already on the stage. */
+  others?: readonly (readonly string[])[];
 }
 
 /** The kinds of works each landscape builds, with their odds. A new kind: worksKinds.ts, and its odds here. */
@@ -399,7 +400,7 @@ export function placeSite(s: SitePlan, at: number, x: number, z: number, h: numb
 
 /** The heights its terraces want on the land `at(x, z)`, all of them over `lowest`. */
 export function layOn(s: SitePlan, land: (x: number, z: number) => number, lowest = -Infinity): void {
-  const soft = (s.soft = new SoftLand(s.claim, land, lowest));
+  const soft = (s.soft = new SoftLand(s.claim, s.rects, land, lowest));
   s.H = terraceHeights(s.parts, (x, z) => softened([soft], x, z, land(x, z)), lowest);
   const n = s.xs.length - 1;
   const y = (i: number) => padY(s.parts.pads[s.parts.on[i]], s.H, s.xs[i], s.zs[i]);
@@ -431,7 +432,7 @@ export function settleSite(s: SitePlan, land: (x: number, z: number) => number):
   s.rise = s.xs.map((x, i) => {
     const want = padY(p.pads[p.on[i]], s.H, x, s.zs[i]) + p.up[i];
     // (Off the lip of a jump the way is where the car flies.)
-    const fly = s.jumps.some((j) => i >= j - 2 && i <= j + 26);
+    const fly = s.jumps.some((j) => i >= j - 2 && i <= j + 9);
     const y = s.floors!.at(x, s.zs[i], want + (fly ? 0.25 : 1.2));
     return (Math.abs(y - want) < (fly ? 0.9 : 1.6) ? y : want) - s.y;
   });
@@ -465,14 +466,16 @@ export function scheduleSites(seed: number, biome: string, length: number, share
   const goal = fixed ? length * share : length * clamp(share * (0.98 + r() * 0.3), 0.6, 0.92);
   let sum = 0;
   let last = -1;
-  while (out.sites.length < (fixed?.length ?? 9)) {
+  const have: string[][] = [];
+  let missed = 0;
+  while (out.sites.length < (fixed?.length ?? 9) && missed < 6) {
     const k = out.sites.length;
     const room = length - FIRST_GAP - GAP * (k + 1) - sum;
     const left = fixed ? (goal - sum) / (fixed.length - k) : goal - sum;
     if (!fixed && (left < 240 || room < 260)) break;
     // Neighbours of another kind, and of another size.
     const used = out.sites.map((s) => s.kind);
-    const kind = fixed?.[k] ?? pickOdds(kinds.map(([q, w]) => [q, q === used[k - 1] ? 0 : w / (1 + 2.5 * used.filter((u) => u === q).length)] as const), r());
+    const kind = fixed?.[k] ?? pickOdds(kinds.map(([q, w]) => [q, q === used[k - 1] ? 0 : w / (1 + 5 * used.filter((u) => u === q).length)] as const), r());
     let size = pickOdds(SIZES.map(([lo, , w], i) => [i, i === last || lo > Math.min(left * 1.15, room) ? 0 : w] as const), r());
     if (!fixed && size < 0) size = 0;
     const [lo, hi] = SIZES[Math.max(0, size)];
@@ -480,15 +483,26 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     // (The last one fills what is left, never a scrap of it.)
     if (!fixed && left - len < 240) len = clamp(left, 260, Math.min(hi * 1.15, room));
     last = size;
-    const o: SiteOptions = { seed: Math.floor(r() * 2 ** 31), len: Math.round(Math.min(len, Math.max(260, room))), mirror: r() < 0.5 };
-    const plan = planSite(kind, o);
-    if (!plan) {
-      if (fixed) continue;
-      break;
+    // (Another one where it would have too much of a works that is there already.)
+    let o!: SiteOptions;
+    let plan: Works | null = null;
+    for (let t = 0; t < 4; t++) {
+      const v: SiteOptions = { seed: Math.floor(r() * 2 ** 31), len: Math.round(Math.min(len, Math.max(260, room)) * (1 - 0.12 * missed)), mirror: r() < 0.5, others: have.slice() };
+      // (Its way only: what closes it off is built where it is really laid.)
+      const p = planWorks({ kind, ...v });
+      if (!p) continue;
+      [o, plan] = [v, p];
+      if (!have.some((q) => sharedSpaces(spacesOf(p.L), q) > 1 / 3)) break;
     }
-    if (plan.xs.length > room + 60 && k) break;
+    // (None, or none short enough: another kind, and shorter.)
+    if (!plan || (plan.way.xs.length > room + 60 && k)) {
+      missed++;
+      continue;
+    }
+    missed = 0;
     out.sites.push({ kind, o });
-    sum += plan.xs.length;
+    have.push(spacesOf(plan.L));
+    sum += plan.way.xs.length;
   }
   const spare = Math.max(0, length - sum - FIRST_GAP - GAP * out.sites.length);
   const parts = out.sites.map(() => 0.3 + r()).concat(0.3 + r());
