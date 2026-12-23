@@ -2,7 +2,7 @@
 
 Rust Yards (`ironworks`) and Docklands (`docks`) get factories that are **generated**, each one different, instead of one
 steelworks repeated. v1 (faults, building kit, first steelworks) is done and on dev in 0.28.0-alpha15; it is kept at the
-end. Nothing of 0.28 ships before this is done. **Status: approved 2026-12-23. F1 started.**
+end. Nothing of 0.28 ships before this is done. **Status: approved 2026-12-23. F1 done (branch claude/industry-fixes-a40bbc). G1 and K1 started from industry/works.**
 
 ## What the user found in alpha15, with causes
 
