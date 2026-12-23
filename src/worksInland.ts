@@ -145,7 +145,7 @@ const INLAND: Partial<Record<SiteKind, WorksKind>> = {
   // Old brick, five floors of it, on the water.
   mill: {
     kind: 'mill', name: 'TEXTILE MILL',
-    spaces: { millStreet: 5, weaveShed: 5, millCanal: 5, millPond: 3, columnHall: 2.4, alley: 1.6, alleyCorner: 2.4, archway: 3, courtyard: 1.4, loft: 4, roofDeck: 2, bridge: 2, spiralUp: 1.2, rampDown: 1.4, hallDrop: 1.6, spiralDown: 1, gallery: 2, mezzanine: 1, basement: 1.6, twoHalls: 1.2, grade: 1.4 },
+    spaces: { millStreet: 5, weaveShed: 5, millCanal: 5, millPond: 3, columnHall: 2.4, alley: 1.6, alleyCorner: 2.4, archway: 3, courtyard: 1.4, loft: 4, roofDeck: 2, bridge: 2, spiralUp: 1.2, rampDown: 1.4, hallDrop: 1.6, spiralDown: 1, gallery: 2, mezzanine: 1, twoHalls: 1.2, grade: 1.4 },
     hall: { looks: [['brick', 7], ['concrete', 0.6]], roofs: [['saw', 5], ['gable', 2]], h: [7.5, 10], floor: [['polished', 2], ['slab', 2], ['cobbles', 0.6]], care: [0.5, 0.85], working: 0.7, types: [['mill', 6], ['glass', 1]] },
     yard: [['cobbles', 6], ['slab', 1]],
     fill: [['house', 6], ['bales', 4], ['park', 1.6], ['crates', 1], ['chimney', 0.6]],
