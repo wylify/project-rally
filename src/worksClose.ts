@@ -285,6 +285,9 @@ function sides(L: Lay, near: Near, H: number[], ports: { x: number; z: number }[
 /** Points along a side, `o` metres out over it. */
 const along = (s: Side, t: number, o: number) => ({ x: s.x + Math.cos(s.h) * t + Math.sin(s.h) * o, z: s.z - Math.sin(s.h) * t + Math.cos(s.h) * o });
 
+/** Ground this far under the works' own is a pit: rock round it, not a fence (m). */
+const PIT = 1.6;
+
 // ---------------------------------------------------------------- all of it
 export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
   const r = stream(seed, 0x51de);
@@ -337,6 +340,8 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
   // ---- side buildings and yards against the free sides
   const free = sides(L, near, H, ports).filter((s) => s.what === 'none' && s.t1 - s.t0 > 9 && L.pads[s.p].a === L.pads[s.p].b);
   for (const s of free) {
+    // (Round a pit the land itself stands: WorksLand.)
+    if (L.digs.length && H[L.pads[0].a] - H[L.pads[s.p].a] > PIT) continue;
     if (r() > 0.35 + k.dense * 0.65) continue;
     let at = s.t0;
     while (s.t1 - at > 8.5) {
@@ -413,6 +418,20 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
     const o = -0.45;
     if (s.what === 'none') {
       const [c, d] = [along(s, s.t0, o), along(s, s.t1, o)];
+      // Down in a pit: rock, up to where the slope over it begins (WorksLand).
+      const [y0, y1] = [H[L.pads[0].a] - padY(p, H, a.x, a.z), H[L.pads[0].a] - padY(p, H, b.x, b.z)];
+      if (L.digs.length && Math.max(y0, y1) > PIT) {
+        const n = Math.max(1, Math.round((s.t1 - s.t0) / 11));
+        let last = 0.5 + r() * 0.35;
+        for (let i = 0; i < n; i++) {
+          const [f, g] = [i / n, (i + 1) / n];
+          const [e, l] = [along(s, s.t0 + (s.t1 - s.t0) * f, 0), along(s, s.t0 + (s.t1 - s.t0) * g, 0)];
+          const next = 0.5 + r() * 0.35;
+          L.steps.push({ pts: [[e.x, e.z], [l.x, l.z]], top: [(y0 + (y1 - y0) * f) * last, (y0 + (y1 - y0) * g) * next], foot: [0, 0], kind: 'rock', p: s.p });
+          last = next;
+        }
+        if (Math.min(y0, y1) > PIT) continue;
+      }
       fence.push({ x0: c.x, z0: c.z, x1: d.x, z1: d.z, p: s.p });
       continue;
     }

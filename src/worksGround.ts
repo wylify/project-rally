@@ -217,6 +217,9 @@ export function moveParts(s: Parts, f: { x: number; z: number; rot: number }): P
 // ---------------------------------------------------------------- the land round it
 /** Terrain cells (stage.ts). */
 const CELL = 2.5;
+/** How wide the sloping side of a pit is, and how far round it the land stands up to its brim (m). */
+const PIT_SIDE = 5;
+const BRIM = 42;
 /** The furthest corner of a terrain triangle from a point in it, and a little. */
 const NEAR = CELL * 1.42;
 
@@ -224,16 +227,23 @@ const NEAR = CELL * 1.42;
 export class WorksLand {
   private readonly rims: number[];
   readonly reach: number;
+  /** The height a pit is dug from, and the grounds down in it. */
+  private readonly brim: number;
+  private readonly pits: Pad[];
   readonly mid: { x: number; z: number; r: number };
   /** Ground floors by cell. */
   private readonly grid = new Map<number, number[]>();
 
   constructor(private readonly pads: readonly Pad[], private readonly H: readonly number[], private readonly areas: readonly SiteArea[], land: (x: number, z: number) => number) {
     let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
+    const dug = pads.some((p) => p.rim > 0);
+    this.brim = H[pads[0]?.a] ?? 0;
+    this.pits = pads.filter((p) => dug && Math.min(H[p.a], H[p.b]) < this.brim - 1.6);
     this.rims = pads.map((p) => {
       const r = Math.hypot(p.hw, p.hd);
       [x0, x1, z0, z1] = [Math.min(x0, p.x - r), Math.max(x1, p.x + r), Math.min(z0, p.z - r), Math.max(z1, p.z + r)];
-      if (p.rim) return p.rim;
+      // (Down in the pit all of it has steep sides.)
+      if (p.rim || (dug && H[p.a] < this.brim - 1.6)) return PIT_SIDE;
       let most = 0;
       for (const u of [-1, 0, 1]) for (const v of [-1, 0, 1]) {
         const q = toWorldAt(p, u * p.hw, v * p.hd);
@@ -241,7 +251,7 @@ export class WorksLand {
       }
       return clamp(most * 3, 18, 90);
     });
-    this.reach = Math.max(...this.rims);
+    this.reach = Math.max(...this.rims, this.pits.length ? BRIM : 0);
     this.mid = { x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + this.reach };
     areas.forEach((a, k) => {
       if ((a.level ?? 0) > 0) return;
@@ -260,6 +270,13 @@ export class WorksLand {
   /** The land `h` at (x, z) brought to the terraces' heights. */
   ground(x: number, z: number, h: number): number {
     if ((x - this.mid.x) ** 2 + (z - this.mid.z) ** 2 > this.mid.r ** 2) return h;
+    // Round a pit the land stands as high as where the way came in, or higher.
+    if (this.pits.length) {
+      let d = BRIM;
+      for (const p of this.pits) if ((x - p.x) ** 2 + (z - p.z) ** 2 < (p.hw + p.hd + d) ** 2) d = Math.min(d, outside(p, x, z));
+      const top = this.brim + 1.3 * Math.sin(x * 0.071 + z * 0.043) * Math.sin(z * 0.067 - x * 0.029);
+      if (d < BRIM && h < top) h += (top - h) * (1 - smoothstep(16, BRIM, d));
+    }
     let sum = 0;
     let k = 0;
     let most = 0;

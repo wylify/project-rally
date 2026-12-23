@@ -231,7 +231,7 @@ function floors(s: SitePlan, env: SiteEnv, at: (x: number, z: number) => Ground,
     for (const q of f.films) {
       const { sk } = at(q.x, q.z);
       if (f.inside >= 0) lit(q.x, q.z, sk);
-      const c = q.kind === 'oil' ? 0x1c1a1c : q.kind === 'water' ? 0x3c4852 : 0xb8a684;
+      const c = q.kind === 'oil' ? 0x4a4540 : q.kind === 'water' ? 0x3c4852 : 0xb8a684;
       const r = stream(Math.round(q.x * 31 + q.z * 17), 3);
       sk.at();
       sk.set(q.kind === 'dust' ? ST.RUBBLE : ST.STEEL, c).poly(Array.from({ length: 11 }, (_, i): V => {
