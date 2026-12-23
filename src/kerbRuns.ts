@@ -200,7 +200,7 @@ export function byStreets(f: Fabric, road: FabricRoad, floors: Floor[]): Floor[]
   if (!f.streets.some((s) => s.homes)) return [];
   return floors
     .filter((c) => f.streets.some((s) => s.homes && s.x0 > c.x0 - 90 && s.x0 < c.x1 + 90 && s.z0 > c.z0 - 90 && s.z0 < c.z1 + 90))
-    .map((c) => ({ ...c, at: (x: number, z: number) => (inStreet(f, road, x, z, 11.5) && !inStreet(f, road, x, z, 1) ? c.at(x, z) : NaN) }));
+    .map((c) => ({ ...c, at: (x: number, z: number) => (inStreet(f, road, x, z, 11.5) && !inStreet(f, road, x, z, 3.6) ? c.at(x, z) : NaN) }));
 }
 
 /** Would something `w` by `d` stand on one of Japan's side streets, its end or the houses along it? */

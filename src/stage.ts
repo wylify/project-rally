@@ -4975,6 +4975,8 @@ export class Stage implements Track {
   }
 
   private fieldClear(f: Field): boolean {
+    // (V2: nor on a side street in Japan.)
+    if (hitsStreet(this.fabric, this, f.cx, f.cz, Math.atan2(-f.uz, f.ux), f.hl * 2, f.hd * 2)) return false;
     const nxs = -f.uz;
     const nzs = f.ux;
     for (let a = -1; a <= 1; a += 0.5)
