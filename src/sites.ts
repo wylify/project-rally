@@ -14,8 +14,8 @@ import type { SiteBuilding, SiteKind, SiteWorks } from './siteTypes';
 import type { SiteGood, SiteStyle } from './siteYard';
 import { Floors } from './worksFloors';
 import type { Spiral } from './worksFloors';
-import { SoftLand, WorksLand, lift, moveParts, padY, softened, terraceHeights } from './worksGround';
-import type { Lifted, Parts } from './worksGround';
+import { HILL_GRADE, SoftLand, WorksLand, lift, moveParts, padY, softened, terraceHeights, reliefFor } from './worksGround';
+import type { Lifted, Parts, Relief } from './worksGround';
 import { LEAD, planWorks, sharedSpaces, spacesOf, type Works } from './worksPlan';
 import { PitField, movePit, pitStone } from './worksPit';
 import type { PitPlan } from './worksPit';
@@ -158,6 +158,9 @@ export interface SitePlan extends SiteRoad {
   lifted: Lifted | null;
   /** A quarry's pit: its plan (samples from the site's first), and its ground once settled. */
   pit?: PitPlan;
+  hills: boolean;
+  /** The hills made for it. */
+  relief?: Relief | null;
   field?: PitField;
   /** Finds the sample of its way nearest a point. */
   samples?: SampleIndex;
@@ -171,6 +174,8 @@ export interface SiteOptions {
   mirror?: boolean;
   /** Spaces of the works already on the stage. */
   others?: readonly (readonly string[])[];
+  /** Built up and down a hill. */
+  hills?: boolean;
 }
 
 /** The kinds of works each landscape builds, with their odds. A new kind: worksKinds.ts, and its odds here. */
@@ -237,6 +242,7 @@ export function planSite(kind: SiteKind, o: SiteOptions): SitePlan | null {
     jumps: L.jumps.map((j) => way.at[j]),
     notes: callsOf(w, gates),
     seed: o.seed,
+    hills: !!o.hills && !pit,
     goods: closed.parts.goods,
     style: styleOf(w),
     past: { shut: closed.shut, open: closed.open },
@@ -409,8 +415,9 @@ export function placeSite(s: SitePlan, at: number, x: number, z: number, h: numb
 
 /** The heights its terraces want on the land `at(x, z)`, all of them over `lowest`. */
 export function layOn(s: SitePlan, land: (x: number, z: number) => number, lowest = -Infinity): void {
-  const soft = (s.soft = new SoftLand(s.claim, s.rects, land, lowest));
-  s.H = terraceHeights(s.parts, (x, z) => softened([soft], x, z, land(x, z)), lowest);
+  s.relief = s.hills ? reliefFor(s.parts, s.claim, stream(s.seed, 0x4e11)) : null;
+  const soft = (s.soft = new SoftLand(s.claim, s.rects, land, lowest, s.relief));
+  s.H = terraceHeights(s.parts, (x, z) => softened([soft], x, z, land(x, z)), lowest, s.relief ? HILL_GRADE : undefined);
   const n = s.xs.length - 1;
   const y = (i: number) => padY(s.parts.pads[s.parts.on[i]], s.H, s.xs[i], s.zs[i]);
   s.yIn = y(0);
@@ -464,6 +471,8 @@ export interface SiteSchedule {
   sites: { kind: SiteKind; o: SiteOptions }[];
   /** Road before each site, and after the last (m). */
   gaps: number[];
+  /** How hilly the works and the roads between them are, 0 to 1. */
+  hilly: number;
 }
 
 /** The least road before the first site, and between two (m). */
@@ -478,19 +487,26 @@ const LEAST: Partial<Record<SiteKind, number>> = { quarry: 560 };
 /** Fills about `share` of a stage `length` m long. Its own stream: nothing else rolls it. `kinds`: these works, in this order. */
 export function scheduleSites(seed: number, biome: string, length: number, share: number, fixed?: readonly SiteKind[]): SiteSchedule {
   const kinds = SITE_KINDS[biome];
-  const r = stream(seed, 0x517e5);
-  const out: SiteSchedule = { sites: [], gaps: [] };
+  // (The same number gives other works in each landscape.)
+  const r = stream(seed, biome === 'docks' ? 0x2d0c5 : 0x517e5);
+  const out: SiteSchedule = { sites: [], gaps: [], hilly: 0 };
   if (!kinds?.length || share <= 0) return out;
   // More of a stage in works on some, more open land on others.
   const goal = fixed ? length * share : length * clamp(share * (0.98 + r() * 0.3), 0.6, 0.92);
   let sum = 0;
   let last = -1;
   const have: string[][] = [];
+  // How hilly it is there: some stages lie on the flat, on others hardly any works does.
+  const hq = stream(seed, 0x4e12);
+  const hilly = (out.hilly = hq());
+  const hills = () => hq() < (hilly < 0.22 ? 0 : hilly < 0.55 ? 0.55 : 0.9);
   let missed = 0;
-  while (out.sites.length < (fixed?.length ?? 9) && missed < 6) {
+  while (out.sites.length < (fixed?.length ?? 9) && missed < (sum < length * 0.5 ? 16 : 6)) {
     const k = out.sites.length;
     const room = length - FIRST_GAP - GAP * (k + 1) - sum;
-    const left = fixed ? (goal - sum) / (fixed.length - k) : goal - sum;
+    // (Of a given list a quarry gets the largest part.)
+    const parts = fixed?.slice(k).map((q) => (q === 'quarry' ? 1.7 : 1));
+    const left = parts ? ((goal - sum) * parts[0]) / parts.reduce((a, v) => a + v, 0) : goal - sum;
     if (!fixed && (left < 240 || room < 260)) break;
     // Neighbours of another kind, and of another size.
     const used = out.sites.map((s) => s.kind);
@@ -503,13 +519,14 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     if (!fixed && left - len < 240) len = clamp(left, 260, Math.min(hi * 1.15, room));
     len = Math.max(len, LEAST[kind] ?? 0);
     // (A quarry is large wherever there is way enough for it: small ones are for a change.)
-    if (kind === 'quarry' && Math.min(left, room) > 1050 && r() < 0.78) len = clamp(len, 1050 + r() * 500, Math.min(left * 1.1, room, 2500));
+    if (kind === 'quarry' && Math.min(left, room) > 1050 && (r() < 0.78 || fixed)) len = clamp(len, 1050 + r() * 500, Math.min(left * 1.1, room, 2500));
     last = size;
     // (Another one where it would have too much of a works that is there already.)
     let o!: SiteOptions;
     let plan: Works | null = null;
+    const up = hills();
     for (let t = 0; t < 4; t++) {
-      const v: SiteOptions = { seed: Math.floor(r() * 2 ** 31), len: Math.round(Math.min(len, Math.max(260, room)) * (1 - 0.12 * missed)), mirror: r() < 0.5, others: have.slice() };
+      const v: SiteOptions = { seed: Math.floor(r() * 2 ** 31), len: Math.round(Math.min(len, Math.max(260, room)) * (1 - 0.12 * Math.min(5, missed))), mirror: r() < 0.5, others: have.slice(), hills: up };
       // (Its way only: what closes it off is built where it is really laid.)
       const p = planWorks({ kind, ...v });
       if (!p) continue;

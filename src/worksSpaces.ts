@@ -438,6 +438,34 @@ function grade(L: Lay): boolean {
   return L.exit(0, len);
 }
 
+/** A street up (or down) the hill, houses beside it on terraces of their own, one above the other. */
+function terraces(L: Lay): boolean {
+  const hw = wide(L, 4.1);
+  const half = hw + 1.6;
+  const len = L.n(66, 98);
+  const out = half + L.n(10, 14);
+  if (!L.claim(-out, 0, out, len, -8, 12, true)) return false;
+  const kind = yard(L);
+  const from = L.cur.terrace;
+  const road = L.slope(-half, 0, half, len, kind);
+  const to = L.cur.terrace;
+  for (const s of [-1, 1]) {
+    // (Not opposite each other: one side changes level further up.)
+    const mid = len * L.n(0.4, 0.6);
+    for (const [a, b, t] of [[0, mid, from], [mid, len, to]] as const) {
+      L.cur.terrace = t;
+      L.pad(s < 0 ? -out : half, a, s < 0 ? -half : out, b, kind);
+      fill(L, s * (half + 1.3), a + 1.5, s * (out - 0.4), b - 1.5, L.r() < 0.75 ? 'house' : undefined);
+    }
+  }
+  L.cur.terrace = to;
+  L.on = road;
+  L.to(0, 3, 16, { hw });
+  const s = L.r() < 0.5 ? 1 : -1;
+  if (L.r() < 0.5) L.to(s * 1.2, len * 0.35, 40).to(-s * 1.2, len * 0.65, 40);
+  return L.exit(0, len);
+}
+
 /** Up over the crest of a slag heap and down its other side. */
 function crest(L: Lay): boolean {
   const H = L.n(2.4, 3.8);
@@ -1364,6 +1392,7 @@ export const SPACES: Record<string, Space> = {
   containers: { from: 'ground', len: 75, pace: 0.4, put: (L) => (L.r() < 0.5 ? zed(L, 'containers') : slalom(L, 'containers')) },
   weighbridge: { from: 'ground', len: 54, pace: 0.6, put: weighbridge },
   grade: { from: 'ground', len: 68, pace: 0.8, put: grade },
+  terraces: { from: 'ground', len: 82, pace: 0.7, put: terraces },
   crest: { from: 'ground', len: 68, pace: 0.9, levels: 'over', put: crest },
   basin: { from: 'ground', len: 80, pace: 0.5, put: basin },
   wagons: { from: 'ground', len: 82, pace: 0.7, put: wagons },

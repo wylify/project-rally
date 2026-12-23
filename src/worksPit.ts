@@ -61,6 +61,8 @@ export const SHOULDER = 3.8;
 /** Steepest side of a cut, and of what is thrown up (metres up per metre). */
 const CUT = 2.1;
 const FILL = 1.7;
+/** How far a fast car flies off a bench, and runs on straight (m). */
+const FLIGHT = 40;
 /** The way climbs no steeper than this. */
 const STEEP = 0.152;
 /** Ground kept to a pit beyond the rim road (m). */
@@ -221,6 +223,38 @@ class Walk {
     this.y = ups[ups.length - 1];
   }
 
+  /**
+   * Off the edge on to ring `e1`, come down to height `y1` there after `len` m:
+   * in one straight line across, so that a car lands where it flies. `off`: how
+   * deep the ground breaks off. False: no room to turn in and out again.
+   */
+  leap(len: number, e1: number, off: number, y1: number): boolean {
+    const n0 = this.dots.length;
+    const [p, a, y0] = [this.at(), this.ahead, this.y];
+    this.go(len, e1);
+    this.dots.length = n0;
+    const [q, b] = [this.at(), this.ahead];
+    const c: P2 = [p[0] + a[0] * 15, p[1] + a[1] * 15];
+    const e: P2 = [q[0] - b[0] * 13, q[1] - b[1] * 13];
+    const L = Math.hypot(e[0] - c[0], e[1] - c[1]);
+    const u: P2 = [(e[0] - c[0]) / L, (e[1] - c[1]) / L];
+    // (Not a kink, nor back out over the edge it came from.)
+    if (L < 62 || u[0] * a[0] + u[1] * a[1] < 0.74 || u[0] * b[0] + u[1] * b[1] < 0.66) return false;
+    const w = sampleWay([p, c, e, q].map((v, i) => ({ x: v[0], z: v[1], r: i === 1 || i === 2 ? 26 : 9, up: 0, hw: this.hw, space: 0 })));
+    const n = w.xs.length - 1;
+    // Level to the lip and up a little at it; down from there in a long ramp.
+    const lip = Math.round(n - 13 - Math.min(L - 22, 50));
+    for (let i = 1; i <= n; i++) {
+      const t = smoothstep(lip, n - 8, i);
+      const down = (i - lip) / Math.max(1, n - 8 - lip);
+      const y = i <= lip ? y0 + 0.55 * smoothstep(lip - 11, lip, i) ** 1.4 : lerp(y0 - off, y1, Math.min(1, down * 0.55 + t * 0.45));
+      this.dots.push({ x: w.xs[i], z: w.zs[i], up: y, hw: i > lip - 4 && i < n - 4 ? 6.2 : 5, ...(i === lip || i === lip + 1 ? { lip: true } : {}) });
+      if (i === lip) this.jumps.push(this.dots.length - 1), this.calls.push({ at: this.dots.length - 11, before: 18, kind: 'jump', text: 'JUMP TO BENCH BELOW', length: 20 });
+    }
+    this.y = y1;
+    return true;
+  }
+
   /** Turned about on to ring `e1`, `dy` higher at its far end. */
   about(e1: number, dy: number): void {
     const r = Math.abs(e1 - this.e) / 2;
@@ -295,6 +329,12 @@ function lineOf(dots: readonly Dot[], least: number, at: { at: number }[]): PitL
   for (let i = 0; i < n; i++) {
     const [a, b] = [Math.max(0, i - 4), Math.min(n - 1, i + 4)];
     if (Math.abs(out.heads[b] - out.heads[a]) > (b - a) / least) return null;
+  }
+  // Past a lip the car flies straight on: there the way has to be when it comes down.
+  for (const l of lips) {
+    const i = where[l];
+    const h = out.heads[Math.max(0, i - 3)];
+    for (let q = i + 12; q < Math.min(n, i + FLIGHT); q += 4) if (Math.abs((out.xs[q] - out.xs[i]) * Math.cos(h) - (out.zs[q] - out.zs[i]) * Math.sin(h)) > 5) return null;
   }
   for (const q of at) q.at = where[Math.min(q.at, N - 1)];
   return out;
@@ -408,24 +448,14 @@ export function planPit(seed: number, style: PitStyle, len: number): PitWay | nu
         W.go(L, ring(k));
         W.moves.push(flat ? 'benchRoad' : 'bench');
         last = 'run';
-      } else if (up < 0 && last !== 'jump' && k > 0 && q < 0.6 && r() < 0.62) {
+      } else if (up < 0 && last !== 'jump' && k > 0 && q < 0.7 && r() < 0.75) {
         // Off the bench on to the ramp under it.
-        const e0 = W.e;
-        const e1 = ring(k - 1);
-        const [off, slide] = [n(2.6, 3.6), 30];
         W.hw = 5;
-        W.go(26, lerp(e0, e1, 0.24));
-        W.calls.push({ at: W.dots.length, before: 18, kind: 'jump', text: 'JUMP TO BENCH BELOW', length: 20 });
-        W.go(10, lerp(e0, e1, 0.34), W.y + 0.55);
-        W.dots[W.dots.length - 1].lip = true;
-        W.jumps.push(W.dots.length - 1);
-        W.y -= 0.55 + off;
-        W.hw = 6.2;
-        W.go(1.2, lerp(e0, e1, 0.36));
-        W.dots[W.dots.length - 1].lip = true;
-        const down = rise - off;
-        W.go(Math.max(slide, down / 0.125), e1, level(k - 1));
-        W.hw = 5;
+        if (!W.leap(n(90, 116), ring(k - 1), n(2.6, 3.6), level(k - 1))) {
+          undo();
+          ({ k, last, fast } = was);
+          continue;
+        }
         W.go(16);
         k--;
         W.moves.push('jump');

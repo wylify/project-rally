@@ -13,7 +13,7 @@ import type { Closed } from './worksClose';
 import { KINDS } from './worksKinds';
 import { Lay, odds, overlap, pick } from './worksLay';
 import type { Call, Pad, WorksKind } from './worksLay';
-import { layPit, wayWith } from './worksPitLay';
+import { layPit, styleFor, wayWith } from './worksPitLay';
 import type { LaidPit } from './worksPitLay';
 import { sampleWay, tightest } from './worksRoute';
 import type { Way } from './worksRoute';
@@ -36,6 +36,8 @@ export interface WorksBrief {
   mirror?: boolean;
   /** The spaces of the other works on the same stage: it shall have others. */
   others?: readonly (readonly string[])[];
+  /** On hilly ground: many terraces, streets climbing from one to the next. */
+  hills?: boolean;
 }
 
 /** How much of two works is the same spaces, 0 to 1. */
@@ -180,7 +182,7 @@ function wayOut(L: Lay, k: WorksKind): boolean {
 }
 
 /** One try at a quarry: a space or none, the pit, a space or none. */
-function quarry(k: WorksKind, seed: number, len: number, mirror: 1 | -1): Layout | null {
+function quarry(k: WorksKind, seed: number, len: number, mirror: 1 | -1, q: number): Layout | null {
   const r = stream(seed, 0x3a4b);
   const L = new Lay(r, k);
   let done = begin(L, k);
@@ -204,7 +206,8 @@ function quarry(k: WorksKind, seed: number, len: number, mirror: 1 | -1): Layout
   };
   if (len > 760 && r() < 0.6) extra();
   const late = len > 960 && r() < 0.5;
-  const pit = layPit(L, Math.floor(r() * 2 ** 30), Math.max(380, len - done - 40 - (late ? 70 : 0)), r);
+  const pitLen = Math.max(380, len - done - 40 - (late ? 70 : 0));
+  const pit = layPit(L, Math.floor(r() * 2 ** 30), pitLen, r, styleFor(pitLen, q));
   if (!pit) return null;
   if (late) extra();
   if (!freeOut(L) || !wayOut(L, k)) return null;
@@ -216,8 +219,11 @@ function quarry(k: WorksKind, seed: number, len: number, mirror: 1 | -1): Layout
   return { L, way, levels: 'under', score, pit };
 }
 
+/** What leads to another terrace. */
+const CLIMBS = new Set(['grade', 'terraces']);
+
 /** One try: spaces put down until the way is long enough and leads out. Null: stuck. */
-function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 1 | -1, known: ReadonlySet<string>): Layout | null {
+function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 1 | -1, known: ReadonlySet<string>, hills = false): Layout | null {
   const r = stream(seed, 0x3a4b);
   const L = new Lay(r, k);
   let done = begin(L, k);
@@ -263,6 +269,12 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
     const inside = L.used.filter((u) => SPACES[u]?.indoors).reduce((s, u) => s + SPACES[u].len, 0);
     const share = inside / Math.max(60, done);
     if (q.indoors) w *= share < k.indoors ? 1.7 : share > k.indoors + 0.2 ? 0.25 : 0.8;
+    // Up and down the hill: a climb after every space or two.
+    if (hills && !up) {
+      let since = 0;
+      for (let q = L.used.length - 1; q > 0 && !CLIMBS.has(L.used[q]); q--) since += SPACES[L.used[q]]?.len ?? 30;
+      if (CLIMBS.has(name)) return since < 40 || left < 60 ? 0 : (since > 80 ? 70 : 14) / (1 + (L.used.slice(-5).includes(name) ? 1 : 0));
+    } else if (name === 'terraces') return 0;
     // Quick after slow.
     const pace = SPACES[last]?.pace ?? 0.5;
     w *= 0.5 + Math.abs(q.pace - pace);
@@ -289,11 +301,11 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
       const undo = L.mark_();
       if (wayOut(L, k)) {
         const way = sampleWay(L.pts);
-        return { L, way, levels, score: rate(L, way, k, len, levels) };
+        return { L, way, levels, score: rate(L, way, k, len, levels) + (hills ? Math.min(1, L.used.filter((u) => CLIMBS.has(u)).length / Math.max(1, Math.round(len / 190))) * 5 : 0) };
       }
       undo();
     }
-    const list = Object.entries(k.spaces).map(([n, w]) => [n, weigh(n, w)] as [string, number]).filter(([, w]) => w > 0);
+    const list = Object.entries(hills ? { ...k.spaces, terraces: 2, grade: 1.4 } : k.spaces).map(([n, w]) => [n, weigh(n, w)] as [string, number]).filter(([, w]) => w > 0);
     let put = false;
     if (done < len * 1.25)
       for (let t = 0; t < 7 && list.length; t++) {
@@ -349,6 +361,8 @@ function rate(L: Lay, way: Way, k: WorksKind, len: number, levels: Levels): numb
   score -= Math.abs(way.xs.length - len) / len * 4;
   const inside = L.floors.filter((f) => f.inside >= 0).length ? names.filter((n) => SPACES[n].indoors).reduce((s, n) => s + SPACES[n].len, 0) / way.xs.length : 0;
   score -= Math.abs(inside - k.indoors) * 2.5;
+  // Always a building to drive through.
+  if (!L.used.some((u) => SPACES[u]?.indoors)) score -= 9;
   // Straight on for long.
   let run = 0;
   let last = 0;
@@ -376,7 +390,7 @@ const made = new Map<string, Works | null>();
 /** The works of a brief. The same brief always gives the same works; null where none was found (hardly ever). */
 export function planWorks(b: WorksBrief): Works | null {
   const others = b.others ?? [];
-  const key = `${b.kind} ${b.seed} ${Math.round(b.len)} ${b.mirror ? 1 : 0} ${others.map((o) => o.join(' ')).join('|')}`;
+  const key = `${b.kind} ${b.seed} ${Math.round(b.len)} ${b.mirror ? 1 : 0}${b.hills ? 'h' : ''} ${others.map((o) => o.join(' ')).join('|')}`;
   if (made.has(key)) return made.get(key)!;
   const k = KINDS[b.kind];
   if (!k) throw new Error(`No works of kind ${b.kind} yet`);
@@ -390,15 +404,17 @@ export function planWorks(b: WorksBrief): Works | null {
   // (Of few spaces there are few best ways to lay them: chance has more of a say in small works.)
   const luck = b.len < 700 ? 2.2 : 0.8;
   // (Tries go on while the best one has too much of another works on the stage.)
+  const sort = r();
   if (k.digs)
     for (let i = 0; i < 40 && found < 2; i++) {
-      const l = quarry(k, Math.floor(r() * 2 ** 31), b.len, b.mirror ? -1 : 1);
+      // (Which kind it is, is settled first: else the easiest one to lay out would win. After many tries any will do.)
+      const l = quarry(k, Math.floor(r() * 2 ** 31), b.len, b.mirror ? -1 : 1, i < 24 ? sort : 0);
       if (!l) continue;
       found++;
       if (!best || l.score > best.score) best = l;
     }
   else for (let i = 0; i < 110 && (found < 10 || (found < 48 && best && others.some((o) => sharedSpaces(spacesOf(best!.L), o) > 0.33))); i++) {
-    const l = chain(k, Math.floor(r() * 2 ** 31), b.len, levels, b.mirror ? -1 : 1, known);
+    const l = chain(k, Math.floor(r() * 2 ** 31), b.len, levels, b.mirror ? -1 : 1, known, b.hills);
     if (!l) continue;
     found++;
     l.score += r() * luck;

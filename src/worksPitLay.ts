@@ -30,8 +30,7 @@ export function styleFor(len: number, q: number): PitStyle {
 }
 
 /** Puts a pit down where `L` has come to. Null: no room. */
-export function layPit(L: Lay, seed: number, len: number, r: () => number): LaidPit | null {
-  const style = styleFor(len, r());
+export function layPit(L: Lay, seed: number, len: number, r: () => number, style: PitStyle): LaidPit | null {
   const cur = { ...L.cur };
   type Try = { got: PitWay; plan: PitPlan; strips: SiteRect[]; way: LaidPit['way']; rot: number };
   let best: (Try & { off: number }) | null = null;
@@ -66,7 +65,7 @@ export function layPit(L: Lay, seed: number, len: number, r: () => number): Laid
     if (!p) continue;
     // About as long as asked for, and never dull.
     const kinds = new Set(p.plan.moves).size;
-    const off = Math.abs(p.len - len) / len - kinds * 0.05 - (p.plan.moves.includes('jump') ? 0.12 : 0) - (p.plan.moves.includes('hairpin') ? 0.08 : 0);
+    const off = Math.abs(p.len - len) / len - kinds * 0.05 - (p.plan.moves.includes('jump') ? 0.2 : 0) - (p.plan.moves.includes('hairpin') ? 0.08 : 0);
     if (best && off >= best.off) {
       n++;
       continue;

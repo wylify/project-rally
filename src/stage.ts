@@ -58,7 +58,7 @@ import { beltColliders } from './sitePitMesh';
 import { WorksCut } from './worksCut';
 import { FloorSurfaces } from './worksFloors';
 import { softened } from './worksGround';
-import type { SoftLand } from './worksGround';
+import type { Cliff, SoftLand } from './worksGround';
 import { planWorks } from './worksPlan';
 import { SampleIndex } from './worksProgress';
 import { placeSurfaces } from './industrySurfaces';
@@ -1005,6 +1005,7 @@ export class Stage implements Track {
         shiftSite(S[k - 1], (Math.sign(d) * over) / 2);
       }
     this.softs = S.map((s) => s.soft);
+    for (const s of S) this.raiseCliff(s);
     for (const s of S) settleSite(s, (x, z) => this.softLand(x, z), s.pit ? this.awayFrom(s) : undefined);
     const cut = new WorksCut(S.flatMap((s) => s.works.areas));
     this.worksCut = cut.none ? null : cut;
@@ -1016,6 +1017,58 @@ export class Stage implements Track {
       for (const s of this.sites)
         f.districts = f.districts.flatMap((d) => (d.to <= s.a - 8 || d.from >= s.b + 8 ? [d] : [{ ...d, to: s.a - 8 }, { ...d, from: s.b + 8 }].filter((e) => e.to - e.from > 40)));
     }
+  }
+
+  /** A rock face behind some of the works, where no road is in its way. */
+  private raiseCliff(s: SitePlan): void {
+    const r = stream(s.seed, 0x4e14);
+    if (s.pit || !s.soft || (this.schedule?.hilly ?? 0) < 0.22 || r() > (s.hills ? 0.62 : 0.4)) return;
+    const c = s.claim;
+    let best: Cliff | null = null;
+    let most = 0;
+    for (let t = 0; t < 12; t++) {
+      const a = r() * Math.PI * 2;
+      const [ux, uz, h, half, gap] = [Math.sin(a), Math.cos(a), 15 + r() * 17, 85 + r() * 80, 12 + r() * 14];
+      // How far the works reaches that way, in lanes across it.
+      const D = 10;
+      const n = Math.ceil(half / D);
+      const reach = Array.from({ length: 2 * n + 1 }, (_, q) => {
+        let d = -Infinity;
+        for (const e of s.rects) {
+          const [dx, dz] = [e.x - c.x, e.z - c.z];
+          const [co, si] = [Math.cos(e.rot), Math.sin(e.rot)];
+          const wide = Math.abs(co * uz + si * ux) * e.hw + Math.abs(si * uz - co * ux) * e.hd;
+          if (Math.abs(dx * uz - dz * ux - (q - n) * D) > wide + 14) continue;
+          d = Math.max(d, dx * ux + dz * uz + Math.abs(co * ux - si * uz) * e.hw + Math.abs(si * ux + co * uz) * e.hd);
+        }
+        return d;
+      });
+      const solid = reach.filter((d) => d > -Infinity);
+      if (solid.length < n) continue;
+      const mean = solid.reduce((p, v) => p + v, 0) / solid.length;
+      const line = reach.map((d) => Math.max(d, mean - 25));
+      // (Evened out, never nearer than the works.)
+      const even = line.map((_, q) => Math.max(...line.slice(Math.max(0, q - 2), q + 3)));
+      const foot = (across: number) => {
+        const f = clamp(across / D + n, 0, 2 * n - 0.01);
+        const q = Math.floor(f);
+        return lerp(even[q], even[q + 1], smoothstep(0, 1, f - q)) + gap + Math.sin(across / 19 + a) * 5;
+      };
+      const own = (x: number, z: number) => {
+        const [dx, dz] = [x - c.x, z - c.z];
+        const across = dx * uz - dz * ux;
+        return Math.abs(across) < half + 12 && dx * ux + dz * uz > foot(across) - 14 && dx * ux + dz * uz < foot(across) + 200;
+      };
+      let clash = false;
+      for (let i = 0; i < this.length && !clash; i += 5) clash = (i < s.a || i > s.b) && own(this.xs[i], this.zs[i]);
+      for (const e of this.sites) if (e !== s && !clash) clash = e.rects.some((q) => own(q.x, q.z));
+      if (clash || (this.coast && this.coast.inland(c.x + ux * (mean + 90), c.z + uz * (mean + 90)) < 90)) continue;
+      // (Uphill rather than down; and high.)
+      const up = s.relief ? s.relief.at(c.x + ux * mean, c.z + uz * mean) : 0;
+      const score = h + up * 2 + solid.length;
+      if (!best || score > most) [best, most] = [{ ux, uz, h, half, foot }, score];
+    }
+    s.soft.cliff = best;
   }
 
   /** 0-1: how far (x, z) is from every road and works but `own`: there a quarry may shape the land beyond its rim. */
@@ -1070,9 +1123,13 @@ export class Stage implements Track {
         const raw = ys.slice(from.b, to.a + 1);
         const even = (i: number) => lerp(from.yOut, to.yIn, smoothstep(0, 1, (i - from.b) / len));
         let much = Math.min(1, len / 320);
+        // (On a hilly stage over crests and through dips of its own: the land is cut and filled for it.)
+        const r = stream(this.spec.seed + k, 0x4e13);
+        const [tall, wave, turn] = [(this.schedule?.hilly ?? 0) < 0.22 || len < 170 ? 0 : 2 + r() * 2.4, 170 + r() * 90, r() * 6.28];
+        const hump = (i: number) => tall * Math.sin(((i - from.b) / wave) * Math.PI * 2 + turn);
         const at = (i: number) => {
           const near = Math.min(i - from.b, to.a - i);
-          return even(i) + (raw[i - from.b] - even(i)) * smoothstep(4, Math.min(110, len / 2), near) * much;
+          return even(i) + (raw[i - from.b] - even(i) + hump(i)) * smoothstep(4, Math.min(110, len / 2), near) * much;
         };
         while (much > 0.02 && worst(at, from.b, to.a) > 0.1) much *= 0.8;
         for (let i = from.b; i <= to.a; i++) ys[i] = at(i);
@@ -2045,7 +2102,17 @@ export class Stage implements Track {
       const start = xs.length;
       // The way it was planned, turned over, and (where it stays stuck) the short version.
       const again = { ...o, seed: o.seed + (siteTries >> 2) + this.worksTry * 101, len: siteTries > 9 ? Math.max(260, Math.round(o.len * (siteTries > 22 ? 0.45 : 0.65))) : o.len };
-      for (const v of [again, { ...again, mirror: !o.mirror }]) {
+      const turned = { ...again, mirror: !o.mirror };
+      // (By the sea the one that keeps nearer to the shore first.)
+      const inland = (v: typeof again) => {
+        const w = planWorks({ kind, ...v });
+        if (!w) return Infinity;
+        const m = w.way.xs.length - 1;
+        const [f, g] = [{ x, z, rot: h }, h + w.way.heads[m]];
+        const [p, q] = [toWorldAt(f, w.way.xs[m], w.way.zs[m]), toWorldAt(f, w.way.xs[m >> 1], w.way.zs[m >> 1])];
+        return coast!.inland(p.x, p.z) + coast!.inland(p.x + Math.sin(g) * 150, p.z + Math.cos(g) * 150) + coast!.inland(q.x, q.z);
+      };
+      for (const v of coast && inland(turned) < inland(again) ? [turned, again] : [again, turned]) {
         const w = planWorks({ kind, ...v });
         if (!w) continue;
         // (Its ground first; all the rest of it only where that fits.)
@@ -2062,7 +2129,7 @@ export class Stage implements Track {
             if (coast)
               for (const a of [-1, 0, 1]) for (const e of [-1, 0, 1]) {
                 const [c, n] = [Math.cos(q.rot), Math.sin(q.rot)];
-                if (coast.inland(q.x + a * q.hw * c + e * q.hd * n, q.z - a * q.hw * n + e * q.hd * c) < SHORE_KEEP + 12) return false;
+                if (coast.inland(q.x + a * q.hw * c + e * q.hd * n, q.z - a * q.hw * n + e * q.hd * c) < SHORE_KEEP + 3) return false;
               }
           }
           for (let k = 0; k < start; k += 3) if (this.crowdsSite(xs[k], zs[k], k, [rough])) return false;
@@ -2217,7 +2284,7 @@ export class Stage implements Track {
       if (coast && onShore()) {
         let aim = Math.atan2(coast.roadX(z + 120) - x, 120);
         // (Come out of a works far from the shore, it goes back there by and by, not round the works.)
-        if (this.sites.length) aim = clamp(aim, -0.75, 0.75);
+        if (this.sites.length) aim = clamp(aim, -1.15, 1.15);
         drift = Math.atan2(Math.sin(h - aim), Math.cos(h - aim));
       } else if (coast) drift = Math.atan2(Math.sin(h - inland), Math.cos(h - inland));
       let pdir: 1 | -1;
