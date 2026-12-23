@@ -20,12 +20,14 @@ function landDrawn(st: Stage, x: number, z: number): boolean {
   if (!c) return true;
   const [u, v] = [x / 2.5 - Math.floor(x / 2.5), z / 2.5 - Math.floor(z / 2.5)];
   return c.pieces.some((p) => {
+    // (A sliver nobody sees, as in under-check.ts.)
+    if (Math.abs(p.reduce((q, a, k) => q + a[0] * p[(k + 1) % p.length][1] - p[(k + 1) % p.length][0] * a[1], 0)) < 2e-3) return false;
     let [neg, pos] = [false, false];
     p.forEach((a, i) => {
       const b = p[(i + 1) % p.length];
       const s = (b[0] - a[0]) * (v - a[1]) - (b[1] - a[1]) * (u - a[0]);
-      if (s < -0.02) neg = true;
-      if (s > 0.02) pos = true;
+      if (s < -1e-6) neg = true;
+      if (s > 1e-6) pos = true;
     });
     return !(neg && pos);
   });
