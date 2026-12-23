@@ -30,7 +30,8 @@ export interface Pen {
 
 // ------------------------------------------------------------------ structure
 
-export function drawStructure(q: Pen): void {
+/** `from`, `to`: only the trusses of these frames (great halls are built bit by bit); the first part has all the rest. */
+export function drawStructure(q: Pen, from = 0, to = Infinity): void {
   const { p, sk, light } = q;
   const { b, style, P, ts, prof } = p;
   sk.light = light;
@@ -38,7 +39,7 @@ export function drawStructure(q: Pen): void {
   const wood = style.frame ? style.frame === 'timber' : style.look === 'brick' && b.roof === 'gable' && P < 18;
   const [st, sh] = wood ? [ST.WOOD, 0x8a6a4a] : [ST.STEEL, style.steel];
   // (Buildings with floors have theirs from siteStoreys.ts.)
-  for (const c of isWorks(b) ? [] : p.columns) {
+  for (const c of isWorks(b) || from ? [] : p.columns) {
     if (wood || style.look === 'steel' || style.look === 'modern') {
       // An H of steel, or a cast-iron look for brick halls: a post with plates.
       sk.set(ST.STEEL, sh);
@@ -71,7 +72,7 @@ export function drawStructure(q: Pen): void {
   };
   const inner = P / 2 - 0.4;
   const clip = (s: number) => Math.max(-inner, Math.min(inner, s));
-  for (let i = 0; i < ts.length; i++) {
+  for (let i = from; i < Math.min(to, ts.length); i++) {
     const t = Math.max(-p.T / 2 + 0.5, Math.min(p.T / 2 - 0.5, ts[i]));
     const gone = (s: number) => prof.some((g, j) => Math.min(g.s0, g.s1) < s + 1e-3 && Math.max(g.s0, g.s1) > s - 1e-3 && p.cells[j][Math.min(i, ts.length - 2)] === CELL.GONE && p.cells[j][Math.max(0, i - 1)] === CELL.GONE);
     sk.set(st, sh);
@@ -125,14 +126,14 @@ export function drawStructure(q: Pen): void {
         const f = (k + 0.5) / n;
         const [s, y] = [g.s0 + (g.s1 - g.s0) * f, g.y0 + (g.y1 - g.y0) * f - 0.07];
         if (Math.abs(s) > inner) continue;
-        for (let i = 0; i + 1 < ts.length; i++) {
+        for (let i = from; i + 1 < ts.length && i < to; i++) {
           const gone = p.cells[j][i] === CELL.GONE;
           if (gone && (j * 5 + i * 3 + k + b.seed) % 3) continue;
           if (free(s, y - 0.1, y + 0.1, (ts[i] + ts[i + 1]) / 2)) sk.beam(R(s, y, Math.max(-p.T / 2 + 0.3, ts[i])), R(s, y, Math.min(p.T / 2 - 0.3, ts[i + 1])), 0.12);
         }
       }
     });
-  if (p.crane) crane(q);
+  if (p.crane && !from) crane(q);
 }
 
 function crane(q: Pen): void {

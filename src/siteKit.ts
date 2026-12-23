@@ -320,7 +320,8 @@ function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Sk
     if (floors) steps.push(() => drawFloors(pen, floors.ground, floors.inlays, lod === 0));
     steps.push(() => drawStoreys(pen, lod === 0), () => drawDecks(pen, lod === 0));
     if (lod === 0) {
-      steps.push(() => drawStructure(pen), () => drawHung(pen));
+      for (let i = 0; i < p.ts.length; i += 12) steps.push(() => drawStructure(pen, i, i + 12));
+      steps.push(() => drawHung(pen));
       items(p.inside);
     } else items(p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low));
   } else if (inner && lod < 2) {
@@ -385,12 +386,12 @@ export class SiteMesh {
   }
 
   /** Levels being made, part by part. */
-  private readonly due: ({ sk: Skin; dec: Skin; ground: Ground; over: Skin; steps: (() => void)[] } | null)[] = [null, null, null];
+  private readonly due: ({ sk: Skin; dec: Skin; ground: Ground; over: Skin; steps: (() => void)[]; g: THREE.Group; meshes: number } | null)[] = [null, null, null];
 
   private begin(lod: number, smoke: Smoke[] = []): void {
     if (this.due[lod]) return;
     const [sk, dec, ground, over] = [new Skin(), new Skin(), new Ground(), new Skin()];
-    this.due[lod] = { sk, dec, ground, over, steps: siteSteps(this.b, this.env, lod, sk, dec, this.light, smoke, { ground, inlays: this.inlays }, over) };
+    this.due[lod] = { sk, dec, ground, over, g: new THREE.Group(), meshes: 0, steps: siteSteps(this.b, this.env, lod, sk, dec, this.light, smoke, { ground, inlays: this.inlays }, over) };
   }
 
   /** Does the next part of a level; the last one makes its meshes. */
@@ -398,12 +399,17 @@ export class SiteMesh {
     const due = this.due[lod]!;
     const step = due.steps.shift();
     if (step) return step(), null;
+    const { sk, dec, ground, over, g } = due;
+    // Its meshes one after the other too: a great hall's take as long as any other part of it.
+    if (due.meshes++ === 0) return void addSkins(g, this.env, sk, new Skin()), null;
+    if (due.meshes === 2) {
+      addSkins(g, this.env, new Skin(), dec);
+      const slab = over.geometry();
+      if (slab) g.add(new THREE.Mesh(slab, aisleMaterial(this.env)));
+      return null;
+    }
     this.due[lod] = null;
-    const { sk, dec, ground, over } = due;
-    const g = new THREE.Group();
-    this.triangles[lod] = addSkins(g, this.env, sk, dec) + ground.triangles + over.triangles;
-    const slab = over.geometry();
-    if (slab) g.add(new THREE.Mesh(slab, aisleMaterial(this.env)));
+    this.triangles[lod] = sk.triangles + dec.triangles + ground.triangles + over.triangles;
     if (ground.triangles) g.add(...ground.meshes(this.env, true));
     g.visible = false;
     this.levels[lod] = g;

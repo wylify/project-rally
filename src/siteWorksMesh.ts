@@ -261,7 +261,7 @@ export class WorksMesh {
       const d = Math.hypot(c.x - at.x, c.z - at.z) - PATCH * 0.7;
       const job = (more: number, name: string, run: () => void) => this.todo.push({ d: d + more, name, run });
       job(0, 'ground', () => this.ground(patch, only));
-      job(6, 'solid', () => this.solid(patch, c.solid, only));
+      for (let i = 0; i === 0 || i < c.solid.length; i += 60) job(6, 'solid', () => this.solid(patch, c.solid.slice(i, i + 60), only, i === 0));
       for (let i = 0; i < c.loose.length; i += 40) job(12, 'loose', () => this.loose(patch, c.loose.slice(i, i + 40), i ? [] : c.tapes));
       if (!c.loose.length && c.tapes.length) job(12, 'loose', () => this.loose(patch, [], c.tapes));
       if (c.machines.length) job(18, 'machines', () => this.machines(patch, c.machines));
@@ -302,7 +302,8 @@ export class WorksMesh {
     }
   }
 
-  private solid(p: Patch, list: WorksPiece[], only: (x: number, z: number) => boolean): void {
+  /** `first`: with the edges and decks of the patch, not only the pieces of `list`. */
+  private solid(p: Patch, list: WorksPiece[], only: (x: number, z: number) => boolean, first: boolean): void {
     const [sk, dec, far] = [new Skin(), new Skin(), new Skin()];
     for (const q of list) {
       sk.light = dec.light = far.light = this.lightAt(q.x, q.y + 0.4, q.z);
@@ -311,6 +312,12 @@ export class WorksMesh {
     }
     sk.light = dec.light = far.light = null;
     const [slope, slopeFar] = [new Ground(), new Ground()];
+    if (!first) {
+      this.skins(p.near, sk, dec);
+      this.skins(p.plain, far, new Skin());
+      p.triangles += sk.triangles + dec.triangles;
+      return;
+    }
     drawEdges(sk, dec, slope, this.works, true, only, this.under);
     drawEdges(far, new Skin(), slopeFar, this.works, false, only, this.under);
     drawSpans(sk, slope, this.spans, this.works.style.seed, true, only, this.under);
