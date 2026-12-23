@@ -670,13 +670,13 @@ export function crownClear(b: SiteBuilding, x: number, z: number, h: number): bo
 export function free(p: SitePlan, it: Omit<Item, 'seed' | 'k' | 'solid'>, others: Item[], inside: boolean): boolean {
   const { b } = p;
   const [y0, y1] = [it.y, it.y + it.h];
-  const lanes = [...lanesOf(b), ...(b.clear ?? [])];
   const works = inside && isWorks(b);
   const level = works ? levelAt(b, y0) : 0;
   for (const [x, z] of rectPoints(it.x, it.z, it.w, it.d, it.rot)) {
     if (inside && (Math.abs(x) > b.w / 2 - 0.45 || Math.abs(z) > b.d / 2 - 0.45)) return false;
     if (!inside && Math.abs(x) < b.w / 2 - 0.02 && Math.abs(z) < b.d / 2 - 0.02) return false;
-    if (lanes.some((l) => inLane(l, x, z, y0, y1, 0.55, headOf(b)))) return false;
+    // (Outside no floor lies over a way: all of the height the works asks for is kept free, whatever terrace the way is on.)
+    if (inLanes(b, x, z, y0, y1, 0.55) || b.clear?.some((l) => inLane(l, x, z, y0, y1, 0.55))) return false;
     if (works && (overHole(b, level, x, z, 0.5) || nearSpiral(b, x, z, y0, y1, 0.5) || p.shafts?.some((q) => y1 > q.y0 && y0 < q.y1 && Math.abs(x - q.x) < q.w / 2 + 0.3 && Math.abs(z - q.z) < q.d / 2 + 0.3))) return false;
     if (atDoor(b, x, z, y0, y1, inside ? 7 : 0, inside ? 0 : 22, 1.2)) return false;
     if (b.decks.some((k) => onDeck(k, x, z, 0.2) && y1 > Math.min(k.y0, k.y1, deckY(k, z)) - 0.45 && y0 < Math.max(k.y0, k.y1) + 1.2)) return false;
