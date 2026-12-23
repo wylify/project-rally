@@ -83,7 +83,11 @@ export function addSkins(g: THREE.Object3D, env: SiteEnv, skin: Skin, decals: Sk
   const m = siteMaterials(env);
   for (const [s, mat] of [[skin, m.skin], [decals, m.decal]] as const) {
     const geo = s.geometry();
-    if (geo) g.add(new THREE.Mesh(geo, mat));
+    if (!geo) continue;
+    const mesh = new THREE.Mesh(geo, mat);
+    // After the pools of lamplight on the ground (sitePaving.ts), which would else shine through the foot of a wall.
+    mesh.renderOrder = 1;
+    g.add(mesh);
   }
   return skin.triangles + decals.triangles;
 }

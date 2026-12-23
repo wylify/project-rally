@@ -422,27 +422,25 @@ const carUniforms = Object.fromEntries((['uHeadPos', 'uHeadDir', 'uHeadSide', 'u
  * car's lights already. `color` is how much light it adds, in lots of the night
  * sky's own; the shader works out what share of the light on the spot is the
  * sky's, so headlights and tail lamps are added to and never multiplied. Close
- * to a lot of other light it adds less. Gone in the distance. Beyond the walls
- * of a building (`aOut` under 0: inside it) there is none.
+ * to a lot of other light it adds less. Gone in the distance.
  */
 export function lampMaterial(): THREE.ShaderMaterial {
   lampMat ??= new THREE.ShaderMaterial({
     uniforms: { ...carUniforms, uSunDir: retroUniforms.uSunDir, uAmbient: retroUniforms.uAmbient },
-    vertexShader: 'attribute vec3 color; attribute float aOut; attribute float aRim; varying vec3 vC; varying float vRim; varying float vD; varying float vOut; varying vec3 vWorld; void main() { vC = color; vOut = aOut; vRim = aRim; vWorld = (modelMatrix * vec4(position, 1.0)).xyz; vec4 p = viewMatrix * vec4(vWorld, 1.0); vD = -p.z; gl_Position = projectionMatrix * p; }',
+    vertexShader: 'attribute vec3 color; attribute float aRim; varying vec3 vC; varying float vRim; varying float vD; varying vec3 vWorld; void main() { vC = color; vRim = aRim; vWorld = (modelMatrix * vec4(position, 1.0)).xyz; vec4 p = viewMatrix * vec4(vWorld, 1.0); vD = -p.z; gl_Position = projectionMatrix * p; }',
     fragmentShader: /* glsl */ `
       uniform vec3 uSunColor;
       uniform vec3 uSunDir;
       uniform vec3 uAmbient;
       varying vec3 vC;
       varying float vD;
-      varying float vOut;
       varying vec3 vWorld;
       varying float vRim;
       ${carLights}
       ${roadRim}
       void main() {
         // (Seen from below it would shine through the edge of the deck it lies on.)
-        if (vOut < 0.0 || cameraPosition.y < vWorld.y) discard;
+        if (cameraPosition.y < vWorld.y) discard;
         // Through the road's broken edge the hall's floor shows, which has its light already: none on the loose stones.
         float loose = vRim < 0.4 ? roadRim(vWorld.xz, vRim - 0.02) : 0.0;
         if (loose < 0.0 || loose > 0.6) discard;
@@ -538,10 +536,7 @@ export function shadeRibbon(rows: Shade[][], env: SiteEnv, light: (q: V, n: V) =
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  if (env.night) {
-    g.setAttribute('aOut', new THREE.BufferAttribute(new Float32Array(rim.length).fill(1), 1));
-    g.setAttribute('aRim', new THREE.Float32BufferAttribute(rim, 1));
-  }
+  if (env.night) g.setAttribute('aRim', new THREE.Float32BufferAttribute(rim, 1));
   g.setIndex(idx);
   g.computeBoundingSphere();
   shadeMat ??= new THREE.ShaderMaterial({

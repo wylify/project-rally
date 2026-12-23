@@ -14,6 +14,8 @@ import type { SiteEnv } from './siteKit';
 import { OPEN, toLocal, toWorldAt } from './sites';
 import type { SitePlan } from './sites';
 import type { Stage } from './stage';
+import { without } from './sunPatches';
+import type { P2 } from './siteKitPlan';
 import { hash, makeCanvas, paint, pfbm, sized, wrapped } from './textures';
 
 /** Metres the paving picture covers, and the size of its cells. */
@@ -446,44 +448,57 @@ export function addPaving(root: THREE.Object3D, stage: Stage, s: SitePlan, env: 
 }
 
 // ---------------------------------------------------------------- lamplight
+let poolMat: THREE.ShaderMaterial | null = null;
+
 /** Pools of light on the ground: x, y, z, radius, colour (the cube of 1 + c times the night's own light), none of it
- *  inside `walls`. One draw call, after everything solid. */
+ *  inside `walls`. One draw call. */
 export function lampPools(list: { x: number; y: number; z: number; r: number; c: [number, number, number] }[], walls: { x: number; z: number; rot: number; w: number; d: number }[]): THREE.Mesh | null {
   if (!list.length) return null;
   const pos: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
-  const out: number[] = [];
   const SEG = 20;
   const rings = [[0, 1], [0.15, 0.92], [0.3, 0.72], [0.46, 0.48], [0.62, 0.26], [0.81, 0.1], [1, 0]];
-  /** How far (x, z) is outside every building (under 0: in one). Their insides have their own light. */
-  const outside = (x: number, z: number) => Math.min(9, ...walls.map((b) => {
-    const p = toLocal(b, x, z);
-    return Math.max(Math.abs(p.x) - b.w / 2, Math.abs(p.z) - b.d / 2) + 0.15;
-  }));
-  for (const l of list.flatMap((q) => Array.from({ length: LAMP_LAYERS }, () => q))) {
-    const o = pos.length / 3;
-    for (const [f, k] of rings)
-      for (let i = 0; i < SEG; i++) {
-        const a = (i / SEG) * Math.PI * 2;
-        pos.push(l.x + Math.cos(a) * f * l.r, l.y, l.z + Math.sin(a) * f * l.r);
-        for (const c of l.c) col.push((1 + c * k) ** 3 - 1);
-        out.push(outside(pos[pos.length - 3], pos[pos.length - 1]));
-      }
+  // Buildings are cut out, up to the middle of their walls: their insides have their own light.
+  const houses = walls.map((b) => ({ x: b.x, z: b.z, r: Math.hypot(b.w, b.d) / 2, pts: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]): P2 => {
+    const p = toWorldAt(b, u * (b.w / 2 - 0.2), v * (b.d / 2 - 0.2));
+    return [p.x, p.z];
+  }) }));
+  for (const l of list) {
+    const near = houses.filter((h) => Math.hypot(h.x - l.x, h.z - l.z) < h.r + l.r);
+    const at = (f: number, i: number): P2 => [l.x + Math.cos((i / SEG) * Math.PI * 2) * f * l.r, l.z + Math.sin((i / SEG) * Math.PI * 2) * f * l.r];
+    const first = idx.length;
     for (let j = 0; j + 1 < rings.length; j++)
       for (let i = 0; i < SEG; i++) {
-        const [a, b] = [o + j * SEG + i, o + j * SEG + ((i + 1) % SEG)];
-        idx.push(a, b, b + SEG, a, b + SEG, a + SEG);
+        const [[f0, k0], [f1, k1]] = [rings[j], rings[j + 1]];
+        const cell = j ? [at(f0, i), at(f0, i + 1), at(f1, i + 1), at(f1, i)] : [at(0, 0), at(f1, i + 1), at(f1, i)];
+        for (const poly of near.reduce((q, h) => without(q, h.pts), [cell])) {
+          const o = pos.length / 3;
+          for (const [x, z] of poly) {
+            const t = Math.min(1, Math.max(0, (Math.hypot(x - l.x, z - l.z) / l.r - f0) / (f1 - f0)));
+            pos.push(x, l.y, z);
+            for (const c of l.c) col.push((1 + c * (k0 + (k1 - k0) * t)) ** 3 - 1);
+          }
+          for (let q = 1; q + 1 < poly.length; q++) idx.push(o, o + q, o + q + 1);
+        }
       }
+    // (Laid on several times: a layer can at most double what it lies on.)
+    const tris = idx.slice(first);
+    for (let n = 1; n < LAMP_LAYERS; n++) idx.push(...tris);
   }
+  const count = pos.length / 3;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setAttribute('aOut', new THREE.Float32BufferAttribute(out, 1));
-  g.setAttribute('aRim', new THREE.BufferAttribute(new Float32Array(out.length).fill(0.5), 1));
+  g.setAttribute('aRim', new THREE.BufferAttribute(new Float32Array(count).fill(0.5), 1));
   g.setIndex(idx);
   g.computeBoundingSphere();
-  const m = new THREE.Mesh(g, lampMaterial());
-  m.renderOrder = 3;
+  // Among the solid things, between the ground and what stands on it: laid so far forward to lie on the ground, it would
+  // come through a wall it is just behind.
+  poolMat ??= lampMaterial().clone();
+  poolMat.uniforms = lampMaterial().uniforms;
+  poolMat.transparent = false;
+  const m = new THREE.Mesh(g, poolMat);
+  m.renderOrder = 0.5;
   return m;
 }
