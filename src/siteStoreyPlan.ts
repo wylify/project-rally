@@ -306,7 +306,9 @@ function lamps(p: SitePlan, levels: Level[]): void {
       for (let c = 0; c < nz; c++) {
         const [x, z] = [-b.w / 2 + (b.w * (a + 0.5)) / nx, -b.d / 2 + (b.d * (c + 0.5)) / nz];
         const [s, t] = p.across === 'x' ? [x, z] : [z, x];
-        const y = under ? l.top - 0.32 : Math.min(b.h - 0.9, l.y + 8.5);
+        // (Under a roof they hang over the deck there, if there is one.)
+        const deck = Math.max(l.y, ...b.decks.filter((d) => !under && onDeck(d, x, z, 0.4)).map((d) => Math.max(d.y0, d.y1)));
+        const y = under ? l.top - 0.32 : Math.min(b.h - 0.9, deck + 8.5);
         if (under ? overHole(b, i + 1, x, z, 0.5) : p.prof.some((g, j) => s >= Math.min(g.s0, g.s1) - 1e-6 && s <= Math.max(g.s0, g.s1) + 1e-6 && !g.face && p.cells[j][Math.max(0, Math.min(p.ts.length - 2, p.ts.findIndex((q) => q > t) - 1))] >= 2)) continue;
         if (inLanes(b, x, z, y - 0.15, y + 0.4, 0.5) || nearSpiral(b, x, z, y - 0.2, y + 0.3, 0.3)) continue;
         if (b.decks.some((d) => onDeck(d, x, z, 0.4) && Math.max(d.y0, d.y1) > y - 2.4 && Math.min(d.y0, d.y1) < y + 0.4)) continue;
@@ -327,15 +329,17 @@ function lamps(p: SitePlan, levels: Level[]): void {
         const t = gone / L;
         const y0 = a.y + (c.y - a.y) * t;
         const k = levelAt(b, y0);
-        if (Math.abs(levels[k].y - y0) > 0.3) continue;
+        // (They stand on the floor, also beside a low deck or the foot of a ramp.)
+        const base = levels[k].y;
+        if (y0 - base < -0.3 || y0 - base > 2.6) continue;
         const apart = levels[k].y < -0.5 ? 6.5 : b.look === 'ruin' ? 5 : 9.5;
         for (const e of [side, -side]) {
           const o = e * (a.half + (c.half - a.half) * t + 1);
           const [x, z] = [a.x + (c.x - a.x) * t + ((c.z - a.z) / L) * o, a.z + (c.z - a.z) * t - ((c.x - a.x) / L) * o];
           const y = Math.min(y0 + 4.9, levels[k].top - 0.45, b.h - 0.5);
-          if (Math.abs(x) > b.w / 2 - 0.9 || Math.abs(z) > b.d / 2 - 0.9 || inLanes(b, x, z, y0, y, 0.4) || overHole(b, k, x, z, 0.4) || nearSpiral(b, x, z, y0, y, 0.3) || p.hung!.some((q) => Math.hypot(q.x - x, q.z - z) < apart && q.level === k)) continue;
-          if (b.decks.some((d) => onDeck(d, x, z, 0.4) && Math.min(d.y0, d.y1) < y + 0.3 && Math.max(d.y0, d.y1) > y0 - 0.2) || p.inside.some((q) => q.solid && Math.hypot(q.x - x, q.z - z) < Math.min(q.w, q.d) / 2 + 0.4 && Math.abs(q.y - y0) < 1)) continue;
-          p.hung!.push({ x, y, z, top: y0, level: k, pole: true });
+          if (Math.abs(x) > b.w / 2 - 0.9 || Math.abs(z) > b.d / 2 - 0.9 || inLanes(b, x, z, base, y, 0.4) || overHole(b, k, x, z, 0.4) || nearSpiral(b, x, z, base, y, 0.3) || p.hung!.some((q) => Math.hypot(q.x - x, q.z - z) < apart && q.level === k)) continue;
+          if (b.decks.some((d) => onDeck(d, x, z, 0.4) && Math.min(d.y0, d.y1) < y + 0.3 && Math.max(d.y0, d.y1) > base - 0.2) || p.inside.some((q) => q.solid && Math.hypot(q.x - x, q.z - z) < Math.min(q.w, q.d) / 2 + 0.4 && Math.abs(q.y - base) < 1)) continue;
+          p.hung!.push({ x, y, z, top: base, level: k, pole: true });
           side = -e;
           break;
         }
