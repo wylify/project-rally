@@ -12,6 +12,7 @@ import { ST } from './siteTiles';
 import { shade } from './siteSkin';
 import type { Skin, V } from './siteSkin';
 import type { SiteLoose, SiteMarker } from './siteTypes';
+import { QUAY_FAR, QUAY_PIECES } from './siteKitHarborQuay';
 
 // Light things: a bump and a rattle, hardly any speed (share lost = 1.3 m / (car + m)).
 registerKnockKind('worksCone', { r: 0.24, h: 0.75, mass: 3, fling: 1.25, boom: 0.6 });
@@ -121,6 +122,16 @@ export function markerPieces(m: SiteMarker, style: { care: number; seed: number;
         for (const q of spaced([a, b], L / n, false)) pieces.push({ k: 'berm', x: q.p[0], y: q.p[1], z: q.p[2], rot: q.rot + Math.PI / 2, w: L / n + 0.3, h: 1.05, d: 2.3, hex: style.stone ?? 0xa89a84, seed: Math.round(((b[1] - a[1]) / n) * 1000) });
       }
       break;
+    case 'chain':
+    case 'kerb':
+      for (let i = 1; i < m.pts.length; i++) {
+        const [a, b] = [m.pts[i - 1], m.pts[i]];
+        const L = Math.hypot(b[0] - a[0], b[2] - a[2]);
+        if (L < 0.05) continue;
+        const n = Math.max(1, Math.round(L / (m.kind === 'chain' ? 3.2 : 4)));
+        for (const q of spaced([a, b], L / n, false)) put(m.kind, q.p, q.rot + Math.PI / 2, L / n, m.kind === 'chain' ? 0.8 : 0.5, 0.45, 0);
+      }
+      break;
     case 'board': {
       const [a, b] = [m.pts[0], m.pts[m.pts.length - 1]];
       const L = Math.hypot(b[0] - a[0], b[2] - a[2]);
@@ -207,7 +218,7 @@ export function loosePieces(l: SiteLoose): WorksPiece[] {
 /** The car's obstacles among them: one box a stretch, in the works' frame. */
 export function markerSolids(m: SiteMarker): SiteSolid[] {
   if (!m.solid) return [];
-  const [half, h] = ({ concrete: [0.3, 0.92], rail: [0.14, 0.84], tires: [0.36, 0.84], plastic: [0.23, 0.95], board: [0.2, 1.7], cones: [0.2, 0.7], tape: [0.05, 1], berm: [0.55, 0.95] } as const)[m.kind];
+  const [half, h] = ({ concrete: [0.3, 0.92], rail: [0.14, 0.84], tires: [0.36, 0.84], plastic: [0.23, 0.95], board: [0.2, 1.7], cones: [0.2, 0.7], tape: [0.05, 1], berm: [0.55, 0.95], chain: [0.12, 0.8], kerb: [0.24, 0.5] } as const)[m.kind];
   const out: SiteSolid[] = [];
   for (let i = 1; i < m.pts.length; i++) {
     const [a, b] = [m.pts[i - 1], m.pts[i]];
@@ -401,6 +412,7 @@ const PIECES: Record<string, Draw> = {
   },
 };
 PIECES['panel-top'] = PIECES.panel;
+Object.assign(PIECES, QUAY_PIECES);
 PIECES.railing = (sk, _d, p) => {
   const dy = p.seed / 1000;
   const c = (x: number, y: number): V => [x, y + (dy * x) / p.w, 0];
@@ -412,6 +424,7 @@ PIECES.railing = (sk, _d, p) => {
 
 /** The same from afar: a box or two of its colour. */
 export function drawFar(sk: Skin, p: WorksPiece): void {
+  if (QUAY_FAR[p.k]) return QUAY_FAR[p.k](sk, p);
   const hex = { concrete: p.hex || 0xaaa69a, rail: 0xa8aeae, tires: 0x343436, board: p.hex, cone: 0xe85a1c, berm: shade(p.hex, 0.95) }[p.k] ?? p.hex;
   const y = p.k === 'rail' || p.k === 'railing' || p.k === 'board' ? p.h * 0.5 : 0;
   sk.at(p.x, p.y, p.z, p.rot);

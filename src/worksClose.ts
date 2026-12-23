@@ -22,6 +22,7 @@ import type { LaidPit } from './worksPitLay';
 import { wayTime } from './worksRoute';
 import type { Way } from './worksRoute';
 import { LANE, fill, stock } from './worksSpaces';
+import { harborSolids } from './worksHarborGoods';
 
 /** Seconds a way past the markers may save before it is shut. */
 const SAVES = 1.7;
@@ -136,6 +137,8 @@ function clearWay(L: Lay, way: Way, on: number[], H: number[]): void {
     if (!g.solid) return true;
     // (A crane over a yard stands on its two sides only.)
     if (g.k === 'gantry') return [-1, 1].every((u) => free({ ...g, ...toWorldAt(g, (u * g.w) / 2, 0), w: 1.2 }, 0, 0.2));
+    const own = harborSolids(g);
+    if (own) return own.every((q) => free({ ...g, ...toWorldAt(g, q.u, q.v), w: q.hw * 2, d: q.hd * 2 }, 0, 0.1));
     return free(g, roundness(g.k));
   });
   L.props = L.props.filter((q) => q.kind === 'pipe' || q.kind === 'bridge' || free(q, roundness(q.kind)));
@@ -275,6 +278,8 @@ function sides(L: Lay, near: Near, H: number[], ports: { x: number; z: number }[
             what = a === b ? 'open' : b - a === 1 && port && Math.hypot(port.x - e.x, port.z - e.z) < 13 ? 'open' : 'divide';
           }
           if (p.closed && what === 'none') what = null;
+          // (The quay's edge sees to itself.)
+          if (what === 'none' && L.wets.some((o) => { const l = toLocal(o, e.x, e.z); return Math.abs(l.x) < o.hw && Math.abs(l.z) < o.hd; })) what = null;
         }
         if (what && run && run.what === what && run.q === q) run.t1 = t + half / n;
         else {
@@ -618,7 +623,7 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
       const q = L.at(u, v);
       const y = padY(L.pads[b.p], H, b.x, b.z);
       if (near.gap(q.x, q.z, y, 4.6).d < 2.6 || [...L.goods, ...L.props, ...L.machines, ...L.loose].some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 2.4 + ('w' in o ? Math.hypot(o.w, o.d) / 2 : 1))) continue;
-      L.machine(k.kind === 'steelworks' ? pick(['sparks', 'pour', 'press', 'sparks'] as const, r()) : pick(['press', 'fan', 'steam', 'sparks'] as const, r()), u, v, 2, 2, 3);
+      L.machine(k.kind === 'steelworks' || k.kind === 'drydock' ? pick(['sparks', 'pour', 'press', 'sparks'] as const, r()) : pick(['press', 'fan', 'steam', 'sparks'] as const, r()), u, v, 2, 2, 3);
       i++;
     }
   }

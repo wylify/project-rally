@@ -51,7 +51,7 @@ import type { CityPlan } from './cityBlocks';
 import { Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
 import type { DeckLayer } from './expressway';
 import { OPEN, SITE_KINDS, boundsOf, fromSite, layOn, outside, overAt, placeSite, planSite, scheduleSites, settleSite, shiftSite, siteAt, toLocal, toWorldAt } from './sites';
-import type { SitePlan, SiteRect, SiteSchedule } from './sites';
+import type { SiteOptions, SitePlan, SiteRect, SiteSchedule } from './sites';
 import { postColliders, siteColliders } from './siteSolids';
 import { spansOf } from './worksSpans';
 import type { SiteKind } from './siteTypes';
@@ -60,7 +60,11 @@ import { WorksCut } from './worksCut';
 import { FloorSurfaces } from './worksFloors';
 import { softened } from './worksGround';
 import type { Cliff, SoftLand } from './worksGround';
+import { HARBOR } from './worksHarborKinds';
+import { HarborWater } from './worksHarborWater';
+import { shoreRun } from './worksHarborSite';
 import { planWorks } from './worksPlan';
+import type { Works } from './worksPlan';
 import { SampleIndex } from './worksProgress';
 import { placeSurfaces } from './industrySurfaces';
 import { dressService, endsHeight, junctionHeights, onJunctionOf, padWeight } from './ends';
@@ -1004,12 +1008,15 @@ export class Stage implements Track {
         const d = S[k].yIn - S[k - 1].yOut;
         const over = Math.abs(d) - most;
         if (over <= 0) continue;
-        shiftSite(S[k], (-Math.sign(d) * over) / 2);
-        shiftSite(S[k - 1], (Math.sign(d) * over) / 2);
+        // (A quay stays where it is over the sea: the other one comes to it.)
+        const [m, l] = [S[k].harbor ? 0 : S[k - 1].harbor ? 1 : 0.5, S[k - 1].harbor ? 0 : S[k].harbor ? 1 : 0.5];
+        shiftSite(S[k], -Math.sign(d) * over * m);
+        shiftSite(S[k - 1], Math.sign(d) * over * l);
       }
     this.softs = S.map((s) => s.soft);
     for (const s of S) this.raiseCliff(s);
     for (const s of S) settleSite(s, (x, z) => this.softLand(x, z), s.pit ? this.awayFrom(s) : undefined);
+    for (const s of S) if (s.harbor) this.waters.push((s.water = new HarborWater(s.harbor, this.awayFrom(s), s.seed)));
     const cut = new WorksCut(S.flatMap((s) => s.works.areas));
     this.worksCut = cut.none ? null : cut;
     // Built up as it is on them, nothing else is planned there. (Neither open land, where power lines
@@ -1025,7 +1032,7 @@ export class Stage implements Track {
   /** A rock face behind some of the works, where no road is in its way. */
   private raiseCliff(s: SitePlan): void {
     const r = stream(s.seed, 0x4e14);
-    if (s.pit || !s.soft || (this.schedule?.hilly ?? 0) < 0.22 || r() > (s.hills ? 0.62 : 0.4)) return;
+    if (s.pit || s.harbor || !s.soft || (this.schedule?.hilly ?? 0) < 0.22 || r() > (s.hills ? 0.62 : 0.4)) return;
     const c = s.claim;
     let best: Cliff | null = null;
     let most = 0;
@@ -1108,7 +1115,15 @@ export class Stage implements Track {
 
   /** Dug below the water's level, and kept dry: no lake or sea there. */
   dryPit(x: number, z: number): boolean {
-    return this.sites.length > 0 && this.pitAt(x, z, 0.05) !== null;
+    return this.sites.length > 0 && (this.pitAt(x, z, 0.05) !== null || this.waters.some((w) => w.dry(x, z)));
+  }
+
+  /** The sea before the harbor works. */
+  private readonly waters: HarborWater[] = [];
+
+  /** Is this within a harbor works or its water (grown by `pad` m)? The open shore's own things keep off. */
+  harborAt(x: number, z: number, pad = 0): boolean {
+    return this.waters.some((w) => w.has(x, z, pad));
   }
 
   /** The cells of quarries that lie below the water's level: [x0, x1, z], one CELL deep, by rows. The water is not drawn over them. */
@@ -1116,6 +1131,7 @@ export class Stage implements Track {
     const out: [number, number, number][] = [];
     const water = this.waterLevel;
     if (water === null) return out;
+    for (const w of this.waters) out.push(...w.rows(this.ox, this.oz));
     for (const { field: f } of this.sites) {
       if (!f) continue;
       const low = (i: number, j: number) => this.groundAt(f.x0 + i * CELL, f.z0 + j * CELL) < water + 0.1;
@@ -2134,12 +2150,92 @@ export class Stage implements Track {
     let siteDue = plan?.sites.length ? 80 + plan.gaps[0] : Infinity;
     let siteTries = 0;
     let siteSum = 0;
+    /** Is there room for a works laid out so from here on, and a way on beyond it? `atSea`: it makes its own shore. */
+    const siteFits = (w: Works, start: number, rects: SiteRect[], claim: SiteRect, atSea = false): boolean => {
+      const f = { x, z, rot: h };
+      const m = w.way.xs.length - 1;
+      const out = toWorldAt(f, w.way.xs[m], w.way.zs[m]);
+      const oh = w.way.heads[m] + h;
+      const there = (q: SiteRect): SiteRect => ({ ...q, ...toWorldAt(f, q.x, q.z), rot: q.rot + h });
+      const rough = { a: start, b: start + m, claim: there(claim), rects: rects.map(there) };
+      for (const q of rough.rects) {
+        const reach = Math.hypot(q.hw, q.hd);
+        for (const e of this.sites) if (fromSite(e, q.x, q.z, reach + 45) < reach + 45) return false;
+        if (coast && !atSea)
+          for (const a of [-1, 0, 1]) for (const e of [-1, 0, 1]) {
+            const [c, n] = [Math.cos(q.rot), Math.sin(q.rot)];
+            if (coast.inland(q.x + a * q.hw * c + e * q.hd * n, q.z - a * q.hw * n + e * q.hd * c) < SHORE_KEEP + 3) return false;
+          }
+      }
+      for (let k = 0; k < start; k += 3) if (this.crowdsSite(xs[k], zs[k], k, [rough])) return false;
+      // Room to go on beyond it, and a way on from there to open land.
+      const free = (px: number, pz: number) => !blocked(px, pz, start + 100000) && fromSite(rough, px, pz, 30) >= 30;
+      for (let d = 10; d <= 90; d += 10) {
+        const [px, pz] = [out.x + Math.sin(oh) * d, out.z + Math.cos(oh) * d];
+        if (blocked(px, pz, start + 100000) || this.crowdsSite(px, pz, start + m + d, [rough])) return false;
+      }
+      const [ex, ez] = [out.x + Math.sin(oh) * 90, out.z + Math.cos(oh) * 90];
+      return [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2].some((e) => {
+        const g = oh + e;
+        if (Math.abs(Math.atan2(Math.sin(g - meanDir), Math.cos(g - meanDir))) > (siteTries > 20 ? 2.6 : 1.7)) return false;
+        for (let d = 15; d <= 380; d += 15) if (!free(ex + Math.sin(g) * d, ez + Math.cos(g) * d)) return false;
+        return true;
+      });
+    };
+    /** Works `own` becomes the road from sample `start` on. */
+    const takeSite = (own: SitePlan, start: number): void => {
+      const m = own.xs.length - 1;
+      const s = placeSite(own, start, x, z, h);
+      for (let k = 0; k <= m; k++) push(s.xs[k], s.zs[k], s.heads[k]);
+      h = s.heads[m];
+      x = s.xs[m] + Math.sin(h);
+      z = s.zs[m] + Math.cos(h);
+      this.sites.push(s);
+      this.notes.push(...s.notes);
+    };
+    /** A works at the water: the road up to it, and all of it. */
+    const layAtShore = (kind: SiteKind, o: SiteOptions): boolean => {
+      const saved = { len: xs.length, x, z, h, notes: this.notes.length };
+      const back = (): false => {
+        popTo(saved.len);
+        ({ x, z, h } = saved);
+        this.notes.length = saved.notes;
+        return false;
+      };
+      const len = siteTries > 9 ? Math.max(kind === 'brickquay' ? 460 : 560, Math.round(o.len * (siteTries > 22 ? 0.6 : 0.8))) : o.len;
+      const q = stream(o.seed, 0x54e + siteTries);
+      const run = shoreRun(coast!, kind, x, z, h, len * 0.62, q());
+      if (!run) return false;
+      for (const l of run.legs) {
+        if (Math.abs(l.turn) > 0.18) this.notes.push({ index: xs.length, dir: l.turn > 0 ? -1 : 1, severity: 3, length: l.len });
+        for (let i = 0; i < l.len; i++) {
+          if (i % 3 === 0 && blocked(x, z, xs.length)) return back();
+          push(x, z, h);
+          h += l.turn / l.len;
+          x += Math.sin(h);
+          z += Math.cos(h);
+        }
+      }
+      const start = xs.length;
+      const v: SiteOptions = { ...o, len, hills: false, seed: o.seed + (siteTries >> 2) + this.worksTry * 101, mirror: coast!.side === 1, shore: run.shore };
+      const w = planWorks({ kind, ...v });
+      if (!w || !siteFits(w, start, w.core, boundsOf(w.core), true)) return back();
+      const own = planSite(kind, v)!;
+      if ((own.past.open.length && siteTries < 24) || !siteFits(w, start, own.rects, own.claim, true)) return back();
+      takeSite(own, start);
+      return true;
+    };
     /** Site number `nextSite` from here on. False if nothing of it fits. */
     const layPlannedSite = (): boolean => {
       const { o } = plan!.sites[nextSite];
       let { kind } = plan!.sites[nextSite];
       // (One between them found no room: two of a kind would follow each other.)
       if (!spec.works && this.sites.at(-1)?.kind === kind) kind = SITE_KINDS[this.biome.id].map(([k]) => k).find((k) => k !== kind && k !== 'quarry' && k !== plan!.sites[nextSite + 1]?.kind) ?? kind;
+      // (At the water only where there is a shore, and the road brought alongside it.)
+      if (HARBOR.has(kind)) {
+        if (coast && onShore() && !reversed) return layAtShore(kind, o);
+        kind = SITE_KINDS[this.biome.id].map(([k]) => k).find((k) => !HARBOR.has(k) && k !== 'quarry' && k !== this.sites.at(-1)?.kind)!;
+      }
       const start = xs.length;
       // The way it was planned, turned over, and (where it stays stuck) the short version.
       const again = { ...o, seed: o.seed + (siteTries >> 2) + this.worksTry * 101, len: siteTries > 9 ? Math.max(260, Math.round(o.len * (siteTries > 22 ? 0.45 : 0.65))) : o.len };
@@ -2162,49 +2258,12 @@ export class Stage implements Track {
         const w = planWorks({ kind, ...v });
         if (!w) continue;
         // (Its ground first; all the rest of it only where that fits.)
-        const f = { x, z, rot: h };
-        const m = w.way.xs.length - 1;
-        const out = toWorldAt(f, w.way.xs[m], w.way.zs[m]);
-        const oh = w.way.heads[m] + h;
-        const fits = (rects: SiteRect[], claim: SiteRect): boolean => {
-          const there = (q: SiteRect): SiteRect => ({ ...q, ...toWorldAt(f, q.x, q.z), rot: q.rot + h });
-          const rough = { a: start, b: start + m, claim: there(claim), rects: rects.map(there) };
-          for (const q of rough.rects) {
-            const reach = Math.hypot(q.hw, q.hd);
-            for (const e of this.sites) if (fromSite(e, q.x, q.z, reach + 45) < reach + 45) return false;
-            if (coast)
-              for (const a of [-1, 0, 1]) for (const e of [-1, 0, 1]) {
-                const [c, n] = [Math.cos(q.rot), Math.sin(q.rot)];
-                if (coast.inland(q.x + a * q.hw * c + e * q.hd * n, q.z - a * q.hw * n + e * q.hd * c) < SHORE_KEEP + 3) return false;
-              }
-          }
-          for (let k = 0; k < start; k += 3) if (this.crowdsSite(xs[k], zs[k], k, [rough])) return false;
-          // Room to go on beyond it, and a way on from there to open land.
-          const free = (px: number, pz: number) => !blocked(px, pz, start + 100000) && fromSite(rough, px, pz, 30) >= 30;
-          for (let d = 10; d <= 90; d += 10) {
-            const [px, pz] = [out.x + Math.sin(oh) * d, out.z + Math.cos(oh) * d];
-            if (blocked(px, pz, start + 100000) || this.crowdsSite(px, pz, start + m + d, [rough])) return false;
-          }
-          const [ex, ez] = [out.x + Math.sin(oh) * 90, out.z + Math.cos(oh) * 90];
-          return [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2].some((e) => {
-            const g = oh + e;
-            if (Math.abs(Math.atan2(Math.sin(g - meanDir), Math.cos(g - meanDir))) > (siteTries > 20 ? 2.6 : 1.7)) return false;
-            for (let d = 15; d <= 380; d += 15) if (!free(ex + Math.sin(g) * d, ez + Math.cos(g) * d)) return false;
-            return true;
-          });
-        };
-        if (!fits(w.core, boundsOf(w.core))) continue;
+        if (!siteFits(w, start, w.core, boundsOf(w.core))) continue;
         const own = planSite(kind, v)!;
         // (With a way past the markers that nothing would shut: another one.)
         if (own.past?.open.length && siteTries < 24) continue;
-        if (!fits(own.rects, own.claim)) continue;
-        const s = placeSite(own, start, x, z, h);
-        for (let k = 0; k <= m; k++) push(s.xs[k], s.zs[k], s.heads[k]);
-        h = s.heads[m];
-        x = s.xs[m] + Math.sin(h);
-        z = s.zs[m] + Math.cos(h);
-        this.sites.push(s);
-        this.notes.push(...s.notes);
+        if (!siteFits(w, start, own.rects, own.claim)) continue;
+        takeSite(own, start);
         return true;
       }
       return false;
@@ -3436,8 +3495,13 @@ export class Stage implements Track {
     const h = this.sites.length ? this.softLand(x, z) : this.landRaw(x, z);
     for (const s of this.sites) {
       const y = s.land?.ground(x, z, h) ?? h;
-      if (y !== h) return y;
+      if (y !== h) return this.seaBed(x, z, y);
     }
+    return this.seaBed(x, z, h);
+  }
+
+  private seaBed(x: number, z: number, h: number): number {
+    for (const w of this.waters) h = w.ground(x, z, h);
     return h;
   }
 
@@ -4074,6 +4138,7 @@ export class Stage implements Track {
           if (y < Infinity) t = y;
           else if (n >= site.a + site.gates[0] && n <= site.a + site.gates[1]) t = this.terrainRaw(x, z);
         }
+        if (this.waters.length) t = this.seaBed(x, z, t);
         // The creeks of the fords (not across some other part of the road).
         for (const f of this.fords) {
           if (n >= 0 && Math.abs(n - f.i) > 60 && this.dist[idx] < 20) continue;
@@ -5295,7 +5360,7 @@ export class Stage implements Track {
     let best = -Infinity;
     for (let i = Math.round(this.length * 0.35); i < this.finishIndex; i += 25) {
       const p = shoreAt(i, 9);
-      if (this.clearance(p.x, p.z) < 18 || !this.dryAt(p.x, p.z)) continue;
+      if (this.clearance(p.x, p.z) < 18 || !this.dryAt(p.x, p.z) || this.harborAt(p.x, p.z, 30)) continue;
       const score = this.groundAt(p.x, p.z) - coast.inland(this.xs[i], this.zs[i]) * 0.2;
       if (score > best) {
         best = score;
@@ -5310,7 +5375,7 @@ export class Stage implements Track {
       for (let k = 0; k < count; k++) {
         const j = clamp(i + Math.round((rng() - 0.5) * 50), 0, this.length - 1);
         const p = shoreAt(j, 6 + rng() * 14);
-        if (this.clearance(p.x, p.z) < 7 || !this.freeSpot(p.x, p.z, 1.5) || this.groundAt(p.x, p.z) < SEA_LEVEL + 0.25) continue;
+        if (this.clearance(p.x, p.z) < 7 || this.harborAt(p.x, p.z, 20) || !this.freeSpot(p.x, p.z, 1.5) || this.groundAt(p.x, p.z) < SEA_LEVEL + 0.25) continue;
         this.props.push({ kind: 'umbrella', ...p, rot: rng() * 6.28, seed: Math.floor(rng() * 1e6) });
         this.addObstacle({ ...p, r: 0.15, kind: 'post', scale: 1 });
       }

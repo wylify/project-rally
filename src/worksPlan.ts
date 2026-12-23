@@ -20,6 +20,8 @@ import type { Way } from './worksRoute';
 import { SPACES, fill } from './worksSpaces';
 import type { SiteRect } from './sites';
 import type { SiteKind } from './siteTypes';
+import { planHarbor } from './worksHarborPlan';
+import type { HarborPlace } from './worksHarborWater';
 
 /** Road outside the gates that still belongs to the works (m). */
 export const LEAD = 22;
@@ -38,6 +40,8 @@ export interface WorksBrief {
   others?: readonly (readonly string[])[];
   /** On hilly ground: many terraces, streets climbing from one to the next. */
   hills?: boolean;
+  /** At the water: metres from the way in to the shore (worksHarbor.ts). */
+  shore?: number;
 }
 
 /** How much of two works is the same spaces, 0 to 1. */
@@ -64,6 +68,8 @@ export interface Layout {
   score: number;
   /** A quarry's pit. */
   pit?: LaidPit;
+  /** The water of a works by the sea. */
+  harbor?: HarborPlace;
 }
 
 export interface Works extends Layout {
@@ -396,7 +402,7 @@ const made = new Map<string, Works | null>();
 /** The works of a brief. The same brief always gives the same works; null where none was found (hardly ever). */
 export function planWorks(b: WorksBrief): Works | null {
   const others = b.others ?? [];
-  const key = `${b.kind} ${b.seed} ${Math.round(b.len)} ${b.mirror ? 1 : 0}${b.hills ? 'h' : ''} ${others.map((o) => o.join(' ')).join('|')}`;
+  const key = `${b.kind} ${b.seed} ${Math.round(b.len)} ${b.mirror ? 1 : 0}${b.hills ? 'h' : ''}${b.shore ? `s${b.shore}` : ''} ${others.map((o) => o.join(' ')).join('|')}`;
   if (made.has(key)) return made.get(key)!;
   const k = KINDS[b.kind];
   if (!k) throw new Error(`No works of kind ${b.kind} yet`);
@@ -411,7 +417,10 @@ export function planWorks(b: WorksBrief): Works | null {
   const luck = b.len < 700 ? 3.4 : b.hills ? 1.4 : 0.8;
   // (Tries go on while the best one has too much of another works on the stage.)
   const sort = r();
-  if (k.digs)
+  const atSea = planHarbor(k, b, known, { begin, freeOut, wayOut });
+  if (atSea) best = atSea;
+  else if (atSea === null) best = null;
+  else if (k.digs)
     for (let i = 0; i < 40 && found < 2; i++) {
       // (Which kind it is, is settled first: else the easiest one to lay out would win. After many tries any will do.)
       const l = quarry(k, Math.floor(r() * 2 ** 31), b.len, b.mirror ? -1 : 1, i < 8 ? sort : 0);
@@ -431,7 +440,7 @@ export function planWorks(b: WorksBrief): Works | null {
   if (best) {
     const { L, way, pit } = best;
     let closed: Closed | null = null;
-    const core = [...L.pads.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.hw, hd: q.hd })), ...L.buildings.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.w / 2, hd: q.d / 2 })), ...(pit?.strips ?? [])];
+    const core = [...L.pads.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.hw, hd: q.hd })), ...L.buildings.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.w / 2, hd: q.d / 2 })), ...(pit?.strips ?? []), ...(best.harbor ? [...best.harbor.wets, ...best.harbor.docks] : [])];
     out = {
       ...best,
       brief: b,

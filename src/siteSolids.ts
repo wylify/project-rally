@@ -8,6 +8,7 @@ import { machineSolids } from './siteMachines';
 import type { Post } from './worksSpans';
 import type { SiteBuilding, SiteDoor, SiteMarker } from './siteTypes';
 import type { Lifted } from './worksGround';
+import { harborSolids } from './worksHarborGoods';
 
 /** Goods of the yard that are round heaps or drums. */
 const ROUND = new Set(['heap', 'sand', 'holder']);
@@ -55,7 +56,7 @@ export function wallPieces(b: SiteBuilding, side: 0 | 1 | 2 | 3): [number, numbe
 }
 
 /** Height and half thickness of a line of markers that stops a car (m). */
-const LINE: Partial<Record<SiteMarker['kind'], [number, number]>> = { concrete: [0.86, 0.26], rail: [0.95, 0.09], tires: [0.9, 0.34], board: [1.5, 0.08], plastic: [0.8, 0.22], berm: [0.95, 0.55] };
+const LINE: Partial<Record<SiteMarker['kind'], [number, number]>> = { concrete: [0.86, 0.26], rail: [0.95, 0.09], tires: [0.9, 0.34], board: [1.5, 0.08], plastic: [0.8, 0.22], berm: [0.95, 0.55], chain: [0.85, 0.12], kerb: [0.62, 0.24] };
 /** How far under its foot a thing on the ground still stops a car: ground is never quite even (m). */
 const ROOTS = 0.5;
 /** ...and a house, which may stand at the edge of its terrace, the bank going down beside it. */
@@ -83,7 +84,9 @@ export function siteColliders(s: Lifted, inner = true): Obstacle[] {
   for (const g of s.goods) {
     if (!g.solid) continue;
     const [y0, y1] = [g.y - ROOTS, g.y + g.h];
-    if (ROUND.has(g.k)) out.push({ x: g.x, z: g.z, r: (Math.max(g.w, g.d) / 2) * (g.k === 'holder' ? 1 : 0.85), kind: 'house', scale: 1, y0, y1 });
+    const own = harborSolids(g);
+    if (own) for (const q of own) boxed({ ...toWorldAt(g, q.u, q.v), rot: g.rot }, q.hw, q.hd, y0 + q.y0, g.y + q.y1);
+    else if (ROUND.has(g.k)) out.push({ x: g.x, z: g.z, r: (Math.max(g.w, g.d) / 2) * (g.k === 'holder' ? 1 : 0.85), kind: 'house', scale: 1, y0, y1 });
     else if (g.k === 'gantry') {
       // Only its two pairs of legs stand on the ground.
       for (const u of [-1, 1]) boxed({ ...toWorldAt(g, (u * g.w) / 2, 0), rot: g.rot }, 0.6, g.d / 2, y0, y1);

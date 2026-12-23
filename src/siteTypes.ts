@@ -15,7 +15,7 @@ export type SiteRoof = 'gable' | 'monitor' | 'saw' | 'flat';
 /** What a building is for: gives it its silhouette and what stands in it (siteTypeSpecs.ts). `look` still says what its walls are made of. */
 export type BuildingType =
   | 'steelworks' | 'foundry' | 'turbine' | 'boiler' | 'kiln' | 'silos' | 'mill' | 'glass' | 'sawmill' | 'warehouse' | 'crusher'
-  | 'brickworks' | 'scrap' | 'modern' | 'ruin' | 'quaystore' | 'fishhall' | 'grain' | 'boatshed';
+  | 'brickworks' | 'scrap' | 'modern' | 'ruin' | 'quaystore' | 'fishhall' | 'grain' | 'boatshed' | 'ferry' | 'boxhall';
 
 /** An opening in a wall. `side`: 0 front (+z), 1 right (+x), 2 back, 3 left; `at`: along that wall from its middle,
  *  toward the building's +x on sides 0 and 2, toward its +z on sides 1 and 3. */
@@ -149,11 +149,13 @@ export interface SiteStep {
   kind: 'wall' | 'bank' | 'rock';
   /** The side the ground lies lower on, +1 to the right going from its first point; left out: found out from the floors. */
   low?: 1 | -1;
+  /** The edge of a quay, its foot in the water: fenders and ladders, no railing. */
+  quay?: true;
 }
 
 /** What closes off or lines the way. `solid`: stops the car; the others tear or fly. */
 export interface SiteMarker {
-  kind: 'tape' | 'cones' | 'plastic' | 'concrete' | 'rail' | 'tires' | 'board' | 'berm';
+  kind: 'tape' | 'cones' | 'plastic' | 'concrete' | 'rail' | 'tires' | 'board' | 'berm' | 'chain' | 'kerb';
   pts: [number, number, number][];
   solid: boolean;
 }

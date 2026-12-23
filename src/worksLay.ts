@@ -111,7 +111,7 @@ export function odds<T>(list: readonly (readonly [T, number])[], q: number): T {
   return list[list.length - 1][0];
 }
 
-const LISTS = ['pts', 'pads', 'claims', 'floors', 'buildings', 'props', 'goods', 'markers', 'steps', 'loose', 'machines', 'spirals', 'calls', 'ties', 'digs', 'used', 'jumps', 'drops'] as const;
+const LISTS = ['pts', 'pads', 'claims', 'floors', 'buildings', 'props', 'goods', 'markers', 'steps', 'loose', 'machines', 'spirals', 'calls', 'ties', 'digs', 'used', 'jumps', 'drops', 'wets', 'docks'] as const;
 
 export class Lay {
   pts: (WayPt & { p: number })[] = [];
@@ -136,6 +136,11 @@ export class Lay {
   jumps: number[] = [];
   /** Where a car comes down: kept clear. */
   drops: SiteRect[] = [];
+  /** Water of a harbor's own, and docks pumped dry (worksHarbor.ts). */
+  wets: SiteRect[] = [];
+  docks: SiteRect[] = [];
+  /** The whole front: its middle on the quay's edge. */
+  quay: SiteRect | null = null;
   terraces = 1;
   /** How one comes in (worksPlan.ts `wayIn`). */
   gates = 'yard';
@@ -374,7 +379,7 @@ export class Lay {
 }
 
 /** Markers that stop a car. */
-export const HARD = new Set<SiteMarker['kind']>(['concrete', 'rail', 'tires', 'berm']);
+export const HARD = new Set<SiteMarker['kind']>(['concrete', 'rail', 'tires', 'berm', 'chain', 'kerb']);
 
 /** A slope eased in and out, as [share of the way, share of the height]. */
 export const EASE: [number, number][] = [[0, 0], [0.1, 0.035], [0.22, 0.14], [0.78, 0.86], [0.9, 0.965], [1, 1]];

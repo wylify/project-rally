@@ -943,6 +943,7 @@ export const trestles = (i: Item): number[] => {
 
 /** Everything of the building a car can reach that is not one of its walls or decks. */
 export function siteSolids(b: SiteBuilding): SiteSolid[] {
+  if (b.type === 'ferry' || b.type === 'boxhall') return [];
   const p = sitePlan(b);
   const [c, s] = [Math.cos(b.rot), Math.sin(b.rot)];
   const out: SiteSolid[] = [];

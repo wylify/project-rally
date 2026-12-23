@@ -32,6 +32,7 @@ import type { SiteGood } from './siteYard';
 import type { Stage } from './stage';
 import { WorksMesh, worksSample } from './siteWorksMesh';
 import { knock } from './knock';
+import { FAR_GOODS } from './worksHarborGoods';
 
 /** Side of a patch (m), and how far its fine part is drawn. */
 const PATCH = 120;
@@ -448,7 +449,7 @@ class Drawer {
     const f: Draw | undefined = GOODS[g.k];
     if (!f) return;
     // What stands low is only drawn from near.
-    const low = g.h < 2.8 && g.k !== 'wagon';
+    const low = g.h < 2.8 && g.k !== 'wagon' && !FAR_GOODS.has(g.k);
     const [sk, dec] = low ? [p.fine, p.fdec] : [p.sk, p.dec];
     this.at = g.y + 0.5;
     this.lit(g.x, g.z, sk, dec);

@@ -30,6 +30,7 @@ import type { LightAt, V } from './siteSkin';
 import { drawSpans, tunnelLight } from './siteSpans';
 import type { SiteBuilding, SiteWorks } from './siteTypes';
 import { inTunnel, spansOf } from './worksSpans';
+import { isShell, shellMesh } from './siteKitHarborShell';
 import type { Spans } from './worksSpans';
 
 /** Side of a patch (m), how far its near part shows, and its plain part. */
@@ -204,7 +205,7 @@ export class WorksMesh {
   private hall(b: SiteBuilding): SiteMesh {
     const had = this.made.get(b.id);
     if (had) return had;
-    const m = new SiteMesh(b, this.env, this.works.areas);
+    const m = isShell(b) ? shellMesh(b, this.env) : new SiteMesh(b, this.env, this.works.areas);
     this.made.set(b.id, m);
     this.halls.push(m);
     this.smoke.push(...m.smoke);
