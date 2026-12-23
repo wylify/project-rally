@@ -287,7 +287,7 @@ export function drawWear(g: Ground, wear: SiteWorks['wear'], o: { only?: (x: num
     if (o.only && !o.only((a.p[0] + b.p[0]) / 2, (a.p[2] + b.p[2]) / 2)) continue;
     const at = (q: typeof a, sd: number): V => [q.p[0] + q.s[0] * sd * half, q.p[1] + ROAD_LIFT + 0.018, q.p[2] + q.s[2] * sd * half];
     g.light = o.lightAt ?? null;
-    g.film([at(a, -1), at(a, 1), at(b, 1), at(b, -1)], [[-1, 0], [1, 0], [1, 0], [-1, 0]], FILM.WEAR, 0.75 * ((a.k + b.k) / 2), 0x1c1a18);
+    g.film([at(a, -1), at(a, 1), at(b, 1), at(b, -1)], [[-1, 0], [1, 0], [1, 0], [-1, 0]], FILM.WEAR, 0.52 * ((a.k + b.k) / 2), o.loose?.(...a.p) ? 0x3a2f22 : 0x1c1a18);
   }
   g.light = null;
 }

@@ -219,6 +219,13 @@ const vertex = /* glsl */ `
       world.y += sin(uTime * 6.7 + lp * 1.3) * flutter * 0.5;
       world.z += cos(uTime * 4.9 + lp * 0.8) * flutter;
     #endif
+    #ifdef FLUTTER
+      {
+        float q = world.x * 2.3 + world.z * 1.9;
+        float gust = 0.6 + 0.4 * sin(uTime * 0.9 + q * 0.05);
+        world.xyz += vec3(sin(uTime * 7.1 + q), 0.5 * sin(uTime * 9.3 + q * 1.7), cos(uTime * 6.3 + q * 1.3)) * 0.035 * gust;
+      }
+    #endif
     vWorld = world.xyz;
     vNormal = normalize(mat3(modelMatrix) * n);
     vec3 col = color;
@@ -763,6 +770,8 @@ export interface RetroOptions {
   foliage?: boolean;
   /** Sway amount; the geometry's local y is the height above the root. */
   wind?: number;
+  /** Barricade tape: shivers a few centimetres on the spot. */
+  flutter?: boolean;
   /** Terrain blend: uMap ground, map2 verge dirt, map3 rock, mix weights in `aMix`. */
   terrain?: { map2: THREE.Texture; map3: THREE.Texture };
   /** With `terrain`: snow and sand ground blended over uMap by the `aKind` weights. */
@@ -828,6 +837,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.alphaTest) defines.ALPHATEST = '';
   if (opts.foliage) defines.FOLIAGE = '';
   if (opts.wind) defines.WIND = '';
+  if (opts.flutter) defines.FLUTTER = '';
   if (opts.terrain) defines.TERRAIN = '';
   if (opts.terrain && opts.kinds) defines.KINDS = '';
   if (opts.water) defines.WATER = '';

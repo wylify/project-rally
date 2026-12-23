@@ -2,8 +2,10 @@
 // check script (scripts/kit-check.ts). Not used by the game.
 
 import { stream } from './noise';
+import { rectOf } from './siteLevels';
 import { TYPE_SHAPES } from './siteTypeSpecs';
-import type { BuildingLook, BuildingType, FloorKind, SiteBuilding, SiteDoor, SiteLane, SiteRoof } from './siteTypes';
+import { without } from './sunPatches';
+import type { BuildingLook, BuildingType, FloorKind, SiteArea, SiteBuilding, SiteDoor, SiteLane, SiteLoose, SiteMachine, SiteMarker, SiteRoof, SiteStep, SiteWorks } from './siteTypes';
 
 const door = (side: 0 | 1 | 2 | 3, at: number, w: number, h: number, road = false, y = 0): SiteDoor => ({ side, at, w, h, y, road });
 
@@ -126,9 +128,9 @@ export function deepHall(id = 0, type: BuildingType = 'mill', look: BuildingLook
   const [deep, up] = [5, 5.4];
   const p = (x: number, z: number, y: number) => ({ x, z, y, half });
   const s = { x: 8, z: -14, r: 8.5, half: 3.3, y0: -deep, y1: up, from: Math.PI / 2, turn: Math.PI * 3 };
-  const turning = Array.from({ length: 25 }, (_, k) => {
-    const a = s.from + (s.turn * k) / 24;
-    return p(s.x + Math.sin(a) * s.r, s.z + Math.cos(a) * s.r, s.y0 + ((s.y1 - s.y0) * k) / 24);
+  const turning = Array.from({ length: 49 }, (_, k) => {
+    const a = s.from + (s.turn * k) / 48;
+    return p(s.x + Math.sin(a) * s.r, s.z + Math.cos(a) * s.r, s.y0 + ((s.y1 - s.y0) * k) / 48);
   });
   const down: SiteLane = { pts: [p(-10, -32, 0), p(-10, -22, 0), p(-10, 10, -deep), p(-9, 16, -deep), p(-4, 20.5, -deep), p(3, 22, -deep), p(10, 20.5, -deep), p(15.3, 15, -deep), p(16.5, 8, -deep), p(16.5, -14, -deep)], top: 3.9 };
   return base(id, look, roof, 44, 64, 16, {
@@ -173,4 +175,55 @@ export function randomWorks(n: number, seed = 5): SiteBuilding[] {
     if (i % 5 === 3 && !F && b.h > 9.5) b.decks = [{ x: far, z: 0, w: 5, d: b.d - 6, y0: 4.9, y1: 4.9, rails: side > 0 ? 8 : 2 }];
     return b;
   });
+}
+
+/**
+ * A works made by hand, for the viewer and for trying things out: two terraces
+ * with a ramp, every kind of floor, marker, loose thing and machine, walls,
+ * a bank and a rock face, and three buildings (one with floors and a basement).
+ */
+export function sampleWorks(): { works: SiteWorks; buildings: SiteBuilding[] } {
+  const areas: SiteArea[] = [];
+  const rect = (x0: number, z0: number, x1: number, z1: number, y: number, kind: FloorKind, o: Partial<SiteArea> = {}) =>
+    areas.push({ id: areas.length, poly: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], y, gx: 0, gz: 0, kind, films: [], inside: -1, ...o });
+  const H = 3;
+  const kinds: FloorKind[] = ['slab', 'cobbles', 'tarmac', 'polished', 'plate', 'broken', 'cinder', 'gravel', 'dirt', 'sand', 'coal', 'grating'];
+  // The lower yard: strips of every floor side by side, fourteen metres each.
+  kinds.forEach((k, i) => rect(-84 + i * 14, -40, -70 + i * 14, 0, 0, k, { films: [{ kind: 'oil', x: -78 + i * 14, z: -10, r: 1.8, k: 0.8 }, { kind: 'water', x: -76 + i * 14, z: -22, r: 2.6, k: 0.8 }, { kind: 'dust', x: -79 + i * 14, z: -32, r: 3, k: 0.8 }] }));
+  rect(-84, 0, 85, 34, 0, 'slab', { films: [{ kind: 'oil', x: 4, z: 12, r: 2, k: 0.7 }, { kind: 'water', x: 30, z: 20, r: 3, k: 0.7 }] });
+  // Up the ramp to the upper one.
+  rect(-6, 34, 6, 64, 0, 'broken', { gz: H / 30 });
+  rect(-84, 34, -6, 120, H, 'cobbles');
+  rect(6, 34, 85, 120, H, 'tarmac');
+  rect(-6, 64, 6, 120, H, 'slab');
+  const steps: SiteStep[] = [
+    { pts: [[-84, 34], [-6, 34]], top: [H, H], foot: [0, 0], kind: 'wall' },
+    { pts: [[6, 34], [50, 34]], top: [H, H], foot: [0, 0], kind: 'bank' },
+    { pts: [[50, 34], [85, 34]], top: [H, H], foot: [0, 0], kind: 'rock' },
+    { pts: [[-6, 34], [-6, 64]], top: [H, H], foot: [0, H], kind: 'wall' },
+    { pts: [[6, 34], [6, 64]], top: [H, H], foot: [0, H], kind: 'wall' },
+  ];
+  const m = (kind: SiteMarker['kind'], pts: [number, number, number][]): SiteMarker => ({ kind, pts, solid: kind === 'concrete' || kind === 'rail' || kind === 'tires' });
+  const markers = [
+    m('tape', [[-60, 0, 6], [-44, 0, 8], [-30, 0, 5], [-18, 0, 8]]), m('cones', [[-14, 0, 6], [-10, 0, 14], [-8, 0, 26]]), m('plastic', [[8, 0, 6], [22, 0, 6]]),
+    m('concrete', [[26, 0, 6], [38, 0, 6], [46, 0, 10]]), m('rail', [[50, 0, 8], [66, 0, 8]]), m('tires', [[70, 0, 6], [76, 0, 10], [78, 0, 16]]),
+    m('board', [[9, 0, 28], [12, 0, 26]]), m('rail', [[-5.4, 0, 34], [-5.4, H, 64]]), m('concrete', [[5.4, 0, 34], [5.4, H, 64]]), m('board', [[-9, H, 74], [-6, H, 76]]),
+  ];
+  const t = (kind: SiteLoose['kind'], x: number, z: number, n: number, y = 0, rot = 0.3): SiteLoose => ({ kind, x, y, z, rot, n, seed: Math.round(x * 31 + z * 7 + 900) });
+  const loose = [t('pallets', 12, 14, 3), t('barrels', 20, 14, 5), t('boxes', 27, 14, 4), t('partition', 36, 15, 4, 0, 0), t('crates', 46, 15, 4), t('sacks', 55, 15, 3), t('barrels', -12, 80, 6, H), t('boxes', 10, 84, 5, H)];
+  const k = (kind: SiteMachine['kind'], x: number, y: number, z: number, w: number, d: number, h: number, to: SiteMachine['to'] = null, rot = 0): SiteMachine => ({ kind, x, y, z, rot, w, d, h, to, seed: Math.round(x * 17 + z * 5 + 300) });
+  const machines = [
+    k('grab', -70, 0, 22, 4, 4, 9), k('conveyor', -56, 1, 26, 1.4, 1, 1, [-30, 7, 26]), k('sparks', -24, 0, 24, 2, 1, 2), k('steam', -18, 0, 26, 1, 1, 2),
+    k('pour', 24, 0, 26, 3, 3, 4), k('press', 34, 0, 26, 2.6, 2, 4.4), k('fan', 42, 0, 26, 2.4, 1, 3), k('crane', 66, 8, 14, 22, 2.6, 1.6, [66, 8, 30]),
+  ];
+  const wear: SiteWorks['wear'] = [];
+  for (let z = -60; z <= 118; z += 2) wear.push([Math.sin(z / 22) * (z < 30 ? 3 : 0.6), z < 34 ? 0 : z > 64 ? H : ((z - 34) * H) / 30, z, 0.8]);
+  const buildings = [deepHall(100, 'mill', 'brick', 'saw', { x: -46, y: H, z: 82 }), typed(101, 'foundry', 8, { x: 40, y: H, z: 78, rot: 0.25 }), typed(102, 'silos', 9, { x: 76, y: H, z: 100 })];
+  // The ground ends at the walls: the buildings draw their own floors.
+  const cut = areas.flatMap((a) => buildings.reduce<[number, number][][]>((list, b) => {
+    const [c, s] = [Math.cos(b.rot), Math.sin(b.rot)];
+    return without(list, rectOf(0, 0, b.w, b.d).map(([x, z]) => [b.x + x * c + z * s, b.z - x * s + z * c] as [number, number]));
+  }, [a.poly]).map((poly) => ({ ...a, poly, y: a.y + a.gz * (poly[0][1] - a.poly[0][1]) })));
+  cut.forEach((a, n) => (a.id = n));
+  return { works: { areas: cut, steps, markers, loose, machines, wear, style: { markers: ['tape', 'cones', 'concrete'], care: 0.6, seed: 5 } }, buildings };
 }

@@ -11,7 +11,8 @@
 import * as THREE from 'three';
 import { ROAD_LIFT } from './ground';
 import { carLights, retroUniforms, roadRim } from './retro';
-import { CELL, lanesOf, roofPoint } from './siteKitPlan';
+import { aisleEdge, RIBBON } from './siteInside';
+import { CELL, laneRows, lanesOf, roofPoint } from './siteKitPlan';
 import type { SitePlan } from './siteKitPlan';
 import { isWorks } from './siteLevels';
 import { landFloors, lampCones, reach } from './siteStoreys';
@@ -486,36 +487,26 @@ export function laneShade(p: SitePlan, env: SiteEnv, light: (q: V, n: V) => V): 
   return lanesOf(p.b).map((l) => shadeOf(p.b, l.pts, env, light)).filter((m) => m !== null);
 }
 
-/** How far past its driving width a road's broken edge is counted from (m; `half` in stageMesh.ts): the same, or light falls beside the stones. */
-const RIBBON = 0.9;
 /** How far the light on a floor lies above it, and above the road on it (m). */
 const LAID = 0.05;
 const ABOVE = LAID - ROAD_LIFT;
 
 function shadeOf(b: SitePlan['b'], pts: SiteLane['pts'], env: SiteEnv, light: (q: V, n: V) => V): THREE.Mesh | null {
   const across = 6;
-  const rows: Shade[][] = [];
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const [a, c] = [pts[i], pts[i + 1]];
-    const n = Math.max(1, Math.ceil(Math.hypot(c.x - a.x, c.z - a.z) / 2.5));
-    for (let k = i ? 1 : 0; k <= n; k++) {
-      const t = k / n;
-      // Sideways at a joint: halfway between the two legs.
-      const [f, g] = [pts[Math.max(0, k === 0 ? i - 1 : i)], pts[Math.min(pts.length - 1, k === n ? i + 2 : i + 1)]];
-      const l = Math.hypot(g.x - f.x, g.z - f.z) || 1;
-      const [nx, nz] = [(g.z - f.z) / l, -(g.x - f.x) / l];
-      const y0 = a.y + (c.y - a.y) * t;
-      const [x, y, z, h] = [a.x + (c.x - a.x) * t, y0, a.z + (c.z - a.z) * t, a.road !== undefined ? a.road + ((c.road ?? a.road) - a.road) * t + (!env.night ? 0.15 : y0 > 0.3 ? -0.35 : RIBBON) : a.half + (c.half - a.half) * t + 0.5];
-      rows.push(Array.from({ length: across + 1 }, (_, q) => {
-        const o = ((q / across) * 2 - 1) * h;
-        const P: V = [x + nx * o, y + LAID, z + nz * o];
-        // Out of the doors the shade ends within a step.
-        const out = Math.max(Math.abs(P[0]) - b.w / 2 + 0.3, Math.abs(P[2]) - b.d / 2 + 0.3, 0);
-        // (A deck's surface ends on a line, not in crumbs.)
-        return [P, Math.min(1, out / 0.6), y0 > 0.3 ? 0.5 : 0.5 - Math.abs(q / across - 0.5)];
-      }));
-    }
-  }
+  const rows = laneRows(pts, 2.5).map((r): Shade[] => {
+    // Up to the slab that lies over the road's edge (siteInside.ts `drawAisle`), else to the edge itself.
+    const slab = aisleEdge(b, r.x, r.y, r.z, r.road);
+    const h = slab !== null ? slab + 0.01 : r.road !== undefined ? r.road + (!env.night ? 0.15 : r.y > 0.3 ? -0.35 : RIBBON) : r.half + 0.5;
+    return Array.from({ length: across + 1 }, (_, q) => {
+      const o = ((q / across) * 2 - 1) * h;
+      const P: V = [r.x + r.nx * o, r.y + LAID, r.z + r.nz * o];
+      // Out of the doors the shade ends within a step.
+      const out = Math.max(Math.abs(P[0]) - b.w / 2 + 0.3, Math.abs(P[2]) - b.d / 2 + 0.3, 0);
+      // (A deck's surface ends on a line, not in crumbs.)
+      const whole = r.road !== undefined ? 2 * (r.road + RIBBON) : 2 * h;
+      return [P, Math.min(1, out / 0.6), r.y > 0.3 ? 0.5 : 0.5 - Math.abs(o) / whole];
+    });
+  });
   return shadeRibbon(rows, env, light);
 }
 

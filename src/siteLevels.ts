@@ -106,7 +106,8 @@ function make(b: SiteBuilding) {
       for (const h of b.holes ?? []) if (Math.abs(h.y - l.y) < 0.3) put(rectOf(h.x, h.z, h.w, h.d), 'hole', h.drop);
       if (i === 0) return;
       // The surface may come this close under the floor before the floor has to give way.
-      const low = l.y - HEAD - SLAB;
+      // (A little earlier than that: ways are looked at as straight pieces, which cut a bend short.)
+      const low = l.y - HEAD - SLAB - 0.3;
       for (const d of b.decks) {
         const [a, c] = [Math.min(d.y0, d.y1), Math.max(d.y0, d.y1)];
         if (c <= low || a >= l.y - 0.05 || (d.y0 === d.y1 && Math.abs(d.y0 - l.y) < 0.3)) continue;

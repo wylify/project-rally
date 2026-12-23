@@ -5,8 +5,9 @@
 
 import { stream } from './noise';
 import { PIC, ST } from './siteArt';
-import { atDoor, CELL, deckPosts, deckRails, inLanes, roofPoint, roofY } from './siteKitPlan';
+import { atDoor, CELL, deckPosts, deckRails, inLanes, laneRows, lanesOf, roofPoint, roofY } from './siteKitPlan';
 import type { Item, SitePlan } from './siteKitPlan';
+import type { SiteBuilding } from './siteTypes';
 import { HEAD, isWorks, levelsOf } from './siteLevels';
 import { chimney } from './siteLandmarks';
 import { Skin, shade } from './siteSkin';
@@ -200,6 +201,62 @@ function crane(q: Pen): void {
     sk.beam([x, low + 0.5, z], [x + 0.3, low + 0.4, z], 0.12);
   }
 }
+
+/** How far past its driving width a road's broken edge reaches, and which share of its whole width the slab lies over (m). */
+export const RIBBON = 0.9;
+const COVERED = 0.15;
+
+/** Where the slab along a road through a hall begins, from the road's middle; null where it has none (on ramps and decks, out of the doors). */
+export function aisleEdge(b: SiteBuilding, x: number, y: number, z: number, road: number | undefined): number | null {
+  if (road === undefined || y > 0.1 || Math.abs(x) > b.w / 2 + 0.02 || Math.abs(z) > b.d / 2 + 0.02) return null;
+  return (road + RIBBON) * (1 - 2 * COVERED);
+}
+
+/**
+ * The road is laid by the stage and ends in crumbs, which under a roof look
+ * wrong and glitter in the lamplight. A clean slab with a painted line lies
+ * over its edges in halls, so that a marked aisle leads through.
+ */
+export function drawAisle(q: Pen): void {
+  const { p, sk, light } = q;
+  const { b } = p;
+  if (isWorks(b)) return;
+  sk.light = light;
+  const r = stream(b.seed, 0x3a77);
+  const paint = b.care > 0.4 ? [0xd8b040, 0xe0dccc, 0xd8b040][b.seed % 3] : 0xb09a58;
+  for (const l of lanesOf(b)) {
+    const rows = laneRows(l.pts, 1.6);
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const [m, n] = [rows[i], rows[i + 1]];
+      // A leg that starts out of doors is cut at the wall.
+      const at = (t: number) => ({ x: m.x + (n.x - m.x) * t, y: m.y + (n.y - m.y) * t, z: m.z + (n.z - m.z) * t, nx: m.nx + (n.nx - m.nx) * t, nz: m.nz + (n.nz - m.nz) * t, road: m.road === undefined || n.road === undefined ? undefined : m.road + (n.road - m.road) * t });
+      const on = (t: number) => {
+        const e = at(t);
+        return aisleEdge(b, e.x, e.y, e.z, e.road) !== null;
+      };
+      let [t0, t1] = [0, 1];
+      if (!on(0) && !on(1)) continue;
+      for (let k = 0; k < 7 && !(on(0) && on(1)); k++) {
+        const t = (t0 + t1) / 2;
+        if (on(0) === on(t)) t0 = t;
+        else t1 = t;
+      }
+      const [u, v] = on(0) && on(1) ? [at(0), at(1)] : on(0) ? [at(0), at(t0)] : [at(t1), at(1)];
+      const inner = (e: typeof u) => aisleEdge(b, e.x, e.y, e.z, e.road)!;
+      const P = (e: typeof u, o: number, y: number): V => [e.x + e.nx * o, e.y + y, e.z + e.nz * o];
+      for (const sd of [-1, 1]) {
+        const [a, c] = [inner(u), inner(v)];
+        const wide = 2 * COVERED * 1.2;
+        sk.set(ST.CONC, shade(0x9a968a, 0.94 + (i % 2) * 0.05));
+        sk.poly([P(u, sd * a, AISLE), P(v, sd * c, AISLE), P(v, sd * c * (1 + wide), AISLE), P(u, sd * a * (1 + wide), AISLE)], [0, 1, 0]);
+        // Its edge toward the road, and the line on it, worn away here and there.
+        sk.set(ST.CONC, 0x6a675e).poly([P(u, sd * a, 0), P(v, sd * c, 0), P(v, sd * c, AISLE), P(u, sd * a, AISLE)], [-sd * u.nx, 0, -sd * u.nz]);
+        if (r() < 0.72 + b.care * 0.28) sk.set(ST.PANEL, shade(paint, 0.85 + r() * 0.2)).poly([P(u, sd * (a + 0.12), AISLE + 0.006), P(v, sd * (c + 0.12), AISLE + 0.006), P(v, sd * (c + 0.28), AISLE + 0.006), P(u, sd * (a + 0.28), AISLE + 0.006)], [0, 1, 0]);
+      }
+    }
+  }
+}
+const AISLE = 0.062;
 
 // ------------------------------------------------------------------ decks
 

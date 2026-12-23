@@ -19,7 +19,7 @@ import { settings } from './settings';
 import { siteAtlas, siteSheet } from './siteArt';
 import { beamMeshes, beamsOf, laneShade, lightBeams } from './siteBeams';
 import type { Patch } from './siteBeams';
-import { drawDecks, drawItems, drawLamps, drawStructure } from './siteInside';
+import { drawAisle, drawDecks, drawItems, drawLamps, drawStructure } from './siteInside';
 import { Ground } from './siteGround';
 import { CELL, roofPoint, sitePlan } from './siteKitPlan';
 import type { Item, SitePlan } from './siteKitPlan';
@@ -309,7 +309,7 @@ function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Sk
       items(p.inside);
     } else items(p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low));
   } else if (inner && lod < 2) {
-    steps.push(() => (drawFloor(p, sk, inner, lod), drawDecks(pen, lod === 0)));
+    steps.push(() => (drawFloor(p, sk, inner, lod), drawAisle(pen), drawDecks(pen, lod === 0)));
     if (lod === 0) {
       steps.push(() => (drawStructure(pen), drawLamps(pen)));
       items(p.inside);

@@ -14,7 +14,10 @@ import { applySeason } from './seasons';
 import { SiteMesh, envOf, siteSolids } from './siteKit';
 import { lanesOf } from './siteKitPlan';
 import { isWorks } from './siteLevels';
-import { deepHall, layout, samples, typeSamples } from './siteSamples';
+import { deepHall, layout, sampleWorks, samples, typeSamples } from './siteSamples';
+import { WorksMesh, worksLoose, worksSolids } from './siteWorksMesh';
+import { knock } from './knock';
+import type { SiteBuilding, SiteWorks } from './siteTypes';
 import { without } from './sunPatches';
 import { coolingTower, blastFurnace, chimney, gantry, gasHolder, pylon, silos } from './siteLandmarks';
 import { Skin } from './siteSkin';
@@ -35,7 +38,16 @@ const pipeline = new RetroPipeline();
 pipeline.verticalRes = Number(params.get('res') ?? 320);
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 2600);
 const set = params.get('set') ?? 'old';
-const list = set === 'types' ? layout([deepHall(0), ...typeSamples(2)], 6) : layout(samples());
+/** A whole works: the one made by hand, or one written out as JSON (`?set=works&file=...`: a SiteWorks with `buildings`). */
+let whole: { works: SiteWorks; buildings: SiteBuilding[] } | null = null;
+if (set === 'works') {
+  const file = params.get('file');
+  if (file) {
+    const q = await (await fetch(file)).json();
+    whole = { works: q, buildings: q.buildings };
+  } else whole = sampleWorks();
+}
+const list = whole ? whole.buildings : set === 'types' ? layout([deepHall(0), ...typeSamples(2)], 6) : layout(samples());
 
 type View = 'orbit' | 'drive' | 'street' | 'inside';
 const state = {
@@ -54,12 +66,16 @@ const state = {
 
 let scene = new THREE.Scene();
 let sites: SiteMesh[] = [];
+let works: WorksMesh | null = null;
+let sky: THREE.Object3D;
 const precip = new Precip();
 let raining = false;
 
 const solidMesh = new THREE.Group();
 
 function build(): void {
+  works?.dispose();
+  works = null;
   for (const s of sites) s.dispose();
   scene = new THREE.Scene();
   const raw = applySeason(BIOMES.find((b) => b.id === (params.get('biome') ?? 'ironworks'))!, state.season);
@@ -78,12 +94,18 @@ function build(): void {
   u.uHead.value = b.headlights ?? 0;
   renderer.setClearColor(b.fog);
   pipeline.setLight(b.sun, b.ambient, b.night ? 0 : Math.max(0.15, 1 - b.cloudiness * 0.8) * (b.groundKind === 'snow' ? 0.5 : 1));
-  scene.add(buildSky(b));
+  sky = buildSky(b);
+  scene.add(sky);
   const env = envOf(b);
   const t0 = performance.now();
-  sites = list.map((q) => new SiteMesh(q, env));
+  if (whole) {
+    works = new WorksMesh(whole.works, whole.buildings, env, { knock });
+    scene.add(works.group);
+    works.ready();
+    sites = whole.buildings.map((b) => works!.halls.find((h) => h.b === b)!);
+  } else sites = list.map((q) => new SiteMesh(q, env));
   times.first = performance.now() - t0;
-  for (const s of sites) scene.add(s.group);
+  if (!whole) for (const s of sites) scene.add(s.group);
   // Ground, and a road along every lane.
   const flat = (w: number, d: number, x: number, z: number, y: number, hex: number, layer: number) => {
     const g = new THREE.PlaneGeometry(w, d, Math.ceil(w / 30), Math.ceil(d / 30)).rotateX(-Math.PI / 2).translate(x, y, z);
@@ -94,6 +116,9 @@ function build(): void {
   // (Cut away over basements.)
   let earth: [number, number][][] = [[[-800, -1000], [800, -1000], [800, 600], [-800, 600]]];
   for (const q of list) if (q.basement) earth = without(earth, [[q.x - q.w / 2, q.z - q.d / 2], [q.x + q.w / 2, q.z - q.d / 2], [q.x + q.w / 2, q.z + q.d / 2], [q.x - q.w / 2, q.z + q.d / 2]]);
+  // (A works brings its own ground: only the country round it, well below.)
+  if (whole) earth = [];
+  if (whole) flat(1600, 1600, 0, 0, Math.min(...whole.works.areas.map((a) => a.y)) - 6, b.groundKind === 'snow' ? 0xe8eef4 : b.groundColor, 0);
   for (const o of earth) {
     const [xs, zs] = [o.map((e) => e[0]), o.map((e) => e[1])];
     const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
@@ -128,7 +153,7 @@ function build(): void {
   }
   // Landmarks at the far end, near enough to look at.
   const [sk, dec] = [new Skin(), new Skin()];
-  const z = 150;
+  const z = whole ? 420 : 150;
   coolingTower(sk, -260, 0, z, 95, 34, 0xb8b4aa);
   coolingTower(sk, -170, 0, z + 20, 88, 32, 0xa8a69e, true);
   chimney(sk, -110, 0, z, 90, 4.4, { kind: 'concrete', hex: 0xb0aca4, rings: true, seg: 16 });
@@ -152,7 +177,7 @@ function build(): void {
 
 function showSolids(): void {
   solidMesh.clear();
-  const s = siteSolids(list[state.b]);
+  const s = whole ? worksSolids(whole.works, whole.buildings) : siteSolids(list[state.b]);
   for (const q of s) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(q.hw * 2, q.y1 - q.y0, q.hd * 2), new THREE.MeshBasicMaterial({ color: 0xff40a0, wireframe: true }));
     m.position.set(q.x, (q.y0 + q.y1) / 2, q.z);
@@ -249,7 +274,9 @@ function step(dt: number): void {
     camera.position.set(fixed[0], fixed[1], fixed[2]);
     camera.lookAt(fixed[3], fixed[4], fixed[5]);
   } else aim();
-  for (const s of sites) s.update(camera.position);
+  sky.position.copy(camera.position);
+  if (works) works.update(camera.position);
+  else for (const s of sites) s.update(camera.position);
   if (raining) precip.update(camera.position);
   renderer.info.reset();
   pipeline.render(renderer, scene, camera);
@@ -270,18 +297,32 @@ Object.assign(window, {
   sites: {
     state, list, step, build, renderer, camera,
     get meshes() { return sites; },
+    get works() { return works; },
+    get whole() { return whole; },
+    worksLoose,
     get count() { return count; },
     get times() { return times; },
     /** Looks from one point at another (building `b`'s own frame, all unturned here), and draws. */
     look(b: number, v: number[] | null, n = 3) {
       state.b = b;
-      const q = list[b];
+      const q = whole ? { x: 0, y: 0, z: 0 } : list[b];
       fixed = v && [v[0] + q.x, v[1] + q.y, v[2] + q.z, v[3] + q.x, v[4] + q.y, v[5] + q.z];
-      if (v) sites[b].prepare(0);
+      if (v && whole) for (const h of sites) (Math.hypot(h.b.x - v[0], h.b.z - v[2]) < 110) && h.prepare(0);
+      else if (v) sites[b].prepare(0);
       for (let i = 0; i < n; i++) step(0.016);
       return [...count];
     },
     shot() { step(0); return canvas.toDataURL('image/jpeg', 0.92); },
+    /** Looks along the way of a works from `at` (0-1), as the car's camera does. */
+    way(at: number) {
+      const W = whole!.works.wear;
+      const i = Math.min(W.length - 12, Math.round(at * W.length));
+      let [k, d] = [i, 0];
+      while (k > 0 && d < 5.4) d += Math.hypot(W[k][0] - W[k - 1][0], W[k][2] - W[k - 1][2]), k--;
+      let [f, e] = [i, 0];
+      while (f + 1 < W.length && e < 7) e += Math.hypot(W[f + 1][0] - W[f][0], W[f + 1][2] - W[f][2]), f++;
+      return [W[k][0], W[k][1] + 2.2, W[k][2], W[f][0], W[f][1] + 0.9, W[f][2]];
+    },
     /** Many looks on one sheet, `cols` side by side, each `w` pixels wide. */
     sheet(shots: { b: number; v: number[]; t?: string }[], cols = 3, w = 640) {
       const h = Math.round((w * canvas.height) / canvas.width);

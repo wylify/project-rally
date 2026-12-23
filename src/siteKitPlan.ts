@@ -964,3 +964,20 @@ export function siteSolids(b: SiteBuilding): SiteSolid[] {
     }
   return out;
 }
+
+/** A lane in rows about `step` metres apart: the spot, sideways there, and how wide it is. */
+export function laneRows(pts: SiteLane['pts'], step: number): { x: number; y: number; z: number; nx: number; nz: number; half: number; road?: number }[] {
+  const out: ReturnType<typeof laneRows> = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [a, c] = [pts[i], pts[i + 1]];
+    const n = Math.max(1, Math.ceil(Math.hypot(c.x - a.x, c.z - a.z) / step));
+    for (let k = i ? 1 : 0; k <= n; k++) {
+      const t = k / n;
+      // Sideways at a joint: halfway between the two legs.
+      const [f, g] = [pts[Math.max(0, k === 0 ? i - 1 : i)], pts[Math.min(pts.length - 1, k === n ? i + 2 : i + 1)]];
+      const l = Math.hypot(g.x - f.x, g.z - f.z) || 1;
+      out.push({ x: a.x + (c.x - a.x) * t, y: a.y + (c.y - a.y) * t, z: a.z + (c.z - a.z) * t, nx: (g.z - f.z) / l, nz: -(g.x - f.x) / l, half: a.half + (c.half - a.half) * t, ...(a.road !== undefined ? { road: a.road + ((c.road ?? a.road) - a.road) * t } : {}) });
+    }
+  }
+  return out;
+}
