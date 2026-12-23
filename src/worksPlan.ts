@@ -1,0 +1,254 @@
+// Generated works (docs/industry-rework-plan.md): from a seed, a kind and a
+// length to a whole works: which spaces, in what order, where; then closed
+// off, filled up and written out as a site (sites.ts). Data only.
+//
+//   chain()   spaces one after the other (worksSpaces.ts), taken back where stuck
+//   close()   fences, fillers, markers, ways past the markers (worksClose.ts)
+//   write()   a SitePlan in the works' own frame, heights over each pad's ground
+//   settle    once it lies on some land: worksGround.ts
+
+import { stream } from './noise';
+import { close } from './worksClose';
+import type { Closed } from './worksClose';
+import { KINDS } from './worksKinds';
+import { Lay, odds, overlap } from './worksLay';
+import type { Call, Pad, WorksKind } from './worksLay';
+import { sampleWay } from './worksRoute';
+import type { Way } from './worksRoute';
+import { SPACES } from './worksSpaces';
+import type { SiteKind } from './siteTypes';
+
+/** Road outside the gates that still belongs to the works (m). */
+export const LEAD = 22;
+/** Ground kept free before the way in and beyond the way out (m). */
+const FREE = 84;
+
+/** What a works is to be like. */
+export interface WorksBrief {
+  kind: SiteKind;
+  seed: number;
+  /** Metres of way, about. */
+  len: number;
+}
+
+/** How a works uses height: `flat`, one floor `up`, things `under` the ground, `high` up. */
+export type Levels = 'flat' | 'up' | 'under' | 'high';
+
+export interface Layout {
+  L: Lay;
+  way: Way;
+  levels: Levels;
+  score: number;
+}
+
+export interface Works extends Layout {
+  brief: WorksBrief;
+  k: WorksKind;
+  closed: Closed;
+}
+
+/** Odds for how many floors a kind of works uses. */
+const LEVELS: Partial<Record<SiteKind, [Levels, number][]>> = {
+  steelworks: [['flat', 2], ['up', 5], ['under', 2.4]],
+  brickworks: [['flat', 2], ['up', 3], ['under', 3], ['high', 1.4]],
+  scrapyard: [['flat', 4], ['up', 1.4], ['under', 1]],
+  warehouse: [['flat', 2.4], ['up', 3], ['high', 3], ['under', 1]],
+  quarry: [['under', 1]],
+};
+
+/** One try: spaces put down until the way is long enough and leads out. Null: stuck. */
+function chain(k: WorksKind, seed: number, len: number, levels: Levels): Layout | null {
+  const r = stream(seed, 0x3a4b);
+  const L = new Lay(r, k);
+  L.used.push('gate');
+  L.pts.push({ x: 0, z: 0, up: 0, hw: 4.2, r: 14, space: 0, p: 0 });
+  // The road in: nothing is built there.
+  L.claims.push({ x: 0, z: LEAD - FREE / 2, rot: 0, hw: 11, hd: FREE / 2, y0: -30, y1: 40, terrace: -1, space: 0 });
+  L.cur.z = LEAD;
+  const deep = 12 + r() * 8;
+  const half = 7 + r() * 5;
+  L.claim(-half, 0, half, deep);
+  L.pad(-half, 0, half, deep, odds(k.yard, r()));
+  L.to(0, 1, 14, { hw: 4.2 }).to(0, deep - 1);
+  L.exit(0, deep);
+
+  // The ground it is to fill: about as wide as deep, so that the way folds up and comes by itself again.
+  const span = Math.sqrt(len * (k.digs ? 62 : 52)) * (0.9 + r() * 0.35);
+  const wide = span * (0.75 + r() * 0.6);
+  const aside = (r() - 0.5) * wide * 0.8;
+  const deepest = (span * span) / wide + LEAD + 20;
+  /** How far the way leads out of that ground (m). */
+  const strays = (): number => {
+    const q = L.at(0, 34);
+    return Math.max(0, Math.abs(q.x - aside) - wide / 2) + Math.max(0, q.z - deepest) + Math.max(0, LEAD + 8 - q.z);
+  };
+
+  type Mark = { undo: () => void; len: number; name: string };
+  const stack: Mark[] = [];
+  let done = LEAD + deep;
+  let fails = 0;
+  const count = (n: string) => L.used.reduce((s, u) => s + (u === n ? 1 : 0), 0);
+  const total = (from: number) => {
+    let s = 0;
+    for (let i = Math.max(1, from); i < L.pts.length; i++) s += Math.hypot(L.pts[i].x - L.pts[i - 1].x, L.pts[i].z - L.pts[i - 1].z);
+    return s;
+  };
+  const weigh = (name: string, w: number): number => {
+    const q = SPACES[name];
+    const up = L.cur.up > 1;
+    if ((q.from === 'up') !== up) return 0;
+    const last = L.used[L.used.length - 1];
+    const n = count(name);
+    if (name === last) return 0;
+    w /= (1 + n * 5) * (L.used.slice(-4).includes(name) ? 4 : 1);
+    const left = len - done;
+    // Nothing that takes far more way than is left.
+    if (q.len > left + 70 && !up) return 0;
+    // Under a roof and in the open by turns, about as much as the kind wants.
+    const inside = L.used.filter((u) => SPACES[u]?.indoors).reduce((s, u) => s + SPACES[u].len, 0);
+    const share = inside / Math.max(60, done);
+    if (q.indoors) w *= share < k.indoors ? 1.7 : share > k.indoors + 0.2 ? 0.25 : 0.8;
+    // Quick after slow.
+    const pace = SPACES[last]?.pace ?? 0.5;
+    w *= 0.5 + Math.abs(q.pace - pace);
+    // Levels as the brief has it.
+    const did = (l: string) => L.used.some((u) => SPACES[u]?.levels === l);
+    if (up) {
+      if (q.levels === 'down') {
+        const m = stack.filter((s) => SPACES[s.name].from === 'up').length;
+        w *= left < 60 ? 8 : left < 130 ? 3 : m > 3 ? 3 : m > 0 ? 1 : 0.5;
+      } else if (q.levels === 'up') w *= levels === 'high' && left > 200 ? 3 : 0;
+      else if (left < 40) w *= 0.1;
+    } else if (!k.digs) {
+      if (q.levels === 'up') w *= levels === 'flat' || levels === 'under' ? 0 : did('up') ? (len > 1100 ? 0.5 : 0) : left < 190 ? 0 : 5;
+      if (name === 'parking' || name === 'spiralUp') w *= levels === 'high' ? 4 : 0.5;
+      if (q.levels === 'under') w *= levels === 'under' ? (did('under') ? 0.6 : 5) : levels === 'flat' ? 0 : 0.35;
+      if (q.levels === 'over') w *= levels === 'flat' ? 0.4 : 0.8;
+    } else if (q.levels === 'up') w *= left < 160 ? 6 : 0.7;
+    else if (q.levels === 'down') w *= left < 220 ? 0 : L.depth > -1 ? 2 : 0.8;
+    return w;
+  };
+  const freeOut = (): boolean => {
+    const h = Math.atan2(Math.sin(L.cur.h), Math.cos(L.cur.h));
+    if (L.cur.up > 0.1 || L.depth < -2.2 || Math.abs(h) > 2) return false;
+    const o = { ...L.at(0, 8 + FREE / 2), rot: L.cur.h, hw: 11, hd: FREE / 2 + 8 };
+    return !L.claims.some((c) => c.space !== L.space && overlap(o, c));
+  };
+
+  for (let step = 0; step < 400; step++) {
+    if (done >= len * 0.86 && freeOut()) {
+      const undo = L.mark_();
+      L.used.push('gate');
+      const [d, w] = [11 + r() * 5, 7 + r() * 4];
+      if (L.claim(-w, 0, w, d)) {
+        L.pad(-w, 0, w, d, odds(k.yard, r()));
+        L.to(0, 2, 14, { hw: 4.2 });
+        L.exit(0, d);
+        L.claims.push({ ...L.at(0, FREE / 2), rot: L.cur.h, hw: 11, hd: FREE / 2, y0: -30, y1: 40, terrace: -1, space: L.space });
+        L.to(0, LEAD, 14, { hw: 4.2 });
+        const way = sampleWay(L.pts);
+        return { L, way, levels, score: rate(L, way, k, len, levels) };
+      }
+      undo();
+    }
+    const list = Object.entries(k.spaces).map(([n, w]) => [n, weigh(n, w)] as [string, number]).filter(([, w]) => w > 0);
+    let put = false;
+    if (done < len * 1.25)
+      for (let t = 0; t < 7 && list.length; t++) {
+        const name = odds(list, r());
+        list.splice(list.findIndex(([n]) => n === name), 1);
+        const undo = L.mark_();
+        const before = L.pts.length;
+        const cur = { ...L.cur };
+        const s0 = (r() < 0.5 ? 1 : -1) as 1 | -1;
+        const was = strays();
+        for (const s of [s0, -s0 as 1 | -1]) {
+          L.s = s;
+          L.used.push(name);
+          if (SPACES[name].put(L) && roomAhead(L) && (len - done < 90 || strays() <= was * 0.8 + 4 || r() < 0.06)) {
+            put = true;
+            break;
+          }
+          undo();
+          L.cur = { ...cur };
+        }
+        if (!put) continue;
+        const m = total(before);
+        stack.push({ undo, len: m, name });
+        done += m;
+        break;
+      }
+    if (put) continue;
+    // Stuck: some of it is taken back.
+    if (++fails > 26 || !stack.length) return null;
+    for (let q = 1 + Math.floor(r() * Math.min(4, 1 + fails / 5)); q > 0 && stack.length; q--) {
+      const e = stack.pop()!;
+      e.undo();
+      done -= e.len;
+    }
+  }
+  return null;
+}
+
+/** Is there some ground left where the way comes out? */
+function roomAhead(L: Lay): boolean {
+  const o = { ...L.at(0, 15), rot: L.cur.h, hw: 5, hd: 13 };
+  const [y0, y1] = L.cur.up > 1 ? [L.cur.up - 0.7, L.cur.up + 4.6] : [-0.5, 4.6];
+  return !L.claims.some((c) => c.space !== L.space && y0 < c.y1 && y1 > c.y0 && overlap(o, c));
+}
+
+/** How good a layout is: varied, never dull for long, near the length asked for, not strung out. */
+function rate(L: Lay, way: Way, k: WorksKind, len: number, levels: Levels): number {
+  const names = L.used.slice(1, -1);
+  const kinds = new Set(names).size;
+  let score = (kinds / names.length) * 3;
+  score -= Math.abs(way.xs.length - len) / len * 4;
+  const inside = L.floors.filter((f) => f.inside >= 0).length ? names.filter((n) => SPACES[n].indoors).reduce((s, n) => s + SPACES[n].len, 0) / way.xs.length : 0;
+  score -= Math.abs(inside - k.indoors) * 2.5;
+  // Straight on for long.
+  let run = 0;
+  let last = 0;
+  for (const t of way.turns) {
+    run = Math.max(run, t.from - last);
+    last = t.from + t.len;
+  }
+  score -= Math.max(0, Math.max(run, way.xs.length - last) - 70) * 0.03;
+  if (levels !== 'flat' && !k.digs && !names.some((n) => SPACES[n].levels)) score -= 1.5;
+  if (k.digs && !names.includes('pitFloor')) score -= 3;
+  // Folded up rather than one long line; its way out not back where it came in.
+  const n = way.xs.length - 1;
+  let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
+  way.xs.forEach((x, i) => ([x0, x1, z0, z1] = [Math.min(x0, x), Math.max(x1, x), Math.min(z0, way.zs[i]), Math.max(z1, way.zs[i])]));
+  score -= Math.max(0, Math.max(x1 - x0, z1 - z0) / Math.sqrt(way.xs.length * 60) - 1) * 2.5;
+  score -= way.zs[n] < 0 ? 1.5 : 0;
+  score -= Math.abs(Math.atan2(Math.sin(way.heads[n]), Math.cos(way.heads[n]))) * 0.4;
+  return score;
+}
+
+const made = new Map<string, Works | null>();
+
+/** The works of a brief. The same brief always gives the same works; null where none was found (hardly ever). */
+export function planWorks(b: WorksBrief): Works | null {
+  const key = `${b.kind} ${b.seed} ${Math.round(b.len)}`;
+  if (made.has(key)) return made.get(key)!;
+  const k = KINDS[b.kind];
+  if (!k) throw new Error(`No works of kind ${b.kind} yet`);
+  const r = stream(b.seed, 0x77a1);
+  let levels = odds<Levels>(LEVELS[b.kind] ?? [['flat', 1]], r());
+  if (b.len < 420 && (levels === 'up' || levels === 'high') && r() < 0.6) levels = 'flat';
+  if (levels === 'high' && b.len < 560) levels = 'up';
+  let best: Layout | null = null;
+  let found = 0;
+  for (let i = 0; i < 60 && found < 10; i++) {
+    const l = chain(k, Math.floor(r() * 2 ** 31), b.len, levels);
+    if (!l) continue;
+    found++;
+    if (!best || l.score > best.score) best = l;
+  }
+  const out = best && { ...best, brief: b, k, closed: close(best.L, best.way, k, b.seed) };
+  if (made.size > 60) made.clear();
+  made.set(key, out);
+  return out;
+}
+
+export type { Call, Pad };

@@ -3,9 +3,9 @@
 
 import type { Obstacle, ObstacleBox } from './stage';
 import { toWorldAt } from './sites';
-import type { SitePlan } from './sites';
 import { siteSolids } from './siteKitPlan';
-import type { SiteBuilding, SiteDoor } from './siteTypes';
+import type { SiteBuilding, SiteDoor, SiteMarker } from './siteTypes';
+import type { Lifted } from './worksGround';
 
 /** Goods of the yard that are round heaps or drums. */
 const ROUND = new Set(['heap', 'sand', 'holder']);
@@ -40,7 +40,7 @@ export function wallPieces(b: SiteBuilding, side: 0 | 1 | 2 | 3): [number, numbe
     const [a, e] = [cuts[k], cuts[k + 1]];
     if (e - a < 0.02) continue;
     const mid = (a + e) / 2;
-    let y = 0;
+    let y = -(b.basement ?? 0);
     for (const d of doors.filter((q) => Math.abs(mid - q.at) < q.w / 2).sort((p, q) => p.y - q.y) as SiteDoor[]) {
       if (d.y > y + 0.02) out.push([a, e, y, d.y]);
       y = Math.max(y, d.y + d.h);
@@ -50,47 +50,85 @@ export function wallPieces(b: SiteBuilding, side: 0 | 1 | 2 | 3): [number, numbe
   return out;
 }
 
-export function siteColliders(s: SitePlan): Obstacle[] {
+/** Height and half thickness of a line of markers that stops a car (m). */
+const LINE: Partial<Record<SiteMarker['kind'], [number, number]>> = { concrete: [0.86, 0.26], rail: [0.95, 0.09], tires: [0.9, 0.34], board: [1.5, 0.08], plastic: [0.8, 0.22] };
+/** How far under its foot a thing on the ground still stops a car: ground is never quite even (m). */
+const ROOTS = 0.5;
+
+/** Everything of a works at its real height that a car runs into. `inner`: also what the kit puts into its buildings. */
+export function siteColliders(s: Lifted, inner = true): Obstacle[] {
   const out: Obstacle[] = [];
-  for (const p of s.props) {
-    if (p.y > s.y + 0.5) continue; // overhead
-    const y1 = p.y + p.h;
-    if (p.kind === 'heap' || p.kind === 'stack' || p.kind === 'tank' || p.kind === 'mast') out.push({ x: p.x, z: p.z, r: (Math.max(p.w, p.d) / 2) * (p.kind === 'heap' ? 0.85 : 1), kind: 'house', scale: 1, y1 });
-    else {
-      const e = toWorldAt(p, 0, p.d / 2);
-      const f = toWorldAt(p, 0, -p.d / 2);
-      wall(out, f.x, f.z, e.x, e.z, p.w / 2, -Infinity, y1);
-    }
-  }
-  for (const t of s.tracks)
-    for (const [x, z, id] of [[t.x0, t.z0, t.from], [t.x1, t.z1, t.to]]) if (id < 0) out.push({ x, z, r: 1, kind: 'wall', scale: 1, y1: s.y + 1.2 });
   const boxed = (o: { x: number; z: number; rot: number }, hw: number, hd: number, y0: number, y1: number) => {
     // (Laid along its longer side.)
     const e = hw > hd ? toWorldAt(o, hw, 0) : toWorldAt(o, 0, hd);
     const f = hw > hd ? toWorldAt(o, -hw, 0) : toWorldAt(o, 0, -hd);
     wall(out, f.x, f.z, e.x, e.z, Math.min(hw, hd), y0, y1);
   };
-  for (const g of s.goods ?? []) {
+  for (const p of s.props) {
+    if (p.kind === 'pipe') continue; // overhead
+    const [y0, y1] = [p.y - (p.kind === 'bridge' ? 0 : ROOTS), p.y + p.h];
+    if (p.kind === 'heap' || p.kind === 'stack' || p.kind === 'tank' || p.kind === 'mast') out.push({ x: p.x, z: p.z, r: (Math.max(p.w, p.d) / 2) * (p.kind === 'heap' ? 0.85 : 1), kind: 'house', scale: 1, y0, y1 });
+    else boxed(p, p.w / 2, p.d / 2, y0, y1);
+  }
+  for (const g of s.goods) {
     if (!g.solid) continue;
-    const y0 = g.y > 0.1 ? s.y + g.y : -Infinity;
-    const top = s.y + g.y + g.h;
-    if (ROUND.has(g.k)) out.push({ x: g.x, z: g.z, r: (Math.max(g.w, g.d) / 2) * (g.k === 'holder' ? 1 : 0.85), kind: 'house', scale: 1, y1: top });
+    const [y0, y1] = [g.y - ROOTS, g.y + g.h];
+    if (ROUND.has(g.k)) out.push({ x: g.x, z: g.z, r: (Math.max(g.w, g.d) / 2) * (g.k === 'holder' ? 1 : 0.85), kind: 'house', scale: 1, y0, y1 });
     else if (g.k === 'gantry') {
       // Only its two pairs of legs stand on the ground.
-      for (const u of [-1, 1]) boxed({ ...toWorldAt(g, (u * g.w) / 2, 0), rot: g.rot }, 0.6, g.d / 2, y0, top);
-    } else boxed(g, g.k === 'birch' ? 0.2 : g.w / 2, g.k === 'birch' ? 0.2 : g.d / 2, y0, top);
+      for (const u of [-1, 1]) boxed({ ...toWorldAt(g, (u * g.w) / 2, 0), rot: g.rot }, 0.6, g.d / 2, y0, y1);
+    } else boxed(g, g.k === 'birch' ? 0.2 : g.w / 2, g.k === 'birch' ? 0.2 : g.d / 2, y0, y1);
   }
-  // Machines, columns and stores in the buildings, and what leans on them.
-  for (const b of s.buildings)
-    for (const q of siteSolids(b)) {
-      // (Inside a building that is one solid box to the car nothing can be hit.)
-      if (!b.lane && (q.kind === 'column' || q.kind === 'machine')) continue;
-      boxed(q, q.hw, q.hd, q.y0 > b.y + 0.1 ? q.y0 : -Infinity, q.y1);
+  for (const m of s.markers) {
+    const k = LINE[m.kind];
+    if (!m.solid || !k) continue;
+    for (let i = 0; i + 1 < m.pts.length; i++) {
+      const [a, b] = [m.pts[i], m.pts[i + 1]];
+      // (On a ramp in short pieces, each at its own height.)
+      const n = Math.max(1, Math.ceil(Math.abs(a[1] - b[1]) / 0.5));
+      for (let q = 0; q < n; q++) {
+        const [t, u] = [q / n, (q + 1) / n];
+        const at = (f: number, j: 0 | 1 | 2) => a[j] + (b[j] - a[j]) * f;
+        const [y, z] = [at(t, 1), at(u, 1)];
+        wall(out, at(t, 0), at(t, 2), at(u, 0), at(u, 2), k[1], Math.min(y, z) - 0.3, Math.max(y, z) + k[0]);
+      }
     }
-  for (const f of s.fence) wall(out, f.x0, f.z0, f.x1, f.z1, 0.2, -Infinity, s.y + FENCE_H);
+  }
+  for (const t of s.steps) {
+    if (t.kind === 'bank') continue;
+    const [a, b] = [t.pts[0], t.pts[t.pts.length - 1]];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    // (Never higher than the ground it holds, so whoever is up there drives over it.)
+    const n = Math.max(1, Math.ceil(len / 4));
+    for (let q = 0; q < n; q++) {
+      const at = (f: number, l: readonly number[]) => l[0] + (l[1] - l[0]) * f;
+      const [f, g] = [q / n, (q + 1) / n];
+      const top = Math.min(at(f, t.top), at(g, t.top)) - 0.12;
+      const foot = Math.min(at(f, t.foot), at(g, t.foot));
+      if (top - foot < 0.35) continue;
+      wall(out, a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[0] + (b[0] - a[0]) * g, a[1] + (b[1] - a[1]) * g, 0.12, foot - ROOTS, top);
+    }
+  }
+  if (inner)
+    // Machines, columns and stores in the buildings, and what leans on them.
+    for (const b of s.buildings)
+      for (const q of siteSolids(b)) {
+        // (Inside a building that is one solid box to the car nothing can be hit. The rails of its ramps are the works' own.)
+        if ((!b.lane && (q.kind === 'column' || q.kind === 'machine')) || q.kind === 'rail') continue;
+        boxed(q, q.hw, q.hd, q.y0 > b.y + 0.1 ? q.y0 : q.y0 - ROOTS, q.y1);
+      }
+  for (const f of s.fence) {
+    const n = Math.max(1, Math.ceil(Math.abs(f.y1 - f.y0) / 1.2));
+    for (let q = 0; q < n; q++) {
+      const at = (a: number, b: number, t: number) => a + (b - a) * t;
+      const [t, u] = [q / n, (q + 1) / n];
+      const [y, z] = [at(f.y0, f.y1, t), at(f.y0, f.y1, u)];
+      wall(out, at(f.x0, f.x1, t), at(f.z0, f.z1, t), at(f.x0, f.x1, u), at(f.z0, f.z1, u), 0.2, Math.min(y, z) - ROOTS, Math.max(y, z) + FENCE_H);
+    }
+  }
   for (const b of s.buildings) {
-    if (!b.lane) {
-      // Solid.
+    if (!b.lane || b.doors.every((d) => !d.road || d.y < -0.5)) {
+      // Solid. (Over a basement, only what stands above it.)
       const ux = Math.cos(b.rot);
       const uz = -Math.sin(b.rot);
       const box: ObstacleBox = { cx: b.x, cz: b.z, ux, uz, hw: b.w / 2, hd: b.d / 2 };
@@ -99,7 +137,7 @@ export function siteColliders(s: SitePlan): Obstacle[] {
       for (let i = 0; i < nx; i++)
         for (let j = 0; j < nz; j++) {
           const p = toWorldAt(b, ((i + 0.5) / nx - 0.5) * b.w, ((j + 0.5) / nz - 0.5) * b.d);
-          out.push({ ...p, r: Math.min(b.w / nx, b.d / nz) / 2, kind: 'house', scale: 1, box, y1: b.y + b.h });
+          out.push({ ...p, r: Math.min(b.w / nx, b.d / nz) / 2, kind: 'house', scale: 1, box, y0: b.y - (b.basement ? 0.2 : ROOTS), y1: b.y + b.h });
         }
       continue;
     }
@@ -108,7 +146,8 @@ export function siteColliders(s: SitePlan): Obstacle[] {
         const off = ((side % 2 ? b.w : b.d) / 2 - WALL_T / 2) * (side < 2 ? 1 : -1);
         const p = side % 2 ? toWorldAt(b, off, a) : toWorldAt(b, a, off);
         const q = side % 2 ? toWorldAt(b, off, e) : toWorldAt(b, e, off);
-        wall(out, p.x, p.z, q.x, q.z, WALL_T / 2, y0 > 0.1 ? b.y + y0 : -Infinity, b.y + y1);
+        // (A sill a car crosses is a little lower to the car.)
+        wall(out, p.x, p.z, q.x, q.z, WALL_T / 2, b.y + (y0 > 0.1 ? y0 : y0 - ROOTS), b.y + (y1 < b.h - 0.1 ? y1 - 0.15 : y1));
       }
   }
   return out;

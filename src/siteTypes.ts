@@ -118,6 +118,8 @@ export interface SiteArea {
   films: { kind: 'oil' | 'water' | 'dust'; x: number; z: number; r: number; k: number }[];
   /** In a building (its id) or in the open (-1): dry in rain, lit from inside. */
   inside: number;
+  /** Which floor: 0 or left out the ground, 1 and up over it, -1 under it. (G1) */
+  level?: number;
 }
 
 /** The edge between two heights of ground: from one level down to the other. */
@@ -172,4 +174,6 @@ export interface SiteWorks {
   wear: [number, number, number, number][];
   /** Which kinds of marker, colours and age this works uses. */
   style: { markers: SiteMarker['kind'][]; care: number; seed: number };
+  /** Winding ramps, heights absolute: the same as on their building, with what they are made of. (G1) */
+  spirals?: (SiteSpiral & { kind: FloorKind; inside: number })[];
 }
