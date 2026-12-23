@@ -2,7 +2,7 @@
 
 Rust Yards (`ironworks`) and Docklands (`docks`) get factories that are **generated**, each one different, instead of one
 steelworks repeated. v1 (faults, building kit, first steelworks) is done and on dev in 0.28.0-alpha15; it is kept at the
-end. Nothing of 0.28 ships before this is done. **Status: approved 2026-12-23. F1 done (branch claude/industry-fixes-a40bbc). G1 and K1 done and merged in industry/works. J1 (joining both, picture sheet) started.**
+end. Nothing of 0.28 ships before this is done. **Status (2026-12-23): F1, G1, K1 and J1 done, on dev in 0.28.0-alpha17. The user drove it; next round below.**
 
 ## What the user found in alpha15, with causes
 
@@ -36,6 +36,22 @@ confirmed in the running game.
 
 Still in force from v1: 50-90 % of a stage in sites, differing by seed; condition and pace different per site; few tracks
 with a purpose; no moving trains; six new ready-made stages; all four harbor sites.
+
+## The user on alpha17 (2026-12-23), and the next round
+
+Liked: factories much better, variety, finding the way, pace, handbrake (final: Firmer), smooth on a good phone.
+
+| Finding | Package |
+| --- | --- |
+| Quarries are a bit dull: not big enough, too few layers. They should have the most vertical movement of all | T1 |
+| Short tunnel: driving along its side gives a bad camera angle, one wall is hidden by the land, a car got stuck at its mouth | T1 |
+| Land round the works is mostly flat (own finding, the user agreed to do terrain first) | T1 |
+| Market stalls have floating roofs | V1 |
+| Side streets still do not connect well to the road | V1 |
+| Some parked cars have missing parts | V1 |
+| Phone: rare small dips from 60 to 55-58 frames | V1 |
+
+Order: T1 and V1 side by side, then H1 and I2 side by side, then E1.
 
 ## The generator
 
