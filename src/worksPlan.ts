@@ -270,11 +270,14 @@ export function planWorks(b: WorksBrief): Works | null {
   const known = new Set(others.flat());
   let best: Layout | null = null;
   let found = 0;
+  // (Of few spaces there are few best ways to lay them: chance has more of a say in small works.)
+  const luck = b.len < 700 ? 2.2 : 0.8;
   // (Tries go on while the best one has too much of another works on the stage.)
   for (let i = 0; i < 110 && (found < 10 || (found < 48 && best && others.some((o) => sharedSpaces(spacesOf(best!.L), o) > 0.33))); i++) {
     const l = chain(k, Math.floor(r() * 2 ** 31), b.len, levels, b.mirror ? -1 : 1, known);
     if (!l) continue;
     found++;
+    l.score += r() * luck;
     for (const o of others) l.score -= Math.max(0, sharedSpaces(spacesOf(l.L), o) - 0.3) * 60;
     if (!best || l.score > best.score) best = l;
   }

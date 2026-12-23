@@ -2012,6 +2012,8 @@ export class Stage implements Track {
         };
         if (!fits(w.core, boundsOf(w.core))) continue;
         const own = planSite(kind, v)!;
+        // (With a way past the markers that nothing would shut: another one.)
+        if (own.past?.open.length && siteTries < 24) continue;
         if (!fits(own.rects, own.claim)) continue;
         const s = placeSite(own, start, x, z, h);
         for (let k = 0; k <= m; k++) push(s.xs[k], s.zs[k], s.heads[k]);

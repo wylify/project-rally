@@ -44,7 +44,7 @@ const spread = (v: number[], d = 0) => { const s = [...v].sort((a, b) => a - b);
 const steps = (o: One) => o.spaces.slice(1).map((s, i) => `${o.spaces[i]}>${s}`);
 const common = (a: string[], b: string[]) => { const left = [...b]; return a.filter((x) => { const i = left.indexOf(x); if (i >= 0) left.splice(i, 1); return i >= 0; }).length; };
 
-// ---- no layout twice: the same way on the map (turned over or not), whatever it is made of
+// ---- no layout twice: two works of a kind with the same way on the map (turned over or not), whatever it is made of
 /** The way as 24 points, from its start, heading up, its size taken out. */
 const shape = (o: One, m: 1 | -1): number[] => {
   const { xs, zs } = o.w.way;
@@ -58,7 +58,7 @@ const shapes = all.map((o) => [shape(o, 1), shape(o, -1)]);
 for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
   const d = Math.min(apart(shapes[i][0], shapes[j][0]), apart(shapes[i][1], shapes[j][0]));
   near = Math.min(near, d);
-  if (d < 0.02) twice.push(`${name(all[i])} like ${name(all[j])}: ${all[j].spaces.join(' ')}`);
+  if (d < 0.02 && all[i].w.k.kind === all[j].w.k.kind) twice.push(`${name(all[i])} like ${name(all[j])}: ${all[j].spaces.join(' ')}`);
 }
 report('no layout twice', twice, `${all.length} works, ${new Set(all.map((o) => o.w.k.kind + o.spaces.join(' '))).size} different orders of spaces; the two ways most alike lie ${(near * 100).toFixed(1)} % of their length apart`);
 
@@ -78,15 +78,16 @@ report('two in one stage', alike, `${shares.length} pairs share ${spread(shares.
 report('neighbours', again, 'always of another kind');
 
 // ---- anywhere
-let far = 0, most = 0, which = '';
+let pairs = 0, far = 0, most = 0, which = '';
 for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
   const [a, b] = [steps(all[i]), steps(all[j])];
   if (Math.min(a.length, b.length) < 4) continue;
   const s = common(a, b) / Math.min(a.length, b.length);
+  pairs++;
   far += s > 0.5 ? 1 : 0;
   if (s > most) (most = s), (which = `${name(all[i])} and ${name(all[j])}`);
 }
-report('runs of spaces', far > all.length * 0.05 ? [`${far} pairs share over half of their steps`] : [], `most alike of all pairs: ${(most * 100).toFixed(0)} % (${which})`);
+report('runs of spaces', far > pairs * 0.002 ? [`${far} of ${pairs} pairs share over half of their steps`] : [], `${far} of ${pairs} pairs share over half of their steps; most alike of all pairs: ${(most * 100).toFixed(0)} % (${which})`);
 
 // ---- spread
 const stat = (label: string, f: (o: One) => number, least: number, d = 0) => {

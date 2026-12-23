@@ -347,10 +347,13 @@ function alley(L: Lay, turn: boolean): boolean {
   const U = L.n(24, 42);
   if (!L.claim(-half - D, 0, U, V + half + E, -0.6, 16)) return false;
   L.pad(-half, 0, half, V + half, kind);
-  L.pad(half, V - half, U, V + half, kind);
+  // (The house on the inside stands back from the corner, behind something low: the camera and the driver see round it.)
+  const cut = V - half - L.n(6.5, 8.5);
+  L.pad(half, cut, U, V + half, kind);
   row(-half - D, 1, -half, V + half, 'v');
   row(-half - D * 0.5, V + half, U - 1, V + half + E, 'u');
-  if (U - half > 9 && V - half > 9) L.building(half, 1, U - 1, V - half, L.n(6, 13), { plain: true });
+  if (U - half > 9 && cut > 8) L.building(half, 1, U - 1, cut, L.n(6, 13), { plain: true });
+  for (let u = half + 3.4; u < U - 4; u += L.n(4.6, 6.5)) L.good(pick(['pallets', 'crates', 'spools'], L.r()), u, (cut + V - half) / 2 - 0.6, 2.6, 1.15, 2.2, 0);
   L.to(0, 3, 14, { hw });
   // (No wider than the corner of the house allows.)
   L.to(0, V, half + 3.2);
@@ -875,7 +878,7 @@ function mezzanine(L: Lay): boolean {
     L.ramp(shift - half, top + flat, shift + half, top + flat + run, H, 0, 'slab', b.id);
     L.into(b, shift - half, top + flat, shift + half, top + flat + run, H, 0, 2 | 8);
     rails(L, half, top + flat, top + flat + run, H, 0, shift);
-    L.to(shift, top + flat + run, 14, { up: 0 });
+    L.to(shift, top + flat, 14, { up: H }).to(shift, top + flat + run, 14, { up: 0 });
   }
   if (W - a - wideTo > 6) fill(L, wideTo + 2, 5, W - a - 1.5, top, pick(['coils', 'crates', 'slabs'], L.r()));
   return L.exit(shift, D);

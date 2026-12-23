@@ -456,6 +456,9 @@ const GAP = 90;
 /** Sizes of works (m of way), with their odds. */
 const SIZES: [number, number, number][] = [[260, 430, 2], [430, 780, 4], [780, 1350, 4], [1350, 2100, 3], [2100, 2900, 1.4]];
 
+/** Kinds that want room (m of way): in a shorter quarry there is one way down, across and up. */
+const LEAST: Partial<Record<SiteKind, number>> = { quarry: 560 };
+
 /** Fills about `share` of a stage `length` m long. Its own stream: nothing else rolls it. `kinds`: these works, in this order. */
 export function scheduleSites(seed: number, biome: string, length: number, share: number, fixed?: readonly SiteKind[]): SiteSchedule {
   const kinds = SITE_KINDS[biome];
@@ -475,13 +478,14 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     if (!fixed && (left < 240 || room < 260)) break;
     // Neighbours of another kind, and of another size.
     const used = out.sites.map((s) => s.kind);
-    const kind = fixed?.[k] ?? pickOdds(kinds.map(([q, w]) => [q, q === used[k - 1] ? 0 : w / (1 + 5 * used.filter((u) => u === q).length)] as const), r());
+    const kind = fixed?.[k] ?? pickOdds(kinds.map(([q, w]) => [q, q === used[k - 1] || Math.min(left * 1.15, room) < (LEAST[q] ?? 0) ? 0 : w / (1 + 5 * used.filter((u) => u === q).length)] as const), r());
     let size = pickOdds(SIZES.map(([lo, , w], i) => [i, i === last || lo > Math.min(left * 1.15, room) ? 0 : w] as const), r());
     if (!fixed && size < 0) size = 0;
     const [lo, hi] = SIZES[Math.max(0, size)];
     let len = fixed ? left * (0.75 + r() * 0.5) : lo + r() * (hi - lo);
     // (The last one fills what is left, never a scrap of it.)
     if (!fixed && left - len < 240) len = clamp(left, 260, Math.min(hi * 1.15, room));
+    len = Math.max(len, LEAST[kind] ?? 0);
     last = size;
     // (Another one where it would have too much of a works that is there already.)
     let o!: SiteOptions;
