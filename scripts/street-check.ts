@@ -144,7 +144,8 @@ for (const spec of specs) {
         count.points++;
         const g = st.heightAt(p.x, p.z);
         if (e.f < -0.05) {
-          const y = top(own, p.x, p.z);
+          // (A point right on the line between two triangles may miss both: a centimetre to the side then.)
+          const y = Math.max(top(own, p.x, p.z), top(own, p.x + 0.01, p.z + 0.007));
           if (y === -Infinity) bad('gap in the mouth', `${at} at ${t.toFixed(1)}, ${o.toFixed(1)}`);
           else if (Math.abs(y - g) > 0.12) bad('drawn off the driven ground', `${at} ${(y - g).toFixed(2)}`);
           // Next to it, half a metre on: no step in what is driven.
@@ -156,7 +157,7 @@ for (const spec of specs) {
             if (step > 0.2) bad('step in the mouth', `${at} at ${t.toFixed(1)}, ${o.toFixed(1)}: ${step.toFixed(2)} m in half a metre`);
           }
         } else if (e.f > 0.05) {
-          const y = top(cells, p.x, p.z, g + 0.6);
+          const y = Math.max(top(cells, p.x, p.z, g + 0.6), top(cells, p.x + 0.01, p.z + 0.007, g + 0.6));
           if (y === -Infinity) bad('gap in the pavement', `${at} at ${t.toFixed(1)}, ${o.toFixed(1)}`);
           else if (y < g - 0.02) bad('pavement under the ground', `${at} ${(y - g).toFixed(2)}`);
           else if (y > g + 0.35) bad('pavement in the air', `${at} ${(y - g).toFixed(2)}`);

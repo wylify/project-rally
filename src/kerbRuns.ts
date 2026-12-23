@@ -148,6 +148,11 @@ export function pavedTown(f: Fabric, road: FabricRoad, plots: Plot[], x: number,
   return false;
 }
 
+/** In a planned side street or its mouth, within `margin` of it? */
+export function inStreet(f: Fabric | null | undefined, road: FabricRoad, x: number, z: number, margin = 0): boolean {
+  return !!f && f.streets.some((s) => s.mouth && Math.hypot(s.x0 - x, s.z0 - z) < 40 && onStreet(s, road, x, z, margin));
+}
+
 /** Is the road's side paved all along from sample a to b? (No verge is drawn there: it is drawn before what lies on it.) */
 export function pavedSide(f: Fabric, side: number, a: number, b: number): boolean {
   let at = a;

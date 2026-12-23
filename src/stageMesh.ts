@@ -33,7 +33,7 @@ import type { DV } from './ground';
 import { SEA_LEVEL } from './coast';
 import { fleet, lighthouse, parasol, surfGeometry, surfMaterial } from './coastMesh';
 import { DECK_LOOK, ROAD_LOOK, landmarkClear, sealed } from './features';
-import { pavedSide, pavedTown } from './kerbRuns';
+import { inStreet, pavedSide, pavedTown } from './kerbRuns';
 import { addStacks, blockGeometry, tireGeometry } from './cornerStacks';
 import { addArches, addFords, addTunnels, fordBlocks } from './featureMesh';
 import { addLandmarks } from './landmarkMesh';
@@ -1779,7 +1779,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const off = stage.hw[i] + 1.4;
         const x = stage.xs[i] - stage.dzs[i] * side * off;
         const z = stage.zs[i] + stage.dxs[i] * side * off;
-        if (noGrowth(stage, x, z)) continue;
+        if (noGrowth(stage, x, z) || inStreet(stage.fabric, stage, x, z)) continue;
         list.push({ x, z, y: stage.heightAt(x, z), rot: 0, s: 1 });
       }
     }

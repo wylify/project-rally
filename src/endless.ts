@@ -26,7 +26,7 @@ import { RoadValley, VALLEY_HILLS, VALLEY_LOOK, VALLEY_STEP } from './valley';
 import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness, valleyShare } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { railJoins } from './railTrim';
-import { pavedSide, planKerbs } from './kerbRuns';
+import { inStreet, pavedSide, pavedTown, planKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, gridKey, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
@@ -320,6 +320,20 @@ export class EndlessTrack implements Track {
   pavedSide(side: number, a: number, b: number): boolean {
     const f = this.fabrics.get(Math.floor(a / FABRIC_STRETCH));
     return !!f?.kerbs && pavedSide(f, side, a, b);
+  }
+
+  /** On an industrial side street or its mouth (nothing of the rally's stands there but its closure). */
+  inMouth(x: number, z: number, margin = 0.7): boolean {
+    const i = this.nearestIndex(x, z);
+    const f = i < 0 ? undefined : this.fabrics.get(Math.floor(i / FABRIC_STRETCH));
+    return inStreet(f, this, x, z, margin);
+  }
+
+  /** Paved ground of an industrial town (nothing grows there). */
+  pavedAtPoint(x: number, z: number): boolean {
+    const i = this.nearestIndex(x, z);
+    const f = i < 0 ? undefined : this.fabrics.get(Math.floor(i / FABRIC_STRETCH));
+    return !!f?.kerbs && pavedTown(f, this, this.fabricIndex.plotsNear(x, z, 9), x, z);
   }
 
   private layFabricStretch(k: number): void {
@@ -2793,7 +2807,8 @@ export class EndlessTrack implements Track {
     const headingTo = (fx: number, fz: number, tx: number, tz: number) => Math.atan2(tx - fx, tz - fz);
     const clearOf = (x: number, z: number, min: number) => this.distanceToRoad(x, z) >= min;
     // (Old-town: nothing on an onsen street's creek or its walks; tested after any draws.)
-    const onCreek = (x: number, z: number) => !!this.creekHost && creekCovers(this.creekHost, x, z, 0.4);
+    // (V1: nor in the mouth of an industrial side street.)
+    const onCreek = (x: number, z: number) => this.inMouth(x, z) || (!!this.creekHost && creekCovers(this.creekHost, x, z, 0.4));
     const crowd = (i: number, side: number, count: number) => {
       const span = 9 + count * 0.5;
       let tapeOff = this.halfAt(i) + 5.5;
