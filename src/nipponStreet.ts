@@ -28,7 +28,7 @@ import { lanternsAt } from './nipponOld';
 import { bridgeDeck, creekBridges, creekReach, walkOut, walkPieces, capPieces, capPoint, CAP_ROWS, creekCovers, creekRuns, inChannel, h32, pavedAt, S_BRIDGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
 import { onsenLook, type OnsenLook } from './districts';
 import { evening, groundPool, streak } from './onsenGlow';
-import { atMouth, axisOf, onAxis, onStreet, WALK } from './sideStreets';
+import { atMouth, axisOf, onAxis, onStreet, WALK as BESIDE } from './sideStreets';
 import { deepSnow, type Snow, snowCap, snowOf, snowRoll } from './onsenHouses';
 import { crowd, Guests } from './onsenPeople';
 import type { PeopleWorld } from './peopleAside';
@@ -899,15 +899,15 @@ function cornerBanks(h: StreetHost, near: (i: number) => number): void {
           return { ...p, f: atMouth(h.road, s.i, q, m, p.x, p.z).f };
         };
         let [lo, hi] = [0, 16];
-        if (f(hi).f < WALK + 0.7) break;
-        for (let n = 0; n < 9; n++) f((lo + hi) / 2).f < WALK + 0.7 ? (lo = (lo + hi) / 2) : (hi = (lo + hi) / 2);
+        if (f(hi).f < BESIDE + 0.7) break;
+        for (let n = 0; n < 9; n++) f((lo + hi) / 2).f < BESIDE + 0.7 ? (lo = (lo + hi) / 2) : (hi = (lo + hi) / 2);
         line.push(f(hi));
       }
       for (let j = 1; j + 1 < line.length; j += 2) {
         const [a, c, b] = [line[j - 1], line[j], line[j + 1]];
         const len = Math.hypot(b.x - a.x, b.z - a.z);
         const i = h.road.nearestIndex(c.x, c.z);
-        if (len > 4 || i < 0 || !h.free(c.x, c.z, i, WALK + 0.6) || s.homes!.some((o) => Math.hypot(o.x - c.x, o.z - c.z) < Math.hypot(o.w, o.d) / 2 + 0.6)) continue;
+        if (len > 4 || i < 0 || !h.free(c.x, c.z, i, BESIDE + 0.6) || s.homes!.some((o) => Math.hypot(o.x - c.x, o.z - c.z) < Math.hypot(o.w, o.d) / 2 + 0.6)) continue;
         // (Its foot lies toward the street.)
         const rot = Math.atan2(-(b.z - a.z), b.x - a.x);
         const d = onAxis(q, m.full, 0);

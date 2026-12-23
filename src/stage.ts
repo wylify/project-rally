@@ -21,7 +21,7 @@ import { sealed, CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUN
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
-import { hitsStreet, planKerbs, planMouthKerbs } from './kerbRuns';
+import { byStreets, hitsStreet, planKerbs, planMouthKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
 import { kitColliders } from './townKit';
@@ -1502,8 +1502,9 @@ export class Stage implements Track {
       const floors = townFloors(this.fabric, this, this.biome.family);
       // (The stream's banks first: they win over the forecourts.)
       if (onsenSt) {
-        floors.unshift(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40));
-        floors.push(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40, FLOOR_WIDE));
+        const wide = streamFloors(sh, this.startIndex - 40, this.finishIndex + 40, FLOOR_WIDE);
+        floors.unshift(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40), ...byStreets(this.fabric, this, wide));
+        floors.push(...wide);
       }
       const sets = floorSets(floors, CELL, (x, z) => {
         const i = this.nearestIndex(x, z);

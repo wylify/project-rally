@@ -429,6 +429,11 @@ export function streetGround(s: Street, road: FabricRoad, bank: boolean): (x: nu
     }
     if (out <= BAND) return bank ? NaN : y;
     if (!bank || out > BAND + 7) return NaN;
+    // (V2: nor beside another stretch of the road, which has verges of its own.)
+    if (jp) {
+      const ni = road.nearestIndex(x, z);
+      if (ni >= 0 && Math.abs(ni - s.i) > 60 && road.distanceToRoad(x, z) < road.halfAt(ni) + 10) return NaN;
+    }
     const g = road.heightAt(x, z);
     return clamp(g, y - (out - BAND) * BANK, y + (out - BAND) * BANK);
   };

@@ -195,6 +195,14 @@ export function inStreet(f: Fabric | null | undefined, road: FabricRoad, x: numb
   return !!f && f.streets.some((s) => s.mouth && Math.hypot(s.x0 - x, s.z0 - z) < (s.homes ? 110 : 40) && onStreet(s, road, x, z, margin));
 }
 
+/** The creek's ground by Japan's side streets: beside their pavements it wins over the streets' own shoulders. */
+export function byStreets(f: Fabric, road: FabricRoad, floors: Floor[]): Floor[] {
+  if (!f.streets.some((s) => s.homes)) return [];
+  return floors
+    .filter((c) => f.streets.some((s) => s.homes && s.x0 > c.x0 - 90 && s.x0 < c.x1 + 90 && s.z0 > c.z0 - 90 && s.z0 < c.z1 + 90))
+    .map((c) => ({ ...c, at: (x: number, z: number) => (inStreet(f, road, x, z, 11.5) && !inStreet(f, road, x, z, 1) ? c.at(x, z) : NaN) }));
+}
+
 /** Would something `w` by `d` stand on one of Japan's side streets, its end or the houses along it? */
 export function hitsStreet(f: Fabric | null | undefined, road: FabricRoad, x: number, z: number, rot: number, w: number, d: number, pad = 0.5): boolean {
   if (!f) return false;

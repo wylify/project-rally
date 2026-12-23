@@ -26,7 +26,7 @@ import { RoadValley, VALLEY_HILLS, VALLEY_LOOK, VALLEY_STEP } from './valley';
 import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness, valleyShare } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { railJoins } from './railTrim';
-import { inStreet, pavedSide, pavedTown, planKerbs, planMouthKerbs } from './kerbRuns';
+import { byStreets, inStreet, pavedSide, pavedTown, planKerbs, planMouthKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, gridKey, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
@@ -398,8 +398,9 @@ export class EndlessTrack implements Track {
     const floors = townFloors(f, this, b.family);
     const dug = creekRuns(sh).slice(before);
     if (dug.length) {
-      floors.unshift(...streamFloors(sh, a, e));
-      floors.push(...streamFloors(sh, a, e, FLOOR_WIDE));
+      const wide = streamFloors(sh, a, e, FLOOR_WIDE);
+      floors.unshift(...streamFloors(sh, a, e), ...byStreets(f, this, wide));
+      floors.push(...wide);
       // The car feels the sunken bed, the tiles are drawn lowered round it (they are redone below).
       this.creekHost = sh;
       this.creekFront ??= (x, z) => creekFront(sh, x, z);

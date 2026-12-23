@@ -180,7 +180,7 @@ function tailFrom(c: HeadCtx, kind: 'bend' | 'lane', t: number, turn: 1 | -1, ra
       const wide = tailHalf(tail, w) + tailWalk(tail, w) + 1;
       for (const o of [-wide, 0, wide]) {
         const p = onTail({ x0: 0, z0: 0, ux: 1, uz: 0 }, t, tail, w, o);
-        if (!c.clear(p.x, p.z, 4) || Math.abs(c.land(p.x, p.z) - y) > MOST - 0.4) ok = false;
+        if (!c.clear(p.x, p.z, w > 8 ? 9 : 4) || Math.abs(c.land(p.x, p.z) - y) > MOST - 0.4) ok = false;
       }
     }
     if (ok && !tailBoxes(c.q, t, tail).some((b) => taken(b, 0.5))) return { kind, t, hw: HALF, d: 0, tail };
