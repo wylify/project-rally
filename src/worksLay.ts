@@ -317,17 +317,24 @@ export class Lay {
     return b;
   }
 
-  /** Tells building `b` of an upper floor or ramp in it, for its columns and rails. `rails` as `SiteDeck`, in the space's own sense: 1 far end, 2 right, 4 near end, 8 left. */
-  into(b: SiteBuilding, u0: number, v0: number, u1: number, v1: number, y0: number, y1: number, rails: number): void {
+  /** Tells building `b` of an upper floor or ramp in it, as the kit draws it. (Its rails are the works' own markers.) */
+  into(b: SiteBuilding, u0: number, v0: number, u1: number, v1: number, y0: number, y1: number, kind?: FloorKind): void {
+    if (y0 !== y1) {
+      // In the same strips as the floor under the wheels (`ramp`).
+      for (let i = 0; i < EASE.length - 1; i++) this.deckIn(b, u0, v0 + (v1 - v0) * EASE[i][0], u1, v0 + (v1 - v0) * EASE[i + 1][0], y0 + (y1 - y0) * EASE[i][1], y0 + (y1 - y0) * EASE[i + 1][1]);
+      return;
+    }
+    this.deckIn(b, u0, v0, u1, v1, y0, y1);
+    if (kind && !b.floors?.some((f) => Math.abs(f.y - y0) < 0.3)) (b.floors ??= []).push({ y: y0, kind });
+  }
+
+  private deckIn(b: SiteBuilding, u0: number, v0: number, u1: number, v1: number, y0: number, y1: number): void {
     const q = this.rect(u0, v0, u1, v1);
     const [c, s] = [Math.cos(b.rot), Math.sin(b.rot)];
     const [dx, dz] = [q.x - b.x, q.z - b.z];
     // (Quarter turns only: the building's frame may be turned against the space's.)
     const turn = ((Math.round((q.rot - b.rot) / (Math.PI / 2)) % 4) + 4) % 4;
     const d: SiteDeck = { x: dx * c - dz * s, z: dx * s + dz * c, w: turn % 2 ? q.hd * 2 : q.hw * 2, d: turn % 2 ? q.hw * 2 : q.hd * 2, y0, y1, rails: 0 };
-    // Local +x is the driver's left.
-    const sides = this.s > 0 ? [1, 8, 4, 2] : [1, 2, 4, 8];
-    for (let k = 0; k < 4; k++) if (rails & sides[k]) d.rails |= [1, 2, 4, 8][(k + turn) % 4];
     if (turn === 2) [d.y0, d.y1] = [y1, y0];
     b.decks.push(d);
   }

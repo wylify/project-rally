@@ -3828,7 +3828,7 @@ function frame(now: number): void {
   if (state !== 'menu') {
     (stageGroup?.userData.terrain as TerrainStream | undefined)?.update(car.p.x, car.p.z);
     const sites = stageGroup?.userData.sites as SiteScene | null | undefined;
-    if (state === 'countdown') sites?.ready();
+    if (state === 'countdown') sites?.ready(car.p, 9);
     sites?.update(chase.camera.position);
   }
   if (input.consume('KeyT')) gui._hidden ? (gui.show(), debugEl.classList.remove('hidden')) : (gui.hide(), debugEl.classList.add('hidden'));

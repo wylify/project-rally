@@ -12,7 +12,7 @@ import { MORE } from './siteGroundArt';
 import { insideOf } from './siteLevels';
 import { ST } from './siteTiles';
 import { shade } from './siteSkin';
-import type { Skin, V } from './siteSkin';
+import type { LightAt, Skin, V } from './siteSkin';
 import type { SiteStep, SiteWorks } from './siteTypes';
 
 /** One straight stretch of an edge. `low`: the side (+1 or -1 along `n`) the ground lies lower on, 0 where nobody can tell. */
@@ -152,7 +152,7 @@ export function edgeSolids(w: SiteWorks): SiteSolid[] {
 }
 
 /** Draws the edges that `only` picks (by their middle). `near`: with buttresses, stairs, plants. */
-export function drawEdges(sk: Skin, dec: Skin, ground: Ground, w: SiteWorks, near: boolean, only: (x: number, z: number) => boolean): void {
+export function drawEdges(sk: Skin, dec: Skin, ground: Ground, w: SiteWorks, near: boolean, only: (x: number, z: number) => boolean, light: LightAt = null): void {
   // One way of building walls to a works, or two that alternate.
   const way = w.style.seed % 4;
   for (const e of edgesOf(w)) {
@@ -161,10 +161,12 @@ export function drawEdges(sk: Skin, dec: Skin, ground: Ground, w: SiteWorks, nea
     const T = (u: number) => e.top[0] + ((e.top[1] - e.top[0]) * u) / e.L;
     const F = (u: number) => T(u) - heightAt(e, u);
     const r = stream(e.seed, 0x91c);
+    sk.light = dec.light = light;
     if (e.kind === 'bank') bank(sk, dec, ground, e, P, T, F, r, near);
     else if (e.kind === 'rock') rock(sk, e, T, F, near);
     else wall(sk, dec, e, way, P, T, F, r, near);
   }
+  sk.light = dec.light = null;
 }
 
 type At = (u: number, y: number, o?: number) => V;
@@ -255,6 +257,8 @@ function rock(sk: Skin, e: Edge, T: Run, F: Run, near: boolean): void {
   const step = near ? 2 : 6;
   const n = Math.max(1, Math.round(e.L / step));
   const deep = Math.max(heightAt(e, 0), heightAt(e, e.L));
+  // (Hardly a step: the floors themselves show it.)
+  if (deep < 0.45) return;
   const m = Math.max(1, Math.min(6, Math.round(deep / (near ? 1.4 : 3.5))));
   for (const s of e.low ? [e.low] : [1, -1]) {
     // Broken in ledges: every corner stands out a little of its own (the same for the stretch next to it).
@@ -264,7 +268,7 @@ function rock(sk: Skin, e: Edge, T: Run, F: Run, near: boolean): void {
       const [x, z] = [e.a[0] + e.d[0] * u, e.a[1] + e.d[1] * u];
       const q = hash2(Math.round(x * 4) + j * 131, Math.round(z * 4), 0x39);
       const o = (j === 0 ? 0.02 : 0.1 + q * 0.75) * s;
-      return [x + e.n[0] * o, j === 0 ? y + 0.03 : y + (q - 0.5) * 0.4, z + e.n[1] * o];
+      return [x + e.n[0] * o, j === 0 ? y + 0.03 : Math.min(y + (q - 0.5) * 0.4, T(u)), z + e.n[1] * o];
     };
     for (let i = 0; i < n; i++)
       for (let j = 0; j < m; j++) {

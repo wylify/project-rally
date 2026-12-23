@@ -356,7 +356,7 @@ function profile(p: SitePlan, r: Rng): void {
       const [a, c] = [-P / 2 + (P * i) / n, -P / 2 + (P * (i + 1)) / n];
       const m = Math.min(1.5, (c - a) * 0.2);
       add(a, h, (a + c) / 2 - m, h);
-      add((a + c) / 2 - m, h, (a + c) / 2 + m, h, true);
+      add((a + c) / 2 - m, h, (a + c) / 2 + m, h, !b.roofFloor);
       add((a + c) / 2 + m, h, c, h);
     }
     return;
@@ -452,7 +452,7 @@ function walls(p: SitePlan, r: Rng): void {
         roof.push([g.s1, g.y1]);
       }
     } else roof.push([-length / 2, b.h], [length / 2, b.h]);
-    const w: WallPlan = { side, len: length, roof, top: end ? gableTop(p, roof, r) : b.roof === 'flat' ? [[-length / 2, b.h + 0.8], [length / 2, b.h + 0.8]] : roof, holes: [], cells: [], bays: [], band: null };
+    const w: WallPlan = { side, len: length, roof, top: end ? gableTop(p, roof, r) : b.roof === 'flat' ? [[-length / 2, b.h + parapet(b)], [length / 2, b.h + parapet(b)]] : roof, holes: [], cells: [], bays: [], band: null };
     if (fall && !end && (side === 0 || side === 1) === fall.right) {
       // The wall under the fallen part of the roof is broken down, ragged, but never below knee height.
       const [u0, u1] = [p.ts[fall.from], p.ts[fall.to]];
@@ -480,10 +480,13 @@ function walls(p: SitePlan, r: Rng): void {
   }
 }
 
+/** How far the walls stand over a flat roof (m). */
+const parapet = (b: SiteBuilding): number => (b.roofFloor ? 0.05 : 0.8);
+
 /** The top edge of an end wall: with the roof, or standing over it as a brick gable. */
 function gableTop(p: SitePlan, roof: P2[], r: Rng): P2[] {
   const { b, style } = p;
-  if (b.roof === 'flat') return [[roof[0][0], b.h + 0.8], [roof[roof.length - 1][0], b.h + 0.8]];
+  if (b.roof === 'flat') return [[roof[0][0], b.h + parapet(b)], [roof[roof.length - 1][0], b.h + parapet(b)]];
   if (style.wallTile !== ST.BRICK) return roof;
   const over = 0.45;
   if (b.roof === 'saw' || b.roof === 'monitor' || style.gable === 'plain') return b.look === 'ruin' ? roof : roof.map(([u, y]) => [u, y + over] as P2);

@@ -346,6 +346,20 @@ const beamUniforms = { uBeam: { value: new THREE.Vector3(1, 0.9, 0.7) }, uLamp: 
 let beamMat: THREE.ShaderMaterial | null = null;
 let patchMat: THREE.ShaderMaterial | null = null;
 
+function patchMaterial(): THREE.ShaderMaterial {
+  patchMat ??= new THREE.ShaderMaterial({ uniforms: { ...beamUniforms, ...carUniforms }, vertexShader: patchVertex, fragmentShader: patchFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -160 });
+  return patchMat;
+}
+
+function beamMaterial(): THREE.ShaderMaterial {
+  beamMat ??= new THREE.ShaderMaterial({ uniforms: beamUniforms, vertexShader: beamVertex, fragmentShader: beamFragment, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor });
+  beamMat.forceSinglePass = true;
+  return beamMat;
+}
+
+/** The materials of shafts, cones and patches of light. */
+export const beamMaterials = (): THREE.ShaderMaterial[] => [beamMaterial(), patchMaterial(), lampMaterial()];
+
 /** Colours the shafts for the stage's light. */
 export function lightBeams(env: SiteEnv): void {
   const m = Math.max(env.sun[0], env.sun[1], env.sun[2], 0.01);
@@ -566,7 +580,7 @@ export function beamMeshes(beams: Beam[], patches: Patch[], all?: Room): THREE.M
   boxGeo ??= new THREE.BoxGeometry(2, 2, 1).translate(0, 0, 0.5);
   if (patches.some((q) => !q.pieces || q.pieces.length)) {
     // Brightens what lies under it by its own colour, so the floor's pattern stays.
-    patchMat ??= new THREE.ShaderMaterial({ uniforms: { ...beamUniforms, ...carUniforms }, vertexShader: patchVertex, fragmentShader: patchFragment, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -160 });
+    const patchMat = patchMaterial();
     const m = new THREE.Mesh(patchGeometry(patches, all), patchMat);
     m.renderOrder = 3;
     out.push(m);
@@ -574,8 +588,7 @@ export function beamMeshes(beams: Beam[], patches: Patch[], all?: Room): THREE.M
   if (beams.length) {
     // Boxes made left-handed by their axes would swap front and back faces.
     const fixed = beams.map((m) => ({ ...m, room: m.room ?? all!, u: dot(cross(m.u, m.v), m.d) < 0 ? ([-m.u[0], -m.u[1], -m.u[2]] as V) : m.u }));
-    beamMat ??= new THREE.ShaderMaterial({ uniforms: beamUniforms, vertexShader: beamVertex, fragmentShader: beamFragment, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor });
-    beamMat.forceSinglePass = true;
+    const beamMat = beamMaterial();
     const m = new THREE.Mesh(instanced(boxGeo, fixed), beamMat);
     m.renderOrder = 6;
     out.push(m);

@@ -51,7 +51,8 @@ import { Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
 import type { DeckLayer } from './expressway';
 import { OPEN, boundsOf, fromSite, layOn, outside, overAt, placeSite, planSite, scheduleSites, settleSite, shiftSite, siteAt, toLocal, toWorldAt } from './sites';
 import type { SitePlan, SiteRect, SiteSchedule } from './sites';
-import { siteColliders } from './siteSolids';
+import { postColliders, siteColliders } from './siteSolids';
+import { spansOf } from './worksSpans';
 import type { SiteKind } from './siteTypes';
 import { FloorSurfaces } from './worksFloors';
 import { softened } from './worksGround';
@@ -1086,6 +1087,7 @@ export class Stage implements Track {
     this.tapes = this.tapes.filter(([x, z, u, v]) => !off({ x, z }) && !off({ x: u, z: v }));
     for (const s of this.sites) {
       for (const o of siteColliders(s.lifted!)) this.addObstacle(o);
+      for (const o of postColliders(spansOf(s.works, s.buildings, (x, z) => this.groundAt(x, z)).posts)) this.addObstacle(o);
     }
     this.floorKinds = new FloorSurfaces(this.biome);
   }

@@ -1,37 +1,36 @@
 // The industrial sites (sites.ts) as they are seen: each building with the
 // factory kit (siteKit.ts), and with the same tiles everything of the road's
 // own: gates and fence, the big outdoor plant, the goods of the yard
-// (siteGoods.ts), lamplight and smoke; floors, steps, markers, loose things
-// and machines come from `drawWorks` (worksScene.ts). `addSites` builds it; `update` picks
-// the detail once a frame.
+// (siteGoods.ts), lamplight and smoke. Buildings, floors, steps, markers, loose things and
+// machines are the kit's (siteWorksMesh.ts). `addSites` builds what is near the start,
+// `update` picks the detail once a frame and goes on building ahead of the car.
 //
 // What is not a building goes into patches of about 120 m, each with a coarse
 // part that always shows and a fine one for near by. Things indoors carry the
 // light worked out for the building they stand in.
 
 import * as THREE from 'three';
-import { smokeFor } from './industrySky';
 import type { SmokeSource } from './industryParts';
 import { stream } from './noise';
 import { PIC, letterRect } from './siteArt';
 import { GOODS, slabStack } from './siteGoods';
 import type { Draw } from './siteInside';
 import { heap, lattice } from './siteInside';
-import { SiteMesh, addSkins, drawSite, envOf } from './siteKit';
-import type { SiteEnv } from './siteKit';
+import { addSkins, drawSite, envOf } from './siteKit';
+import type { SiteEnv, SiteMesh } from './siteKit';
 import { blastFurnace, chimney, gasHolder } from './siteLandmarks';
 import { lampPools } from './sitePaving';
 import { Skin, shade } from './siteSkin';
-import type { V } from './siteSkin';
-import { GATE_H, OPEN, gatesOf, toLocal, toWorldAt } from './sites';
+import type { LightAt, V } from './siteSkin';
+import { GATE_H, OPEN, gatesOf, outside, toLocal, toWorldAt } from './sites';
 import type { SitePlan, SiteProp } from './sites';
 import { FENCE_H } from './siteSolids';
 import { ST } from './siteTiles';
 import type { SiteBuilding } from './siteTypes';
 import type { SiteGood } from './siteYard';
 import type { Stage } from './stage';
-import { drawWorks } from './worksScene';
-import type { WorksMotion } from './worksScene';
+import { WorksMesh, worksSample } from './siteWorksMesh';
+import { knock } from './knock';
 
 /** Side of a patch (m), and how far its fine part is drawn. */
 const PATCH = 120;
@@ -51,25 +50,52 @@ interface Patch {
   signs: THREE.Group;
 }
 
+/** What is built behind the loading cover: all of a works that begins this near the start (m), and for how long at most in all (ms). */
+const FIRST = 420;
+const COVER = 1200;
+
 /** The sites of a stage, drawn. */
 export class SiteScene {
-  readonly halls: SiteMesh[] = [];
   readonly patches: Patch[] = [];
-  readonly motion: WorksMotion[] = [];
+  readonly works: { s: SitePlan; mesh: WorksMesh }[] = [];
 
-  /** Builds one level of one hall that will be wanted later on; for the seconds at the start line, when nobody notices. False once all are there. */
-  ready(): boolean {
-    return this.halls.some((h) => h.b.lane && (h.prepare(1) || h.prepare(0))) || this.halls.some((h) => h.prepare(1));
+  /** Every building there is so far. */
+  get halls(): SiteMesh[] {
+    return this.works.flatMap((w) => w.mesh.halls);
   }
 
+  /** Goes on building for some `ms`, what is nearest to `at` first; for behind the cover and the seconds at the start line. False once all is there. */
+  ready(at: { x: number; z: number }, ms: number): boolean {
+    const until = performance.now() + ms;
+    for (const { mesh } of this.works) if (!mesh.ready(until - performance.now())) return true;
+    for (const { mesh } of this.works) if (!mesh.prepare(at, 260, until - performance.now())) return true;
+    return false;
+  }
+
+  /** Once a frame. `at`: where the car is. */
   update(camera: { x: number; y: number; z: number }): void {
-    for (const h of this.halls) h.update(camera);
-    for (const m of this.motion) m.update(performance.now() / 1000);
+    // (One works at a time gets the few milliseconds a frame has for building.)
+    let spare = true;
+    for (const { mesh } of this.works) {
+      const t = performance.now();
+      mesh.update(camera, spare ? 3 : 0);
+      if (performance.now() - t > 2.5) spare = false;
+    }
     for (const p of this.patches) {
       const d = Math.hypot(camera.x - p.x, camera.z - p.z) - PATCH * 0.7;
       p.near.visible = d < FINE;
       p.signs.visible = d < SIGNS;
     }
+  }
+
+  /** The light at a spot under a roof or under ground, or null in the open. */
+  lightAt(x: number, y: number, z: number): LightAt {
+    for (const { s, mesh } of this.works) {
+      if (outside(s.claim, x, z) > 40) continue;
+      const l = mesh.lightAt(x, y, z);
+      if (l) return l;
+    }
+    return null;
   }
 }
 
@@ -78,60 +104,65 @@ export function addSites(root: THREE.Object3D, stage: Stage): SiteScene | null {
   if (!stage.sites.length) return null;
   const env = envOf(stage.biome);
   const out = new SiteScene();
-  const smoke: SmokeSource[] = [];
-  for (const s of stage.sites) {
-    const w = new Drawer(root, stage, s, env, out);
-    w.all(smoke);
-  }
-  smokeFor(root as THREE.Group, smoke);
-  // (What is only seen from near by is built at the start line: `ready`.)
+  for (const s of stage.sites) new Drawer(root, stage, s, env, out).all();
   const at = { x: stage.xs[stage.startIndex], y: 0, z: stage.zs[stage.startIndex] };
+  for (const { s, mesh } of out.works) if (s.a - stage.startIndex < FIRST) mesh.ready(COVER);
+  out.ready(at, COVER / 2);
   out.update(at);
+  // One corner of everything the works will need later on: its shaders are made behind the cover (memory.ts `warmShaders`).
+  root.add(worksSample(env));
   return out;
 }
 
 /** Draws one site. */
 class Drawer {
-  private readonly own: SiteMesh[] = [];
   private readonly patches = new Map<number, Patch>();
   private readonly lamps: { x: number; y: number; z: number; r: number; c: [number, number, number] }[] = [];
+  private readonly mesh: WorksMesh;
 
-  constructor(private readonly root: THREE.Object3D, private readonly stage: Stage, private readonly s: SitePlan, private readonly env: SiteEnv, private readonly out: SiteScene) {}
-
-  all(smoke: SmokeSource[]): void {
-    const { s, env } = this;
-    for (const b of s.buildings) {
+  constructor(private readonly root: THREE.Object3D, private readonly stage: Stage, private readonly s: SitePlan, private readonly env: SiteEnv, private readonly out: SiteScene) {
+    for (const b of s.buildings)
       // The furnace that stands in the great hall lights it.
       for (const p of s.props) {
         if (p.kind !== 'furnace') continue;
         const q = toLocal(b, p.x, p.z);
         if (Math.abs(q.x) < b.w / 2 && Math.abs(q.z) < b.d / 2) b.fires = [[q.x, 3, q.z + p.d / 2 + 1.5, 1.6], [q.x, 3, q.z - p.d / 2 - 1.5, 1.6], [q.x, p.h + 1.5, q.z, 1.2]];
       }
-      const m = new SiteMesh(b, env);
-      // (The kit's light for a road through the hall: works' floors are lit themselves.)
-      if (b.floors) for (const o of m.group.children.filter((c) => c.renderOrder === 2)) {
-        o.removeFromParent();
-        (o as THREE.Mesh).geometry.dispose();
-      }
-      this.root.add(m.group);
-      smoke.push(...m.smoke);
-      if (b.lane) this.own.push(m);
-      this.out.halls.push(m);
-    }
+    this.mesh = new WorksMesh(s.works, s.buildings, env, { knock, from: { x: stage.xs[s.a], z: stage.zs[s.a] }, land: (x, z) => stage.groundAt(x, z) });
+  }
+
+  all(): void {
+    const { s, env, mesh } = this;
+    this.out.works.push({ s, mesh });
+    this.root.add(mesh.group);
+    // What is the site's own: made in parts too, patch by patch, each finished by its last part.
+    const smoke: SmokeSource[] = mesh.smoke;
     this.fence();
     this.gates();
-    for (const p of s.props) this.prop(p, smoke);
-    this.out.motion.push(drawWorks(this.root, s, env, (x, z) => this.patch(x, z), (x, z, ...sk) => this.lit(x, z, ...sk), smoke));
-    for (const g of s.goods ?? []) this.good(g);
+    const jobs = new Map<Patch, (() => void)[]>();
+    const job = (x: number, z: number, f: () => void) => {
+      const p = this.patch(x, z);
+      const l = jobs.get(p);
+      if (l) l.push(f);
+      else jobs.set(p, [f]);
+    };
+    for (const p of s.props) job(p.x, p.z, () => this.prop(p, smoke));
+    for (const g of s.goods ?? []) job(g.x, g.z, () => this.good(g));
     for (const p of this.patches.values()) {
-      addSkins(this.root, env, p.sk, new Skin());
-      addSkins(p.signs, env, new Skin(), p.dec);
-      addSkins(p.near, env, p.fine, p.fdec);
-      this.root.add(p.near, p.signs);
-      this.out.patches.push(p);
+      const list = jobs.get(p) ?? [];
+      for (let i = 0; i < list.length; i += 14) mesh.later('goods', p.x, p.z, () => list.slice(i, i + 14).forEach((f) => f()), 1);
+      mesh.later('patch', p.x, p.z, () => {
+        addSkins(mesh.group, env, p.sk, new Skin());
+        addSkins(p.signs, env, new Skin(), p.dec);
+        addSkins(p.near, env, p.fine, p.fdec);
+        mesh.group.add(p.near, p.signs);
+        this.out.patches.push(p);
+      }, 2);
     }
-    const pools = lampPools(this.lamps, s.buildings);
-    if (pools) this.root.add(pools);
+    mesh.later('lamps', s.xs[s.xs.length - 1], s.zs[s.zs.length - 1], () => {
+      const pools = lampPools(this.lamps, s.buildings);
+      if (pools) mesh.group.add(pools);
+    }, 1e6);
   }
 
   /** The patch that holds (x, z). */
@@ -147,13 +178,14 @@ class Drawer {
     return q;
   }
 
+  /** Height of what is being put down. */
+  private at = 0;
+
   /** Lights `sk` for something at (x, z) in the world: by the building it stands in, or by the sun. */
   private lit(x: number, z: number, ...sk: Skin[]): boolean {
-    const m = this.own.find(({ b }) => {
-      const p = toLocal(b, x, z);
-      return Math.abs(p.x) < b.w / 2 && Math.abs(p.z) < b.d / 2;
-    });
-    for (const k of sk) k.light = m ? (p, n) => m.lightAt(p, n) : null;
+    const y = this.at;
+    const m = this.mesh.lightAt(x, y, z);
+    for (const k of sk) k.light = m;
     return !!m;
   }
 
@@ -281,6 +313,7 @@ class Drawer {
     const { sk, dec } = this.patch(p.x, p.z);
     const st = s.style!;
     const r = stream(p.seed, 0x91);
+    this.at = p.y + 0.5;
     const inside = this.lit(p.x, p.z, sk, dec);
     sk.at(p.x, p.y, p.z, p.rot);
     dec.at(p.x, p.y, p.z, p.rot);
@@ -415,11 +448,13 @@ class Drawer {
     // What stands low is only drawn from near.
     const low = g.h < 2.8 && g.k !== 'wagon';
     const [sk, dec] = low ? [p.fine, p.fdec] : [p.sk, p.dec];
-    sk.light = dec.light = null;
+    this.at = g.y + 0.5;
+    this.lit(g.x, g.z, sk, dec);
     const i = g;
     sk.at(i.x, i.y, i.z, i.rot);
     dec.at(i.x, i.y, i.z, i.rot);
-    f({ p: null as never, sk, dec, env, light: null, smoke: [] }, i, stream(g.seed, 0x4d11));
+    f({ p: null as never, sk, dec, env, light: sk.light, smoke: [] }, i, stream(g.seed, 0x4d11));
+    sk.light = dec.light = null;
     sk.at();
     dec.at();
     if (g.k === 'mast') {

@@ -34,19 +34,24 @@ export interface Inlay {
   layer: number;
   films: SiteArea['films'];
   hex: number;
+  /** It lies on a gallery or landing, which draws its own floor: only its spots count. */
+  deck: boolean;
 }
 
 /** The areas of a works that lie in this building, in its own frame. */
 export function inlaysOf(b: SiteBuilding, areas: SiteArea[]): Inlay[] {
   const [c, s] = [Math.cos(b.rot), Math.sin(b.rot)];
   const into = ([x, z]: P2): P2 => [(x - b.x) * c - (z - b.z) * s, (x - b.x) * s + (z - b.z) * c];
-  return areas.filter((a) => a.inside === b.id).flatMap((a) =>
+  // (Ramps are drawn as decks of the building.)
+  const deck = (y: number) => b.decks.some((d) => d.y0 === d.y1 && Math.abs(d.y0 - y) < 0.3);
+  return areas.filter((a) => a.inside === b.id && Math.abs(a.gx) + Math.abs(a.gz) < 1e-6).flatMap((a) =>
     convexParts(a.poly.map(into)).map((poly, i) => ({
       poly,
       y: (x: number, z: number) => areaY(a, b.x + x * c + z * s, b.z - x * s + z * c) - b.y,
       layer: layerOf(a.kind),
       films: i ? [] : a.films.map((f) => ({ ...f, x: into([f.x, f.z])[0], z: into([f.x, f.z])[1] })),
       hex: 0xffffff,
+      deck: deck(a.y - b.y),
     })));
 }
 
@@ -71,6 +76,7 @@ export function drawFloors(q: Pen, g: Ground, inlays: Inlay[], near: boolean): v
   levelsOf(b).forEach((l, i) => {
     const pieces = floorPieces(b, i).map((o) => within(o, room)).filter((o) => o.length);
     const mine = inlays.filter((a) => {
+      if (a.deck) return false;
       const [x, z] = a.poly.reduce((s, o) => [s[0] + o[0] / a.poly.length, s[1] + o[1] / a.poly.length], [0, 0]);
       return Math.abs(a.y(x, z) - l.y) < 0.6;
     });
@@ -144,6 +150,8 @@ export function drawFloors(q: Pen, g: Ground, inlays: Inlay[], near: boolean): v
     const cut = d.y0 === d.y1 ? (b.holes ?? []).filter((h) => Math.abs(h.y - d.y0) < 0.3).reduce((list, h) => without(list, rectOf(h.x, h.z, h.w, h.d)), [rectOf(d.x, d.z, d.w, d.d)]) : [rectOf(d.x, d.z, d.w, d.d)];
     for (const o of gridded(cut, step)) g.floor(o.map(([x, z]) => [x, deckY(d, z) + ROAD_LIFT, z] as V), layer, 0xf4f0ea, undefined, d.w > d.d);
   }
+  if (near) for (const a of inlays) if (a.deck) for (const f of a.films) g.patch(FILMS[f.kind][0], f.x, f.z, f.r * 2, f.r * 1.7, f.x, a.y, 0.3 + f.k * 0.7, FILMS[f.kind][1], [a.poly]);
+  const winding = layerOf(b.floors?.[0]?.kind === 'plate' ? 'plate' : 'slab');
   for (const s of b.spirals ?? []) {
     const n = segments(s, near);
     for (let k = 0; k < n; k++)
@@ -155,8 +163,8 @@ export function drawFloors(q: Pen, g: Ground, inlays: Inlay[], near: boolean): v
         const [a, c] = [k / n, (k + 1) / n];
         // (Two triangles: a winding ramp's pieces are not flat.)
         const [p0, p1, p2, p3] = [at(a, o0), at(a, o1), at(c, o1), at(c, o0)];
-        g.floor([p0, p1, p2], layerOf('slab'), 0xf0ece4);
-        g.floor([p0, p2, p3], layerOf('slab'), 0xf0ece4);
+        g.floor([p0, p1, p2], winding, 0xf0ece4);
+        g.floor([p0, p2, p3], winding, 0xf0ece4);
       }
   }
   g.light = null;

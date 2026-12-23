@@ -431,16 +431,25 @@ export class SiteMesh {
     return isWorks(this.b);
   }
 
-  /** Shows the level of detail that suits the camera; builds at most one a call (of a works building: one part). */
-  update(camera: { x: number; y: number; z: number }): void {
+  /** Its distance when last asked, for sorting. */
+  gone = 0;
+
+  /** How far a spot is from its walls (m). */
+  distance(q: { x: number; z: number }): number {
     const { b } = this;
-    const [dx, dz] = [camera.x - b.x, camera.z - b.z];
+    const [dx, dz] = [q.x - b.x, q.z - b.z];
     const [c, s] = [Math.cos(b.rot), Math.sin(b.rot)];
-    const d = Math.hypot(Math.max(0, Math.abs(dx * c - dz * s) - b.w / 2), Math.max(0, Math.abs(dx * s + dz * c) - b.d / 2));
+    return Math.hypot(Math.max(0, Math.abs(dx * c - dz * s) - b.w / 2), Math.max(0, Math.abs(dx * s + dz * c) - b.d / 2));
+  }
+
+  /** Shows the level of detail that suits the camera; builds at most one a call (of a works building: one part). */
+  update(camera: { x: number; z: number }, build = true): void {
+    const d = this.distance(camera);
     const k = this.env.low ? 0.65 : 1;
     const want = d < SITE_LOD[0] * k ? 0 : d < SITE_LOD[1] * k ? 1 : 2;
     const make = (l: number) => (this.parts ? this.prepareStep(l) : this.build(l));
-    if (!this.levels[want]) make(want);
+    if (!build && this.levels[2]) void 0;
+    else if (!this.levels[want]) make(want);
     else if (d < SITE_LOD[want === 2 ? 1 : 0] * k * 1.35 && want > 0 && !this.levels[want - 1]) make(want - 1);
     const shown = this.levels[want] ? want : this.levels.findIndex((g, i) => g && i > want);
     this.levels.forEach((g, i) => g && (g.visible = i === shown));

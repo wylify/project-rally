@@ -310,7 +310,9 @@ function lamps(p: SitePlan, levels: Level[]): void {
         const deck = Math.max(l.y, ...b.decks.filter((d) => !under && onDeck(d, x, z, 0.4)).map((d) => Math.max(d.y0, d.y1)));
         const y = under ? l.top - 0.32 : Math.min(b.h - 0.9, deck + 8.5);
         if (under ? overHole(b, i + 1, x, z, 0.5) : p.prof.some((g, j) => s >= Math.min(g.s0, g.s1) - 1e-6 && s <= Math.max(g.s0, g.s1) + 1e-6 && !g.face && p.cells[j][Math.max(0, Math.min(p.ts.length - 2, p.ts.findIndex((q) => q > t) - 1))] >= 2)) continue;
-        if (inLanes(b, x, z, y - 0.15, y + 0.4, 0.5) || nearSpiral(b, x, z, y - 0.2, y + 0.3, 0.3)) continue;
+        // (With what they hang from: a way may run between lamp and roof.)
+        const up = under ? y + 0.4 : b.h;
+        if (inLanes(b, x, z, y - 0.15, up, 0.5) || nearSpiral(b, x, z, y - 0.2, up, 0.3)) continue;
         if (b.decks.some((d) => onDeck(d, x, z, 0.4) && Math.max(d.y0, d.y1) > y - 2.4 && Math.min(d.y0, d.y1) < y + 0.4)) continue;
         if (p.shafts!.some((q) => Math.abs(x - q.x) < q.w / 2 + 0.5 && Math.abs(z - q.z) < q.d / 2 + 0.5 && y > q.y0 && y < q.y1 + 0.3)) continue;
         if (p.inside.some((o) => o.y < y && o.y + o.h > y - 0.25 && Math.hypot(o.x - x, o.z - z) < Math.hypot(o.w, o.d) / 2)) continue;

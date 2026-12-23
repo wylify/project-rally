@@ -80,6 +80,8 @@ export interface SiteBuilding {
   clear?: SiteLane[];
   /** Fires that light it from inside: x, y, z in its own frame, and how strong. */
   fires?: [number, number, number, number][];
+  /** Cars drive over its flat roof: a floor of the works lies on it, and nothing of its own stands up there. */
+  roofFloor?: boolean;
   /** Nothing leans on it or stands around it: only the building itself. */
   plain?: boolean;
   /** A floor below the ground floor, this far down (m). Openings in the ground floor are `holes` at y 0. */
