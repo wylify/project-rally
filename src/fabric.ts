@@ -19,8 +19,11 @@ import type { Fullness } from './districts';
 import { densityAt, districtAt } from './districts';
 import { FOOT_CLEAR, FOOT_DECK, FOOT_OFF, inFootbridge, type Footbridge } from './yards';
 import { clamp, lerp, smoothstep, stream } from './noise';
+import type { KerbRun } from './kerbRuns';
+import { planSideStreet, streetBoxes, streetPlots, type Mouth, type StreetEnv } from './sideStreets';
 
 const FABRIC_SALT = 0x0b1a5e77;
+const STREET_SALT = 0x6a21c9d5;
 const CLOSE_SALT = 0x4c7be213;
 const CLOSE_OLD_SALT = 0x1d93f6a7;
 /** How far back over the seam between two endless stretches a row is closed (m). */
@@ -57,6 +60,11 @@ export interface Plot {
    *  PAD_STEP the plot gets steps (or a ramp) up from the street. */
   face?: number;
   street?: number;
+  /** V1: it stands along a side street or at its end, not on the road (sideStreets.ts); `gateAt`: its gate, at this local x. */
+  lane?: boolean;
+  gateAt?: number;
+  /** V1: how far its paving runs on past its two ends (kerbRuns.ts). */
+  reach?: [number, number];
   /** Local x of a pole standing before the front, where the plot has steps (old quarters). */
   pole?: number;
   /** Onsen streets: the street's character, and which ends of its front row house stand free
@@ -145,6 +153,8 @@ export interface Street {
   y: number;
   /** Town-layout-2: its levels and how far it runs (townGround.ts `planStreets`, set after it is laid). */
   run?: StreetRun;
+  /** V1: industry: the shape of its mouth and what it leads to (sideStreets.ts). */
+  mouth?: Mouth;
 }
 
 /** A side street's planned surface: one level a metre from (x0, z0), at most about 1 in 8. */
@@ -206,6 +216,8 @@ export interface Fabric {
   poles: Pole[];
   links: Link[];
   slots: Slot[];
+  /** V1: industry: the pavement between the fronts (kerbRuns.ts). */
+  kerbs?: KerbRun[];
 }
 
 /** What fabric needs of a road (Stage and EndlessTrack both have it). */
@@ -402,6 +414,11 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
   const head = (i: number) => Math.atan2(road.dxs[i], road.dzs[i]);
   const sideAt = (i: number, side: number, off: number) => ({ x: road.xs[i] - road.dzs[i] * side * off, z: road.zs[i] + road.dxs[i] * side * off });
   const wet = (x: number, z: number) => road.waterLevel !== null && road.heightAt(x, z) < road.waterLevel + 0.6;
+  const env: StreetEnv = {
+    road,
+    blocked: (x, z) => wet(x, z) || !!o.blocked?.(x, z),
+    taken: (q, pad) => grid.hits(q, pad) || !!o.taken?.(q),
+  };
 
   // ---- side streets at the square turns in the cores
   for (let i = from + 20; i < to - 20; i++) {
@@ -427,7 +444,19 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
         break;
       }
     }
-    if (ok >= 25) {
+    if (fam === 'industrial') {
+      // V1: planned whole: a mouth fitted to the road, a level, and somewhere to go (sideStreets.ts).
+      const own = stream((seed ^ Math.imul(i + 1, 0x27d4eb2d)) >>> 0, STREET_SALT);
+      const st = ok >= 25 ? planSideStreet(env, i, x0, z0, dx, dz, ok, own) : null;
+      if (st) {
+        out.streets.push(st);
+        for (const p of streetPlots(env, st, own, { district: districtAt(at(i), i)?.kind ?? null, density: dens(i) })) {
+          out.plots.push({ id: id++, ...p });
+          grid.add({ x: p.x, z: p.z, rot: p.rot, hw: p.w / 2, hd: p.d / 2 });
+        }
+        for (const q of streetBoxes(st)) grid.add(q);
+      }
+    } else if (ok >= 25) {
       const st: Street = { i, x0, z0, x1: x0 + dx * ok, z1: z0 + dz * ok, half: 3.4, y: road.ys[i] };
       out.streets.push(st);
       grid.add({ x: (st.x0 + st.x1) / 2, z: (st.z0 + st.z1) / 2, rot: h, hw: st.half + 1, hd: ok / 2 + 2 });
@@ -576,7 +605,7 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
   }
   // Front row to the row behind: steps between their levels, pipes in industry.
   for (const p of plots) {
-    if (p.row === 0) continue;
+    if (p.row === 0 || p.lane) continue;
     const q = plots.find((x) => x.row === p.row - 1 && x.side === p.side && x.i === p.i);
     if (!q) continue;
     // (Town-layout-2: the flight runs in the lane between them, from the back edge of one to the front of the other.)
@@ -800,6 +829,10 @@ export class FabricIndex {
     }
     for (const s of f.streets) {
       this.streets.push(s);
+      if (s.mouth) {
+        for (const q of streetBoxes(s)) this.owners[this.grid.add(q)] = s;
+        continue;
+      }
       const h = Math.atan2(s.x1 - s.x0, s.z1 - s.z0);
       this.owners[this.grid.add({ x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2, rot: h, hw: s.half, hd: Math.hypot(s.x1 - s.x0, s.z1 - s.z0) / 2 })] = s;
     }

@@ -17,6 +17,7 @@ import { industrialExtras } from './industryPlots';
 import { layoutJapan } from './nipponLayout';
 import type { JpProp, JpType, ShopKind } from './nipponLayout';
 import { stream } from './noise';
+import { levelAt } from './sideStreets';
 import type { Obstacle } from './stage';
 
 export const STOREY = 3.2;
@@ -210,6 +211,11 @@ export function layoutPlot(p: Plot, fam: Family): PlotLayout {
   // The districts of the industrial family add their own things (industryPlots.ts).
   // (Not the rail yard's: a wagon alone on a plot, with no track under it. Tracks belong to sites, sites.ts.)
   if (!jp && p.district !== 'railyard') industrialExtras(p, out);
+  if (p.gateAt !== undefined) {
+    // V1: the yard at the end of a side street: its gate where the street comes in, and the way in kept free.
+    out.gate = p.gateAt;
+    out.props = out.props.filter((q) => Math.abs(q.lx - p.gateAt!) > q.w / 2 + 2.6 || q.lz < -d / 2 + 6);
+  }
   return gateUp(p, out);
 }
 
@@ -622,6 +628,14 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
     const dx = (s.x1 - s.x0) / len;
     const dz = (s.z1 - s.z0) / len;
     const yaw = Math.atan2(dx, dz);
+    if (s.mouth) {
+      // V1: the bed in the middle of the square, or the closed gate and its fence (streetMesh.ts).
+      const { t, d, kind } = s.mouth.head;
+      const y = levelAt(s.run!, t);
+      if (kind === 'square') out.push({ plot: -1, o: { x: s.x0 + dx * (t + d / 2 - 0.4), z: s.z0 + dz * (t + d / 2 - 0.4), r: 2.6, kind: 'wall', scale: 1, y1: y + 2.4 } });
+      if (kind === 'gate') addBox(out, -1, s.x0 + dx * (t + 0.4), s.z0 + dz * (t + 0.4), yaw, s.half + 4.2, 0.2, y + 2.2, 'wall');
+      continue;
+    }
     // Town-layout-2: the building across its end. (The closure boards near its mouth are knocked over.)
     const mouth = streetMouth(s, road);
     const te = streetEndAt(s) - STREET_END_D / 2;

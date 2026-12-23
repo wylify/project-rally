@@ -26,6 +26,7 @@ import { RoadValley, VALLEY_HILLS, VALLEY_LOOK, VALLEY_STEP } from './valley';
 import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness, valleyShare } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { railJoins } from './railTrim';
+import { planKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, gridKey, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
@@ -360,6 +361,12 @@ export class EndlessTrack implements Track {
     // Town-layout-2: the side streets' own levels, and the ground under the streets, lots and
     // forecourts set to the surfaces drawn on it (townGround.ts); the tiles under them redone.
     planStreets(f, this);
+    if (b.family === 'industrial')
+      planKerbs(f, this, (i, side) => {
+        const o = side * (this.halfAt(i) + 0.7);
+        const [x, z] = [this.xs[i] - this.dzs[i] * o, this.zs[i] + this.dxs[i] * o];
+        return i < a || i > e || this.yardBlocks(x, z) || this.clearSpot(x, z, false);
+      });
     const floors = townFloors(f, this, b.family);
     const dug = creekRuns(sh).slice(before);
     if (dug.length) {

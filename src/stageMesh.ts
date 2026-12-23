@@ -33,6 +33,7 @@ import type { DV } from './ground';
 import { SEA_LEVEL } from './coast';
 import { fleet, lighthouse, parasol, surfGeometry, surfMaterial } from './coastMesh';
 import { DECK_LOOK, ROAD_LOOK, landmarkClear, sealed } from './features';
+import { pavedTown } from './kerbRuns';
 import { addStacks, blockGeometry, tireGeometry } from './cornerStacks';
 import { addArches, addFords, addTunnels, fordBlocks } from './featureMesh';
 import { addLandmarks } from './landmarkMesh';
@@ -1639,6 +1640,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const n = Math.round(18000 * quality * b.grass);
     const plain: Inst[] = [];
     const flowery: Inst[] = [];
+    // (V1: nothing grows on the pavements and side streets of the industrial towns.)
+    const bare = b.family === 'industrial' && stage.fabric ? (x: number, z: number) => pavedTown(stage.fabric!, stage, stage.fabricIndex.plotsNear(x, z, 9), x, z) : null;
     for (let k = 0; k < n; k++) {
       const i = Math.floor(rng() * stage.length);
       const side = rng() < 0.5 ? -1 : 1;
@@ -1654,6 +1657,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       if (nrm.y < 0.75) continue;
       // Thin out under dense forest.
       if (rng() < stage.forestAt(x, z) * 0.6) continue;
+      if (bare?.(x, z)) continue;
       const it = { x, z, y: stage.heightAt(x, z) - 0.05, rot: rng() * 3.14, s: 0.6 + rng() * 0.8, sy: 0.7 + rng() * 0.6, bright: 0.62 + rng() * 0.35 };
       if (b.flowers && rng() < 0.18) flowery.push(it);
       else plain.push(it);

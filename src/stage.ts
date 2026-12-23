@@ -21,6 +21,7 @@ import { sealed, CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUN
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
+import { planKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
 import { kitColliders } from './townKit';
@@ -1344,6 +1345,7 @@ export class Stage implements Track {
     // forecourts set to the surfaces drawn on it (townGround.ts), so the car drives on what it sees.
     if (this.biome.family) {
       planStreets(this.fabric, this);
+      if (this.biome.family === 'industrial') planKerbs(this.fabric, this, (i, side) => this.noKerb(i, side));
       const floors = townFloors(this.fabric, this, this.biome.family);
       // (The stream's banks first: they win over the forecourts.)
       if (onsenSt) {
@@ -1380,6 +1382,12 @@ export class Stage implements Track {
     this.notes.push(...gateCalls(this.fabric.links, (x, z) => this.nearestIndex(x, z), (i) => i < this.startIndex + 60 || i > this.finishIndex || this.notes.some((n) => n.kind && n.index > i - 70 && n.index < i + 20)));
     // What the car can hit of it (townKit.ts draws the same layouts).
     if (this.biome.family) for (const c of kitColliders(this.fabric, this.biome.family, this)) this.addObstacle(c.o);
+  }
+
+  /** Where the pavement beside sample i has to stop (kerbRuns.ts). */
+  private noKerb(i: number, side: number): boolean {
+    const p = this.sideOf(clamp(i, 0, this.length - 1), side, this.hw[i] + 0.7);
+    return this.siteOf(i, 3) !== null || this.blockedByStructure(p.x, p.z) || this.yardBlocks(p.x, p.z);
   }
 
   /** Hall shells and the railway either side of a crossing keep plots off. */

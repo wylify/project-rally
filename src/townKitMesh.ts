@@ -57,6 +57,7 @@ import {
   STREET_END_D,
   STREET_WALK,
 } from './townKit';
+import { kerbRuns, sideStreet } from './streetMesh';
 import type { BuildingPart, GateBox, Placed, PlotLayout, PropPart } from './townKit';
 
 const MESH_SALT = 0x6d1c4a35;
@@ -146,12 +147,9 @@ const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-/**
- * A quad of tarmac lying on the ground: corners a, b along one edge (across it), c, d
- * opposite them (a to c is along it). `u`: the two edges across, -1..1; `v`: metres along.
- */
-export function tarmacQuad(k: Kit, a: V3, b: V3, c: V3, d: V3, u: [number, number], v: [number, number]): void {
-  if (!k.tar) return;
+/** The drape a street is laid into, and a vertex of it (`uu` across -1..1, `vv` metres along). */
+function tarmacPen(k: Kit): { tar: Drape; dv: (x: number, z: number, uu: number, vv: number) => DV } | null {
+  if (!k.tar) return null;
   const kind = k.surface ?? null;
   let tar = k.tar;
   if (kind) {
@@ -160,15 +158,36 @@ export function tarmacQuad(k: Kit, a: V3, b: V3, c: V3, d: V3, u: [number, numbe
     if (!t) k.tars.set(kind, (t = new Drape(k.road as unknown as HeightSource, ROAD_LIFT + 0.01, [3, 2], 0.018)));
     tar = t;
   }
-  const dv = (p: V3, uu: number, vv: number): DV => {
+  const dv = (x: number, z: number, uu: number, vv: number): DV => {
     if (kind) {
       // As the road ribbon paints a changed surface.
-      const n = fbm(p[0] / 12, p[2] / 12, k.b.seed + 11, 2) * 0.5 + 0.5;
+      const n = fbm(x / 12, z / 12, k.b.seed + 11, 2) * 0.5 + 0.5;
       const dim = k.b.road.grip < 0.75 ? 0.82 : 1;
       TMP_D.setHex(ROAD_LOOK[kind].color).lerp(TMP_C.setHex(ROAD_LOOK[kind].color2), n).multiplyScalar(dim);
-    } else tarmacColour(k.b, p[0], p[2], TMP_D);
-    return { x: p[0], z: p[2], a: [TMP_D.r, TMP_D.g, TMP_D.b, 0.5 + 0.28 * Math.max(-1, Math.min(1, uu)), vv / 18] };
+    } else tarmacColour(k.b, x, z, TMP_D);
+    return { x, z, a: [TMP_D.r, TMP_D.g, TMP_D.b, 0.5 + 0.28 * Math.max(-1, Math.min(1, uu)), vv / 18] };
   };
+  return { tar, dv };
+}
+
+/** V1: one triangle of tarmac on the ground, facing up. */
+export function tarmacTri(k: Kit, a: { x: number; z: number; u: number; v: number }, b: typeof a, c: typeof a): void {
+  const pen = tarmacPen(k);
+  if (!pen) return;
+  const [A, B, C] = [a, b, c].map((p) => pen.dv(p.x, p.z, p.u, p.v));
+  if ((b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z) >= 0) pen.tar.tri(A, B, C);
+  else pen.tar.tri(A, C, B);
+}
+
+/**
+ * A quad of tarmac lying on the ground: corners a, b along one edge (across it), c, d
+ * opposite them (a to c is along it). `u`: the two edges across, -1..1; `v`: metres along.
+ */
+export function tarmacQuad(k: Kit, a: V3, b: V3, c: V3, d: V3, u: [number, number], v: [number, number]): void {
+  const pen = tarmacPen(k);
+  if (!pen) return;
+  const tar = pen.tar;
+  const dv = (p: V3, uu: number, vv: number): DV => pen.dv(p[0], p[2], uu, vv);
   const A = dv(a, u[0], v[0]);
   const Bv = dv(b, u[1], v[0]);
   const C = dv(c, u[0], v[1]);
@@ -301,7 +320,7 @@ function pad(k: Kit, p: Plot, lay: PlotLayout): void {
   const rim = lay.wall ? 0.28 : 0.14;
   const rw = lay.wall ? 0.5 : 0.28;
   const rimHex = mul(stone, 1.12);
-  gb.box(0, rim / 2, hd - rw / 2 + 0.05, p.w + 0.1, rim, rw, rimHex);
+  if (p.gateAt === undefined) gb.box(0, rim / 2, hd - rw / 2 + 0.05, p.w + 0.1, rim, rw, rimHex);
   gb.box(0, rim / 2, -hd + rw / 2 - 0.05, p.w + 0.1, rim, rw, rimHex);
   gb.box(hw - rw / 2 + 0.05, rim / 2, 0, rw, rim, p.d - 2 * rw, rimHex);
   gb.box(-hw + rw / 2 - 0.05, rim / 2, 0, rw, rim, p.d - 2 * rw, rimHex);
@@ -934,6 +953,8 @@ function street(k: Kit, s: Street): void {
 }
 
 function streetOn(k: Kit, s: Street): void {
+  // (V1: industry: planned whole, sideStreets.ts.)
+  if (s.mouth) return sideStreet(k, s);
   const { gb, road } = k;
   const jp = k.fam === 'japan';
   const dx = s.x1 - s.x0;
@@ -1133,7 +1154,7 @@ function stoneQuad(k: Kit, a: V3, b: V3, c: V3, d: V3, hex: number): void {
 }
 
 /** Temporary closure across a side street: two trestles with red and white boards, cones, a tape. */
-function closure(k: Kit, c: V3, ux: number, uz: number, W: number): void {
+export function closure(k: Kit, c: V3, ux: number, uz: number, W: number): void {
   const { gb } = k;
   const yaw = Math.atan2(ux, uz);
   const y = c[1] - 0.03;
@@ -1260,7 +1281,7 @@ export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<Town
     const lay = layoutPlot(p, fam);
     lays.set(p.id, lay);
     H.pad(k, p, lay);
-    lay.buildings.forEach((bp) => H.building(k, p, bp, p.row === 0));
+    lay.buildings.forEach((bp) => H.building(k, p, bp, p.row === 0 || !!p.lane));
     // Props and fences only where the eye reaches them: no clutter behind the second row.
     if (p.row <= 1) {
       for (const q of lay.props) looseProp(k, p, q, H.prop);
@@ -1270,6 +1291,7 @@ export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<Town
   }
   // Town-layout-2: pavements and forecourts from the kerb to the plots, steps and ramps up to them.
   frontage(k, plots, lays);
+  if (f.kerbs) kerbRuns(k, f.kerbs);
   yield;
   const poles = f.poles;
   // The pole falls; its stay wire stays behind and goes slack with the other wires.

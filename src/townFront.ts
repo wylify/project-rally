@@ -49,7 +49,7 @@ export function reach(p: Plot, fronts: Plot[]): [number, number] {
 export function frontage(k: Kit, plots: Plot[], lays: Map<number, PlotLayout>): void {
   const fronts = plots.filter(hasFront);
   for (const p of fronts) {
-    const [l, r] = reach(p, fronts);
+    const [l, r] = p.reach ?? reach(p, fronts);
     forecourt(k, p, -p.w / 2 - l, p.w / 2 + r);
     const lay = lays.get(p.id);
     if (lay) for (const a of accessOf(p, lay)) access(k, p, a.lx, a.w, a.kind);
