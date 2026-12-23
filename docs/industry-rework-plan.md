@@ -1,4 +1,129 @@
-# Industrial and harbor rework: plan (v1, 2026-12-22)
+# Industrial and harbor rework: plan (v2, 2026-12-23)
+
+Rust Yards (`ironworks`) and Docklands (`docks`) get factories that are **generated**, each one different, instead of one
+steelworks repeated. v1 (faults, building kit, first steelworks) is done and on dev in 0.28.0-alpha15; it is kept at the
+end. Nothing of 0.28 ships before this is done. **Status: proposed, not started.**
+
+## What the user found in alpha15, with causes
+
+Measured over 1002 generated sites, 36 placed ones and 16 stages. Causes marked * are read from the code, not yet
+confirmed in the running game.
+
+| # | Finding | Cause | Cure | Package |
+| --- | --- | --- | --- | --- |
+| 1 | Every factory is the same | One script: gate, yard, hall, turn, ramp, gallery, down, two finals, gate. 7-11 ha, 881-1090 m, always 5-6 m up. 18 combinations of small choices | The generator below | G1 |
+| 2 | A painted-in road runs through the works | Sites use the stage's road ribbon | No ribbon inside: one floor per yard or hall, the line shown by wear | G1, K1 |
+| 3 | Sites cut into the land | One flat rectangle at the land's mean level. Deepest cut 14 m on a middling site, 80 m at worst; 21 of 36 over 10 m | Terraces, small footprints on slopes, dug land where digging is the point | G1 |
+| 4 | Sectors of unequal length | Splits are planned at 25, 50 and 75 %, then moved up to 600 m to a place where the gantry fits. Longest is 2.3 times the shortest on a middling site stage, 3.5 at worst. Other stages: equal | Keep them within 5 % of equal; where the gantry does not fit, a timing line that does (board pair, beam indoors) | F1 |
+| 5 | Headlight glare on hall floors | Hall lamplight multiplies the finished picture, headlights included (`lampMaterial`)* | Add lamplight before the headlights, with a limit on the sum | F1 |
+| 6 | Light patch in mid-air at the hall's way out | Patches are cast on the end wall without asking whether there is a door in it (`beamsOf`)* | Cut patches at openings; what passes through a door lands on the ground outside or not at all | F1 |
+| 7 | Camera jerks on leaving a hall | Roof limit, door lintel, side limits and the "between posts" pull all let go at different places and speeds* | One blend for the way out, measured frame by frame | F1 |
+| 8 | Handbrake weak | From 80 km/h on tarmac 47 m, foot brake 13 m; on gravel 57 m against 15 m. Rear wheels only, and the engine keeps pulling. With full lock at 40 km/h it swings 130° but leaves 2 km/h | Three versions in the T menu, below | F1 |
+
+## Decisions (user, 2026-12-23)
+
+| Question | Decision |
+| --- | --- |
+| Guidance | Buildings, tape and cones, and still some concrete barriers and metal rails. Aim: variety, and a course that feels real |
+| Leaving the route | Tape and cones break, **no penalty**; but the layout must not offer many shortcuts |
+| Size | Small to huge: a 250 m workshop yard up to a works of 3 km that fills a stage; 1 to 12 buildings to drive through |
+| Levels | Any: all on one floor, down into a basement, or 2-3 floors up, as the building's size allows |
+| Terrain | Follow the land in terraces, plus dug land: quarries, pits and slag heaps to drive into and over |
+| Add | More floor types; loose things to hit; working machines; indoor jumps and drops |
+| Remove | Only the fixed steelworks layout. Halls over the road, roadside sheds and housing stay |
+| Handbrake | Default: small change, more braking. All three versions selectable in the T menu, then the user picks |
+| Next dev version | Inland **and** harbor together |
+
+Still in force from v1: 50-90 % of a stage in sites, differing by seed; condition and pace different per site; few tracks
+with a purpose; no moving trains; six new ready-made stages; all four harbor sites.
+
+## The generator
+
+Works in this order, all from the seed, on its own random stream:
+
+1. **Brief.** Kind of works, size, age and state, number of buildings, how many floors, what it makes. Rolled so that
+   neighbors in a stage differ in at least kind, size and shape.
+2. **Ground.** Reads the land and cuts the works into terraces of 2-6 m that follow it. Large halls take the flattest
+   ground, small ones the slopes. No cut or fill over 6 m, except in quarries and pits, where it is meant.
+3. **Buildings.** Placed on those terraces along works streets, courtyards and sidings: different sizes, turned to the
+   terrace, joined by bridges, ducts and covered ways.
+4. **Route.** A graph of all spaces (yards, lanes, halls, floors, ramps, doors). The route is the walk through it that
+   scores best for rhythm, change of space, views and length. So **the placement of the buildings makes the track**.
+5. **Closing off.** Ways that are not the route get, in this order: a building's own things (closed doors, stacks,
+   vehicles), concrete barriers or metal rails, then tape, cones and boards.
+6. **Shortcut test.** Searches the finished works for the fastest way past the markers. Whatever saves more than 2 s is
+   closed by something solid.
+7. **Test drive.** A script driver laps it. Stuck, dull (over 5 s of nothing) or unfair (blind and tight, no call): next try.
+
+**Spaces to combine** (first set, about 30): courtyard, slide yard, slalom between stacks, alley, archway, loading dock
+drop, long hall, columned hall, two halls through a broken wall, gallery, mezzanine, spiral ramp, roof deck, basement
+passage, tunnel under the works, silo ring, conveyor bridge, crane bay, underpass, rail shed, car park deck, weighbridge
+lane, slag heap crest, quarry bench road, pit bottom, settling basin edge, greenhouse or cooling hall, storage racks,
+paint line, collapsed bay.
+
+**Levels:** most works stay on one or two. A basement needs a hall of at least 40 m, 2-3 floors up at least 70 m or a
+spiral. Jumps over gaps and drops to the floor below always have a flat, clear landing, and can be missed without harm.
+
+**Building types, inland:** steelworks, foundry, brick works, scrap hall, power station, cement works, glass or textile mill,
+sawmill, modern plant, warehouse, freight yard, quarry with crusher, ruin. **Harbor:** container terminal, dry dock and
+shipyard, brick warehouses, ferry or cargo ship, fish hall, grain silos, boat sheds.
+
+## Floors, markers, loose things, machines
+
+- **Floors:** slab concrete, polished concrete, broken concrete, gravel, cinders, dirt, sand, coal dust, steel plate,
+  grating, cobbles; with oil, water, or dust on them. Each has its look, grip, sound and dust. A change always shows, never in mid-corner.
+  Indoors stays dry in rain, apart from wet tracks at the doors and leaks in ruins.
+- **The line:** tire marks, dust swept aside, worn paint. Faint.
+- **Markers:** tape on posts or cones, cones, plastic and concrete barriers, metal rail, tire walls, arrow boards. No hay.
+  No works uses all of them; each has two or three of its own.
+- **Loose things:** pallets, barrels, boxes, plastic barriers, thin partitions. Cost a little speed, never block the way.
+- **Machines:** cranes, conveyors, sparks, steam, molten metal. Move beside and above the route, never across it.
+
+## Handbrake versions (T menu, folder Handbrake)
+
+| Version | 80-0 km/h on tarmac | Engine | Swing |
+| --- | --- | --- | --- |
+| Today | 47 m | keeps pulling | at once |
+| **Firmer** (default until the user picks) | about 35-38 m | keeps pulling | as today |
+| **Rally** | about 25-30 m | cut off while pulled | builds with how long it is held; a short pull through a hairpin keeps more speed |
+| **Arcade** | about 16-20 m | keeps pulling | at once, stronger |
+
+All cars and landscapes; Trail mode stays as it is. Runs with a version other than the default are not saved as records.
+Records and ghosts driven so far stay.
+
+## What is easy to forget
+
+- **Progress and splits** when the driver leaves the route and rejoins further on: no missed split, no false "wrong way",
+  no false finish. The same on floors above each other.
+- **Minimap** with several floors: show the driver's own floor.
+- **Reset** puts the car on the right floor, never into a basement wall.
+- **Calls** for floors, drops, doors and floor changes, spoken early enough at speed.
+- **Dark basements:** work lamps; the way out always visible or called.
+- **Sound indoors:** echo by size of room.
+- **Loading and phones:** huge works are built in parts ahead of the car.
+- **Proof of variety:** a script lays out 200 works and compares them. Two in one stage share at most a third of their
+  spaces; no layout comes up twice.
+- **Breathers:** open land, hills and water between works, so that the dense parts stay special.
+
+## Packages
+
+| Package | Contents | Model | Needs |
+| --- | --- | --- | --- |
+| **F1** Fixes | Findings 4-8: sectors, glare, floating light, camera, three handbrakes | Opus | - |
+| **G1** Generator | Brief, ground, buildings, route, closing off, shortcut test; progress, reset, minimap and calls on several floors; endless uses it too | Opus | F1 |
+| **K1** Kit | Several floors, basements, spirals, terraces, floor types, markers, loose things, machines, new building types | Opus | F1 |
+| **Look** | A sheet with a dozen generated works from above and from the car, for the user to comment on before the rest | - | G1, K1 |
+| **I2** Inland | All inland types, quarries and pits, tuning for fun | Opus | Look |
+| **H1** Harbor | Terminal, dry dock, warehouses, ship, the smaller types | Opus | Look |
+| **E1** Everywhere | Random stages, endless, builder; six new ready-made stages, championship, menu scenes, target times | Opus | I2, H1 |
+| | **One dev version with all of it, for the user's drive** | | |
+
+G1 and K1 run side by side and meet in `src/siteTypes.ts`; so do I2 and H1. The rules at the end of v1 still hold.
+Rust Yards and Docklands get new roads once more; all other landscapes keep theirs exactly.
+
+---
+
+# v1 (2026-12-22): done, on dev in 0.28.0-alpha15, apart from the sites of S2-S4, which v2 replaces
 
 Rust Yards (`ironworks`) and Docklands (`docks`) get sites you drive *through*, better buildings, and fixes for the
 faults the user found in 0.28.0-alpha14. Nothing of 0.28 ships before this is done. The megacity is paused
