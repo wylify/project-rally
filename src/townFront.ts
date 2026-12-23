@@ -104,6 +104,17 @@ function forecourt(k: Kit, p: Plot, x0: number, x1: number): void {
   const G = (x: number, z: number) => road.heightAt(x, z);
   const cols = forecourtColumns(p, road, x0, x1);
   const n = cols.length - 1;
+  // (V1: raised where the ground between its corners would come up through it.)
+  if (!jp)
+    forecourtPieces(cols, (a, b, c, d) => {
+      let up = 0;
+      for (const [q, r, s] of [[a, b, c], [a, c, d]])
+        for (const [u, v] of [[0.5, 0.5], [0.5, 0], [0, 0.5], [0.33, 0.33], [0.2, 0.6], [0.6, 0.2], [0.2, 0.2]]) {
+          const at = (e: number) => q[e] * (1 - u - v) + r[e] * u + s[e] * v;
+          up = Math.max(up, G(at(0), at(2)) + 0.04 - at(1));
+        }
+      if (up > 0) for (const p of [a, b, c, d]) p[1] += Math.min(up, 0.3);
+    });
   gb.at(0, 0, 0, 0);
   gb.surf = SURF.CONCRETE;
   forecourtPieces(cols, (a, b, c, d, first) => gb.quadW(a, b, c, d, first ? kerb : paving));

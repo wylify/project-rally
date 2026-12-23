@@ -26,7 +26,7 @@ import { RoadValley, VALLEY_HILLS, VALLEY_LOOK, VALLEY_STEP } from './valley';
 import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness, valleyShare } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { railJoins } from './railTrim';
-import { planKerbs } from './kerbRuns';
+import { pavedSide, planKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, gridKey, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
@@ -314,6 +314,12 @@ export class EndlessTrack implements Track {
   /** Has the fabric of stretch k been laid (or will none ever be)? */
   fabricReady(k: number): boolean {
     return !this.fabricOn || this.fabricK > k;
+  }
+
+  /** Is the road's side paved all along here (kerbRuns.ts)? No verge is drawn there. */
+  pavedSide(side: number, a: number, b: number): boolean {
+    const f = this.fabrics.get(Math.floor(a / FABRIC_STRETCH));
+    return !!f?.kerbs && pavedSide(f, side, a, b);
   }
 
   private layFabricStretch(k: number): void {

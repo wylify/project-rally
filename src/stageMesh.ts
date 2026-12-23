@@ -33,7 +33,7 @@ import type { DV } from './ground';
 import { SEA_LEVEL } from './coast';
 import { fleet, lighthouse, parasol, surfGeometry, surfMaterial } from './coastMesh';
 import { DECK_LOOK, ROAD_LOOK, landmarkClear, sealed } from './features';
-import { pavedTown } from './kerbRuns';
+import { pavedSide, pavedTown } from './kerbRuns';
 import { addStacks, blockGeometry, tireGeometry } from './cornerStacks';
 import { addArches, addFords, addTunnels, fordBlocks } from './featureMesh';
 import { addLandmarks } from './landmarkMesh';
@@ -1554,7 +1554,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
           const next = vergeRow(r + 1, side);
           const i = r * step;
           drape.level = stage.ys[i] + 0.5;
-          if (!stage.city && !stage.siteOf(i) && !stage.siteOf(i + step) && !onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next)) strip(drape, prev, next);
+          if (!stage.city && !stage.siteOf(i) && !stage.siteOf(i + step) && !onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next) && !(stage.fabric?.kerbs && pavedSide(stage.fabric, side, i, i + step))) strip(drape, prev, next);
           prev = next;
         }
         if (drape.idx.length) root.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), vergeMat));

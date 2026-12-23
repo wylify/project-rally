@@ -5,6 +5,7 @@
 // (townGround.ts), drawn by streetMesh.ts. No random draws.
 
 import type { Fabric, FabricRoad, Plot } from './fabric';
+import { settleLinks } from './linkEnds';
 import { besideRoad, onStreet, WALK } from './sideStreets';
 import { hasFront, setbackAt, toLocal, toWorld, KERB } from './townKit';
 import type { Floor } from './townGround';
@@ -14,6 +15,8 @@ export interface KerbRun {
   /** Road samples from and to. */
   a: number;
   b: number;
+  /** Along a front, which is paved on its own (townFront.ts): only the road's edge is made good here. */
+  front?: boolean;
   /** It runs out at this end (else it joins on to something). */
   outA: boolean;
   outB: boolean;
@@ -24,8 +27,9 @@ const JOIN = 45;
 /** Length of a kerb that runs out. */
 const TAIL = 5;
 
-/** Plans the kerbs of a fabric. `stop(i, side)`: no pavement here (a hall, a crossing, a works, a bridge...). */
+/** Settles the ends of its bridges, and plans the kerbs of a fabric. `stop(i, side)`: no pavement here (a hall, a crossing, a works, a bridge...). */
 export function planKerbs(f: Fabric, road: FabricRoad, stop: (i: number, side: number) => boolean): void {
+  settleLinks(f, road);
   const fronts = f.plots.filter(hasFront);
   const mouths = f.streets.filter((s) => s.mouth && !s.run?.drop);
   f.kerbs = [];
@@ -39,6 +43,7 @@ export function planKerbs(f: Fabric, road: FabricRoad, stop: (i: number, side: n
         return besideRoad(road, p.i, side, q.x, q.z).i;
       });
       at.push({ a: Math.min(q0, q1), b: Math.max(q0, q1) });
+      f.kerbs.push({ side, a: Math.min(q0, q1), b: Math.max(q0, q1), outA: false, outB: false, front: true });
     }
     for (const s of mouths) if (s.mouth!.hand === side) at.push({ a: s.mouth!.a, b: s.mouth!.e });
     if (!at.length) continue;
@@ -106,7 +111,7 @@ export function kerbPoint(k: KerbRun, road: FabricRoad, i: number, u: number): {
 
 /** The ground under the kerb runs, set to them (townGround.ts). */
 export function kerbFloors(f: Fabric, road: FabricRoad): Floor[] {
-  return (f.kerbs ?? []).map((k) => {
+  return (f.kerbs ?? []).filter((k) => !k.front).map((k) => {
     let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = Math.floor(k.a); i <= k.b + 1; i++) (x0 = Math.min(x0, road.xs[i])), (x1 = Math.max(x1, road.xs[i])), (z0 = Math.min(z0, road.zs[i])), (z1 = Math.max(z1, road.zs[i]));
     const mid = (k.a + k.b) / 2;
@@ -141,4 +146,17 @@ export function pavedTown(f: Fabric, road: FabricRoad, plots: Plot[], x: number,
     for (const k of f.kerbs) if (k.side === side && i >= k.a && i <= k.b) return true;
   }
   return false;
+}
+
+/** Is the road's side paved all along from sample a to b? (No verge is drawn there: it is drawn before what lies on it.) */
+export function pavedSide(f: Fabric, side: number, a: number, b: number): boolean {
+  let at = a;
+  // (Kerbs and mouths follow one another: walk along them.)
+  for (let n = 0; n < 4 && at < b; n++) {
+    const from = at;
+    for (const k of f.kerbs ?? []) if (k.side === side && k.a <= at + 0.5 && k.b > at) at = k.b;
+    for (const s of f.streets) if (s.mouth && s.mouth.hand === side && s.mouth.a <= at + 0.5 && s.mouth.e > at) at = s.mouth.e;
+    if (at === from) return false;
+  }
+  return at >= b;
 }

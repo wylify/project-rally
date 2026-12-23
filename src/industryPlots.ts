@@ -13,6 +13,9 @@ const EXTRA_SALT = 0x5e17c2a9;
 
 const range = (r: () => number, a: number, b: number) => a + r() * (b - a);
 
+/** Whether a plot's building is a blast furnace instead of a hall (drawn by industryKit.ts). */
+export const furnacePlot = (p: Plot, bp: BuildingPart): boolean => p.district === 'steelworks' && bp.w >= 34 && bp.d >= 21 && stream(bp.seed, 0x61c4e8d5 ^ 0x55)() < 0.4;
+
 /** Districts whose larger buildings may have a loading dock at the front. */
 const DOCKS = ['steelworks', 'warehouses', 'containers', 'quay', 'railyard', 'fishmarket'];
 export const DOCK_H = 1;

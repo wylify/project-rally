@@ -184,6 +184,8 @@ export type LinkKind = 'pipe' | 'conveyor' | 'walkway' | 'gantry' | 'wires' | 'a
 
 /** One end of a connector: a plot or a pole, and the point it is fixed at. */
 export interface End {
+  /** V1: it ends over a roof or the open ground: closed off down to this height (linkEnds.ts). */
+  cap?: number;
   plot?: number;
   pole?: number;
   x: number;

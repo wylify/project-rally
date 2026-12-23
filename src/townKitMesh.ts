@@ -18,6 +18,7 @@ import { streetLines } from './roadLines';
 import * as THREE from 'three';
 import { knockable, LooseList, looseProp, looseWire } from './looseProps';
 import { vendingMachine } from './nipponFixtures';
+import { leaning } from './cityCars';
 import { drawCar, pickCar } from './parkedCars';
 import { SURF, surfaceAtlas } from './atlas';
 import type { Biome, Family } from './biomes';
@@ -36,6 +37,7 @@ import type { Built, SetRoad, StretchCtx } from './setpieces';
 import { GB, paletteFor } from './structures';
 import { frontage } from './townFront';
 import {
+  carStance,
   GATE_W,
   STOREY,
   crossedByRoad,
@@ -672,7 +674,8 @@ function fence(k: Kit, p: Plot, lay: PlotLayout): void {
     // Gate posts and a sliding leaf folded back against the fence.
     gb.surf = jp ? SURF.TIMBER : SURF.STEEL;
     for (const s of [-1, 1]) gb.box(lay.gate + (s * GATE_W) / 2, (h + 0.4) / 2, 0, 0.26, h + 0.4, 0.26, jp ? 0x6a4a34 : 0x4a4c50);
-    if (!jp) gb.box(lay.gate - GATE_W / 2 + 1.2, h / 2, 0.2, 2.2, h - 0.2, 0.06, 0x6a7078);
+    // (V1: beside the opening, not across half of it.)
+    if (!jp) gb.box(lay.gate - GATE_W / 2 - 1.2, h / 2, -0.2, 2.2, h - 0.2, 0.06, 0x6a7078);
   }
 }
 
@@ -1312,13 +1315,12 @@ export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<Town
 
   // Parked cars and street furniture, in the merged meshes (no draw calls of their own).
   const placed: Placed[] = placeSlots({ ...f, plots }, fam, road).filter((s) => !dead.has(s.plot));
-  const car = (x: number, y: number, z: number, yaw: number) => {
-    k.gb.at(x, y, z, yaw);
-    k.win.at(x, y, z, yaw);
-    drawCar(k.gb, k.win, k.night, pickCar(x, z, fam));
+  // (V1: leant with the ground they stand on.)
+  const car = (x: number, y: number, z: number, yaw: number, lean?: { gx: number; gz: number }) => {
+    leaning([k.gb, k.win], x, y, z, yaw, lean?.gx ?? 0, lean?.gz ?? 0, () => drawCar(k.gb, k.win, k.night, pickCar(x, z, fam)));
   };
   placed.forEach((s, i) => {
-    if (s.thing === 'car') car(s.x, s.y, s.z, s.yaw);
+    if (s.thing === 'car') car(s.x, s.y, s.z, s.yaw, carStance(k.plots!.get(s.plot), road, s.x, s.y, s.z, s.yaw));
     else if (s.thing === 'vending')
       knockable(k, 'vending', s.x, s.y, s.z, s.yaw, () => vendingMachine(k, 0, 0, VEND[s.tint % VEND.length]));
     // The small loose things are the first to go on the lower graphics settings.

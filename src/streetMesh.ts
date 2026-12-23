@@ -17,8 +17,8 @@ const KERBSTONE = 0xa5a29e;
 const STONE = 0.3;
 /** Size of the pieces a mouth is cut from (m). */
 const PIECE = 0.9;
-/** The tarmac starts this far inside the road's edge, under which it lies. */
-const UNDER = 0.55;
+/** The tarmac starts this far inside the edge of a road `half` wide, under which it lies: the road's edge frays by a share of its width. */
+const under = (half: number) => Math.max(0.55, 0.32 * (half + 0.9) - 0.9);
 
 /** A corner of a piece: place, height, and the values it is cut by. */
 interface P {
@@ -90,6 +90,7 @@ export function sideStreet(k: Kit, s: Street): void {
     grid.push(row);
   }
   const top = KERB + 0.03;
+  const UNDER = under(Math.max(road.halfAt(Math.round(m.a)), road.halfAt(Math.round(m.e))));
   const EDGE = 1e-4;
   const face = (p: P, r: P, y0: number, y1: number, hex: number) => gb.quadW([p.x, p.y + y1, p.z], [r.x, r.y + y1, r.z], [r.x, r.y + y0, r.z], [p.x, p.y + y0, p.z], hex, 0.88);
   const piece = (tri: P[]) => {
@@ -294,12 +295,39 @@ function gateAt(k: Kit, s: Street): void {
   gb.box(-W / 2, 1.62, -0.08, 0.9, 0.12, 0.01, 0xb02a20);
 }
 
+/** The road's own surface up to the kerb: its ribbon frays out before that, and grass showed between the two. */
+function gutter(k: Kit, r: KerbRun): void {
+  const { road } = k;
+  const n = Math.max(1, Math.ceil((r.b - r.a) / 2.5));
+  const row = (i: number): [TV, TV] => {
+    const s = Math.max(0, Math.min(road.xs.length - 1.01, r.a + ((r.b - r.a) * i) / n));
+    const j = Math.floor(s);
+    const f = s - j;
+    const mix = (l: ArrayLike<number>) => l[j] + (l[j + 1] - l[j]) * f;
+    const half = road.halfAt(j) + (road.halfAt(j + 1) - road.halfAt(j)) * f;
+    const at = (o: number, u: number): TV => ({ x: mix(road.xs) - mix(road.dzs) * r.side * o, z: mix(road.zs) + mix(road.dxs) * r.side * o, u, v: s });
+    return [at(half - under(half), 0.75), at(half + 0.12, 1)];
+  };
+  let a = row(0);
+  for (let i = 1; i <= n; i++) {
+    const b = row(i);
+    k.surface = (road as { roadKindAt?(i: number): NonNullable<Kit['surface']> | null }).roadKindAt?.(Math.round(r.a + ((r.b - r.a) * (i - 0.5)) / n)) ?? null;
+    tarmacTri(k, a[0], a[1], b[0]);
+    tarmacTri(k, a[1], b[1], b[0]);
+    a = b;
+  }
+  k.surface = null;
+}
+
 /** The pavements along the road between the fronts and the mouths. */
 export function kerbRuns(k: Kit, runs: KerbRun[]): void {
   const { gb, road } = k;
   gb.at(0, 0, 0, 0);
   gb.surf = SURF.CONCRETE;
   for (const r of runs) {
+    gutter(k, r);
+    if (r.front) continue;
+    gb.surf = SURF.CONCRETE;
     const n = Math.max(1, Math.ceil((r.b - r.a) / 2));
     const row = (i: number) => {
       const s = r.a + ((r.b - r.a) * i) / n;
