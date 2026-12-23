@@ -178,9 +178,10 @@ export function lower(w: number, b: number, keys: DeckKey[], zr: number, zf: num
 }
 type Pt3 = [number, number, number, number];
 
-/** Thins a list of stations on lower graphics (the ends and every other one between). */
+/** Thins a body's stations on lower graphics: only the rounding of its ends. (V1: the ones between carry the
+ *  deck the glasshouse, cab and bed stand on: without them there were gaps under those.) */
 export function thin<T>(a: T[]): T[] {
-  return hi() ? a : a.filter((_, i) => i === 0 || i === a.length - 1 || i % 2 === 0);
+  return hi() ? a : a.filter((_, i) => i !== 1 && i !== a.length - 2);
 }
 
 /** The glasshouse over a body: `keys` are [z, roof height] (the first and last stand on the deck), segments painted by `sides` and `tops` ('g' glass, 'p' paint). */
@@ -253,8 +254,9 @@ export function wheels(g: GB, w: number, b: number, zs: number[], r: number, n: 
       const ring = (a: number, o: number, rr = r): V3 => [o, r + Math.sin(a) * rr, z + Math.cos(a) * rr];
       const inside: V3 = [x0, r, z];
       for (let i = 0; i < n; i++) {
-        const a0 = (i / n) * Math.PI * 2;
-        const a1 = ((i + 1) / n) * Math.PI * 2;
+        // (V1: a corner at the bottom, on the ground, however few there are.)
+        const a0 = (i / n - 0.25) * Math.PI * 2;
+        const a1 = ((i + 1) / n - 0.25) * Math.PI * 2;
         quad(g, ring(a0, x0), ring(a1, x0), ring(a1, x1), ring(a0, x1), inside, [0x141416, SURF.GRAIN]);
         facet(g, ring(a0, x1), ring(a1, x1), ring(0, x1, 0), inside, [0x1c1c1e, SURF.GRAIN]);
         if (arch) facet(g, ring(a0, x1 + sx * 0.004, r * 0.58), ring(a1, x1 + sx * 0.004, r * 0.58), ring(0, x1 + sx * 0.004, 0), inside, [0xb8bcc0, SURF.PLASTER]);
@@ -316,7 +318,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       const body = lower(w, 0.3, [[-1.58, 0.97], [-0.9, 0.96], [0.95, 0.96], [1.3, 0.9, 0.99]], -1.76, 1.76);
       skin(body);
       cabin(g, body, [[1.12, 0], [0.5, 1.7], [-0.12, 1.7], [-0.25, 1.7], [-1.45, 1.69], [-1.58, 1.66], [-1.72, 0]], 'ggpgpg', 'gppppg', 0.62, p);
-      wheels(g, w, 0.3, [1.1, -1.1], 0.29, rich ? 8 : 6, rich);
+      wheels(g, w, 0.3, [1.1, -1.1], 0.29, rich ? 8 : 6, true);
       ends(g, win, night, w, 0.3, 0.96, 0xe8c430, true, 1.76);
       ends(g, win, night, w, 0.3, 0.96, 0xe8c430, false, -1.76);
       sideDetail(g, w, 0.3, body, 1.1, [-0.2, 0.52], p);
@@ -327,7 +329,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       const body = lower(w, 0.32, [[-1.6, 1.0], [-0.9, 1.0], [0.9, 1.0], [1.3, 0.92, 0.99]], -1.76, 1.76);
       skin(body);
       cabin(g, body, [[1.22, 0], [0.5, 1.84], [-0.05, 1.84], [-0.15, 1.84], [-1.58, 1.83], [-1.74, 0]], 'ggpppp', 'gppppp', 0.64, p, 0.035);
-      wheels(g, w, 0.32, [1.12, -1.12], 0.29, rich ? 8 : 6, rich);
+      wheels(g, w, 0.32, [1.12, -1.12], 0.29, rich ? 8 : 6, true);
       ends(g, win, night, w, 0.32, 1.0, 0xe8c430, true, 1.76);
       ends(g, win, night, w, 0.32, 1.0, 0xe8c430, false, -1.76);
       sideDetail(g, w, 0.32, body, 1.0, [-0.1, 0.55], p);
@@ -346,7 +348,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       g.surf = SURF.GRAIN;
       g.box(0, 0.7, -0.58, 2 * w - 0.12, 0.02, 2.2, 0x6a6e72);
       g.box(0, 1.1, 0.36, 2 * w - 0.12, 0.5, 0.05, 0x5a5e62);
-      wheels(g, w, 0.34, [1.15, -1.1], 0.29, rich ? 8 : 6, rich);
+      wheels(g, w, 0.34, [1.15, -1.1], 0.29, rich ? 8 : 6, true);
       ends(g, win, night, w, 0.34, 0.96, 0xe8c430, true, 1.76);
       ends(g, win, night, w, 0.34, 0.68, 0xe8c430, false, -1.76);
       sideDetail(g, w, 0.34, body, 1.0, [0.52], p);
@@ -359,7 +361,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       const body = lower(w, b, [[-1.56, 1.04], [-0.9, 1.03], [0.95, 1.02], [1.45, 0.98, 0.99]], -1.7, 1.7, 0.6, 0.08);
       skin(body);
       cabin(g, body, [[0.95, 0], [0.82, 1.72], [-0.2, 1.72], [-0.3, 1.72], [-1.42, 1.71], [-1.56, 1.7], [-1.62, 0]], 'ggpgpg', 'gppppg', 0.64, p, 0.02);
-      wheels(g, w, b, [1.1, -1.05], 0.34, rich ? 8 : 6, rich, 0.06);
+      wheels(g, w, b, [1.1, -1.05], 0.34, rich ? 8 : 6, true, 0.06);
       if (rich)
         for (const sx of [-1, 1])
           for (const z of [1.1, -1.05]) {
@@ -386,7 +388,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
         win.box(0, 1.86, -0.3, 0.36, 0.06, 0.22, night ? 0x9affb0 : 0xe8f0d8);
         for (const sx of [-1, 1]) g.box(sx * (w + 0.006), 0.66, -0.2, 0.012, 0.08, 2.3, p === 0x1e2024 ? 0xd8b038 : 0xe8e8e4);
       } else cabin(g, body, [[1.08, 0], [0.22, 1.5], [-0.95, 1.52], [-1.1, 1.5], [-1.9, 0]], 'ggpg', 'gppg', 0.7, p);
-      wheels(g, w, 0.3, [1.3, -1.3], 0.31, rich ? 8 : 6, rich);
+      wheels(g, w, 0.3, [1.3, -1.3], 0.31, rich ? 8 : 6, true);
       const pl = taxi ? 0x2a6a4a : 0xf0f0ec;
       ends(g, win, night, w, 0.3, 0.84, pl, true, 1.98);
       ends(g, win, night, w, 0.3, 0.92, pl, false, -1.98);
@@ -400,7 +402,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       cabin(g, body, [[1.4, 0], [0.62, 1.78], [-0.5, 1.78], [-0.62, 1.78], [-1.45, 1.77], [-1.57, 1.76], [-1.96, 0]], 'ggpgpg', 'gppppg', 0.74, p);
       g.surf = SURF.GRAIN;
       for (const sx of [-1, 1]) g.box(sx * (w + 0.008), 0.86, -0.2, 0.014, 0.05, 1.55, 0x4a4c50);
-      wheels(g, w, 0.3, [1.35, -1.35], 0.32, rich ? 8 : 6, rich);
+      wheels(g, w, 0.3, [1.35, -1.35], 0.32, rich ? 8 : 6, true);
       ends(g, win, night, w, 0.3, 0.84, 0xf0f0ec, true, 2.0);
       ends(g, win, night, w, 0.3, 0.98, 0xf0f0ec, false, -2.0);
       sideDetail(g, w, 0.3, body, 1.1, [-0.05, 0.62], p);
@@ -420,6 +422,9 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
         mk(-1.2, 0.72, 2.24, bw, 0.1),
         mk(0.5, 0.72, 2.24, bw, 0.1),
       ];
+      // (V1) Its chassis, from behind the cab to the tail: the box used to hang over the wheels with nothing between.
+      const under = [mk(-1.95, 0.4, 0.8, bw * 0.94, 0.03), mk(-1.86, 0.34, 0.8, bw * 0.985, 0.03), mk(0.62, 0.34, 0.8, bw * 0.985, 0.03)];
+      loft(g, under, () => [SILL, SURF.GRAIN], [true, true]);
       loft(g, thin(bs), (s, e) => (e <= 1 ? [SILL, SURF.GRAIN] : [p, SURF.PLASTER]), [true, true]);
       // A stripe along the box and the seam of its rear doors.
       g.surf = SURF.PLASTER;
@@ -428,10 +433,10 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
         g.box(sx * (bw + 0.006), 1.5, -0.7, 0.012, 0.06, 2.6, 0xe0a030);
       }
       g.surf = SURF.GRAIN;
-      g.box(0, 1.5, -2.0, 0.02, 1.3, 0.01, 0x8a8e92);
-      wheels(g, w, 0.34, [1.35, -1.2], 0.32, rich ? 8 : 6, rich);
+      g.box(0, 1.5, -2.0, 0.02, 1.2, 0.01, 0x8a8e92);
+      wheels(g, w, 0.34, [1.35, -1.2], 0.32, rich ? 8 : 6, true);
       ends(g, win, night, w, 0.34, 0.96, 0x2a6a4a, true, 2.0);
-      ends(g, win, night, bw, 0.72, 2.0, 0x2a6a4a, false, -1.99);
+      ends(g, win, night, bw, 0.34, 1.08, 0x2a6a4a, false, -1.99);
       sideDetail(g, w, 0.34, body, 1.3, [1.0], p);
       break;
     }
@@ -444,7 +449,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       g.surf = SURF.GRAIN;
       prism(g, [[-(w - 0.13), -1.88], [w - 0.13, -1.88], [w - 0.13, -0.42], [-(w - 0.13), -0.42]], 0.93, 0.975, 0x3a3c40);
       g.box(0, 0.7, -2.03, 2 * w - 0.2, 0.01, 0.01, SILL);
-      wheels(g, w, 0.36, [1.32, -1.32], 0.36, rich ? 8 : 6, rich);
+      wheels(g, w, 0.36, [1.32, -1.32], 0.36, rich ? 8 : 6, true);
       ends(g, win, night, w, 0.36, 0.97, 0xf0f0ec, true, 2.02);
       ends(g, win, night, w, 0.36, 0.97, 0xf0f0ec, false, -2.02);
       sideDetail(g, w, 0.36, body, 0.95, [-0.2], p);

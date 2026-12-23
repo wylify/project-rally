@@ -14,13 +14,17 @@ import type { P3 } from './highlandMesh';
 import { stream } from './noise';
 import { SHEET, RUST, SAFETY, PAINT, bar, frustum, mul, weather } from './industryParts';
 import type { Fx } from './industryParts';
-import { drawPlotDock, drawPlotSite, furnacePlot, plotChimney, plotFurnace, plotSite, terraceHouse } from './industryKit';
+import { marketStall, slabCanopy, wallAwning } from './awnings';
+import { dockOf, furnacePlot } from './industryPlots';
+import { LINK_TOP } from './linkEnds';
+import { knockable } from './looseProps';
+import { drawPlotDock, drawPlotSite, plotChimney, plotFurnace, plotSite, terraceHouse } from './industryKit';
 import type { KitPen } from './industryKit';
 import { GB } from './structures';
 import { layoutPlot, linkSupports, toWorld } from './townKit';
 import type { BuildingPart, PlotLayout, PropPart } from './townKit';
 import { DEFAULT_HOOKS, tube } from './townKitMesh';
-import type { Kit, TownHooks } from './townKitMesh';
+import type { Kit, TownHooks, V3 } from './townKitMesh';
 
 const TOWN_SALT = 0x7d2b91c3;
 
@@ -50,8 +54,7 @@ function terrace(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   const { w, d } = bp;
   // A corner shop now and then: shop window, awning and a lit sign.
   if (p.row === 0 && r() < 0.1 && w >= 7.5) {
-    gb.surf = SURF.METAL;
-    gb.box(0, 2.9, d / 2 + 0.6, w - 0.6, 0.12, 1.3, pick(r, [0x2a6a8a, 0x8a2a2a, 0x3a6a4a]));
+    wallAwning(gb, 0, 3.05, d / 2, w - 1.0, 1.25, pick(r, [0x2a6a8a, 0x8a2a2a, 0x3a6a4a]));
     win.surf = SURF.GLASS;
     win.quad([-w / 2 + 0.7, 0.7, d / 2 + 0.06], [w / 2 - 0.7, 0.7, d / 2 + 0.06], [w / 2 - 0.7, 2.5, d / 2 + 0.06], [-w / 2 + 0.7, 2.5, d / 2 + 0.06], night ? 0xffe0a0 : 0x4a5c68);
     win.box(0, 3.6, d / 2 + 0.1, w * 0.6, 0.55, 0.1, night ? 0xffa030 : 0xd8c070);
@@ -172,8 +175,7 @@ function shop(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   win.quad([-w / 2 + 0.6, 0.4, d / 2 + 0.05], [w / 2 - 0.6, 0.4, d / 2 + 0.05], [w / 2 - 0.6, h - 1.2, d / 2 + 0.05], [-w / 2 + 0.6, h - 1.2, d / 2 + 0.05], night ? 0xfff0c0 : 0x3a4c58);
   // A lit board on the roof and a canopy over the door.
   win.box(0, h + 1.0, d / 2 - 0.5, Math.min(5, w * 0.6), 1.0, 0.2, night ? 0xfff0c0 : brand);
-  gb.surf = SURF.METAL;
-  gb.box(0, 2.9, d / 2 + 0.9, w * 0.5, 0.15, 1.8, 0x8a8e92);
+  slabCanopy(gb, 0, Math.min(2.9, h - 1.05), d / 2 + 0.05, w * 0.5, 1.7, brand);
   weather(gb, r, w, h, d / 2 + 0.03, 0, 0.15, 0.3);
 }
 
@@ -190,6 +192,8 @@ function fishHall(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
   if (!full) return;
   // The front: arches over dark openings, with stalls and boxes of ice in front.
   const n = Math.max(2, Math.floor(w / 5));
+  const dock = dockOf(p, bp);
+  const room = p.d / 2 - (bp.lz + d / 2);
   for (let i = 0; i < n; i++) {
     const x = ((i + 0.5) / n - 0.5) * (w - 1);
     gb.surf = SURF.GRAIN;
@@ -198,20 +202,27 @@ function fishHall(k: Kit, p: Plot, bp: BuildingPart, full: boolean): void {
     if (night) win.box(x, 3.6, d / 2 + 0.1, 2.6, 0.12, 0.1, 0xfff0c8);
     gb.surf = SURF.CONCRETE;
     gb.box(x, 4.3, d / 2 + 0.1, 3.8, 0.35, 0.2, 0x9a968c);
-    // Stall: a table with crates and a striped awning.
-    gb.surf = SURF.TIMBER;
-    gb.box(x, 0.45, d / 2 + 1.0, 2.6, 0.9, 0.9, 0x8a6a44);
-    gb.surf = SURF.METAL;
-    gb.box(x - 0.6, 1.0, d / 2 + 1.0, 0.8, 0.3, 0.5, 0xe8f0f4);
-    gb.box(x + 0.6, 1.0, d / 2 + 1.0, 0.8, 0.3, 0.5, pick(r, [0x3a7ab0, 0xe8f0f4]));
-    gb.surf = SURF.PLASTER;
-    gb.box(x, 2.7, d / 2 + 1.0, 2.8, 0.1, 1.3, i % 2 ? 0xe8e8e0 : 0x2a6a9a);
+    // A stall before it where there is room (not on the loading dock), else an awning on the wall.
+    const colour = i % 2 ? 0xa83a30 : 0x2a6a9a;
+    const crate = pick(r, [0x3a7ab0, 0xe8f0f4]);
+    const D = Math.min(2.1, room - 0.55);
+    if (dock && Math.abs(x - dock.at) < dock.w / 2 + 1.7) continue;
+    if (D < 1.5) wallAwning(gb, x, 4.05, d / 2 + 0.08, 3.4, Math.min(1.1, room - 0.1), colour);
+    else {
+      const q = toWorld(c.x, c.z, p.rot, x, d / 2 + 0.35 + D / 2);
+      knockable(k, 'marketStall', q.x, p.y + 0.03, q.z, p.rot, () => marketStall(gb, 2.8, D, colour, [0xe8f0f4, crate, 0xe8f0f4]));
+      gb.at(c.x, p.y + 0.03, c.z, p.rot);
+      win.at(c.x, p.y + 0.03, c.z, p.rot);
+    }
   }
   // A fish sign: a lit blue panel with a pale fish shape.
   win.surf = SURF.GLASS;
-  win.box(0, h + 0.6, d / 2 - 0.1, Math.min(8, w * 0.5), 1.1, 0.2, night ? 0x60c0ff : 0x3a6a9a);
-  win.quad([-1.2, h + 0.3, d / 2 + 0.05], [1.0, h + 0.3, d / 2 + 0.05], [1.5, h + 0.6, d / 2 + 0.05], [1.0, h + 0.9, d / 2 + 0.05], 0xe8f0f4);
-  win.quad([-1.2, h + 0.3, d / 2 + 0.05], [1.0, h + 0.9, d / 2 + 0.05], [-1.0, h + 0.6, d / 2 + 0.05], [-1.2, h + 0.9, d / 2 + 0.05], 0xe8f0f4);
+  // (V1: before the wall, not half inside its gable; held by two brackets.)
+  gb.surf = SURF.STEEL;
+  for (const s of [-1, 1]) gb.box(s * Math.min(3, w * 0.18), h + 0.1, d / 2 + 0.1, 0.12, 1.2, 0.2, 0x4a4c50);
+  win.box(0, h + 0.6, d / 2 + 0.24, Math.min(8, w * 0.5), 1.1, 0.12, night ? 0x60c0ff : 0x3a6a9a);
+  win.quad([-1.2, h + 0.3, d / 2 + 0.32], [1.0, h + 0.3, d / 2 + 0.32], [1.5, h + 0.6, d / 2 + 0.32], [1.0, h + 0.9, d / 2 + 0.32], 0xe8f0f4);
+  win.quad([-1.2, h + 0.3, d / 2 + 0.32], [1.0, h + 0.9, d / 2 + 0.32], [-1.0, h + 0.6, d / 2 + 0.32], [-1.2, h + 0.9, d / 2 + 0.32], 0xe8f0f4);
 }
 
 // ------------------------------------------------------------------ the building hook
@@ -563,7 +574,13 @@ function pad(k: Kit, p: Plot, lay: PlotLayout): void {
       const x = (r() - 0.5) * (p.w - 3);
       const z = (r() - 0.5) * (p.d - 3);
       const s = 0.8 + r() * 1.8;
-      gb.quad([x - s, 0.045, z - s * 0.7], [x + s, 0.045, z - s * 0.6], [x + s * 0.8, 0.045, z + s * 0.8], [x - s * 0.9, 0.045, z + s * 0.6], 0x2a2a2c);
+      // (V1: a spill, not a tile.)
+      const edge = (k: number): V3 => {
+        const a = ((k % 9) / 9) * Math.PI * 2;
+        const e = s * (0.62 + 0.3 * Math.sin((k % 9) * 2.4 + s * 9));
+        return [x + Math.cos(a) * e, 0.045, z + Math.sin(a) * e * 0.8];
+      };
+      for (let k = 0; k < 9; k++) gb.tri([x, 0.045, z], edge(k + 1), edge(k), 0x3a3836);
     }
     weeds(k, r, p.w - 1, p.d - 1, 5, p.density < 0.45 ? 1 : 0);
     gb.at(p.x, p.y, p.z, p.rot);
@@ -647,7 +664,43 @@ function rack(k: Kit, l: Link): void {
   }
 }
 
+/** V1: an end over a roof, or with no wall to go into (linkEnds.ts): pipes turn down, the rest gets a housing. */
+function capEnd(k: Kit, l: Link, e: Link['a'], o: Link['a']): void {
+  if (e.cap === undefined) return;
+  const { gb, metal, win } = k;
+  const yaw = Math.atan2(o.x - e.x, o.z - e.z);
+  gb.at(e.x, 0, e.z, yaw);
+  const top = e.y + LINK_TOP[l.kind]!;
+  if (l.kind === 'pipe') {
+    const n = 3 + (l.over !== undefined ? 1 : 0);
+    metal.at(0, 0, 0, 0);
+    metal.surf = SURF.METAL;
+    const [cx, cz] = [Math.cos(yaw), -Math.sin(yaw)];
+    for (let i = 0; i < n; i++) {
+      const u = (i - (n - 1) / 2) * 0.62;
+      const [x, z] = [e.x + cx * u, e.z + cz * u];
+      const y = e.y + 0.3 + (i % 2) * 0.55;
+      tube(metal, { x, y: e.cap - 0.2, z }, { x, y: y + 0.12, z }, 0.24, 0x8a8a8e);
+    }
+    // A frame that carries them, on its own two legs.
+    gb.surf = SURF.STEEL;
+    for (const s of [-1, 1]) gb.box(s * (n * 0.31 + 0.3), (e.cap + e.y) / 2, 0, 0.2, e.y - e.cap + 0.5, 0.2, 0x5a5e62);
+    gb.box(0, e.y - 0.05, 0, n * 0.62 + 0.8, 0.2, 0.26, 0x6a6e72);
+    return;
+  }
+  const w = l.kind === 'walkway' ? 3.2 : 3;
+  gb.surf = SURF.METAL;
+  gb.box(0, (e.cap + top + 0.35) / 2, 0, w, top + 0.35 - e.cap, w, 0x6a7a80);
+  gb.surf = SURF.STEEL;
+  gb.box(0, top + 0.42, 0, w + 0.3, 0.16, w + 0.3, 0x4a4e52);
+  win.at(e.x, 0, e.z, yaw);
+  win.surf = SURF.GLASS;
+  for (const s of [-1, 1]) win.box(s * (w / 2 + 0.02), top - 0.7, 0, 0.04, 0.7, 1.3, k.night ? 0xffd27a : 0x28323e);
+}
+
 function link(k: Kit, l: Link): void {
+  capEnd(k, l, l.a, l.b);
+  capEnd(k, l, l.b, l.a);
   if (l.kind === 'pipe') return rack(k, l);
   DEFAULT_HOOKS.link(k, l);
   if (l.kind === 'gantry' && l.over !== undefined) {

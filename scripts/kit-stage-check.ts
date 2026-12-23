@@ -11,7 +11,8 @@ import { ERA } from '../src/biomes.ts';
 import { applySeason } from '../src/seasons.ts';
 import { layoutPlot } from '../src/townKit.ts';
 import { stream } from '../src/noise.ts';
-import { drawPlotDock, drawPlotSite, furnacePlot, kitPen, plotChimney, plotFurnace, plotSite, terraceHouse } from '../src/industryKit.ts';
+import { drawPlotDock, drawPlotSite, kitPen, plotChimney, plotFurnace, plotSite, terraceHouse } from '../src/industryKit.ts';
+import { furnacePlot } from '../src/industryPlots.ts';
 import { roadHall } from '../src/industryHall.ts';
 import { ROOM, skyline } from '../src/industrySky.ts';
 import type { Landmark } from '../src/industrySky.ts';
@@ -64,7 +65,7 @@ for (const id of ids) {
   for (const h of halls) {
     const pen = kitPen(biome);
     // In the stretches the game builds it in.
-    for (let k = Math.floor(h.a / 250); k * 250 <= h.b; k++) roadHall(pen, st, h, k * 250, (k + 1) * 250, { beams: [], patches: [], shade: [] });
+    for (let k = Math.floor(h.a / 250); k * 250 <= h.b; k++) for (const _ of roadHall(pen, st, h, k * 250, (k + 1) * 250, { beams: [], patches: [], shade: [] }));
     const all = [...triangles(pen.sk), ...triangles(pen.dec)];
     console.log(`  hall ${h.a}-${h.b}: ${all.length} triangles`);
     for (const f of floating(all, Math.max(...st.ys.slice(h.a, h.b)) + 0.3)) fault(`${id} hall ${h.a}: ${f}`);
@@ -84,7 +85,7 @@ for (const id of ids) {
   const pen = kitPen(biome);
   for (let k = 0; k * 250 < st.length; k++) {
     const ctx: Any = { k, a: k * 250, e: Math.min((k + 1) * 250, st.length - 1), biome, rng: stream(k * 77 + 5, 9), fabric: st.fabric };
-    skyline(pen.env, ctx, st, (i) => st.fullness?.density?.[i] ?? 0.6, stand, null, false, () => {}, (_, sk) => {
+    for (const _ of skyline(pen.env, ctx, st, (i) => st.fullness?.density?.[i] ?? 0.6, stand, null, false, () => {}, (_, sk) => {
       sky++;
       const t = triangles(sk);
       tris += t.length;
@@ -93,7 +94,7 @@ for (const id of ids) {
       for (const q of t) for (let i = 0; i < st.length; i += 5) nearest = Math.min(nearest, Math.hypot(q[0] - st.xs[i], q[2] - st.zs[i]));
       const low = t.reduce((a, q) => (q[1] < a[1] ? q : a));
       if (low[1] > st.heightAt(low[0], low[2])) fault(`${id} skyline: stands in the air`);
-    });
+    }));
   }
   if (nearest < ROOM * 0.55) fault(`${id} skyline comes within ${nearest.toFixed(0)} m of the road`);
   console.log(`${id}: ${plots} plot buildings, ${halls.length} halls, ${sky} landmarks (nearest ${nearest.toFixed(0)} m), ${Math.round(tris / 1000)}k triangles in all`);

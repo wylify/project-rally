@@ -35,6 +35,7 @@ import type { DV } from './ground';
 import { SEA_LEVEL } from './coast';
 import { fleet, lighthouse, parasol, surfGeometry, surfMaterial } from './coastMesh';
 import { DECK_LOOK, ROAD_LOOK, landmarkClear, sealed } from './features';
+import { inStreet, pavedSide, pavedTown } from './kerbRuns';
 import { addStacks, blockGeometry, tireGeometry } from './cornerStacks';
 import { addArches, addFords, addTunnels, fordBlocks } from './featureMesh';
 import { addLandmarks } from './landmarkMesh';
@@ -84,6 +85,31 @@ export class TerrainStream {
     private readonly slack = 250,
   ) {}
 
+  /** Pieces along the whole stage, each hidden while it lies farther off than `far` (they are drawn call by call). */
+  private pieces: { mesh: THREE.Mesh; x: number; z: number; far: number }[] = [];
+  private seenFrom = [NaN, NaN];
+
+  /** V1: trees, bushes, road and verge under `root` are drawn only out to the solid haze, where the ground ends too,
+   *  and small ones only while they are more than half a dot of the picture. */
+  hideFar(root: THREE.Object3D, haze: number): void {
+    for (const o of root.children) {
+      const mesh = o as THREE.InstancedMesh;
+      const strip = mesh.isMesh && mesh.material instanceof THREE.ShaderMaterial && ('ROAD_EDGE' in mesh.material.defines || 'TERRAIN' in mesh.material.defines);
+      if (!mesh.isInstancedMesh && !strip) continue;
+      const ball = mesh.isInstancedMesh ? mesh.boundingSphere : mesh.geometry.boundingSphere;
+      if (!ball || ball.radius > 600) continue;
+      if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+      const size = mesh.isInstancedMesh && !mesh.geometry.attributes.aCard ? mesh.geometry.boundingSphere!.radius : Infinity;
+      this.pieces.push({ mesh, x: ball.center.x, z: ball.center.z, far: Math.min(haze, Math.max(700, size * 1100)) + ball.radius });
+    }
+  }
+
+  private hide(x: number, z: number): void {
+    if (Math.hypot(x - this.seenFrom[0], z - this.seenFrom[1]) < 8) return;
+    this.seenFrom = [x, z];
+    for (const p of this.pieces) p.mesh.visible = (p.x - x) ** 2 + (p.z - z) ** 2 < p.far ** 2;
+  }
+
   /** Everything in reach of (x, z), at once (before the start). */
   prime(x: number, z: number): void {
     this.update(x, z, Infinity);
@@ -91,6 +117,7 @@ export class TerrainStream {
 
   /** Drops chunks well out of reach and spends about `ms` on the nearest coming into it. */
   update(x: number, z: number, ms = 2): void {
+    if (this.pieces.length) this.hide(x, z);
     const r2 = this.radius ** 2;
     const drop2 = (this.radius + this.slack) ** 2;
     const must2 = Math.min(MUST_BUILD, this.radius) ** 2;
@@ -1583,7 +1610,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
           const next = vergeRow(r + 1, side);
           const i = r * step;
           drape.level = stage.ys[i] + 0.5;
-          if (!stage.city && !stage.siteOf(i) && !stage.siteOf(i + step) && !onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next)) strip(drape, prev, next);
+          if (!stage.city && !stage.siteOf(i) && !stage.siteOf(i + step) && !onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next) && !(stage.fabric?.kerbs && pavedSide(stage.fabric, side, i, i + step))) strip(drape, prev, next);
           prev = next;
         }
         if (drape.idx.length) root.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), vergeMat));
@@ -1669,6 +1696,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const n = Math.round(18000 * quality * b.grass);
     const plain: Inst[] = [];
     const flowery: Inst[] = [];
+    // (V1: nothing grows on the pavements and side streets of the industrial towns.)
+    const bare = b.family === 'industrial' && stage.fabric ? (x: number, z: number) => pavedTown(stage.fabric!, stage, stage.fabricIndex.plotsNear(x, z, 9), x, z) : null;
     for (let k = 0; k < n; k++) {
       const i = Math.floor(rng() * stage.length);
       const side = rng() < 0.5 ? -1 : 1;
@@ -1684,6 +1713,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       if (nrm.y < 0.75) continue;
       // Thin out under dense forest.
       if (rng() < stage.forestAt(x, z) * 0.6) continue;
+      if (bare?.(x, z)) continue;
       const it = { x, z, y: stage.heightAt(x, z) - 0.05, rot: rng() * 3.14, s: 0.6 + rng() * 0.8, sy: 0.7 + rng() * 0.6, bright: 0.62 + rng() * 0.35 };
       if (b.flowers && rng() < 0.18) flowery.push(it);
       else plain.push(it);
@@ -1779,7 +1809,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const off = stage.hw[i] + 1.4;
         const x = stage.xs[i] - stage.dzs[i] * side * off;
         const z = stage.zs[i] + stage.dxs[i] * side * off;
-        if (noGrowth(stage, x, z)) continue;
+        if (noGrowth(stage, x, z) || inStreet(stage.fabric, stage, x, z)) continue;
         list.push({ x, z, y: stage.heightAt(x, z), rot: 0, s: 1 });
       }
     }
@@ -2005,6 +2035,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   addCity(root, stage);
   // (Their detail is picked once a frame: main.ts.)
   root.userData.sites = addSites(root, stage);
+  if (b.family === 'industrial') (root.userData.terrain as TerrainStream | undefined)?.hideFar(root, b.fogFar * reach * 1.6);
 
   // ---------------------------------------------------------------- gantries
   const gantry = (index: number, color: number, label: string) => placeGantry(root, stage, index, color, label);

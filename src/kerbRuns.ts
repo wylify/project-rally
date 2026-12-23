@@ -1,0 +1,167 @@
+// The pavement along the road in the industrial towns (package V1): it used to be laid front by front, each
+// a slab of its own that began and stopped where the plot did. Here the fronts, the mouths of the side
+// streets and the gaps between them are joined into one kerb; where the town ends, the kerb runs out
+// narrowing and sinking to the road's level. Planned when the fabric is laid, before the ground is set
+// (townGround.ts), drawn by streetMesh.ts. No random draws.
+
+import type { Fabric, FabricRoad, Plot } from './fabric';
+import { settleLinks } from './linkEnds';
+import { besideRoad, onStreet, WALK } from './sideStreets';
+import { hasFront, setbackAt, toLocal, toWorld, KERB } from './townKit';
+import type { Floor } from './townGround';
+
+export interface KerbRun {
+  side: 1 | -1;
+  /** Road samples from and to. */
+  a: number;
+  b: number;
+  /** Along a front, which is paved on its own (townFront.ts): only the road's edge is made good here. */
+  front?: boolean;
+  /** It runs out at this end (else it joins on to something). */
+  outA: boolean;
+  outB: boolean;
+}
+
+/** Longest gap between two fronts that is still paved (m). */
+const JOIN = 45;
+/** Length of a kerb that runs out. */
+const TAIL = 5;
+
+/** Settles the ends of its bridges, and plans the kerbs of a fabric. `stop(i, side)`: no pavement here (a hall, a crossing, a works, a bridge...). */
+export function planKerbs(f: Fabric, road: FabricRoad, stop: (i: number, side: number) => boolean): void {
+  settleLinks(f, road);
+  const fronts = f.plots.filter(hasFront);
+  const mouths = f.streets.filter((s) => s.mouth && !s.run?.drop);
+  f.kerbs = [];
+  for (const p of fronts) p.reach = [ends(p, fronts, mouths, road, -1), ends(p, fronts, mouths, road, 1)];
+  for (const side of [1, -1] as const) {
+    const at: { a: number; b: number }[] = [];
+    for (const p of fronts) {
+      if (p.side !== side || setbackAt(p, road, 0) < 0.6) continue;
+      const [q0, q1] = [-p.w / 2 - p.reach![0], p.w / 2 + p.reach![1]].map((lx) => {
+        const q = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + setbackAt(p, road, lx));
+        return besideRoad(road, p.i, side, q.x, q.z).i;
+      });
+      at.push({ a: Math.min(q0, q1), b: Math.max(q0, q1) });
+      f.kerbs.push({ side, a: Math.min(q0, q1), b: Math.max(q0, q1), outA: false, outB: false, front: true });
+    }
+    for (const s of mouths) if (s.mouth!.hand === side) at.push({ a: s.mouth!.a, b: s.mouth!.e });
+    if (!at.length) continue;
+    at.sort((p, q) => p.a - q.a);
+    const free = (a: number, b: number) => {
+      for (let i = Math.floor(a); i <= b; i++) if (i < 1 || i > road.xs.length - 3 || stop(i, side)) return false;
+      return true;
+    };
+    const tail = (from: number, way: number) => {
+      for (let l = TAIL; l >= 2; l--) if (free(Math.min(from, from + way * l), Math.max(from, from + way * l))) return void f.kerbs!.push(way > 0 ? { side, a: from - 0.05, b: from + l, outA: false, outB: true } : { side, a: from - l, b: from + 0.05, outA: true, outB: false });
+    };
+    tail(at[0].a, -1);
+    let to = at[0].b;
+    for (const q of at.slice(1)) {
+      if (q.a > to + 0.1) {
+        if (q.a - to <= JOIN && free(to, q.a)) f.kerbs.push({ side, a: to - 0.05, b: q.a + 0.05, outA: false, outB: false });
+        else if (q.a - to > 4) tail(to, 1), tail(q.a, -1);
+      }
+      to = Math.max(to, q.b);
+    }
+    tail(to, 1);
+  }
+}
+
+/** How far a front's paving runs on past its end `way`: half the gap to its neighbour, never into the mouth of a street. */
+function ends(p: Plot, fronts: Plot[], mouths: Fabric['streets'], road: FabricRoad, way: number): number {
+  let most = 0;
+  for (const q of fronts) {
+    if (q === p || q.side !== p.side) continue;
+    const { lx, lz } = toLocal(p, q.x, q.z);
+    if (lx * way <= 0 || Math.abs(lz + q.d / 2 - p.d / 2) > 4) continue;
+    const gap = Math.abs(lx) - p.w / 2 - q.w / 2;
+    if (gap < -0.5 || gap > 16) continue;
+    most = most ? Math.min(most, Math.max(0, gap / 2) + 0.05) : Math.max(0, gap / 2) + 0.05;
+  }
+  const near = mouths.filter((s) => Math.abs(s.i - p.i) < 90);
+  if (!near.length) return most;
+  for (let u = 0; u < most; u += 0.5) {
+    const lx = way * (p.w / 2 + u + 0.5);
+    const set = setbackAt(p, road, lx);
+    for (let v = 0; v <= 1; v += 0.25) {
+      const q = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + set * v);
+      if (near.some((s) => onStreet(s, road, q.x, q.z, 0.1))) return u;
+    }
+  }
+  return most;
+}
+
+/** A point across a kerb run at sample i (with its fraction): `u` 0 at the road, 1 at its back edge. */
+export function kerbPoint(k: KerbRun, road: FabricRoad, i: number, u: number): { x: number; z: number; y: number } {
+  const j = Math.max(0, Math.min(road.xs.length - 2, Math.floor(i)));
+  const f = i - j;
+  const mix = (l: ArrayLike<number>) => l[j] + (l[j + 1] - l[j]) * f;
+  // Full at the end where it joins on, nothing where it runs out.
+  const e = Math.min(1, k.outA ? (i - k.a) / (k.b - k.a) : 1, k.outB ? (k.b - i) / (k.b - k.a) : 1);
+  const half = road.halfAt(j) + (road.halfAt(j + 1) - road.halfAt(j)) * f;
+  const nx = -mix(road.dzs) * k.side;
+  const nz = mix(road.dxs) * k.side;
+  const w = 0.12 + (WALK - 0.12) * e;
+  const [px, pz] = [mix(road.xs), mix(road.zs)];
+  const edge = road.heightAt(px + nx * (half + 0.2), pz + nz * (half + 0.2));
+  const o = half + w * u;
+  return { x: px + nx * o, z: pz + nz * o, y: edge + 0.02 + (KERB - 0.02) * e };
+}
+
+/** The ground under the kerb runs, set to them (townGround.ts). */
+export function kerbFloors(f: Fabric, road: FabricRoad): Floor[] {
+  return (f.kerbs ?? []).filter((k) => !k.front).map((k) => {
+    let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let i = Math.floor(k.a); i <= k.b + 1; i++) (x0 = Math.min(x0, road.xs[i])), (x1 = Math.max(x1, road.xs[i])), (z0 = Math.min(z0, road.zs[i])), (z1 = Math.max(z1, road.zs[i]));
+    const mid = (k.a + k.b) / 2;
+    return {
+      x0: x0 - 14,
+      z0: z0 - 14,
+      x1: x1 + 14,
+      z1: z1 + 14,
+      at(x: number, z: number): number {
+        const q = besideRoad(road, mid, k.side, x, z, (k.b - k.a) / 2 + 6);
+        if (q.a < 0 || q.a > WALK + 2.6 || q.i < k.a || q.i > k.b) return NaN;
+        return kerbPoint(k, road, q.i, 0).y - 0.05;
+      },
+    };
+  });
+}
+
+/** Is (x, z) paved: a front, a side street, a kerb between them? (Nothing grows there.) */
+export function pavedTown(f: Fabric, road: FabricRoad, plots: Plot[], x: number, z: number): boolean {
+  const i = road.nearestIndex(x, z);
+  if (i < 0) return false;
+  for (const p of plots) {
+    if (!hasFront(p)) continue;
+    const { lx, lz } = toLocal(p, x, z);
+    if (lx < -p.w / 2 - (p.reach?.[0] ?? 0) || lx > p.w / 2 + (p.reach?.[1] ?? 0) || lz < p.d / 2 - 0.1) continue;
+    if (lz < p.d / 2 + setbackAt(p, road, lx) + 0.1) return true;
+  }
+  for (const s of f.streets) if (s.mouth && Math.hypot(s.x0 - x, s.z0 - z) < 130 && onStreet(s, road, x, z, 0.1)) return true;
+  const a = road.distanceToRoad(x, z) - road.halfAt(i);
+  if (a < WALK + 0.1 && f.kerbs) {
+    const side = Math.sign((x - road.xs[i]) * -road.dzs[i] + (z - road.zs[i]) * road.dxs[i]);
+    for (const k of f.kerbs) if (k.side === side && i >= k.a && i <= k.b) return true;
+  }
+  return false;
+}
+
+/** In a planned side street or its mouth, within `margin` of it? */
+export function inStreet(f: Fabric | null | undefined, road: FabricRoad, x: number, z: number, margin = 0): boolean {
+  return !!f && f.streets.some((s) => s.mouth && Math.hypot(s.x0 - x, s.z0 - z) < 40 && onStreet(s, road, x, z, margin));
+}
+
+/** Is the road's side paved all along from sample a to b? (No verge is drawn there: it is drawn before what lies on it.) */
+export function pavedSide(f: Fabric, side: number, a: number, b: number): boolean {
+  let at = a;
+  // (Kerbs and mouths follow one another: walk along them.)
+  for (let n = 0; n < 4 && at < b; n++) {
+    const from = at;
+    for (const k of f.kerbs ?? []) if (k.side === side && k.a <= at + 0.5 && k.b > at) at = k.b;
+    for (const s of f.streets) if (s.mouth && s.mouth.hand === side && s.mouth.a <= at + 0.5 && s.mouth.e > at) at = s.mouth.e;
+    if (at === from) return false;
+  }
+  return at >= b;
+}

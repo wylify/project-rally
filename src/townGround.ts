@@ -16,6 +16,8 @@ import { accessOf, boxesMeet, drivable, flightBox, frontY, hasFront, layoutPlot,
 import type { GateBox } from './townKit';
 import { FOOT_OFF, FOOT_RUN, FOOT_W } from './yards';
 import type { Family } from './biomes';
+import { kerbFloors } from './kerbRuns';
+import { streetBoxes, streetGround } from './sideStreets';
 import { HALL_WALL, SHED_REACH, type YardPlan } from './yards';
 
 /** Steepest a side street climbs or falls (rise over run). */
@@ -115,6 +117,7 @@ function boxOf(pts: { x: number; z: number }[], pad: number): Pick<Floor, 'x0' |
 function streetFloor(s: Street, road: FabricRoad): Floor | null {
   const r = s.run;
   if (!r || r.drop) return null;
+  if (s.mouth) return plannedFloor(s, road, false);
   const len = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
   const ux = (s.x1 - s.x0) / len;
   const uz = (s.z1 - s.z0) / len;
@@ -147,6 +150,11 @@ function streetFloor(s: Street, road: FabricRoad): Floor | null {
       return ry + (y - ry) * k * k * (3 - 2 * k);
     },
   };
+}
+
+/** V1: an industrial side street's ground as it is planned (sideStreets.ts), or the banks beside it. */
+function plannedFloor(s: Street, road: FabricRoad, bank: boolean): Floor {
+  return { ...boxOf(streetBoxes(s).flatMap((q) => [-1, 1].flatMap((a) => [-1, 1].map((b) => toWorld(q.x, q.z, q.rot, a * q.hw, b * q.hd)))), 18), at: streetGround(s, road, bank) };
 }
 
 /** A plot the car may drive onto (car park, yard, open lot), its ramp and forecourt: as a floor. */
@@ -221,6 +229,8 @@ export function townFloors(f: Fabric, road: FabricRoad, fam: Family): Floor[] {
     const fl = frontFloor(p, road);
     if (fl) out.push(fl);
   }
+  out.push(...kerbFloors(f, road));
+  for (const s of f.streets) if (s.mouth) out.push(plannedFloor(s, road, true));
   return out;
 }
 
