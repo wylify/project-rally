@@ -108,6 +108,11 @@ class Drawer {
         if (Math.abs(q.x) < b.w / 2 && Math.abs(q.z) < b.d / 2) b.fires = [[q.x, 3, q.z + p.d / 2 + 1.5, 1.6], [q.x, 3, q.z - p.d / 2 - 1.5, 1.6], [q.x, p.h + 1.5, q.z, 1.2]];
       }
       const m = new SiteMesh(b, env);
+      // (The kit's light for a road through the hall: works' floors are lit themselves.)
+      if (b.floors) for (const o of m.group.children.filter((c) => c.renderOrder === 2)) {
+        o.removeFromParent();
+        (o as THREE.Mesh).geometry.dispose();
+      }
       this.root.add(m.group);
       smoke.push(...m.smoke);
       if (b.lane) this.own.push(m);

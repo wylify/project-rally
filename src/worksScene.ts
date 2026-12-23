@@ -136,10 +136,10 @@ const holds = (p: P2[], x: number, z: number): boolean => {
 /** Across the way (m from its middle) and how dark the tires have made the floor there. */
 const RUTS: [number, number][] = [[-2.5, 0], [-1.45, 0.12], [-1.05, 0.38], [-0.6, 0.38], [-0.25, 0.12], [0.25, 0.12], [0.6, 0.38], [1.05, 0.38], [1.45, 0.12], [2.5, 0]];
 
-/** Two tracks worn into the yards where everyone drives: they show the way over open ground. */
-function tracks(s: SitePlan, env: SiteEnv, at: (x: number, z: number) => Ground, tone: (x: number, y: number, z: number) => number): void {
+/** Two tracks worn into the floors where everyone drives: they show the way over open ground. */
+function tracks(s: SitePlan, env: SiteEnv, at: (x: number, z: number) => Ground, tone: (x: number, y: number, z: number) => number, lit: (x: number, z: number, ...sk: Skin[]) => boolean): void {
   const way = s.works.wear;
-  const under = (w: (typeof way)[number]) => s.works.areas.find((f) => f.inside < 0 && Math.abs(f.y + f.gx * (w[0] - f.poly[0][0]) + f.gz * (w[2] - f.poly[0][1]) - w[1]) < 0.6 && holds(f.poly, w[0], w[2]));
+  const under = (w: (typeof way)[number]) => s.works.areas.find((f) => Math.abs(f.y + f.gx * (w[0] - f.poly[0][0]) + f.gz * (w[2] - f.poly[0][1]) - w[1]) < 0.6 && holds(f.poly, w[0], w[2]));
   const on = way.map(under);
   const row = (i: number) => {
     const [a, b] = [way[Math.max(0, i - 1)], way[Math.min(way.length - 1, i + 1)]];
@@ -156,14 +156,16 @@ function tracks(s: SitePlan, env: SiteEnv, at: (x: number, z: number) => Ground,
     const old = sk.cut;
     sk.cut = 99;
     sk.at();
-    sk.set(tile, env.snow ? 0xc9d0d8 : hex);
+    if (f.inside >= 0) lit((way[i][0] + way[i + 1][0]) / 2, (way[i][2] + way[i + 1][2]) / 2, sk);
+    sk.set(tile, env.snow && f.inside < 0 ? 0xc9d0d8 : hex);
     for (let k = 0; k + 1 < RUTS.length; k++) {
       const four: [P2, number][] = [[p[k] as P2, RUTS[k][1]], [p[k + 1] as P2, RUTS[k + 1][1]], [q[k + 1] as P2, RUTS[k + 1][1]], [q[k] as P2, RUTS[k][1]]];
       if (four.some(([[x, z]]) => !holds(f.poly, x, z))) continue;
-      const pts = four.map(([[x, z]]): V => [x, f.y + f.gx * (x - f.poly[0][0]) + f.gz * (z - f.poly[0][1]) + ROAD_LIFT + 0.01, z]);
+      const pts = four.map(([[x, z]]): V => [x, f.y + f.gx * (x - f.poly[0][0]) + f.gz * (z - f.poly[0][1]) + ROAD_LIFT + 0.01 + (f.inside >= 0 ? OVER : 0), z]);
       sk.poly(pts, [0, 1, 0], undefined, pts.map((v, j) => tone(v[0], v[1], v[2]) * (1 - four[j][1])));
     }
     sk.cut = old;
+    sk.light = null;
   }
 }
 
@@ -231,7 +233,7 @@ function floors(s: SitePlan, env: SiteEnv, at: (x: number, z: number) => Ground,
     for (const q of f.films) {
       const { sk } = at(q.x, q.z);
       if (f.inside >= 0) lit(q.x, q.z, sk);
-      const c = q.kind === 'oil' ? 0x4a4540 : q.kind === 'water' ? 0x3c4852 : 0xb8a684;
+      const c = q.kind === 'oil' ? 0x4a4540 : q.kind === 'water' ? 0x3c4852 : 0x8e8168;
       const r = stream(Math.round(q.x * 31 + q.z * 17), 3);
       sk.at();
       sk.set(q.kind === 'dust' ? ST.RUBBLE : ST.STEEL, c).poly(Array.from({ length: 11 }, (_, i): V => {
@@ -243,7 +245,7 @@ function floors(s: SitePlan, env: SiteEnv, at: (x: number, z: number) => Ground,
       sk.light = null;
     }
   }
-  tracks(s, env, at, tone);
+  tracks(s, env, at, tone, lit);
   for (const w of s.works.spirals ?? []) {
     const [tile, hex] = LOOK[w.kind];
     const n = Math.ceil(Math.abs(w.turn) / 0.17);
