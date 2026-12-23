@@ -62,7 +62,8 @@ import { softened } from './worksGround';
 import type { Cliff, SoftLand } from './worksGround';
 import { HARBOR } from './worksHarborKinds';
 import { HarborWater } from './worksHarborWater';
-import { shoreRun } from './worksHarborSite';
+import { INLAND, inlandRun, shoreRun } from './worksHarborSite';
+import type { ShoreRun } from './worksHarborSite';
 import { planWorks } from './worksPlan';
 import type { Works } from './worksPlan';
 import { SampleIndex } from './worksProgress';
@@ -2193,6 +2194,20 @@ export class Stage implements Track {
       this.sites.push(s);
       this.notes.push(...s.notes);
     };
+    /** Road straight on from here in these legs. False: something is in its way. */
+    const layLegs = (legs: ShoreRun['legs']): boolean => {
+      for (const l of legs) {
+        if (Math.abs(l.turn) > 0.18) this.notes.push({ index: xs.length, dir: l.turn > 0 ? -1 : 1, severity: 3, length: l.len });
+        for (let i = 0; i < l.len; i++) {
+          if (i % 3 === 0 && blocked(x, z, xs.length)) return false;
+          push(x, z, h);
+          h += l.turn / l.len;
+          x += Math.sin(h);
+          z += Math.cos(h);
+        }
+      }
+      return true;
+    };
     /** A works at the water: the road up to it, and all of it. */
     const layAtShore = (kind: SiteKind, o: SiteOptions): boolean => {
       const saved = { len: xs.length, x, z, h, notes: this.notes.length };
@@ -2206,16 +2221,7 @@ export class Stage implements Track {
       const q = stream(o.seed, 0x54e + siteTries);
       const run = shoreRun(coast!, kind, x, z, h, len * 0.62, q());
       if (!run) return false;
-      for (const l of run.legs) {
-        if (Math.abs(l.turn) > 0.18) this.notes.push({ index: xs.length, dir: l.turn > 0 ? -1 : 1, severity: 3, length: l.len });
-        for (let i = 0; i < l.len; i++) {
-          if (i % 3 === 0 && blocked(x, z, xs.length)) return back();
-          push(x, z, h);
-          h += l.turn / l.len;
-          x += Math.sin(h);
-          z += Math.cos(h);
-        }
-      }
+      if (!layLegs(run.legs)) return back();
       const start = xs.length;
       const v: SiteOptions = { ...o, len, hills: false, seed: o.seed + (siteTries >> 2) + this.worksTry * 101, mirror: coast!.side === 1, shore: run.shore };
       const w = planWorks({ kind, ...v });
@@ -2236,6 +2242,16 @@ export class Stage implements Track {
         if (coast && onShore() && !reversed) return layAtShore(kind, o);
         kind = SITE_KINDS[this.biome.id].map(([k]) => k).find((k) => !HARBOR.has(k) && k !== 'quarry' && k !== this.sites.at(-1)?.kind)!;
       }
+      // (Among harbor works the road runs by the sea: inland first, where there is room for one that lies there.)
+      const from = { len: xs.length, x, z, h, notes: this.notes.length };
+      const back = (): false => {
+        popTo(from.len);
+        ({ x, z, h } = from);
+        this.notes.length = from.notes;
+        return false;
+      };
+      const near = coast && onShore() && !reversed && SITE_KINDS[this.biome.id].some(([k]) => HARBOR.has(k)) ? INLAND - coast.inland(x, z) : 0;
+      if (near > 0 && !layLegs(inlandRun(coast!, h, near, siteTries))) return back();
       const start = xs.length;
       // The way it was planned, turned over, and (where it stays stuck) the short version.
       const again = { ...o, seed: o.seed + (siteTries >> 2) + this.worksTry * 101, len: siteTries > 9 ? Math.max(260, Math.round(o.len * (siteTries > 22 ? 0.45 : 0.65))) : o.len };
@@ -2266,7 +2282,7 @@ export class Stage implements Track {
         takeSite(own, start);
         return true;
       }
-      return false;
+      return back();
     };
     let outTries = 0;
     let done = false;

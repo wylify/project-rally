@@ -208,8 +208,12 @@ export function toWorldAt(f: { x: number; z: number; rot: number }, x: number, z
 
 /** How far (x, z) is outside a rectangle (0 inside). */
 export function outside(r: SiteRect, x: number, z: number): number {
-  const p = toLocal(r, x, z);
-  return Math.hypot(Math.max(0, Math.abs(p.x) - r.hw), Math.max(0, Math.abs(p.z) - r.hd));
+  // (Asked a hundred thousand times for every stage.)
+  const c = Math.cos(r.rot);
+  const s = Math.sin(r.rot);
+  const a = Math.abs((x - r.x) * c - (z - r.z) * s) - r.hw;
+  const b = Math.abs((x - r.x) * s + (z - r.z) * c) - r.hd;
+  return a <= 0 ? Math.max(0, b) : b <= 0 ? a : Math.hypot(a, b);
 }
 
 /** A site of `kind` in its own frame. The same options always give the same site; null if none can be made (hardly ever). */

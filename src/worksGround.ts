@@ -489,6 +489,16 @@ export function softened(list: readonly (SoftLand | null)[], x: number, z: numbe
   let sum = 0;
   let k = 0;
   let most = 0;
+  // (Hardly anywhere have two of them a say.)
+  let one: SoftLand | null = null;
+  let had = 0;
+  let n = 0;
+  for (const s of list) {
+    const w = s ? s.share(x, z, h) : 0;
+    if (w > 0) (n++, (one = s), (had = w));
+  }
+  if (!n) return h;
+  if (n === 1) return h + (one!.want - h) * had;
   for (const s of list) {
     const w = s ? s.share(x, z, h) : 0;
     if (w <= 0) continue;

@@ -40,11 +40,21 @@ export function moveHarbor(h: HarborPlace, f: { x: number; z: number; rot: numbe
 
 export class HarborWater {
   readonly mid: { x: number; z: number; r: number };
+  private readonly c: number;
+  private readonly s: number;
+  /** Landward of this (m from the quay) none of its water has a bank. */
+  private readonly least: number = 0;
 
   /** `free` 0-1: how far a spot is from every road and works but this one. */
   constructor(readonly place: HarborPlace, private readonly free: (x: number, z: number) => number, private readonly seed: number) {
     let r = 0;
     const q = place.quay;
+    [this.c, this.s] = [Math.cos(q.rot), Math.sin(q.rot)];
+    for (const w of place.wets) {
+      const p = toLocal(q, w.x, w.z);
+      const turned = Math.abs(Math.sin(w.rot - q.rot)) > 0.5;
+      this.least = Math.min(this.least, p.x * place.side - (turned ? w.hd : w.hw) - 70);
+    }
     for (const w of place.wets) r = Math.max(r, Math.hypot(w.x - q.x, w.z - q.z) + w.hw + w.hd);
     this.mid = { x: q.x, z: q.z, r: r + ON };
   }
@@ -53,10 +63,12 @@ export class HarborWater {
   ground(x: number, z: number, h: number): number {
     if ((x - this.mid.x) ** 2 + (z - this.mid.z) ** 2 > this.mid.r ** 2) return h;
     const q = this.place.quay;
-    const p = toLocal(q, x, z);
-    const out = p.x * this.place.side;
+    const [dx, dz] = [x - q.x, z - q.z];
+    const out = (dx * this.c - dz * this.s) * this.place.side;
+    const beside = Math.abs(dx * this.s + dz * this.c);
+    if ((out < this.least && h >= LAND) || out < -FILL || beside > q.hd + 90) return h;
     // Between it and the old shore no water is left standing.
-    if (out < 0 && h < LAND && !this.dry(x, z, 2)) h += (LAND - h) * smoothstep(q.hd + 90, q.hd + 10, Math.abs(p.z)) * smoothstep(-FILL, -FILL + 60, out);
+    if (out < 0 && h < LAND && !this.dry(x, z, 2)) h += (LAND - h) * smoothstep(q.hd + 90, q.hd + 10, beside) * smoothstep(-FILL, -FILL + 60, out);
     if (h <= BED) return h;
     let d = 60;
     for (const w of this.place.wets) {
@@ -68,7 +80,7 @@ export class HarborWater {
     if (y < h) h = y;
     // On out to the sea, a little narrower with every metre; its shores are not ruled lines.
     if (out < 20) return h;
-    const edge = q.hd + fbm(x / 60, z / 60, this.seed, 2) * 26 - out * 0.12 - Math.abs(p.z);
+    const edge = q.hd + fbm(x / 60, z / 60, this.seed, 2) * 26 - out * 0.12 - beside;
     const k = smoothstep(-10, 16, edge) * smoothstep(ON + 60, ON - 10, out) * smoothstep(0.02, 0.25, this.free(x, z));
     return k > 0 ? Math.min(h, h + (BED - h) * k) : h;
   }

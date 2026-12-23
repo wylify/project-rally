@@ -85,3 +85,18 @@ export function shoreRun(coast: Coast, kind: SiteKind, x: number, z: number, h: 
   }
   return best;
 }
+
+/** So far from the sea an inland works has room to either side (m). */
+export const INLAND = 130;
+
+/** From a heading `h` away from the sea, `by` metres farther in; every other try steeper. */
+export function inlandRun(coast: Coast, h: number, by: number, tries: number): ShoreRun['legs'] {
+  h -= Math.round(h / (2 * Math.PI)) * 2 * Math.PI;
+  const lean = -coast.side * [0.8, 1.15, 0.6, 1.35][tries % 4];
+  const turn = lean - h;
+  const l = Math.max(1, Math.round(Math.abs(turn) * R));
+  // (The bend does some of it already.)
+  let got = 0;
+  for (let i = 0; i < l; i++) got -= Math.sin(h + (turn * (i + 1)) / l) * coast.side;
+  return [{ len: l, turn }, { len: Math.max(8, Math.round((by - got) / Math.sin(Math.abs(lean)))), turn: 0 }];
+}

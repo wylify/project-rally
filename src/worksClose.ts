@@ -770,32 +770,39 @@ export class Past {
   const from = new Int32Array(N).fill(-1);
   /** The sample of the way a node lies on, or -1. */
   const on = new Int32Array(N).fill(-1);
-  const heap: [number, number][] = [];
+  // (The queue: times and nodes side by side, without an object for each.)
+  const HV: number[] = [];
+  const HI: number[] = [];
   const push = (v: number, i: number) => {
-    heap.push([v, i]);
-    let k = heap.length - 1;
+    let k = HV.length;
+    HV.push(v);
+    HI.push(i);
     while (k > 0) {
       const p = (k - 1) >> 1;
-      if (heap[p][0] <= heap[k][0]) break;
-      [heap[p], heap[k]] = [heap[k], heap[p]];
+      if (HV[p] <= v) break;
+      HV[k] = HV[p];
+      HI[k] = HI[p];
       k = p;
     }
+    HV[k] = v;
+    HI[k] = i;
   };
-  const pop = (): [number, number] => {
-    const top = heap[0];
-    const last = heap.pop()!;
-    if (heap.length) {
-      heap[0] = last;
-      for (let k = 0; ; ) {
-        let c = 2 * k + 1;
-        if (c >= heap.length) break;
-        if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++;
-        if (heap[c][0] >= heap[k][0]) break;
-        [heap[c], heap[k]] = [heap[k], heap[c]];
-        k = c;
-      }
+  const drop = () => {
+    const [v, i] = [HV.pop()!, HI.pop()!];
+    const n = HV.length;
+    if (!n) return;
+    let k = 0;
+    for (;;) {
+      let c = 2 * k + 1;
+      if (c >= n) break;
+      if (c + 1 < n && HV[c + 1] < HV[c]) c++;
+      if (HV[c] >= v) break;
+      HV[k] = HV[c];
+      HI[k] = HI[c];
+      k = c;
     }
-    return top;
+    HV[k] = v;
+    HI[k] = i;
   };
   for (let i = 0; i < way.xs.length; i++) {
     const w = way.hw[i] + 1.2;
@@ -812,8 +819,10 @@ export class Past {
   }
   for (let q = 0; q < N; q++) if (on[q] >= 0) push(t[q], q);
   let best = { gain: most, a: -1, b: -1 };
-  while (heap.length) {
-    const [v, i] = pop();
+  const DIAG = Math.hypot(1, 1);
+  while (HV.length) {
+    const [v, i] = [HV[0], HI[0]];
+    drop();
     if (v > t[i]) continue;
     const c = C[i];
     const [cx, cz] = [c % nx, Math.floor(c / nx)];
@@ -830,7 +839,7 @@ export class Past {
           if ((steep[q] || steep[i]) && dy > -0.4) continue;
           // (Down only where the floor it is on ends.)
           if (dy < -0.6 && !this.ground && Math.abs(floors.at(x0 + ax * G, z0 + az * G, Y[i]) - Y[q]) > 0.3) continue;
-          const d = (Math.hypot(dx, dz) * G) / OFF + (on[i] >= 0 ? LOSS / 2 : 0) + (on[q] >= 0 ? LOSS / 2 : 0) + (dy < -1 ? 0.8 : 0);
+          const d = ((dx && dz ? DIAG : 1) * G) / OFF + (on[i] >= 0 ? LOSS / 2 : 0) + (on[q] >= 0 ? LOSS / 2 : 0) + (dy < -1 ? 0.8 : 0);
           const u = v + d;
           if (on[q] >= 0) {
             if (on[i] >= 0 && Math.abs(on[q] - on[i]) < 12) continue;
