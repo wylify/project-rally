@@ -55,7 +55,8 @@ Order: T1 and V1 side by side, then H1 and I2 side by side, then E1.
 
 T1 and V1 are done (`docs/industry-handover/t1.md`, `v1.md`). Left over: Docklands works often 200-600 m from the sea
 (H1); hills round ordinary works look gentle, fewer long works reach 105 km/h (I2); Docklands stages take up to 3.1 s to
-lay out, limit 3.2 (both must not add to it); junctions in Japan have a milder form of the old fault (later).
+lay out, limit 3.2 (both must not add to it); junctions in Japan have a milder form of the old
+fault: V2, asked for by the user on 2026-12-23.
 
 ## The generator
 
