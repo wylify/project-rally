@@ -1,4 +1,4 @@
-// Side streets of the industrial lands (package V1): one plan for each, made when it is laid and
+// Side streets of the industrial lands (package V1) and of Japan (V2, japanStreets.ts): one plan for each, made when it is laid and
 // read by everything that touches it: the ground set for the car (townGround.ts), the drawing
 // (streetMesh.ts), the road's lines, whatever keeps clear of it, and scripts/street-check.ts.
 //
@@ -14,15 +14,16 @@
 // Pure data and numbers. Nothing here draws from the fabric's own stream.
 
 import type { FabricRoad, Plot, Street, StreetRun } from './fabric';
+import { besideTail, tailLevel, tailPoint, type Tail } from './streetTails';
 
 /** Half the carriageway. */
-const HALF = 3.4;
+export const HALF = 3.4;
 /** Pavement width (townKit.ts STREET_WALK, which cannot be read while the modules load). */
 export const WALK = 1.3;
 /** Steepest a street climbs or falls. */
-const GRADE = 0.12;
+export const GRADE = 0.12;
 /** How much its slope may change in a metre. */
-const EASE = 0.022;
+export const EASE = 0.022;
 /** How far from the road's edge the ground goes over from the road's level to the street's. */
 const BLEND = 8;
 /** Level ground past the pavement: a grid cell's diagonal. */
@@ -30,7 +31,7 @@ export const BAND = 3.6;
 /** Steepest bank beyond it. */
 const BANK = 0.55;
 /** The most the land may stand over or under the street beside it. */
-const MOST = 3;
+export const MOST = 3;
 /** Shortest street worth building, past its corners. */
 const SHORTEST = 16;
 
@@ -40,7 +41,8 @@ const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-export type HeadKind = 'yard' | 'square' | 'gate';
+/** Industry: yard, square, gate. Japan: it bends away, narrows to a lane, leads to a wayside shrine, a small square, a coin car park, a roofed gate. */
+export type HeadKind = 'yard' | 'square' | 'gate' | 'bend' | 'lane' | 'shrine' | 'plaza' | 'lot' | 'mon';
 
 /** What the street leads to: from `t` m along it, `hw` to either side, `d` deep. */
 export interface Head {
@@ -48,6 +50,8 @@ export interface Head {
   t: number;
   hw: number;
   d: number;
+  /** Japan: how it runs on past `t` (bend, lane). */
+  tail?: Tail;
 }
 
 export interface Mouth {
@@ -160,8 +164,22 @@ export interface StreetEnv {
   taken(b: { x: number; z: number; rot: number; hw: number; hd: number }, pad: number): boolean;
 }
 
-/** The way a street from the turn at sample i runs, or null where there is no room for one. `len`: as far as it may go. */
-export function planSideStreet(env: StreetEnv, i: number, x0: number, z0: number, ux: number, uz: number, len: number, r: () => number): Street | null {
+/** What a landscape's own choice of an end goes by. */
+export interface HeadCtx {
+  q: Axis;
+  /** From where on the street runs straight, and as far as it can. */
+  full: number;
+  end: number;
+  lv: number[];
+  fits(h: Head): boolean;
+  /** Dry, free and `least` m off the road, `t` along and `off` to the right. */
+  clear(t: number, off: number, least: number): boolean;
+  land(t: number, off: number): number;
+}
+
+/** The way a street from the turn at sample i runs, or null where there is no room for one. `len`: as far as it may go.
+ *  `own`: Japan: how tight its corners are (1: as wide as they get), and what it leads to. */
+export function planSideStreet(env: StreetEnv, i: number, x0: number, z0: number, ux: number, uz: number, len: number, r: () => number, own?: { tight: number; head(c: HeadCtx): Head | null }): Street | null {
   const { road } = env;
   const q: Axis = { x0, z0, ux, uz };
   const rolls = [r(), r(), r()];
@@ -183,7 +201,7 @@ export function planSideStreet(env: StreetEnv, i: number, x0: number, z0: number
   const R = tc.map((t, k) => {
     const p = onAxis(q, t, (k ? 1 : -1) * HALF);
     const at = Math.round(besideRoad(road, i, hand, p.x, p.z).i);
-    return 1.6 + 3.6 * Math.abs(ux * -road.dzs[at] + uz * road.dxs[at]);
+    return (1.6 + 3.6 * Math.abs(ux * -road.dzs[at] + uz * road.dxs[at])) * (own?.tight ?? 1);
   }) as [number, number];
   const shape = { hand, tc, r: R };
   const at = (x: number, z: number) => atMouth(road, i, q, shape, x, z);
@@ -211,6 +229,14 @@ export function planSideStreet(env: StreetEnv, i: number, x0: number, z0: number
     });
   while (full < 40 && !straight(full)) full += 0.5;
   if (full >= 40) return null;
+  // (V2: nothing of a creek, a gate or a bridge in the mouth.)
+  if (own)
+    for (let t = Math.min(tc[0], tc[1]) - 12; t < full; t += 1.5)
+      for (let o = -15; o <= 15; o += 1.5) {
+        const p = onAxis(q, t, o);
+        const w = at(p.x, p.z);
+        if (w.a > 0.4 && w.i > a && w.i < e && w.f < WALK && env.blocked(p.x, p.z)) return null;
+      }
   // Its level: off the road at the road's own slope, then after the land.
   const G = (t: number, off: number) => {
     const p = onAxis(q, t, off);
@@ -257,8 +283,8 @@ export function planSideStreet(env: StreetEnv, i: number, x0: number, z0: number
       }
     return true;
   };
-  const order: HeadKind[] = rolls[0] < 0.55 ? ['yard', 'square', 'gate'] : ['square', 'yard', 'gate'];
-  let head: Head | null = null;
+  const order: HeadKind[] = own ? [] : rolls[0] < 0.55 ? ['yard', 'square', 'gate'] : ['square', 'yard', 'gate'];
+  let head: Head | null = own ? own.head({ q, full, end, lv, fits, clear, land: G }) : null;
   for (const kind of order) {
     const [hw, d] = kind === 'yard' ? [10 + Math.round(rolls[1] * 3), 17 + Math.round(rolls[2] * 5)] : kind === 'square' ? [11, 21] : [HALF + WALK + 3, 1];
     const last = kind === 'gate' ? end : Math.min(end, len - d * 0.6);
@@ -284,13 +310,27 @@ export function planSideStreet(env: StreetEnv, i: number, x0: number, z0: number
   };
 }
 
+/** A point on a street's tail in the world, with its heading as a yaw. */
+export function onTail(q: Axis, t0: number, tail: Pick<Tail, 'turn' | 'R' | 'ang'>, w: number, o: number): { x: number; z: number; rot: number } {
+  const p = tailPoint(tail, w, o);
+  return { ...onAxis(q, t0 + p.a, p.b), rot: Math.atan2(q.ux * p.da - q.uz * p.db, q.uz * p.da + q.ux * p.db) };
+}
+
+/** The boxes a tail takes up. */
+export function tailBoxes(q: Axis, t0: number, tail: Tail): { x: number; z: number; rot: number; hw: number; hd: number }[] {
+  const n = Math.ceil(tail.len / 4);
+  return Array.from({ length: n }, (_, k) => ({ ...onTail(q, t0, tail, ((k + 0.5) * tail.len) / n, 0), hw: Math.max(...tail.half) + Math.max(...tail.walk), hd: tail.len / n / 2 + 0.4 }));
+}
+
 /** The boxes a street takes up: its mouth with the corners, the street, what it leads to. */
 export function streetBoxes(s: Street): { x: number; z: number; rot: number; hw: number; hd: number }[] {
   const m = s.mouth!;
   const q = axisOf(s);
   const rot = Math.atan2(q.ux, q.uz);
   const box = (t0: number, t1: number, hw: number) => ({ ...onAxis(q, (t0 + t1) / 2, 0), rot, hw, hd: (t1 - t0) / 2 });
-  return [m.verge, box(Math.min(...m.tc) - 1, m.full, HALF + WALK + 4), box(m.full, m.head.t, HALF + WALK), box(m.head.t, m.head.t + m.head.d, m.head.hw)];
+  const on = [m.verge, box(Math.min(...m.tc) - 1, m.full, HALF + WALK + 4), box(m.full, m.head.t, HALF + WALK)];
+  if (m.head.tail) return [...on, ...tailBoxes(q, m.head.t, m.head.tail), ...(s.homes ?? []).map((h) => ({ x: h.x, z: h.z, rot: h.rot, hw: h.w / 2, hd: h.d / 2 }))];
+  return [...on, box(m.head.t, m.head.t + m.head.d, m.head.hw), ...(s.homes ?? []).map((h) => ({ x: h.x, z: h.z, rot: h.rot, hw: h.w / 2, hd: h.d / 2 }))];
 }
 
 /**
@@ -364,7 +404,8 @@ export function streetGround(s: Street, road: FabricRoad, bank: boolean): (x: nu
     const { t, off } = alongAxis(q, x, z);
     let out: number;
     let y: number;
-    if (t >= h.t || (h.kind !== 'gate' && t > h.t - 6 && Math.abs(off) > HALF + WALK)) {
+    const jp = h.kind !== 'yard' && h.kind !== 'square' && h.kind !== 'gate';
+    if (t >= h.t || (!jp && h.kind !== 'gate' && t > h.t - 6 && Math.abs(off) > HALF + WALK)) {
       out = h.kind === 'gate' ? Math.max(t - h.t - 1, Math.abs(off) - HALF - WALK) : Math.max(h.t - t, t - h.t - h.d, Math.abs(off) - h.hw);
       y = end;
     } else if (t > m.full) {
@@ -376,6 +417,15 @@ export function streetGround(s: Street, road: FabricRoad, bank: boolean): (x: nu
       // (Past the ends of its corners: no further than its own ground.)
       out = Math.max(p.f - WALK, (m.a - p.i) * 1.2, (p.i - m.e) * 1.2);
       y = mouthLevel(s.run!, p);
+    }
+    // (V2: before a wide end, whichever is nearer: the street's own edge or the end's.)
+    if (jp && !h.tail && t < h.t) {
+      const o = Math.max(h.t - t, Math.abs(off) - h.hw);
+      if (o < out) (out = o), (y = end);
+    }
+    if (h.tail) {
+      const b = besideTail(h.tail, t - h.t, off);
+      if (t > h.t || b.out < out) (out = b.out), (y = tailLevel(h.tail, b.w));
     }
     if (out <= BAND) return bank ? NaN : y;
     if (!bank || out > BAND + 7) return NaN;
@@ -389,6 +439,10 @@ export function onStreet(s: Street, road: FabricRoad, x: number, z: number, marg
   const m = s.mouth!;
   const q = axisOf(s);
   const { t, off } = alongAxis(q, x, z);
+  if (m.head.tail) {
+    if (besideTail(m.head.tail, t - m.head.t, off).out < margin) return true;
+    if (t > m.head.t) return false;
+  }
   if (t > m.head.t) return m.head.kind !== 'gate' && t < m.head.t + m.head.d + margin && Math.abs(off) < m.head.hw + margin;
   if (t < Math.min(...m.tc) - 26 || Math.abs(off) > 40) return false;
   if (t > m.full) return Math.abs(off) < HALF + WALK + margin;

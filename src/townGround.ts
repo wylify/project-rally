@@ -17,7 +17,7 @@ import type { GateBox } from './townKit';
 import { FOOT_OFF, FOOT_RUN, FOOT_W } from './yards';
 import type { Family } from './biomes';
 import { kerbFloors } from './kerbRuns';
-import { streetBoxes, streetGround } from './sideStreets';
+import { onStreet, streetBoxes, streetGround } from './sideStreets';
 import { HALL_WALL, SHED_REACH, type YardPlan } from './yards';
 
 /** Steepest a side street climbs or falls (rise over run). */
@@ -352,7 +352,9 @@ export function footbridgeFeet(fb: { i: number }[], road: FabricRoad): GateBox[]
 /** Moves a pole standing on kept ground along the road to the nearest clear spot (up to 14 m), and the
  *  wires' ends with it. A pole with nowhere to go stays (town-audit counts it). */
 export function clearPoles(f: Fabric, road: FabricRoad, keeps: GateBox[]): void {
-  const hit = (x: number, z: number) => keeps.some((k) => (k.x - x) ** 2 + (k.z - z) ** 2 < (k.hw + k.hd + 1) ** 2 && boxesMeet(k, { x, z, rot: 0, hw: 0.35, hd: 0.35 }));
+  // (V2: nor in the mouth of a Japanese side street, which is fitted after the poles are set.)
+  const fitted = f.streets.filter((s) => s.homes);
+  const hit = (x: number, z: number) => fitted.some((s) => Math.hypot(s.x0 - x, s.z0 - z) < 60 && onStreet(s, road, x, z, 0.35)) || keeps.some((k) => (k.x - x) ** 2 + (k.z - z) ** 2 < (k.hw + k.hd + 1) ** 2 && boxesMeet(k, { x, z, rot: 0, hw: 0.35, hd: 0.35 }));
   const move = (k: number, x: number, z: number) => {
     const pole = f.poles[k];
     const y = road.heightAt(x, z);
@@ -374,7 +376,7 @@ export function clearPoles(f: Fabric, road: FabricRoad, keeps: GateBox[]): void 
     if (!hit(pole.x, pole.z)) return;
     const tx = road.dxs[pole.i];
     const tz = road.dzs[pole.i];
-    for (let d = 0.5; d <= 14; d += 0.5)
+    for (let d = 0.5; d <= (fitted.length ? 30 : 14); d += 0.5)
       for (const sgn of [1, -1]) {
         const x = pole.x + tx * d * sgn;
         const z = pole.z + tz * d * sgn;

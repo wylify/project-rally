@@ -68,6 +68,48 @@ export function planKerbs(f: Fabric, road: FabricRoad, stop: (i: number, side: n
   }
 }
 
+/** V2: Japan, whose towns pave their own fronts: only from the corners of a mouth to the next front, or running out. */
+export function planMouthKerbs(f: Fabric, road: FabricRoad, stop: (i: number, side: number) => boolean): void {
+  const mouths = f.streets.filter((s) => s.mouth && !s.run?.drop);
+  if (!mouths.length) return;
+  f.kerbs = [];
+  const fronts = f.plots.filter(hasFront);
+  for (const s of mouths) {
+    const { hand: side, a, e } = s.mouth!;
+    const near = fronts.filter((p) => p.side === side && Math.abs(p.i - s.i) < 60);
+    // Their paving no longer runs on into the mouth.
+    for (const p of near) p.reach = [ends(p, fronts, mouths, road, -1), ends(p, fronts, mouths, road, 1)];
+    const spans = near.filter((p) => setbackAt(p, road, 0) >= 0.6).map((p) => {
+      const [q0, q1] = [-p.w / 2 - p.reach![0], p.w / 2 + p.reach![1]].map((lx) => {
+        const q = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + setbackAt(p, road, lx));
+        return besideRoad(road, p.i, side, q.x, q.z).i;
+      });
+      return [Math.min(q0, q1), Math.max(q0, q1)];
+    });
+    for (const o of mouths) if (o !== s && o.mouth!.hand === side) spans.push([o.mouth!.a, o.mouth!.e]);
+    const free = (from: number, to: number) => {
+      for (let i = Math.floor(from); i <= to; i++) if (i < 1 || i > road.xs.length - 3 || stop(i, side)) return false;
+      return true;
+    };
+    for (const way of [-1, 1]) {
+      const from = way < 0 ? a : e;
+      const next = way < 0 ? Math.max(-Infinity, ...spans.map((q) => q[1]).filter((v) => v <= a + 1.5)) : Math.min(Infinity, ...spans.map((q) => q[0]).filter((v) => v >= e - 1.5));
+      // (A front over the corner already: nothing to join.)
+      if (Math.abs(next - from) <= 0.12 || spans.some((q) => q[0] < from && q[1] > from)) continue;
+      const [lo, hi] = way < 0 ? [next, from] : [from, next];
+      if (hi - lo <= 16 && free(lo, hi)) {
+        if (!f.kerbs.some((k) => k.side === side && k.a < hi && k.b > lo)) f.kerbs.push({ side, a: lo - 0.05, b: hi + 0.05, outA: false, outB: false });
+        continue;
+      }
+      for (let l = TAIL; l >= 2; l--)
+        if (free(Math.min(from, from + way * l), Math.max(from, from + way * l))) {
+          f.kerbs.push(way > 0 ? { side, a: from - 0.05, b: from + l, outA: false, outB: true } : { side, a: from - l, b: from + 0.05, outA: true, outB: false });
+          break;
+        }
+    }
+  }
+}
+
 /** How far a front's paving runs on past its end `way`: half the gap to its neighbour, never into the mouth of a street. */
 function ends(p: Plot, fronts: Plot[], mouths: Fabric['streets'], road: FabricRoad, way: number): number {
   let most = 0;
@@ -150,7 +192,29 @@ export function pavedTown(f: Fabric, road: FabricRoad, plots: Plot[], x: number,
 
 /** In a planned side street or its mouth, within `margin` of it? */
 export function inStreet(f: Fabric | null | undefined, road: FabricRoad, x: number, z: number, margin = 0): boolean {
-  return !!f && f.streets.some((s) => s.mouth && Math.hypot(s.x0 - x, s.z0 - z) < 40 && onStreet(s, road, x, z, margin));
+  return !!f && f.streets.some((s) => s.mouth && Math.hypot(s.x0 - x, s.z0 - z) < (s.homes ? 110 : 40) && onStreet(s, road, x, z, margin));
+}
+
+/** Would something `w` by `d` stand on one of Japan's side streets, its end or the houses along it? */
+export function hitsStreet(f: Fabric | null | undefined, road: FabricRoad, x: number, z: number, rot: number, w: number, d: number, pad = 0.5): boolean {
+  if (!f) return false;
+  const [c, n] = [Math.cos(rot), Math.sin(rot)];
+  const far = Math.hypot(w, d) / 2;
+  for (const s of f.streets) {
+    if (!s.homes || !s.mouth || Math.hypot(s.x0 - x, s.z0 - z) > 110 + far) continue;
+    const [nx, nz] = [Math.ceil(w / 2), Math.ceil(d / 2)];
+    for (let a = 0; a <= nx; a++)
+      for (let e = 0; e <= nz; e++) {
+        const [lx, lz] = [(a / nx - 0.5) * w, (e / nz - 0.5) * d];
+        const [px, pz] = [x + c * lx + n * lz, z - n * lx + c * lz];
+        if (onStreet(s, road, px, pz, pad)) return true;
+        for (const h of s.homes) {
+          const [dx, dz] = [px - h.x, pz - h.z];
+          if (Math.abs(dx * Math.cos(h.rot) - dz * Math.sin(h.rot)) < h.w / 2 + pad && Math.abs(dx * Math.sin(h.rot) + dz * Math.cos(h.rot)) < h.d / 2 + pad) return true;
+        }
+      }
+  }
+  return false;
 }
 
 /** Is the road's side paved all along from sample a to b? (No verge is drawn there: it is drawn before what lies on it.) */

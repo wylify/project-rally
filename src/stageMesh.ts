@@ -1697,7 +1697,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const plain: Inst[] = [];
     const flowery: Inst[] = [];
     // (V1: nothing grows on the pavements and side streets of the industrial towns.)
-    const bare = b.family === 'industrial' && stage.fabric ? (x: number, z: number) => pavedTown(stage.fabric!, stage, stage.fabricIndex.plotsNear(x, z, 9), x, z) : null;
+    // (V2: in Japan on its side streets and the pavements at their corners.)
+    const bare = (b.family === 'industrial' || b.family === 'japan') && stage.fabric ? (x: number, z: number) => pavedTown(stage.fabric!, stage, b.family === 'industrial' ? stage.fabricIndex.plotsNear(x, z, 9) : [], x, z) : null;
     for (let k = 0; k < n; k++) {
       const i = Math.floor(rng() * stage.length);
       const side = rng() < 0.5 ? -1 : 1;

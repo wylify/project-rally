@@ -1,5 +1,6 @@
-// The streets, stalls, bridges and parked cars of the industrial towns (package V1), over many seeds:
-//   deno run -A --unstable-sloppy-imports scripts/street-check.ts [seeds a land, default 16] [first seed, default 1000]
+// The streets, stalls, bridges and parked cars of the industrial towns (package V1) and the side streets of
+// Japan (V2), over many seeds:
+//   deno run -A --unstable-sloppy-imports scripts/street-check.ts [seeds a land, default 16] [first seed, default 1000] [industry | japan]
 // What is drawn is tested, triangle by triangle, against what is planned and what is driven on.
 import './_headless.ts';
 import { Stage } from '../src/stage.ts';
@@ -10,7 +11,9 @@ import { Drape } from '../src/ground.ts';
 import { GB } from '../src/structures.ts';
 import { settings } from '../src/settings.ts';
 import { sideStreet } from '../src/streetMesh.ts';
-import { alongAxis, atMouth, axisOf, levelAt, onAxis, onStreet, WALK } from '../src/sideStreets.ts';
+import { alongAxis, atMouth, axisOf, levelAt, onAxis, onStreet, onTail, WALK } from '../src/sideStreets.ts';
+import { tailHalf } from '../src/streetTails.ts';
+import type { Street } from '../src/fabric.ts';
 import { carStance, fabricHalf, layoutPlot, linkSupports, placeSlots, toLocal } from '../src/townKit.ts';
 import { LINK_TOP, wallTop } from '../src/linkEnds.ts';
 import { drawCar, type CarModel } from '../src/parkedCars.ts';
@@ -20,6 +23,8 @@ import type { Kit } from '../src/townKitMesh.ts';
 
 const seeds = Number(Deno.args[0] ?? 16);
 const first = Number(Deno.args[1] ?? 1000);
+const LANDS = { industry: ['ironworks', 'docks'], japan: ['sakura', 'touge'] };
+const lands = Deno.args[2] ? LANDS[Deno.args[2] as keyof typeof LANDS] : [...LANDS.industry, ...LANDS.japan];
 const faults = new Map<string, string[]>();
 const bad = (kind: string, where: string) => (faults.get(kind) ?? faults.set(kind, []).get(kind)!).push(where);
 
@@ -100,13 +105,68 @@ for (const [name, draw] of [['awning', (g: GB) => wallAwning(g, 0, 3, 0, 6, 1.2,
   held(name, trisOf(g), (t) => Math.min(t[2], t[5], t[8]) < 0.05);
 }
 
+// ------------------------------------------------------------------ Japan: the houses along a street and its end
+
+type Top = (map: Map<string, T[]>, x: number, z: number, under?: number) => number;
+function ends(st: Stage, s: Street, at: string, own: Map<string, T[]>, top: Top): void {
+  const q = axisOf(s);
+  const h = s.mouth!.head;
+  const f = st.fabric!;
+  count.homes += s.homes!.length;
+  const corners = (b: { x: number; z: number; rot: number }, hw: number, hd: number) => [-1, 0, 1].flatMap((a) => [-1, 0, 1].map((e) => ({ x: b.x + a * hw * Math.cos(b.rot) + e * hd * Math.sin(b.rot), z: b.z - a * hw * Math.sin(b.rot) + e * hd * Math.cos(b.rot) })));
+  for (const b of s.homes!) {
+    const g: number[] = [];
+    for (const c of corners(b, b.w / 2 - 0.05, b.d / 2 - 0.05)) {
+      if (f.streets.some((o) => o.mouth && onStreet(o, st, c.x, c.z, -0.02))) bad('a house stands in a street', at);
+      if (f.plots.some((p) => Math.abs(toLocal(p, c.x, c.z).lx) < p.w / 2 && Math.abs(toLocal(p, c.x, c.z).lz) < p.d / 2)) bad('a house stands on a plot', at);
+      if (st.distanceToRoad(c.x, c.z) < st.halfAt(s.i) + 2) bad('a house stands at the road', at);
+      g.push(st.heightAt(c.x, c.z));
+    }
+    // Its front looks at its street: a step out of the door is nearer to it.
+    const out = { x: b.x + Math.sin(b.rot) * (b.d / 2 + 1.2), z: b.z + Math.cos(b.rot) * (b.d / 2 + 1.2) };
+    if (!onStreet(s, st, out.x, out.z, 0.9)) bad('a house does not face its street', `${at} ${h.kind}`);
+    const door = st.heightAt(b.x + Math.sin(b.rot) * (b.d / 2 + 0.2), b.z + Math.cos(b.rot) * (b.d / 2 + 0.2));
+    if (Math.abs(b.y - door) > 0.75) bad('a door too high or too low', `${at} ${(b.y - door).toFixed(2)}`);
+  }
+  for (const p of f.plots) for (const c of corners(p, p.w / 2, p.d / 2)) if (onStreet(s, st, c.x, c.z, -0.05)) bad('a plot stands in a street', `${at}: ${p.kind}`);
+  for (const t of s.trees ?? []) if (h.tail && onStreet(s, st, t.x, t.z, 0)) bad('something stands in it', `${at}: a garden tree`);
+  // Its floor: whole, and what is driven on.
+  const look = (x: number, z: number, where: string) => {
+    const g = st.heightAt(x, z);
+    const y = Math.max(top(own, x, z), top(own, x + 0.01, z + 0.007));
+    if (y === -Infinity) bad('gap in its end', `${at} ${h.kind} ${where}`);
+    else if (Math.abs(y - g) > 0.14) bad('its end drawn off the driven ground', `${at} ${h.kind} ${where} ${(y - g).toFixed(2)}`);
+  };
+  const T = h.tail;
+  if (T) {
+    for (let w = 0.3; w < T.len - 0.2; w += 0.7) {
+      const W = tailHalf(T, w) - 0.1;
+      for (const u of [-1, -0.5, 0.03, 0.5, 1]) {
+        const p = onTail(q, h.t, T, w, u * W);
+        look(p.x, p.z, `at ${w.toFixed(1)}`);
+        if (w > T.len - 1) continue;
+        for (const o of st.obstaclesNear(p.x, p.z, [])) {
+          const b = o.box;
+          const [dx, dz] = b ? [p.x - b.cx, p.z - b.cz] : [0, 0];
+          if (b ? Math.abs(dx * b.ux + dz * b.uz) < b.hw && Math.abs(-dx * b.uz + dz * b.ux) < b.hd : Math.hypot(o.x - p.x, o.z - p.z) < o.r) bad('something stands in it', `${at} ${h.kind} at ${w.toFixed(1)}: ${o.kind}`);
+        }
+      }
+    }
+  } else
+    for (let t = 0.4; t < h.d - 0.5; t += 0.9)
+      for (let o = -h.hw + 0.5; o < h.hw - 0.4; o += 0.9) {
+        const p = onAxis(q, h.t + t, o);
+        look(p.x, p.z, `at ${t.toFixed(1)}, ${o.toFixed(1)}`);
+      }
+}
+
 // ------------------------------------------------------------------ the towns
 
-const count = { stages: 0, streets: 0, yard: 0, square: 0, gate: 0, links: 0, cars: 0, points: 0 };
+const count = { stages: 0, streets: 0, left: 0, stone: 0, yard: 0, square: 0, gate: 0, bend: 0, lane: 0, shrine: 0, plaza: 0, lot: 0, mon: 0, homes: 0, links: 0, cars: 0, points: 0 };
 let worst = 0;
 const specs = [
-  ...[...TRACKS, ...TRIAL_TRACKS].filter((t) => t.biome === 'ironworks' || t.biome === 'docks'),
-  ...['ironworks', 'docks'].flatMap((b) => Array.from({ length: seeds }, (_, k) => specFromSeed(first + k * 7919, { biome: b }, ERA))),
+  ...[...TRACKS, ...TRIAL_TRACKS].filter((t) => lands.includes(t.biome)),
+  ...lands.flatMap((b) => Array.from({ length: seeds }, (_, k) => specFromSeed(first + k * 7919, { biome: b }, ERA))),
 ].map((t) => withLevels(t));
 for (const spec of specs) {
   const st = new Stage(applySeason(biomeById(spec.biome), spec.season), spec);
@@ -114,14 +174,21 @@ for (const spec of specs) {
   if (!f) continue;
   count.stages++;
   const name = `${spec.biome} ${spec.id}`;
+  const jp = st.biome.family === 'japan';
   for (const s of f.streets) {
+    if (s.run?.drop) {
+      count.left++;
+      continue;
+    }
     const m = s.mouth!;
     const q = axisOf(s);
+    const stone = jp && !!st.pavedAt?.(s.i);
+    if (stone) count.stone++;
     const at = `${name} street ${s.i}`;
     count.streets++;
     count[m.head.kind]++;
     // Drawn as in the game.
-    const k = { gb: new GB(), win: new GB(), metal: new GB(), paint: new GB(), b: st.biome, fam: 'industrial', night: false, road: st, surface: null, tar: new Drape(st as never, 0.05, [3, 2], 0.018) } as unknown as Kit;
+    const k = { gb: new GB(), win: new GB(), metal: new GB(), paint: new GB(), b: st.biome, fam: st.biome.family, night: false, road: st, surface: null, tar: new Drape(st as never, 0.05, [3, 2], 0.018) } as unknown as Kit;
     for (const _ of sideStreet(k, s));
     const tar = k.tar!;
     const cells = new Map<string, T[]>();
@@ -130,6 +197,8 @@ for (const spec of specs) {
         for (let z = Math.floor(Math.min(t[2], t[5], t[8])); z <= Math.max(t[2], t[5], t[8]); z++) (cells.get(`${x},${z}`) ?? cells.set(`${x},${z}`, []).get(`${x},${z}`)!).push(t);
     };
     for (let i = 0; i < tar.idx.length; i += 3) put([0, 1, 2].flatMap((e) => tar.pos.slice(tar.idx[i + e] * 3, tar.idx[i + e] * 3 + 3)));
+    // (Flagstones are laid with the road paint.)
+    if (stone || m.head.kind === 'shrine' || m.head.kind === 'plaza' || m.head.kind === 'mon') trisOf(k.paint!).forEach(put);
     const own = new Map(cells);
     cells.clear();
     trisOf(k.gb).forEach(put);
@@ -157,10 +226,11 @@ for (const spec of specs) {
             if (step > 0.2) bad('step in the mouth', `${at} at ${t.toFixed(1)}, ${o.toFixed(1)}: ${step.toFixed(2)} m in half a metre`);
           }
         } else if (e.f > 0.05) {
-          const y = Math.max(top(cells, p.x, p.z, g + 0.6), top(cells, p.x + 0.01, p.z + 0.007, g + 0.6));
+          const y = Math.max(top(cells, p.x, p.z, g + 0.6), top(cells, p.x + 0.01, p.z + 0.007, g + 0.6), top(cells, p.x - 0.013, p.z + 0.011, g + 0.6));
           if (y === -Infinity) bad('gap in the pavement', `${at} at ${t.toFixed(1)}, ${o.toFixed(1)}`);
-          else if (y < g - 0.02) bad('pavement under the ground', `${at} ${(y - g).toFixed(2)}`);
-          else if (y > g + 0.35) bad('pavement in the air', `${at} ${(y - g).toFixed(2)}`);
+          else if (y < g - 0.02) bad('pavement under the ground', `${at} at ${t.toFixed(1)}, ${o.toFixed(1)} (mouth to ${m.full}, ${e.a.toFixed(1)} off the road): ${(y - g).toFixed(2)}`);
+          // (Its faces go down 0.3 m in Japan.)
+          else if (y > g + (jp ? 0.45 : 0.35)) bad('pavement in the air', `${at} ${(y - g).toFixed(2)}`);
         }
       }
     // Its level where it leaves the road, and its slopes.
@@ -175,11 +245,13 @@ for (const spec of specs) {
       return e.a > 0 && e.i > m.a && e.i < m.e && e.f < -Math.min(0.2, r);
     };
     for (const p of st.props) if (stands(p.x, p.z, 0.4)) bad('something stands in it', `${at}: ${p.kind}`);
+    if (jp) ends(st, s, at, own, top);
+    if (jp) for (const c of st.fields ?? []) for (let a = -1; a <= 1; a += 0.1) for (let e = -1; e <= 1; e += 0.1) if (onStreet(s, st, c.cx + c.ux * c.hl * a - c.uz * c.hd * e, c.cz + c.uz * c.hl * a + c.ux * c.hd * e)) bad('a field lies on a street', at);
     for (const p of f.poles) if (stands(p.x, p.z, 0)) bad('something stands in it', `${at}: a pole`);
     for (const r of st.rails) for (const p of r.pts) if (stands(p.x, p.z, 0)) bad('something stands in it', `${at}: a ${r.kind}`);
     for (const o of st.obstacles) if (!o.box && stands(o.x, o.z, o.r)) bad('something stands in it', `${at}: ${o.kind}`);
     // It leads somewhere: straight on past its end there is room.
-    if (m.head.kind !== 'gate')
+    if (['yard', 'square', 'plaza', 'lot'].includes(m.head.kind))
       for (let t = m.head.t; t < m.head.t + 6; t++) {
         const p = onAxis(q, t, 0);
         for (const o of st.obstaclesNear(p.x, p.z, [])) {
@@ -192,7 +264,7 @@ for (const spec of specs) {
   // Bridges end in a wall, on a roof or on the ground, and stand on neither road nor street.
   const half = fabricHalf(f, st);
   for (const l of f.links) {
-    if (!(l.kind in LINK_TOP)) continue;
+    if (jp || !(l.kind in LINK_TOP)) continue;
     count.links++;
     for (const e of [l.a, l.b]) {
       const p = f.plots.find((v) => v.id === e.plot);
@@ -204,8 +276,9 @@ for (const spec of specs) {
     for (const u of linkSupports(l, st, half)) if (f.streets.some((s) => onStreet(s, st, u.x, u.z, 0))) bad('a bridge stands in a street', `${name} ${l.kind}`);
   }
   // Parked cars: every wheel on what they stand on (leant as townKitMesh.ts does).
-  for (const c of placeSlots(f, 'industrial', st)) {
-    if (c.thing !== 'car') continue;
+  for (const c of placeSlots(f, st.biome.family!, st)) {
+    if (jp) for (const s of f.streets) if (s.mouth && onStreet(s, st, c.x, c.z, 0.3)) bad('something stands in it', `${name} street ${s.i}: a ${c.thing}`);
+    if (jp || c.thing !== 'car') continue;
     count.cars++;
     const p = f.plots.find((v) => v.id === c.plot)!;
     const { off } = carStance(p, st, c.x, c.y, c.z, c.yaw);

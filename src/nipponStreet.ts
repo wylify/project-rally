@@ -20,7 +20,7 @@
 import * as THREE from 'three';
 import { surfaceAtlas, SURF, SURF_SIZE } from './atlas';
 import type { Biome } from './biomes';
-import type { FabricRoad, Plot } from './fabric';
+import type { FabricRoad, Plot, Street } from './fabric';
 import { Drape, onGround, ROAD_LIFT, type DV, type HeightSource } from './ground';
 import { stream } from './noise';
 import { chochin, willow } from './nipponOldMesh';
@@ -28,6 +28,7 @@ import { lanternsAt } from './nipponOld';
 import { bridgeDeck, creekBridges, creekReach, walkOut, walkPieces, capPieces, capPoint, CAP_ROWS, creekCovers, creekRuns, inChannel, h32, pavedAt, S_BRIDGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
 import { onsenLook, type OnsenLook } from './districts';
 import { evening, groundPool, streak } from './onsenGlow';
+import { atMouth, axisOf, onAxis, onStreet, WALK } from './sideStreets';
 import { deepSnow, type Snow, snowCap, snowOf, snowRoll } from './onsenHouses';
 import { crowd, Guests } from './onsenPeople';
 import type { PeopleWorld } from './peopleAside';
@@ -50,6 +51,7 @@ export interface StreetHost {
   e: number;
   k: number;
   plots: Plot[];
+  streets: Street[];
   gb: GB;
   win: GB;
   group: THREE.Group;
@@ -179,6 +181,8 @@ function pavement(h: StreetHost): void {
     const x = road.xs[i] - road.dzs[i] * side * off;
     const z = road.zs[i] + road.dxs[i] * side * off;
     if (creekCovers(h.sh, x, z, 0.2)) return true;
+    // (V2: the mouths of side streets have a pavement of their own, round their corners.)
+    if (h.streets.some((s) => s.mouth && s.mouth.hand === side && i > s.mouth.a - 0.5 && i < s.mouth.e + 0.5)) return true;
     return fronted(h, [x, 0, z]);
   };
   const snow = deepSnow(h.b);
@@ -771,7 +775,7 @@ function onsenStreet(h: StreetHost): void {
         const ni = road.nearestIndex(hx, hz);
         // As wide as the walk lets it: its foot stays off the road.
         const half = ni < 0 ? 0 : Math.min(0.85, road.distanceToRoad(hx, hz) - road.halfAt(ni) - 0.12);
-        if (half < 0.45) continue;
+        if (half < 0.45 || inStreets(h, hx, hz, len / 2)) continue;
         heap(h, hx, hz, p.rot, len, half, half * (0.75 + 0.55 * h32(p.seed + e * 5)));
       }
     }
@@ -785,6 +789,7 @@ function onsenStreet(h: StreetHost): void {
     }
     return 0;
   };
+  cornerBanks(h, near);
   for (let i = Math.ceil(h.a / 5) * 5; i < h.e; i += 5) {
     const t = near(i);
     if (t <= 0) continue;
@@ -799,7 +804,7 @@ function onsenStreet(h: StreetHost): void {
       const off = h.half(i) + 1.55;
       const x = road.xs[i] - road.dzs[i] * side * off;
       const z = road.zs[i] + road.dxs[i] * side * off;
-      if (!h.free(x, z, i, 1.0) || pavedAt(h.sh, i)) continue;
+      if (!h.free(x, z, i, 1.0) || pavedAt(h.sh, i) || inStreets(h, x, z, 2.2)) continue;
       heap(h, x, z, Math.atan2(road.dzs[i] * side, -road.dxs[i] * side) + Math.PI / 2, 5.6, 0.75, (0.2 + 0.7 * t) * (0.75 + 0.5 * h32(i * 19 + side)));
     }
   }
@@ -871,6 +876,46 @@ function onCreek(h: StreetHost, p: Plot): boolean {
   const x = p.x + Math.sin(p.rot) * (p.d / 2 + 5);
   const z = p.z + Math.cos(p.rot) * (p.d / 2 + 5);
   return creekRuns(h.sh).some((run) => run.side !== 0 && run.pts.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 36));
+}
+
+/** Within `margin` m of a side street or its mouth? */
+function inStreets(h: StreetHost, x: number, z: number, margin: number): boolean {
+  return h.streets.some((s) => s.homes && Math.hypot(s.x0 - x, s.z0 - z) < 110 && onStreet(s, h.road, x, z, margin));
+}
+
+/** The banks the plough left behind the pavement round the corners of a side street. */
+function cornerBanks(h: StreetHost, near: (i: number) => number): void {
+  for (const s of h.streets) {
+    const m = s.mouth;
+    const t = s.homes && m && s.i >= h.a && s.i < h.e ? near(s.i) : 0;
+    if (t <= 0 || !m) continue;
+    const q = axisOf(s);
+    for (const k of [0, 1]) {
+      // Points on the line a little behind the pavement's back edge, from the street out along the road.
+      const line: { x: number; z: number }[] = [];
+      for (let u = m.full + 1; u > m.tc[k] - 3; u -= 0.8) {
+        const f = (o: number) => {
+          const p = onAxis(q, u, (k ? 1 : -1) * o);
+          return { ...p, f: atMouth(h.road, s.i, q, m, p.x, p.z).f };
+        };
+        let [lo, hi] = [0, 16];
+        if (f(hi).f < WALK + 0.7) break;
+        for (let n = 0; n < 9; n++) f((lo + hi) / 2).f < WALK + 0.7 ? (lo = (lo + hi) / 2) : (hi = (lo + hi) / 2);
+        line.push(f(hi));
+      }
+      for (let j = 1; j + 1 < line.length; j += 2) {
+        const [a, c, b] = [line[j - 1], line[j], line[j + 1]];
+        const len = Math.hypot(b.x - a.x, b.z - a.z);
+        const i = h.road.nearestIndex(c.x, c.z);
+        if (len > 4 || i < 0 || !h.free(c.x, c.z, i, WALK + 0.6) || s.homes!.some((o) => Math.hypot(o.x - c.x, o.z - c.z) < Math.hypot(o.w, o.d) / 2 + 0.6)) continue;
+        // (Its foot lies toward the street.)
+        const rot = Math.atan2(-(b.z - a.z), b.x - a.x);
+        const d = onAxis(q, m.full, 0);
+        const flip = (d.x - c.x) * Math.sin(rot) + (d.z - c.z) * Math.cos(rot) < 0 ? Math.PI : 0;
+        heap(h, c.x, c.z, rot + flip, len + 0.7, 0.55, (0.2 + 0.4 * t) * (0.75 + 0.5 * h32(s.i * 19 + j + k * 50)));
+      }
+    }
+  }
 }
 
 /** A heap of ploughed snow, `len` along local x at yaw `rot`, `half` wide each way, `top` high: soft, lumpy, no collider. */

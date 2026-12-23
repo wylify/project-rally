@@ -26,7 +26,7 @@ import { RoadValley, VALLEY_HILLS, VALLEY_LOOK, VALLEY_STEP } from './valley';
 import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness, valleyShare } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { railJoins } from './railTrim';
-import { inStreet, pavedSide, pavedTown, planKerbs } from './kerbRuns';
+import { inStreet, pavedSide, pavedTown, planKerbs, planMouthKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, gridKey, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
@@ -322,7 +322,7 @@ export class EndlessTrack implements Track {
     return !!f?.kerbs && pavedSide(f, side, a, b);
   }
 
-  /** On an industrial side street or its mouth (nothing of the rally's stands there but its closure). */
+  /** On a side street or its mouth (nothing of the rally's stands there but its closure). */
   inMouth(x: number, z: number, margin = 0.7): boolean {
     const i = this.nearestIndex(x, z);
     const f = i < 0 ? undefined : this.fabrics.get(Math.floor(i / FABRIC_STRETCH));
@@ -333,7 +333,8 @@ export class EndlessTrack implements Track {
   pavedAtPoint(x: number, z: number): boolean {
     const i = this.nearestIndex(x, z);
     const f = i < 0 ? undefined : this.fabrics.get(Math.floor(i / FABRIC_STRETCH));
-    return !!f?.kerbs && pavedTown(f, this, this.fabricIndex.plotsNear(x, z, 9), x, z);
+    // (V2: Japan: its side streets only.)
+    return !!f?.kerbs && pavedTown(f, this, this.biomeAt(i).family === 'industrial' ? this.fabricIndex.plotsNear(x, z, 9) : [], x, z);
   }
 
   private layFabricStretch(k: number): void {
@@ -355,6 +356,7 @@ export class EndlessTrack implements Track {
       blocked: (x, z) => this.clearSpot(x, z, false) || this.yardBlocks(x, z) || (onsenSt && streamBlocks(sh, x, z)),
       footbridges: this.yards.footbridges,
       prior: this.fabricPrev,
+      priorStreets: this.fabrics.get(k - 1)?.streets,
       priorPoles: this.fabrics.get(k - 1)?.poles,
       taken: (q) => this.fabricIndex.hits(q),
       priorPole: this.fabrics.get(k - 1)?.poles.at(-1),
@@ -386,6 +388,12 @@ export class EndlessTrack implements Track {
         const o = side * (this.halfAt(i) + 0.7);
         const [x, z] = [this.xs[i] - this.dzs[i] * o, this.zs[i] + this.dxs[i] * o];
         return i < a || i > e || this.yardBlocks(x, z) || this.clearSpot(x, z, false);
+      });
+    else if (f.streets.length)
+      planMouthKerbs(f, this, (i, side) => {
+        const o = side * (this.halfAt(i) + 0.7);
+        const [x, z] = [this.xs[i] - this.dzs[i] * o, this.zs[i] + this.dxs[i] * o];
+        return i < a || i > e || this.yardBlocks(x, z) || this.clearSpot(x, z, false) || pavedAt(sh, i) || (onsenSt && creekCovers(sh, x, z, 0.4));
       });
     const floors = townFloors(f, this, b.family);
     const dug = creekRuns(sh).slice(before);

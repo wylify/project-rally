@@ -21,7 +21,7 @@ import { sealed, CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUN
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
-import { planKerbs } from './kerbRuns';
+import { hitsStreet, planKerbs, planMouthKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
 import { kitColliders } from './townKit';
@@ -1493,6 +1493,12 @@ export class Stage implements Track {
     if (this.biome.family) {
       planStreets(this.fabric, this);
       if (this.biome.family === 'industrial') planKerbs(this.fabric, this, (i, side) => this.noKerb(i, side));
+      // V2: Japan: round the mouths of its side streets, where the road there is not of stone with walks of its own.
+      else if (this.biome.family === 'japan' && this.fabric.streets.length)
+        planMouthKerbs(this.fabric, this, (i, side) => {
+          const p = this.sideOf(clamp(i, 0, this.length - 1), side, this.hw[i] + 0.7);
+          return this.noKerb(i, side) || !!this.pavedAt?.(i) || (onsenSt && creekCovers(sh, p.x, p.z, 0.4));
+        });
       const floors = townFloors(this.fabric, this, this.biome.family);
       // (The stream's banks first: they win over the forecourts.)
       if (onsenSt) {
@@ -3004,6 +3010,7 @@ export class Stage implements Track {
           if (this.distanceToRoad(x, z) < room + 22 || !this.onMap(x, z, room + 10) || !this.dryAt(x, z) || this.inTown(x, z, 60) || this.nearTunnel(x, z)) continue;
           if (this.fieldAt(x, z, room) || (this.coast && this.coast.inland(x, z) < 30)) continue;
           if (this.landmarks.some((m) => (m.x - x) ** 2 + (m.z - z) ** 2 < 120 * 120)) continue;
+          if (hitsStreet(this.fabric, this, x, z, 0, room * 2, room * 2, 2)) continue;
           const y = this.groundAt(x, z);
           if (Math.abs(this.groundAt(x + room, z) - y) > room * 0.6 || Math.abs(this.groundAt(x, z + room) - y) > room * 0.6) continue;
           // Faces back down the straight.
@@ -4859,6 +4866,8 @@ export class Stage implements Track {
   /** Adds a building unless its ground is too steep to stand on (`force`: build anyway, levelled). */
   private addBuilding(bd: Building, force = false): boolean {
     if (this.siteOn(bd.x, bd.z, Math.hypot(bd.w, bd.d) / 2 + 2)) return false;
+    // (V2: a farm by a town in Japan keeps off its side streets.)
+    if (hitsStreet(this.fabric, this, bd.x, bd.z, bd.rot, bd.w, bd.d)) return false;
     const { lo, hi } = this.footprintRange(bd.x, bd.z, bd.w, bd.d, bd.rot);
     if (!force && hi - lo > Math.max(2.2, 0.3 * Math.max(bd.w, bd.d))) return false;
     this.buildings.push(bd);
