@@ -9,6 +9,7 @@
 // banding or noise. From inside the box the same sum starts at the camera.
 
 import * as THREE from 'three';
+import { ROAD_LIFT } from './ground';
 import { carLights, retroUniforms, roadRim } from './retro';
 import { CELL, lanesOf, roofPoint } from './siteKitPlan';
 import type { SitePlan } from './siteKitPlan';
@@ -442,11 +443,14 @@ export function lampMaterial(): THREE.ShaderMaterial {
         // (Seen from below it would shine through the edge of the deck it lies on.)
         if (cameraPosition.y < vWorld.y) discard;
         // Through the road's broken edge the hall's floor shows, which has its light already: none on the loose stones.
-        float loose = vRim < 0.4 ? roadRim(vWorld.xz, vRim - 0.02) : 0.0;
-        if (loose < 0.0 || loose > 0.6) discard;
+        // (The stones themselves are lit, a little less toward the outside, or they would lie there as dark specks.)
+        // This lies a little above the road: its stones are looked up where the line of sight meets the road itself.
+        vec2 seen = vWorld.xz + (vWorld.xz - cameraPosition.xz) * (${ABOVE.toFixed(3)} / max(cameraPosition.y - vWorld.y, 0.1));
+        float loose = vRim < 0.4 ? roadRim(seen, vRim) : 0.0;
+        if (loose < 0.0) discard;
         vec3 sky = uAmbient + uSunColor * max(uSunDir.y, 0.0);
         vec3 car = carLight(vWorld, vec3(0.0, 1.0, 0.0));
-        vec3 lamp = vC * sky * (1.0 - loose / 0.6);
+        vec3 lamp = vC * sky * (1.0 - 0.3 * loose);
         // All of it together stays under what the ground can show.
         float most = max(lamp.r, max(lamp.g, lamp.b));
         float bright = max(car.r, max(car.g, car.b)) + max(sky.r, max(sky.g, sky.b));
@@ -469,8 +473,11 @@ export function laneShade(p: SitePlan, env: SiteEnv, light: (q: V, n: V) => V): 
   return lanesOf(p.b).map((l) => shadeOf(p.b, l.pts, env, light)).filter((m) => m !== null);
 }
 
-/** How far a road is drawn past its driving width, broken edge and all (m; stageMesh.ts). */
-const RIBBON = 1.1;
+/** How far past its driving width a road's broken edge is counted from (m; `half` in stageMesh.ts): the same, or light falls beside the stones. */
+const RIBBON = 0.9;
+/** How far the light on a floor lies above it, and above the road on it (m). */
+const LAID = 0.05;
+const ABOVE = LAID - ROAD_LIFT;
 
 function shadeOf(b: SitePlan['b'], pts: SiteLane['pts'], env: SiteEnv, light: (q: V, n: V) => V): THREE.Mesh | null {
   const across = 6;
@@ -488,7 +495,7 @@ function shadeOf(b: SitePlan['b'], pts: SiteLane['pts'], env: SiteEnv, light: (q
       const [x, y, z, h] = [a.x + (c.x - a.x) * t, y0, a.z + (c.z - a.z) * t, a.road !== undefined ? a.road + ((c.road ?? a.road) - a.road) * t + (!env.night ? 0.15 : y0 > 0.3 ? -0.35 : RIBBON) : a.half + (c.half - a.half) * t + 0.5];
       rows.push(Array.from({ length: across + 1 }, (_, q) => {
         const o = ((q / across) * 2 - 1) * h;
-        const P: V = [x + nx * o, y + 0.05, z + nz * o];
+        const P: V = [x + nx * o, y + LAID, z + nz * o];
         // Out of the doors the shade ends within a step.
         const out = Math.max(Math.abs(P[0]) - b.w / 2 + 0.3, Math.abs(P[2]) - b.d / 2 + 0.3, 0);
         // (A deck's surface ends on a line, not in crumbs.)

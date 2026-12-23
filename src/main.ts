@@ -3110,7 +3110,7 @@ input.pad.onConnect = (name, connected) => {
 };
 
 /** In the results of a run with another handbrake. */
-const NO_RECORD_ROW = '<div><span>OTHER HANDBRAKE</span><span>NOT SAVED AS A RECORD</span></div>';
+const NO_RECORD_ROW = '<div><span>OTHER HANDBRAKE</span><span>NO RECORD</span></div>';
 
 function finishRun(): void {
   if (trailRun && endless?.trail) return finishTrail(endless.trail, trailRun);
@@ -3475,8 +3475,8 @@ const fB = gui.addFolder('Handbrake');
 const handChoice = fB
   .add({ version: handbrakeId(settings.handbrake) }, 'version', {
     'Firmer (default)': 'firmer',
-    'Rally (engine off, swing builds)': 'rally',
-    'Arcade (stops and swings at once)': 'arcade',
+    Rally: 'rally',
+    Arcade: 'arcade',
   })
   .onChange((id: HandbrakeId) => {
     settings.handbrake = id;
@@ -3486,7 +3486,7 @@ const handChoice = fB
     updateTunedBadge();
     toast(`HANDBRAKE: ${HANDBRAKES[id].name.toUpperCase()}${otherHandbrake() ? ' · RUNS ARE NOT SAVED AS RECORDS' : ''}`);
   });
-fB.domElement.title = 'Runs with any version but the default are not saved as records or ghosts';
+fB.domElement.title = 'Firmer: as before with more braking. Rally: brakes harder, cuts the engine, the swing builds while held, a short pull keeps speed. Arcade: stops and swings at once. Runs with any version but Firmer are not saved as records or ghosts.';
 const fD = gui.addFolder('Oversteer assist');
 fD.add(P, 'driftAssist', 0, 1.5, 0.01).name('strength (0 = off)');
 fD.add(P, 'driftAngle', 0.1, 0.8, 0.01).name('max slide angle (rad)');
