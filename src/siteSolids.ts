@@ -9,6 +9,8 @@ import type { Lifted } from './worksGround';
 
 /** Goods of the yard that are round heaps or drums. */
 const ROUND = new Set(['heap', 'sand', 'holder']);
+/** The radius of a round thing as a part of half its size; 0: it is a box. */
+export const roundness = (k: string): number => (k === 'heap' || k === 'sand' ? 0.85 : ROUND.has(k) || k === 'stack' || k === 'tank' || k === 'mast' ? 1 : 0);
 
 /** Height of the fence, and thickness of building walls (m). */
 export const FENCE_H = 2.4;

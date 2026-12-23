@@ -7,7 +7,7 @@
 // that it can be done before the works has a place.
 
 import { stream } from './noise';
-import { siteColliders } from './siteSolids';
+import { roundness, siteColliders } from './siteSolids';
 import { toLocal, toWorldAt } from './sites';
 import type { SiteRect } from './sites';
 import type { Obstacle } from './stage';
@@ -106,13 +106,13 @@ class Solids {
 }
 
 /** How far a thing stands from the edge of the way at its own height (m; under 0: in it). Heights are real ones. */
-function fromWay(way: Way, ys: number[], o: SiteRect & { y0: number; y1: number }, round = false): number {
+function fromWay(way: Way, ys: number[], o: SiteRect & { y0: number; y1: number }, round = 0): number {
   let d = 9;
   const reach = o.hw + o.hd + 12;
   for (let i = 0; i < way.xs.length; i++) {
     if (Math.abs(way.xs[i] - o.x) > reach || Math.abs(way.zs[i] - o.z) > reach) continue;
     if (o.y0 > ys[i] + 1.8 || o.y1 < ys[i] + 0.15) continue;
-    if (round) d = Math.min(d, Math.hypot(way.xs[i] - o.x, way.zs[i] - o.z) - Math.max(o.hw, o.hd) * 0.85 - way.hw[i]);
+    if (round) d = Math.min(d, Math.hypot(way.xs[i] - o.x, way.zs[i] - o.z) - Math.max(o.hw, o.hd) * round - way.hw[i]);
     else {
       const p = toLocal(o, way.xs[i], way.zs[i]);
       d = Math.min(d, Math.hypot(Math.max(0, Math.abs(p.x) - o.hw), Math.max(0, Math.abs(p.z) - o.hd)) - way.hw[i]);
@@ -124,17 +124,17 @@ function fromWay(way: Way, ys: number[], o: SiteRect & { y0: number; y1: number 
 /** Whatever a space or its neighbour has put too far into the way goes. (Spaces keep it free themselves; corners cut shorter than planned may not, nor a neighbour a terrace higher.) */
 function clearWay(L: Lay, way: Way, on: number[], H: number[]): void {
   const ys = on.map((p, i) => padY(L.pads[p], H, way.xs[i], way.zs[i]) + way.up[i]);
-  const free = (o: { x: number; z: number; rot: number; w: number; d: number; h: number; y: number; p: number }, round: boolean, least = -0.4): boolean => {
+  const free = (o: { x: number; z: number; rot: number; w: number; d: number; h: number; y: number; p: number }, round = 0, least = -0.15): boolean => {
     const y = padY(L.pads[o.p], H, o.x, o.z) + o.y;
     return fromWay(way, ys, { x: o.x, z: o.z, rot: o.rot, hw: o.w / 2, hd: o.d / 2, y0: y - 0.5, y1: y + o.h }, round) > least;
   };
   L.goods = L.goods.filter((g) => {
     if (!g.solid) return true;
     // (A crane over a yard stands on its two sides only.)
-    if (g.k === 'gantry') return [-1, 1].every((u) => free({ ...g, ...toWorldAt(g, (u * g.w) / 2, 0), w: 1.2 }, false, 0.2));
-    return free(g, g.k === 'heap' || g.k === 'sand' || g.k === 'holder');
+    if (g.k === 'gantry') return [-1, 1].every((u) => free({ ...g, ...toWorldAt(g, (u * g.w) / 2, 0), w: 1.2 }, 0, 0.2));
+    return free(g, roundness(g.k));
   });
-  L.props = L.props.filter((q) => q.kind === 'pipe' || q.kind === 'bridge' || free(q, q.kind === 'heap' || q.kind === 'stack' || q.kind === 'tank'));
+  L.props = L.props.filter((q) => q.kind === 'pipe' || q.kind === 'bridge' || free(q, roundness(q.kind)));
 }
 
 /** Doors where the way goes through the walls, the stretches inside, the lanes kept free. */
@@ -506,9 +506,9 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
   const open: number[] = [];
   const T = wayTime(way, () => 0.9).t;
   const gone = new Set<string>();
+  const past = new Past(lift(parts(), H));
   for (let pass = 0; pass < 60; pass++) {
-    now = lift(parts(), H);
-    const found = shortcut(now, way, ys, T, gone);
+    const found = past.find(way, ys, T, gone);
     if (!found) break;
     const { line, gain, key } = found;
     if (!line) {
@@ -526,6 +526,7 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
     });
     const base = padY(L.pads[p], H, x, z);
     L.markers.push({ kind: hard(), solid: true, p, pts: [[line[0], y - base, line[1]], [line[2], y - base, line[3]]] });
+    past.add(siteColliders({ ...now, props: [], goods: [], steps: [], fence: [], buildings: [], markers: lift({ ...parts(), floors: [], buildings: [], props: [], goods: [], steps: [], seams: [], fence: [], loose: [], machines: [], spirals: [], markers: L.markers.slice(-1) }, H).markers }, false), line);
     shut++;
     if (pass > 40) gone.add(key);
   }
@@ -559,10 +560,19 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
   const free2 = (side: number) => way.xs.map((x, i) => {
     const [ux, uz] = [-Math.cos(way.heads[i]) * side, Math.sin(way.heads[i]) * side];
     let d = 1;
-    while (d < 12 && !solid.hit(x + ux * d, way.zs[i] + uz * d, ys[i] + 0.4, ys[i] + 2, 0.05)) d += 0.5;
+    while (d < 12 && !solid.hit(x + ux * d, way.zs[i] + uz * d, ys[i] + 0.4, ys[i] + 2, 0.05)) d += 0.25;
     return Math.max(d, 2);
   });
-  return { parts: parts(), halls, shut, open, left: free2(-1), right: free2(1), markers: [...new Set([...L.hard, ...L.soft])] };
+  const [left, right] = [free2(-1), free2(1)];
+  // The way is as wide as what stands beside it leaves it, and widens gently.
+  for (let i = 0; i < n; i++) {
+    let w = way.hw[i];
+    for (let j = Math.max(0, i - 1); j <= Math.min(n - 1, i + 1); j++) w = Math.min(w, left[j] - 0.15, right[j] - 0.15);
+    way.hw[i] = Math.max(2.9, w);
+  }
+  for (let i = 1; i < n; i++) way.hw[i] = Math.min(way.hw[i], way.hw[i - 1] + 0.2);
+  for (let i = n - 2; i >= 0; i--) way.hw[i] = Math.min(way.hw[i], way.hw[i + 1] + 0.2);
+  return { parts: parts(), halls, shut, open, left, right, markers: [...new Set([...L.hard, ...L.soft])] };
 }
 
 // ---------------------------------------------------------------- the search for shortcuts
@@ -578,31 +588,59 @@ interface Shortcut {
 }
 
 /** The way past the markers that saves the most time, if any saves too much. */
-export function shortcut(s: ReturnType<typeof lift>, way: Pick<Way, 'xs' | 'zs' | 'hw' | 'heads'>, ys: readonly number[], T: ArrayLike<number>, skip: ReadonlySet<string> = new Set(), most = SAVES): Shortcut | null {
-  const floors = new Floors(s.areas, s.spirals);
-  const solids = new Solids().add(siteColliders(s, false));
-  let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
-  for (const a of s.areas) for (const [x, z] of a.poly) [x0, x1, z0, z1] = [Math.min(x0, x), Math.max(x1, x), Math.min(z0, z), Math.max(z1, z)];
-  const nx = Math.ceil((x1 - x0) / G) + 1;
-  const nz = Math.ceil((z1 - z0) / G) + 1;
-  // Nodes: every floor over every cell where a car can stand.
-  const first = new Int32Array(nx * nz + 1);
-  const Y: number[] = [];
-  const C: number[] = [];
-  const buf: { y: number; area: number }[] = [];
-  for (let c = 0; c < nx * nz; c++) {
-    first[c] = Y.length;
-    const [x, z] = [x0 + (c % nx) * G, z0 + Math.floor(c / nx) * G];
-    floors.all(x, z, buf);
-    for (let q = 0; q < buf.length; q++) {
-      const y = buf[q].y;
-      if (q && y - buf[q - 1].y < 0.4) continue;
-      if (solids.hit(x, z, y + 0.35, y + 1.1, 0.75)) continue;
-      Y.push(y);
-      C.push(c);
+export class Past {
+  private readonly floors: Floors;
+  private readonly solids: Solids;
+  private readonly x0: number;
+  private readonly z0: number;
+  private readonly nx: number;
+  private readonly nz: number;
+  /** Nodes: every floor over every cell where a car can stand. */
+  private readonly first: Int32Array;
+  private readonly Y: number[] = [];
+  private readonly C: number[] = [];
+  private readonly shutOff: Uint8Array;
+
+  constructor(s: ReturnType<typeof lift>) {
+    const floors = (this.floors = new Floors(s.areas, s.spirals));
+    const solids = (this.solids = new Solids().add(siteColliders(s, false)));
+    let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const a of s.areas) for (const [x, z] of a.poly) [x0, x1, z0, z1] = [Math.min(x0, x), Math.max(x1, x), Math.min(z0, z), Math.max(z1, z)];
+    const nx = Math.ceil((x1 - x0) / G) + 1;
+    const nz = Math.ceil((z1 - z0) / G) + 1;
+    [this.x0, this.z0, this.nx, this.nz] = [x0, z0, nx, nz];
+    const first = (this.first = new Int32Array(nx * nz + 1));
+    const { Y, C } = this;
+    const buf: { y: number; area: number }[] = [];
+    for (let c = 0; c < nx * nz; c++) {
+      first[c] = Y.length;
+      const [x, z] = [x0 + (c % nx) * G, z0 + Math.floor(c / nx) * G];
+      floors.all(x, z, buf);
+      for (let q = 0; q < buf.length; q++) {
+        const y = buf[q].y;
+        if (q && y - buf[q - 1].y < 0.4) continue;
+        if (solids.hit(x, z, y + 0.35, y + 1.1, 0.75)) continue;
+        Y.push(y);
+        C.push(c);
+      }
     }
+    first[nx * nz] = Y.length;
+    this.shutOff = new Uint8Array(Y.length);
   }
-  first[nx * nz] = Y.length;
+
+  /** Something solid more, from (x0, z0) to (x1, z1). */
+  add(list: readonly Obstacle[], line: readonly [number, number, number, number]): void {
+    this.solids.add(list);
+    const cell = (v: number, o: number) => (v - o) / G;
+    for (let b = Math.max(0, Math.floor(cell(Math.min(line[1], line[3]) - 2, this.z0))); b <= Math.min(this.nz - 1, cell(Math.max(line[1], line[3]) + 2, this.z0)); b++)
+      for (let a = Math.max(0, Math.floor(cell(Math.min(line[0], line[2]) - 2, this.x0))); a <= Math.min(this.nx - 1, cell(Math.max(line[0], line[2]) + 2, this.x0)); a++) {
+        const c = b * this.nx + a;
+        for (let q = this.first[c]; q < this.first[c + 1]; q++) if (this.solids.hit(this.x0 + a * G, this.z0 + b * G, this.Y[q] + 0.35, this.Y[q] + 1.1, 0.75)) this.shutOff[q] = 1;
+      }
+  }
+
+  find(way: Pick<Way, 'xs' | 'zs' | 'hw' | 'heads'>, ys: readonly number[], T: ArrayLike<number>, skip: ReadonlySet<string> = new Set(), most = SAVES): Shortcut | null {
+  const { floors, solids, x0, z0, nx, nz, first, Y, C, shutOff } = this;
   const N = Y.length;
   const t = new Float64Array(N).fill(Infinity);
   const from = new Int32Array(N).fill(-1);
@@ -642,7 +680,7 @@ export function shortcut(s: ReturnType<typeof lift>, way: Pick<Way, 'xs' | 'zs' 
       for (let b = Math.max(0, Math.ceil(cz - w / G)); b <= Math.min(nz - 1, cz + w / G); b++) {
         if (((a - cx) * G) ** 2 + ((b - cz) * G) ** 2 > w * w) continue;
         const c = b * nx + a;
-        for (let q = first[c]; q < first[c + 1]; q++) if (Math.abs(Y[q] - ys[i]) < 1.1 && T[i] < t[q]) {
+        for (let q = first[c]; q < first[c + 1]; q++) if (!shutOff[q] && Math.abs(Y[q] - ys[i]) < 1.1 && T[i] < t[q]) {
           t[q] = T[i];
           on[q] = i;
         }
@@ -662,6 +700,7 @@ export function shortcut(s: ReturnType<typeof lift>, way: Pick<Way, 'xs' | 'zs' 
         if (ax < 0 || az < 0 || ax >= nx || az >= nz) continue;
         const e = az * nx + ax;
         for (let q = first[e]; q < first[e + 1]; q++) {
+          if (shutOff[q]) continue;
           const dy = Y[q] - Y[i];
           if (dy > 0.55 || dy < -9) continue;
           // (Down only where the floor it is on ends.)
@@ -726,4 +765,5 @@ export function shortcut(s: ReturnType<typeof lift>, way: Pick<Way, 'xs' | 'zs' 
   }
   const key = `${on[best.a] >= 0 ? on[best.a] >> 3 : ''} ${on[best.b] >> 3}`;
   return { gain: best.gain, key, path: P, y: shut?.y ?? P[0].y, line: shut && Math.hypot(shut.line[2] - shut.line[0], shut.line[3] - shut.line[1]) > 0.8 ? shut.line : null };
+}
 }

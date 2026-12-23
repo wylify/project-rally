@@ -13,7 +13,7 @@ import type { Closed } from './worksClose';
 import { KINDS } from './worksKinds';
 import { Lay, odds, overlap } from './worksLay';
 import type { Call, Pad, WorksKind } from './worksLay';
-import { sampleWay } from './worksRoute';
+import { sampleWay, tightest } from './worksRoute';
 import type { Way } from './worksRoute';
 import { SPACES } from './worksSpaces';
 import type { SiteRect } from './sites';
@@ -61,6 +61,9 @@ const LEVELS: Partial<Record<SiteKind, [Levels, number][]>> = {
   warehouse: [['flat', 2.4], ['up', 3], ['high', 3], ['under', 1]],
   quarry: [['under', 1]],
 };
+
+/** No corner of the way is tighter (m). */
+const TIGHT = 7.4;
 
 /** One try: spaces put down until the way is long enough and leads out. Null: stuck. */
 function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 1 | -1): Layout | null {
@@ -171,7 +174,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
         for (const s of [s0, -s0 as 1 | -1]) {
           L.s = (s * mirror) as 1 | -1;
           L.used.push(name);
-          if (SPACES[name].put(L) && roomAhead(L) && (len - done < 90 || strays() <= was * 0.8 + 4 || r() < 0.06)) {
+          if (SPACES[name].put(L) && roomAhead(L) && tightest(L.pts.slice(Math.max(0, before - 4))) > TIGHT && (len - done < 90 || strays() <= was * 0.8 + 4 || r() < 0.06)) {
             put = true;
             break;
           }

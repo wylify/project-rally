@@ -307,7 +307,8 @@ function alley(L: Lay, turn: boolean): boolean {
   row(-half - D * 0.5, V + half, U - 1, V + half + E, 'u');
   if (U - half > 9 && V - half > 9) L.building(half, 1, U - 1, V - half, L.n(6, 13), { plain: true });
   L.to(0, 3, 14, { hw });
-  L.to(0, V, half + 5.5);
+  // (No wider than the corner of the house allows.)
+  L.to(0, V, half + 3.2);
   return L.exit(U, V, 90);
 }
 
@@ -799,7 +800,7 @@ function mezzanine(L: Lay): boolean {
   const drop = L.r() < 0.55;
   const H = drop ? L.n(2.9, 3.6) : L.n(4.6, 5.2);
   const run = H / 0.13;
-  const flat = L.n(14, 26);
+  const flat = L.n(20, 30);
   const D = 7 + run + flat + (drop ? 38 : run + 7);
   const half = 4.2;
   const W = half * 2 + L.n(14, 24);
@@ -821,7 +822,7 @@ function mezzanine(L: Lay): boolean {
   L.line('rail', [[-half + 0.2, top], [-half + 0.2, top + flat - 0.2], [shift - half + 0.2, top + flat - 0.2]], H);
   L.to(0, 7, 14, { hw: 3.6, up: 0 }).to(0, top + 1, 14, { up: H });
   // Over to the other side of the floor before it goes down.
-  L.to(shift, top + flat - 1, 14, { up: H });
+  L.to(shift, top + flat - 6, 14, { up: H });
   if (drop) {
     jump(L, shift, top + flat, H, 'DROP TO FLOOR BELOW', 34);
     L.to(shift, D - 4, 14, { up: 0, hw: 4 });
@@ -983,15 +984,17 @@ function bridge(L: Lay): boolean {
   }
   // Out to a landing and off to the side.
   const b = L.n(17, 36);
-  const w = 6;
+  const w = 5.6;
+  // (The landing holds the whole bend: its inner corner is the middle of the arc.)
+  const c = 11;
   if (!L.claim(-w - 0.4, 0, b, a + w + 0.4, y - THICK - 0.1, y + 4.6)) return false;
   L.on = padUnder(L);
-  L.deck(-half, 0, half, a - w, y, kind);
-  L.deck(-w, a - w, w, a + w, y, kind);
-  L.deck(w, a - half, b, a + half, y, kind);
-  rails(L, half, 0, a - w, y, y);
-  L.line('rail', [[-half + 0.2, a - w], [-w + 0.2, a - w + 0.2], [-w + 0.2, a + w - 0.2], [w - 0.2, a + w - 0.2], [w, a + half - 0.2], [b, a + half - 0.2]], y);
-  L.line('rail', [[half - 0.2, a - w], [w - 0.2, a - w + 0.2], [w, a - half + 0.2], [b, a - half + 0.2]], y);
+  L.deck(-half, 0, half, a - c, y, kind);
+  L.deck(-w, a - c, c, a + w, y, kind);
+  L.deck(c, a - half, b, a + half, y, kind);
+  rails(L, half, 0, a - c, y, y);
+  L.line('rail', [[-half + 0.2, a - c], [-w + 0.2, a - c + 0.2], [-w + 0.2, a + w - 0.2], [c - 0.2, a + w - 0.2], [c, a + half - 0.2], [b, a + half - 0.2]], y);
+  L.line('rail', [[half - 0.2, a - c], [c - 0.2, a - c + 0.2], [c, a - half + 0.2], [b, a - half + 0.2]], y);
   L.to(0, a - 12, 11, { hw: 3.5 }).to(0, a, 11, { hw: 4 }).to(b - 1, a, 14, { hw: 3.5 });
   return L.exit(b, a, 90);
 }

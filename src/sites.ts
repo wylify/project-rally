@@ -139,6 +139,8 @@ export interface SitePlan extends SiteRoad {
   works: SiteWorks;
   /** All it is made of, heights over the ground of its terraces. */
   parts: Parts;
+  /** Ways past the markers that were shut with something solid, and what those left open save (s). */
+  past: { shut: number; open: number[] };
   /** Every piece of ground and building: what is its own. */
   rects: SiteRect[];
   /** Samples (from its first) at the gates. */
@@ -229,6 +231,7 @@ export function planSite(kind: SiteKind, o: SiteOptions): SitePlan | null {
     seed: o.seed,
     goods: closed.parts.goods,
     style: styleOf(w),
+    past: { shut: closed.shut, open: closed.open },
     works: { areas: [], steps: [], markers: [], loose: [], machines: [], wear: [], style: { markers: closed.markers, care: 0.5, seed: o.seed } },
     parts: closed.parts,
     rects,
@@ -427,9 +430,10 @@ export function settleSite(s: SitePlan, land: (x: number, z: number) => number):
   s.works = { ...s.works, areas: l.areas, steps: l.steps, markers: l.markers, loose: l.loose, machines: l.machines, spirals: l.spirals };
   s.rise = s.xs.map((x, i) => {
     const want = padY(p.pads[p.on[i]], s.H, x, s.zs[i]) + p.up[i];
-    const y = s.floors!.at(x, s.zs[i], want + 0.25);
     // (Off the lip of a jump the way is where the car flies.)
-    return (Math.abs(y - want) < 0.9 ? y : want) - s.y;
+    const fly = s.jumps.some((j) => i >= j - 2 && i <= j + 26);
+    const y = s.floors!.at(x, s.zs[i], want + (fly ? 0.25 : 1.2));
+    return (Math.abs(y - want) < (fly ? 0.9 : 1.6) ? y : want) - s.y;
   });
   s.works.wear = [];
   for (let i = s.gates[0]; i <= s.gates[1]; i += 2) {

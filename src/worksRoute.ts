@@ -39,8 +39,8 @@ export interface Way {
   next: number[];
 }
 
-/** Rounds the corners of `pts` and samples the line every metre. */
-export function sampleWay(pts: readonly WayPt[]): Way {
+/** The way's straights, how far it turns at each point (0 at both ends) and how far before and after that the arc begins. */
+function corners(pts: readonly WayPt[]): { seg: { len: number; h: number }[]; bend: number[]; tan: number[] } {
   const n = pts.length;
   const seg: { len: number; h: number }[] = [];
   for (let i = 0; i + 1 < n; i++) {
@@ -62,6 +62,23 @@ export function sampleWay(pts: readonly WayPt[]): Way {
       tan[i] *= k;
       tan[i + 1] *= k;
     }
+  return { seg, bend, tan };
+}
+
+/** The tightest corner of any size on `pts` (its radius, m), once arcs make room for each other. */
+export function tightest(pts: readonly WayPt[]): number {
+  const { bend, tan } = corners(pts);
+  let r = Infinity;
+  bend.forEach((d, i) => {
+    if (Math.abs(d) > 0.12) r = Math.min(r, tan[i] / Math.tan(Math.min(1.45, Math.abs(d) / 2)));
+  });
+  return r;
+}
+
+/** Rounds the corners of `pts` and samples the line every metre. */
+export function sampleWay(pts: readonly WayPt[]): Way {
+  const n = pts.length;
+  const { seg, bend, tan } = corners(pts);
   type Piece = { len: number; x: number; z: number; h: number; k: number };
   const pieces: Piece[] = [];
   const where: number[] = [0];

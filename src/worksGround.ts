@@ -35,6 +35,8 @@ export interface Parts {
 
 /** Steepest a sloping lane between two terraces gets, on average. */
 const GRADE = 0.085;
+/** How far a terrace lies from the land at most, where it can be helped (m). */
+const DIG = 5;
 
 /** The height of each terrace on land `h(x, z)`. */
 export function terraceHeights(s: Pick<Parts, 'pads' | 'terraces' | 'ties' | 'digs'>, land: (x: number, z: number) => number, lowest = -Infinity): number[] {
@@ -60,13 +62,18 @@ export function terraceHeights(s: Pick<Parts, 'pads' | 'terraces' | 'ties' | 'di
   for (const [a, b] of s.ties) join(a, b, 0);
   const want = new Array<number>(n).fill(0);
   const size = new Array<number>(n).fill(0);
+  const least = new Array<number>(n).fill(Infinity);
+  const most = new Array<number>(n).fill(-Infinity);
   for (const p of s.pads) {
     if (p.a !== p.b) continue;
     const g = find(p.a);
     let sum = 0;
     for (const u of [-0.8, 0, 0.8]) for (const v of [-0.8, 0, 0.8]) {
       const q = toWorldAt(p, u * p.hw, v * p.hd);
-      sum += land(q.x, q.z);
+      const y = land(q.x, q.z);
+      sum += y;
+      least[g] = Math.min(least[g], y - over[p.a]);
+      most[g] = Math.max(most[g], y - over[p.a]);
     }
     // (A pit is measured from its rim.)
     const area = p.hw * p.hd * (s.digs.length && Math.abs(over[p.a]) > 1 ? 0.12 : 1);
@@ -82,6 +89,15 @@ export function terraceHeights(s: Pick<Parts, 'pads' | 'terraces' | 'ties' | 'di
   }
   for (let pass = 0; pass < 200; pass++) {
     let worst = 0;
+    // Nowhere dug in or built up by more than has to be: between its highest and its lowest ground.
+    if (!s.digs.length && pass < 120)
+      for (let g = 0; g < n; g++) {
+        if (!size[g]) continue;
+        const [lo, hi] = [most[g] - DIG, least[g] + DIG];
+        const to = lo > hi ? (lo + hi) / 2 : clamp(h[g], lo, hi);
+        worst = Math.max(worst, Math.abs(to - h[g]));
+        h[g] = to;
+      }
     for (const l of links) {
       const d = h[l.b] + l.ob - (h[l.a] + l.oa);
       const e = Math.abs(d) - l.most;
@@ -302,7 +318,7 @@ export function nearest(p: readonly (readonly [number, number])[], x: number, z:
 export type { SiteRect };
 
 /** How much of the land's ups and downs stay under a works, either way of its even slope (m), and how steep that slope is at most. */
-const ROUGH = 3.2;
+const ROUGH = 2.2;
 const LEAN = 0.028;
 
 /** The land round one works made gentle: hills stay about it, not under it. */

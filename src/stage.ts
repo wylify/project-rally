@@ -1663,12 +1663,17 @@ export class Stage implements Track {
       const sharp = this.notes.filter((n) => n.shape === 'hairpin' || n.shape === 'acute').length;
       const dull = sharp < (levels.twist >= 4 ? levels.twist - 2 : 0);
       // The works it was to have, or most of them.
+      const works = this.sites.length > 0;
       const built = this.sites.reduce((a, s) => a + s.xs.length, 0) / Math.max(1, finish - this.startIndex);
       const few = this.spec.sites ? clamp(0.5 - built, 0, 0.5) * 3 : 0;
-      const miss = few + Math.abs(Math.log((got + 1) / (target + 1))) + (onLevel ? 0 : 1) + (short ? 2 : 0) + (dull ? 0.5 : 0);
+      const long = works ? clamp((finish - this.startIndex - this.spec.length - 450) / 400, 0, 2) : 0;
+      const miss = long + few * (works ? 2 : 1) + Math.abs(Math.log((got + 1) / (target + 1))) * (works ? 0.4 : 1) + (onLevel ? 0 : works ? 0.3 : 1) + (short ? 2 : 0) + (dull && !works ? 0.5 : 0);
       if (miss < best.miss) best = { aim, attempt, miss };
       // (By the sea the road often can't turn that sharply: don't keep trying.)
-      if (onLevel && few < (attempt < 6 ? 0.01 : 0.4) && (!dull || (this.coast && attempt >= 5))) break;
+      // (With works most of the stage is theirs: the road between them matters less.)
+      if (works && !short && few < 0.01 && !long && attempt >= 3) break;
+      if (works && attempt >= 8 && best.miss < 1) break;
+      if (onLevel && !long && few < (attempt < 6 ? 0.01 : 0.4) && (!dull || (this.coast && attempt >= 5))) break;
       // Gentler steps as it goes: the layout answers the steering only roughly.
       aim = clamp(aim * clamp(((target + 1) / (got + 1)) ** (attempt < 5 ? 0.9 : 0.5), 0.6, 1.7), 0.35, 3);
     }

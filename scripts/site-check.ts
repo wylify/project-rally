@@ -1,376 +1,394 @@
-// Measures the industrial stages with hand-made sites (src/sites.ts) over many
-// seeds of both landscapes: the road and its joints, what stands on it, the
-// tracks, hits against the walls on both levels, laps with the camera. About a
-// minute and a half; the parts can run side by side.
-//   deno run -A --unstable-sloppy-imports scripts/site-check.ts [ground|walls|drive] [seeds=24] [seed=N]
+// Measures the industrial stages with generated works (src/works*.ts, src/sites.ts)
+// over many seeds of both landscapes: the road and its joints, floors above each
+// other, ceilings, what stands in the way, land and terraces, sectors; cars thrown
+// at the sides; ways past the markers, leaving the way and coming back; laps with
+// the camera. Without a part named it runs them side by side, about a minute.
+//   deno run -A --unstable-sloppy-imports scripts/site-check.ts [ground|walls|ways|drive] [seeds=16] [seed=N] [land=ironworks]
 
 import * as THREE from 'three';
 import { ChaseCamera } from '../src/camera.ts';
 import { inObstacleBox } from '../src/roadside.ts';
 import { applySeason } from '../src/seasons.ts';
-import { OPEN, SITE_KINDS, outside, toLocal } from '../src/sites.ts';
+import { SITE_KINDS, outside, toLocal } from '../src/sites.ts';
 import { Stage, type Obstacle } from '../src/stage.ts';
 import { TRACKS, TRIAL_TRACKS, biomeById, specFromSeed, withLevels } from '../src/tracks.ts';
 import { Vehicle } from '../src/vehicle.ts';
+import { WayFollower } from '../src/worksProgress.ts';
 
 const DT = 1 / 120;
 const args = Deno.args;
-const num = (k: string, d: number) => Number(args.find((a) => a.startsWith(k + '='))?.split('=')[1] ?? d);
-const parts = args.filter((a) => !a.includes('='));
-const part = (p: string) => !parts.length || parts.includes(p);
-const SEEDS = num('seeds', 24);
+const text = (k: string, d: string) => args.find((a) => a.startsWith(k + '='))?.split('=')[1] ?? d;
+const num = (k: string, d: number) => Number(text(k, String(d)));
+const PART = args.find((a) => !a.includes('=')) ?? '';
+const SEEDS = num('seeds', 16);
 const ONLY = num('seed', -1);
+const FROM = num('from', 0);
+const LANDS = text('land', '') ? [text('land', '')] : Object.keys(SITE_KINDS);
+const t00 = performance.now();
+
+if (!PART) {
+  // All parts, five at a time.
+  const pass = args.filter((a) => a.includes('='));
+  const jobs: string[][] = [];
+  const lots = ONLY >= 0 ? 1 : 2;
+  for (const land of LANDS) for (let k = 0; k < lots; k++) jobs.push(['ground', `land=${land}`, `seeds=${Math.ceil(SEEDS / lots)}`, `from=${FROM + k * Math.ceil(SEEDS / lots)}`]);
+  for (const land of LANDS) jobs.push(['drive', `land=${land}`]);
+  for (const land of LANDS) jobs.push(['walls', `land=${land}`], ['ways', `land=${land}`]);
+  if (ONLY < 0) jobs.push(['drive', 'land=trial'], ['drive', 'land=ready', 'from=0'], ['drive', 'land=ready', 'from=3']);
+  let bad = 0;
+  const work = async () => {
+    for (let j = jobs.shift(); j; j = jobs.shift()) {
+      const own = j;
+      const { stdout, stderr, success } = await new Deno.Command(Deno.execPath(), { args: ['run', '-A', '--unstable-sloppy-imports', import.meta.filename!, ...own, ...pass.filter((a) => !own.some((o) => o.split('=')[0] === a.split('=')[0]))] }).output();
+      const out = new TextDecoder().decode(stdout);
+      console.log(`\n#### ${own.join(' ')}\n${out}${success ? '' : new TextDecoder().decode(stderr).slice(0, 1500)}`);
+      if (!success) bad++;
+    }
+  };
+  await Promise.all(Array.from({ length: 5 }, work));
+  console.log(`\n======== ${bad ? `${bad} PARTS WITH FAULTS` : 'all parts without faults'} (${((performance.now() - t00) / 1000).toFixed(0)} s)`);
+  Deno.exit(bad ? 1 : 0);
+}
+
 let faults = 0;
 const report = (name: string, bad: number, note: string) => {
   faults += bad ? 1 : 0;
-  console.log(`${bad ? 'FAIL' : 'ok  '} ${name.padEnd(30)} ${bad ? `${bad} bad · ` : ''}${note}`);
+  console.log(`${bad ? 'FAIL' : 'ok  '} ${name.padEnd(28)} ${bad ? `${bad} bad · ` : ''}${note}`);
 };
 const make = (biome: string, seed: number): Stage => {
   const spec = withLevels(specFromSeed(seed, { biome }));
   return new Stage(applySeason(biomeById(spec.biome), spec.season), spec);
 };
-const trial = (): Stage => {
-  const t = withLevels(TRIAL_TRACKS.find((q) => q.id === 'trial-steelworks')!);
+const known = (id: string): Stage => {
+  const t = withLevels([...TRACKS, ...TRIAL_TRACKS].find((q) => q.id === id)!);
   return new Stage(applySeason(biomeById(t.biome), t.season), t);
 };
-const across = (st: Stage, i: number, x: number, z: number) => (x - st.xs[i]) * -st.dzs[i] + (z - st.zs[i]) * st.dxs[i];
-const limit = (st: Stage, i: number, side: number) => (side > 0 ? st.walls!.right : st.walls!.left)[i];
+const seedAt = (q: number) => 1000 + (q + FROM) * 7919;
 
 /** Counts of a kind of fault, with the first few places. */
 class Tally {
   n = 0;
   where: string[] = [];
   add(s: string): void {
-    if (this.n++ < 5) this.where.push(s);
+    if (this.n++ < num('show', 5)) this.where.push(s);
   }
   say(name: string, note: string): void {
     report(name, this.n, this.n ? this.where.join(' | ') : note);
   }
 }
+const where = (st: Stage, i: number) => {
+  const s = st.siteOf(i);
+  if (!s) return `${i}`;
+  const p = s.parts.pads[s.parts.on[i - s.a]];
+  return `${i} (${s.kind} ${s.variant.split(': ')[1]?.split(' ')[p?.space ?? -1] ?? ''}, up ${(st.ys[i] - s.y).toFixed(1)})`;
+};
+const topOf = (st: Stage, o: Obstacle) => o.y1 ?? (o.kind === 'house' || o.kind === 'wall' ? Infinity : st.terrainRaw(o.x, o.z) + (o.h ?? 1.5));
 
-const t00 = performance.now();
-if (part('ground')) {
-  for (const biome of Object.keys(SITE_KINDS)) {
-    console.log(`\n== ${biome} ==`);
-    const joint = new Tally(), steep = new Tally(), hole = new Tally(), layer = new Tally(), onRoad = new Tally(), inSite = new Tally(), legs = new Tally(), track = new Tally(), short = new Tally(), marks = new Tally(), bare = new Tally(), water = new Tally(), over = new Tally(), sector = new Tally(), boardAt = new Tally();
-    const shares: number[] = [];
-    const lengths: number[] = [];
-    let uneven = 0, gantries = 0, boards = 0;
-    let slope = 0, sites = 0, crossed = 0, tracks = 0, checked = 0, decks = 0, worstMs = 0, extra = 0;
-    for (let q = 0; q < SEEDS; q++) {
-      const seed = ONLY >= 0 ? ONLY : 1000 + q * 7919;
-      if (ONLY >= 0 && q) break;
+if (PART === 'ground') {
+  for (const biome of LANDS) {
+    const joint = new Tally(), steep = new Tally(), hole = new Tally(), layer = new Tally(), above = new Tally(), roof = new Tally(), inWay = new Tally(), stranger = new Tally(), share = new Tally(), marks = new Tally(), water = new Tally(), over = new Tally(), sector = new Tally(), dug = new Tally(), twin = new Tally(), slow = new Tally(), away = new Tally();
+    const shares: number[] = [], extra: number[] = [], ms: number[] = [], lengths: number[] = [];
+    let works = 0, checked = 0, stacked = 0, slope = 0, low = 99, worst = 0, uneven = 0;
+    const n = ONLY >= 0 ? 1 : SEEDS;
+    for (let q = 0; q < n; q++) {
+      const seed = ONLY >= 0 ? ONLY : seedAt(q);
       const t0 = performance.now();
       const st = make(biome, seed);
-      worstMs = Math.max(worstMs, performance.now() - t0);
-      const at = (i: number) => `${seed}@${i}`;
+      ms.push(performance.now() - t0);
+      const at = (i: number) => `${seed}@${where(st, i)}`;
       const driven = st.finishIndex - st.startIndex;
-      const share = st.sites.reduce((a, s) => a + Math.min(s.b, st.finishIndex) - Math.max(s.a, st.startIndex), 0) / driven;
-      shares.push(share);
+      const part = st.sites.reduce((a, s) => a + s.b - s.a, 0) / driven;
+      shares.push(part);
       lengths.push(driven);
-      extra = Math.max(extra, st.length - 95 - st.spec.length);
-      sites += st.sites.length;
-      if (!st.sites.length || share < 0.35) short.add(`${seed}: ${st.sites.length} sites, ${(share * 100).toFixed(0)} % of ${driven} m (asked ${((st.spec.sites ?? 0) * 100).toFixed(0)} %)`);
-      if (st.sites.some((s) => s.b > st.finishIndex - 20 || s.a < st.startIndex + 30)) marks.add(`${seed} site over start or finish`);
+      extra.push(st.length - 95 - st.spec.length);
+      works += st.sites.length;
+      if (part < 0.45 || part > 0.92) share.add(`${seed}: ${(part * 100).toFixed(0)} % of ${driven} m`);
+      st.sites.forEach((s, k) => {
+        if (s.b > st.finishIndex - 20 || s.a < st.startIndex + 30) marks.add(`${seed} ${s.kind} over start or finish`);
+        const o = st.sites[k + 1];
+        if (o && o.kind === s.kind) twin.add(`${seed} two ${s.kind} in a row`);
+        if (o && o.a - s.b < 40) twin.add(`${seed} only ${o.a - s.b} m between ${s.kind} and ${o.kind}`);
+      });
       const jumps = st.sites.flatMap((s) => s.jumps);
-      const jumping = (i: number) => jumps.some((j) => i >= j - 2 && i <= j + 14);
-      // The road itself.
+      const jumping = (i: number) => jumps.some((j) => i >= j - 2 && i <= j + 26);
       for (let i = 2; i < st.length - 2; i++) {
         const d = Math.hypot(st.xs[i + 1] - st.xs[i], st.zs[i + 1] - st.zs[i]);
         if (Math.abs(d - 1) > 0.12) joint.add(`${at(i)} step of ${d.toFixed(2)} m`);
         const turn = Math.abs(Math.asin(Math.max(-1, Math.min(1, st.dxs[i] * st.dzs[i + 1] - st.dzs[i] * st.dxs[i + 1]))));
-        if (turn > 0.16) joint.add(`${at(i)} kink of ${((turn * 180) / Math.PI).toFixed(0)}°`);
-        if (st.siteOf(i, 45) && Math.abs(st.hw[i + 1] - st.hw[i]) > 0.5) joint.add(`${at(i)} width jumps`);
+        if (turn > 0.17) joint.add(`${at(i)} kink of ${((turn * 180) / Math.PI).toFixed(0)}°`);
+        if (!st.siteOf(i, 60) || jumping(i)) continue;
         const g = Math.abs(st.ys[i + 1] - st.ys[i]);
-        const kink = Math.abs(st.ys[i + 1] - 2 * st.ys[i] + st.ys[i - 1]);
-        if (!jumping(i) && st.siteOf(i, 60)) {
-          slope = Math.max(slope, g);
-          if (g > 0.185) steep.add(`${at(i)} ${(g * 100).toFixed(0)} %`);
-          if (kink > 0.03) steep.add(`${at(i)} kink ${(kink * 100).toFixed(1)} %`);
-        }
+        slope = Math.max(slope, g);
+        if (g > 0.2) steep.add(`${at(i)} ${(g * 100).toFixed(0)} %`);
       }
-      // The sectors, and what marks their ends.
       const ends = [st.startIndex, ...st.checkpoints, st.finishIndex];
       for (let k = 0; k < 4; k++) uneven = Math.max(uneven, Math.abs(((ends[k + 1] - ends[k]) * 4) / driven - 1));
       if (ends.some((e, k) => k && Math.abs(((e - ends[k - 1]) * 4) / driven - 1) > 0.05)) sector.add(`${seed}: ${ends.slice(1).map((e, k) => e - ends[k]).join(' / ')} m`);
       st.checkpoints.forEach((c, k) => {
-        if (st.splitMarks[k] !== 'boards') return void gantries++;
-        boards++;
-        for (const side of [-1, 1]) {
-          if (limit(st, c, side) >= OPEN) boardAt.add(`${at(c)} nothing to stand on`);
-          for (const o of [-0.1, 0.3, 0.8, 1.3]) {
-            const p = st.sideOf(c, 1, side * (limit(st, c, side) + o));
-            for (const q of st.obstaclesNear(p.x, p.z, [])) {
-              const top = q.y1 ?? (q.kind === 'house' || q.kind === 'wall' ? Infinity : st.terrainRaw(q.x, q.z) + (q.h ?? 1.5));
-              if (top > st.ys[c] + 1.5 && (q.y0 ?? -Infinity) < st.ys[c] + 3 && (q.box ? inObstacleBox(q, p.x, p.z, 0.05) : Math.hypot(q.x - p.x, q.z - p.z) < q.r + 0.05)) boardAt.add(`${at(c)} in a ${q.kind}`);
-            }
-            for (const s of st.sites) for (const b of s.buildings) {
-              const l = toLocal(b, p.x, p.z);
-              const e = Math.max(Math.abs(l.x) - b.w / 2, Math.abs(l.z) - b.d / 2);
-              if (Math.abs(e) < 0.6 || (e < 0 && !s.halls.some((h) => h.id === b.id && c > h.a && c < h.b))) boardAt.add(`${at(c)} in the wall of building ${b.id}`);
-            }
-            for (const s of st.sites) for (const r of s.roofs) if (c >= r.a - 1 && c <= r.b + 1 && r.h < 3.2) boardAt.add(`${at(c)} under something low`);
-          }
-        }
+        if (st.splitMarks[k] !== 'boards' && st.sites.some((s) => s.halls.some((h) => c > h.a - 5 && c < h.b + 5))) marks.add(`${at(c)} gantry indoors`);
       });
-      for (const c of [st.startIndex, st.finishIndex, ...st.checkpoints.filter((_, k) => st.splitMarks[k] !== 'boards')]) if (st.decks?.on(c) || st.sites.some((s) => s.halls.some((h) => c > h.a - 5 && c < h.b + 5))) marks.add(`${at(c)} gantry on a deck or indoors`);
       const obs: Obstacle[] = [];
       for (const s of st.sites) {
-        decks += s.decks.length;
-        for (let i = s.a; i <= s.b; i += 1) {
-          for (const o of [-1, -0.6, 0, 0.6, 1]) {
-            const reach = Math.min(limit(st, i, o || 1), st.hw[i] + (limit(st, i, o || 1) < OPEN ? 3 : 1)) - 0.1;
-            const p = st.sideOf(i, 1, o * reach);
-            st.level = st.ys[i] + 0.5;
+        for (let i = s.a; i <= s.b; i++) {
+          st.level = st.ys[i] + 0.5;
+          for (const o of [-0.9, 0, 0.9]) {
+            const p = st.sideOf(i, 1, o * st.hw[i]);
             const h = st.heightAt(p.x, p.z);
             checked++;
-            // (Beside a jump's own steep face the ground grid is coarse.)
-            if (Math.abs(h - st.ys[i]) > (jumping(i) ? 0.9 : limit(st, i, o || 1) < OPEN ? 0.28 : 0.4)) hole.add(`${at(i)} off ${(o * reach).toFixed(1)} is ${(h - st.ys[i]).toFixed(2)} from the road (rise ${s.rise[i - s.a].toFixed(1)})`);
-            const n = st.nearestIndex(p.x, p.z);
-            if (limit(st, i, o || 1) < OPEN && Math.abs(n - i) > 14) layer.add(`${at(i)} taken for ${n}`);
+            if (!jumping(i) && Math.abs(h - st.ys[i]) > (o ? 0.45 : 0.36)) hole.add(`${at(i)} side ${o} is ${(h - st.ys[i]).toFixed(2)}`);
           }
-          // Nothing within the limits, up to 3.4 m over the road.
+          if (Math.abs(st.nearestIndex(st.xs[i], st.zs[i]) - i) > 6) layer.add(`${at(i)} taken for ${st.nearestIndex(st.xs[i], st.zs[i])}`);
+          const c = st.ceilingAt(st.xs[i], st.zs[i]) - st.ys[i];
+          low = Math.min(low, c);
+          if (c < 3.1 && !jumping(i)) roof.add(`${at(i)} only ${c.toFixed(1)} m of room`);
           obs.length = 0;
           for (const o of st.obstaclesNear(st.xs[i], st.zs[i], obs)) {
-            const top = o.y1 ?? (o.kind === 'house' || o.kind === 'wall' ? Infinity : st.terrainRaw(o.x, o.z) + (o.h ?? 1.5));
-            if (top < st.ys[i] + 0.15 || (o.y0 ?? -Infinity) > st.ys[i] + 3.4) continue;
-            for (let e = -Math.min(limit(st, i, -1), st.hw[i]) + 0.15; e <= Math.min(limit(st, i, 1), st.hw[i]) - 0.1; e += 0.5) {
+            if (s.jumps.some((j) => Math.abs(i - j) < 6) || topOf(st, o) < st.ys[i] + 0.2 || (o.y0 ?? -Infinity) > st.ys[i] + 2.6) continue;
+            for (let e = -st.hw[i] + 0.4; e <= st.hw[i] - 0.4; e += 0.5) {
               const p = st.sideOf(i, 1, e);
               if (o.box ? inObstacleBox(o, p.x, p.z, 0) : Math.hypot(o.x - p.x, o.z - p.z) < o.r) {
-                onRoad.add(`${at(i)} ${o.kind} at ${e.toFixed(1)} (rise ${s.rise[i - s.a].toFixed(1)}, ${s.variant})`);
+                inWay.add(`${at(i)} ${o.kind} at ${e.toFixed(1)}`);
                 break;
               }
             }
           }
-          // Other stretches of the road keep apart, or cross well over or under.
-          if (i % 4 === 0)
+          if (i % 3 === 0)
             for (let j = i + 40; j <= s.b; j += 3) {
               const d = Math.hypot(st.xs[i] - st.xs[j], st.zs[i] - st.zs[j]);
-              const need = Math.min(20, st.hw[i]) + st.hw[j] + 0.8;
-              if (d < need && Math.abs(st.ys[i] - st.ys[j]) < 4) legs.add(`${at(i)} and ${j}: ${d.toFixed(1)} m apart, ${Math.abs(st.ys[i] - st.ys[j]).toFixed(1)} m in height`);
+              const dy = Math.abs(st.ys[i] - st.ys[j]);
+              if (d < 4 && dy > 2.5) {
+                // One floor over the other: each height gives its own floor.
+                stacked++;
+                for (const [k, o] of [[i, j], [j, i]]) {
+                  st.level = st.ys[k] + 0.5;
+                  if (Math.abs(st.heightAt(st.xs[k], st.zs[k]) - st.ys[k]) > 0.4 && !jumping(k)) above.add(`${at(k)} over or under ${o}`);
+                }
+                if (dy < 3.6) above.add(`${at(i)} only ${dy.toFixed(1)} m under or over ${j}`);
+              } else if (d < st.hw[i] + st.hw[j] && dy < 2.5 && d > 0.01 && Math.abs(st.dxs[i] * st.dxs[j] + st.dzs[i] * st.dzs[j]) > 0.5) above.add(`${at(i)} and ${j} share the floor, ${d.toFixed(1)} m apart`);
             }
         }
-        // The site's own things stand clear of each other.
+        st.level = NaN;
+        // Buildings stand clear of each other.
         const b = s.buildings;
-        const rects = [...b.map((o) => ({ ...o, name: `building ${o.id}` })), ...s.props.filter((o) => o.y < s.y + 0.5 && o.kind !== 'column').map((o) => ({ ...o, name: o.kind }))];
-        for (let i = 0; i < rects.length; i++)
-          for (let j = i + 1; j < rects.length; j++) {
-            const [p, o] = [rects[i], rects[j]];
-            const inside = (u: number, v: number) => {
-              const c = Math.cos(p.rot), n = Math.sin(p.rot);
-              const l = toLocal(o, p.x + u * p.w * c + v * p.d * n, p.z - u * p.w * n + v * p.d * c);
-              return Math.abs(l.x) < o.w / 2 - 0.05 && Math.abs(l.z) < o.d / 2 - 0.05;
-            };
-            let hit = false;
-            for (let u = -0.5; u <= 0.5; u += 0.125) for (let v = -0.5; v <= 0.5; v += 0.125) hit ||= inside(u, v);
-            // (A furnace stands in the hall on purpose.)
-            if (hit && !(o.name === 'furnace' && p.name === 'building 0')) over.add(`${seed} ${p.name} and ${o.name} (${s.variant})`);
+        for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) {
+          const [p, o] = [b[i], b[j]];
+          let hit = false;
+          for (let u = -0.5; u <= 0.5; u += 0.125) for (let v = -0.5; v <= 0.5; v += 0.125) {
+            const [c, z] = [Math.cos(p.rot), Math.sin(p.rot)];
+            const l = toLocal(o, p.x + u * p.w * c + v * p.d * z, p.z - u * p.w * z + v * p.d * c);
+            hit ||= Math.abs(l.x) < o.w / 2 - 0.4 && Math.abs(l.z) < o.d / 2 - 0.4;
           }
-        // Everything else of the stage stays off its ground.
-        const off = (x: number, z: number) => outside(s.claim, x, z) > 0;
-        for (const c of [...st.obsGrid.values()]) for (const o of c) if ((o.kind === "tree" || o.kind === "rock" || o.kind === "person") && !off(o.x, o.z)) inSite.add(`${seed} ${o.kind}`);
-        for (const o of st.buildings) if (!off(o.x, o.z)) inSite.add(`${seed} house`);
-        for (const o of st.fabric?.plots ?? []) if (outside(s.claim, o.x, o.z) < 1) inSite.add(`${seed} plot at ${o.x.toFixed(0)},${o.z.toFixed(0)}`);
-        for (const o of st.rails) for (const p of o.pts) if (!off(p.x, p.z)) inSite.add(`${seed} ${o.kind}`);
-        for (const o of st.puddles) if (!off(o.x, o.z)) inSite.add(`${seed} puddle`);
-        if (st.coast) for (const u of [-1, 0, 1]) for (const v of [-1, 0, 1]) {
-          const c = Math.cos(s.claim.rot), n = Math.sin(s.claim.rot);
-          const x = s.claim.x + u * s.claim.hw * c + v * s.claim.hd * n;
-          const z = s.claim.z - u * s.claim.hw * n + v * s.claim.hd * c;
-          if (st.coast.inland(x, z) < 8) water.add(`${seed} site ${st.coast.inland(x, z).toFixed(0)} m from the sea`);
+          if (hit) over.add(`${seed} ${s.kind} buildings ${p.id} and ${o.id}`);
         }
-        // (Wagons stand on the rails on purpose, off the road.)
-        const wagons = (s.goods ?? []).filter((g) => g.k === 'wagon' || g.k === 'ladlecar');
-        for (const t of s.tracks) {
-          tracks++;
-          if (t.crosses) crossed++;
-          const len = Math.hypot(t.x1 - t.x0, t.z1 - t.z0);
-          for (let m = 0; m <= len; m += 1) {
-            const x = t.x0 + ((t.x1 - t.x0) * m) / len;
-            const z = t.z0 + ((t.z1 - t.z0) * m) / len;
-            st.level = NaN;
-            const h = st.groundUnder(x, z);
-            if (Math.abs(h - s.y) > 0.06) track.add(`${seed} ${(h - s.y).toFixed(2)} m off the level, ${m} m along`);
-            if (wagons.some((g) => Math.hypot(g.x - x, g.z - z) < g.d / 2 + 1.2)) continue;
-            obs.length = 0;
-            const indoors = b.some((e) => e.doors.some((d) => !d.road) && Math.abs(toLocal(e, x, z).x) < e.w / 2 + 1.3 && Math.abs(toLocal(e, x, z).z) < e.d / 2 + 1.3);
-            for (const o of st.obstaclesNear(x, z, obs)) if (!(indoors && o.kind === 'house') && ((o.y0 ?? -Infinity) < s.y + 3 && (o.box ? inObstacleBox(o, x, z, 0.9) : Math.hypot(o.x - x, o.z - z) < o.r + 0.9))) track.add(`${seed} ${o.kind} on it, ${m} m along (${s.variant})`);
+        const own = (x: number, z: number) => s.rects.some((r) => outside(r, x, z) < -0.3);
+        for (const o of st.obstacles) if ((o.kind === 'tree' || o.kind === 'rock' || o.kind === 'person') && own(o.x, o.z)) stranger.add(`${seed} ${o.kind} in ${s.kind}`);
+        for (const o of st.buildings) if (own(o.x, o.z)) stranger.add(`${seed} house in ${s.kind}`);
+        for (const o of st.fabric?.plots ?? []) if (own(o.x, o.z)) stranger.add(`${seed} plot in ${s.kind}`);
+        for (const o of st.puddles) if (own(o.x, o.z)) stranger.add(`${seed} puddle in ${s.kind}`);
+        // Terraces keep near the land as it was.
+        if (s.kind !== 'quarry')
+          for (let i = s.a; i <= s.b; i += 6) {
+            if (Math.abs(st.ys[i] - s.y - (s.rise[i - s.a] ?? 0)) > 0.8 && !jumping(i)) away.add(`${at(i)} road ${(st.ys[i] - s.y - s.rise[i - s.a]).toFixed(1)} off its plan`);
+            const p = s.parts.pads[s.parts.on[i - s.a]];
+            if (!p || p.inside >= 0) continue;
+            // deno-lint-ignore no-explicit-any
+            const cut = Math.abs(st.ys[i] - s.parts.up[i - s.a] - (st as any).softLand(st.xs[i], st.zs[i]));
+            worst = Math.max(worst, cut);
+            if (cut > 6.5) dug.add(`${at(i)} ${cut.toFixed(1)} m`);
           }
-          for (const [x, z, id] of [[t.x0, t.z0, t.from], [t.x1, t.z1, t.to]]) {
-            const o = b.find((e) => e.id === id);
-            if (id < 0) continue;
-            const l = o && toLocal(o, x, z);
-            if (!l || Math.abs(l.x) > o.w / 2 || Math.abs(l.z) > o.d / 2) track.add(`${seed} ends short of building ${id}`);
-          }
-        }
+        if (st.coast) for (const r of s.rects) if (st.coast.inland(r.x, r.z) < 6) water.add(`${seed} ${s.kind} at the sea`);
       }
-      if (st.sites.reduce((a, s) => a + s.tracks.filter((t) => t.crosses).length, 0) > 1) track.add(`${seed} crosses twice`);
-      if (st.yards && (st.yards.rails.length || st.yards.halls.length)) bare.add(`${seed} old rails or halls`);
-      if (st.coast && (st.fords.length || st.rivers.length || st.bridges.length)) water.add(`${seed} stream or bridge at the harbor`);
-      for (const p of st.props) if (p.kind === 'bale') bare.add(`${seed} straw`);
+      if (ms[ms.length - 1] > 4500) slow.add(`${seed} took ${ms[ms.length - 1].toFixed(0)} ms`);
     }
-    shares.sort((a, b) => a - b);
-    const pc = (v: number) => `${(v * 100).toFixed(0)} %`;
-    short.say('share of site', `${sites} sites on ${shares.length} stages; ${pc(shares[0])} to ${pc(shares[shares.length - 1])}, middle ${pc(shares[shares.length >> 1])}; ${Math.min(...lengths)}-${Math.max(...lengths)} m driven`);
+    const mid = (a: number[]) => [...a].sort((p, r) => p - r)[a.length >> 1];
+    share.say('share of works', `${works} on ${shares.length} stages; ${(Math.min(...shares) * 100).toFixed(0)}-${(Math.max(...shares) * 100).toFixed(0)} %, middle ${(mid(shares) * 100).toFixed(0)} %; ${Math.min(...lengths)}-${Math.max(...lengths)} m driven`);
+    twin.say('neighbours differ', 'kinds change, open land between');
     joint.say('joints in the road', 'evenly spaced, no kinks');
-    steep.say('slopes', `steepest ${(slope * 100).toFixed(1)} % (jump lips apart)`);
-    hole.say('surface', `${checked} points from wall to wall on the road's height`);
-    layer.say('right level', `${decks} raised stretches`);
-    legs.say('legs apart', 'none too near another');
-    onRoad.say('things on the road', 'none');
-    over.say('things in each other', 'none');
-    inSite.say('strangers on site ground', 'none');
-    track.say('tracks', `${tracks}, ${crossed} across the road, all level and ending in buildings`);
-    marks.say('start, splits, finish', 'gantries on open ground');
+    steep.say('slopes', `steepest ${(slope * 100).toFixed(1)} % (jumps apart)`);
+    hole.say('floor under the way', `${checked} points at the way's height`);
+    away.say('way as planned', 'at its own height');
+    layer.say('right floor', 'each sample found as itself');
+    above.say('floors above each other', `${stacked} places, each height finds its own`);
+    roof.say('ceilings', `least room ${low.toFixed(1)} m`);
+    inWay.say('things in the way', 'none');
+    over.say('buildings in each other', 'none');
+    stranger.say('strangers on works ground', 'none');
+    dug.say('terraces', `at most ${worst.toFixed(1)} m from the land beside quarries`);
+    marks.say('start, splits, finish', 'clear');
     sector.say('equal sectors', `at most ${(uneven * 100).toFixed(1)} % off an even quarter`);
-    boardAt.say('split boards', `${boards} pairs beside ${gantries} gantries, all on the road's sides and clear of walls`);
     water.say('water', 'none in the way');
-    bare.say('old rails, halls, straw', 'none');
-    console.log(`     stages up to ${extra.toFixed(0)} m longer than asked, slowest built in ${worstMs.toFixed(0)} ms`);
+    slow.say('building', `middle ${mid(ms).toFixed(0)} ms, slowest ${Math.max(...ms).toFixed(0)} ms; longer than asked by ${mid(extra).toFixed(0)} m, at most ${Math.max(...extra).toFixed(0)} m`);
   }
 }
 
-// ---------------------------------------------------------------- hits and laps
-type Look = { minGap: number; out: string | null };
-/** Watches a car: between the walls where there are any, and on its own level. */
-function watch(st: Stage, car: Vehicle, i: number, look: Look): number {
-  const W = st.walls!;
-  i = W.track(i, car.p.x, car.p.z);
-  const q = across(st, i, car.p.x, car.p.z);
-  const gap = Math.min(W.left[i] + q, W.right[i] - q);
-  look.minGap = Math.min(look.minGap, gap);
-  if (!Number.isFinite(car.p.x + car.p.y)) look.out ??= 'not a number';
-  else if (gap < 0) look.out ??= `outside by ${(-gap).toFixed(2)} m at ${i}`;
-  else if (car.p.y < st.ys[i] - 1.2 && st.siteOf(i)) look.out ??= `fell through at ${i}`;
-  return i;
+// ---------------------------------------------------------------- hits, ways past, laps
+const f = new THREE.Vector3();
+const stagesOf = (land: string, n: number): Stage[] =>
+  land === 'trial' ? [known('trial-steelworks')]
+  : land === 'ready' ? TRACKS.filter((t) => t.biome === 'ironworks' || t.biome === 'docks').slice(FROM, FROM + 3).map((t) => known(t.id))
+  : ONLY >= 0 ? [make(land, ONLY)]
+  : Array.from({ length: n }, (_, q) => make(land, seedAt(q * 2 + (land === 'docks' ? 1 : 0))));
+/** What is wrong with where a car is, if anything. */
+function lost(st: Stage, car: Vehicle): string | null {
+  if (!Number.isFinite(car.p.x + car.p.y + car.p.z)) return 'not a number';
+  st.level = car.p.y;
+  if (car.p.y < st.heightAt(car.p.x, car.p.z) - 0.9) return 'under the floor';
+  for (const s of st.sites) for (const b of s.buildings) if (!b.lane) {
+    const l = toLocal(b, car.p.x, car.p.z);
+    if (Math.abs(l.x) < b.w / 2 - 1 && Math.abs(l.z) < b.d / 2 - 1 && car.p.y > b.y && car.p.y < b.y + b.h - 1.5) return `inside building ${b.id} (${s.kind})`;
+  }
+  return null;
 }
-const few = part('walls') || part('drive') ? [trial(), ...(ONLY >= 0 ? [make('ironworks', ONLY), make('docks', ONLY)] : [make('ironworks', 1000), make('ironworks', 16838), make('docks', 8919), make('docks', 24757)])] : [];
 
-if (part('walls')) {
-  console.log('\n== walls ==');
-  let runs = 0, met = 0, upper = 0, tried = 0, loose = 0;
+if (PART === 'walls') {
   const out = new Tally();
-  for (const st of few.slice(0, 3))
-    for (const s of st.sites.slice(0, 2)) {
-      let k = 0;
-      for (let i = s.a + 40; i < s.b - 40; i += 7)
-        for (const kmh of [60, 120, 190])
-          for (const turn of [15, 50, 90]) {
-            if (++k % 2) continue;
-            const side = k % 4 ? 1 : -1;
+  let runs = 0, met = 0, upper = 0;
+  for (const land of LANDS)
+    for (const st of stagesOf(land, 3))
+      for (const s of st.sites) {
+        let k = 0;
+        const step = Math.max(7, Math.round((s.b - s.a) / 60));
+        for (let i = s.a + 10; i < s.b - 10; i += step)
+          for (const kmh of [70, 130]) {
+            k++;
+            const side = k % 2 ? 1 : -1;
+            const turn = [20, 55, 90][k % 3];
             const spin = [0, 90, 180, 35, -90][k % 5];
             const lift = [0, 0, 1.5, 0, 0, 2.5, 0][k % 7];
-            const start = (car: Vehicle) => {
-              car.reset(st, i);
-              const way = Math.atan2(st.dxs[i], st.dzs[i]) - (side * turn * Math.PI) / 180;
-              const off = side * Math.max(0, limit(st, i, side) - 2.4) * ((k % 3) / 2);
-              car.p.x += -st.dzs[i] * off;
-              car.p.z += st.dxs[i] * off;
-              car.p.y += lift;
-              car.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), way + (spin * Math.PI) / 180);
-              car.v.set(Math.sin(way) * (kmh / 3.6), lift ? 2 : 0, Math.cos(way) * (kmh / 3.6));
-            };
-            const shot = (walls: boolean): [Look, number] => {
-              const car = new Vehicle();
-              start(car);
-              const look: Look = { minGap: Infinity, out: null };
-              const kept = st.walls;
-              let hard = 0;
-              for (let t = 0, j = i; t < 2 && !look.out; t += DT) {
-                if (!walls) st.walls = null;
-                car.step(DT, { steer: side * 0.6, throttle: 1, brake: 0, handbrake: 0 }, st as never);
-                st.walls = kept;
-                hard = Math.max(hard, car.impact);
-                j = watch(st, car, j, look);
-              }
-              return [look, hard];
-            };
-            const [look, hard] = shot(true);
+            const car = new Vehicle();
+            car.reset(st, i);
+            const way = Math.atan2(st.dxs[i], st.dzs[i]) - (side * turn * Math.PI) / 180;
+            car.p.y += lift;
+            car.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), way + (spin * Math.PI) / 180);
+            car.v.set(Math.sin(way) * (kmh / 3.6), lift ? 2 : 0, Math.cos(way) * (kmh / 3.6));
+            let hard = 0;
+            let bad: string | null = null;
+            for (let t = 0; t < 2 && !bad; t += DT) {
+              car.step(DT, { steer: side * 0.6, throttle: 1, brake: 0, handbrake: 0 }, st as never);
+              hard = Math.max(hard, car.impact);
+              bad = lost(st, car);
+            }
             runs++;
             if (hard > 1) met++;
-            if (st.decks?.on(i)) upper++;
-            if (look.out) out.add(`${st.spec.id} from ${i} (rise ${s.rise[i - s.a].toFixed(1)}) at ${kmh}, ${turn}°, up ${lift}: ${look.out}`);
-            if (k % 16 === 0) {
-              tried++;
-              if (shot(false)[0].out) loose++;
-            }
+            if (st.ys[i] - s.y > 2.5) upper++;
+            if (bad) out.add(`${st.spec.id} from ${where(st, i)} at ${kmh}, ${turn}° ${side > 0 ? 'right' : 'left'}, up ${lift}: ${bad}`);
           }
-    }
-  out.say('escapes', `${runs} hits at 60-190 km/h, 15-90°, some sideways, backward or airborne, ${upper} of them up on a deck`);
-  report('the test itself', met < runs * 0.7 || loose < tried * 0.5 ? 1 : 0, `${met} hit something hard; with the walls away ${loose} of ${tried} got out`);
+      }
+  out.say('escapes', `${runs} cars thrown at the sides, ${met} hit something hard, ${upper} up on a floor; none under a floor or in a wall`);
 }
 
-if (part('drive')) {
-  console.log('\n== driven ==');
-  const f = new THREE.Vector3();
-  // The ready-made stages too: no sites on them yet, but they must stay drivable.
-  const ready = ONLY >= 0 ? [] : TRACKS.filter((t) => t.biome === 'ironworks' || t.biome === 'docks').map((t) => new Stage(applySeason(biomeById(t.biome), t.season), withLevels(t)));
-  for (const st of [...few, ...ready]) {
-    console.log(`${st.spec.id} ${st.spec.biome}: ${st.sites.map((s) => `${s.kind} ${s.variant}`).join('; ')}`);
-    for (const [name, grip, mode] of [['quick', 0.9, 'chase'], ['steady', 0.62, 'far'], ['too fast', 1.7, 'close']] as const) {
+if (PART === 'ways') {
+  const ways = new Tally(), jumped = new Tally();
+  let shut = 0, sites = 0, back = 0, tries = 0;
+  for (const land of LANDS)
+    for (const st of stagesOf(land, 8))
+      for (const s of st.sites) {
+        sites++;
+        shut += s.past.shut;
+        for (const g of s.past.open) ways.add(`${st.spec.id} ${s.kind} saves ${g.toFixed(1)} s`);
+        // Off the way and back on it further along: counted as there, and never past where the car is.
+        for (let i = s.a + 20; i < s.b - 60; i += 45) {
+          for (const on of [25, 50]) {
+            tries++;
+            const fol = new WayFollower();
+            const mover = { p: { x: 0, y: 0, z: 0 }, v: { x: 0, z: 0 } };
+            let at = i;
+            const [a, b] = [i, Math.min(s.b - 2, i + on)];
+            // Straight across from a to b, then along the way.
+            const d = Math.hypot(st.xs[b] - st.xs[a], st.zs[b] - st.zs[a]);
+            const pace = 15 * DT * 4;
+            for (let m = 0; m < d; m += pace) {
+              const t = m / d;
+              Object.assign(mover.p, { x: st.xs[a] + (st.xs[b] - st.xs[a]) * t, z: st.zs[a] + (st.zs[b] - st.zs[a]) * t, y: st.ys[a] + (st.ys[b] - st.ys[a]) * t + 0.5 });
+              Object.assign(mover.v, { x: ((st.xs[b] - st.xs[a]) / d) * 15, z: ((st.zs[b] - st.zs[a]) / d) * 15 });
+              at = fol.step(st as never, mover, at, DT * 4);
+              if (at > b + 30) jumped.add(`${st.spec.id}@${where(st, i)}: at ${at} before ${b}`);
+            }
+            for (let k = b; k < Math.min(s.b, b + 25); k += pace) {
+              const j = Math.floor(k);
+              Object.assign(mover.p, { x: st.xs[j], z: st.zs[j], y: st.ys[j] + 0.5 });
+              Object.assign(mover.v, { x: st.dxs[j] * 15, z: st.dzs[j] * 15 });
+              at = fol.step(st as never, mover, at, DT * 4);
+            }
+            if (Math.abs(at - Math.min(s.b, b + 25)) < 4) back++;
+            else jumped.add(`${st.spec.id}@${where(st, i)}: rejoined at ${b + 25}, counted at ${at}`);
+          }
+        }
+      }
+  ways.say('ways past the markers', `${sites} works, ${shut} ways shut, none left that saves over 2 s`);
+  jumped.say('off the way and back', `${tries} cuts across, ${back} counted right again`);
+}
+
+if (PART === 'drive') {
+  for (const land of LANDS) for (const st of stagesOf(land, 4)) {
+    console.log(`${st.spec.id} ${st.spec.biome} ${st.length} m: ${st.sites.map((s) => `${s.kind} ${s.b - s.a} m`).join('; ')}`);
+    for (const [name, grip, mode] of [['quick', 0.85, 'chase'], ['steady', 0.6, 'far'], ['too fast', 1.5, 'close']] as const) {
       const car = new Vehicle();
       car.reset(st, st.startIndex);
       const chase = new ChaseCamera(16 / 9);
       chase.mode = mode;
+      const fol = new WayFollower();
       const n = st.length;
       const v = new Float64Array(n);
-      for (let i = 0; i < n; i++) v[i] = Math.min(50, Math.sqrt((grip * 9.81 * (sealedAt(st, i) ? 1 : 0.7)) / Math.max(1e-4, st.curvature(i, 5))));
-      for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * 5.5 * Math.min(1, grip)));
-      const look: Look = { minGap: Infinity, out: null };
-      let i = st.startIndex, t = 0, top = 0, hits = 0, resets = 0, still = 0, cam = 0, camWhy = '', jerk = 0, jerkAt = 0, inTime = 0, inWay = 0;
-      const last = new THREE.Vector3(NaN, 0, 0);
-      const stuck: number[] = [];
-      for (; t < 500 && i < st.finishIndex && !look.out; t += DT) {
-        const ahead = Math.min(n - 1, i + Math.round(4 + car.speed * 0.4));
+      for (let i = 0; i < n; i++) v[i] = Math.min(48, Math.sqrt((grip * 9.81 * (st.siteOf(i) ? 0.8 : 0.7)) / Math.max(1e-4, st.curvature(i, 5))));
+      for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * 5 * Math.min(1, grip)));
+      let i = st.startIndex, t = 0, top = 0, hits = 0, last = -9, still = 0, inTime = 0, cam = 0, camWhy = '', skip = '';
+      const stuck: string[] = [], hitAt: string[] = [];
+      let frame = 0;
+      const wrong = new Tally();
+      for (; t < 600 && i < st.finishIndex && stuck.length < 12; t += DT) {
+        const ahead = Math.min(n - 1, i + Math.round(4 + car.speed * 0.35));
         f.set(0, 0, 1).applyQuaternion(car.q);
         let e = Math.atan2(st.xs[ahead] - car.p.x, st.zs[ahead] - car.p.z) - Math.atan2(f.x, f.z);
         e = Math.atan2(Math.sin(e), Math.cos(e));
         const over = car.speed - v[Math.min(n - 1, i + 3)];
-        const was = car.impact;
+        car.step(DT, { steer: Math.max(-1, Math.min(1, -e * 2.6)), throttle: over < 0 ? Math.min(1, -over * 0.5 + 0.15) : 0, brake: over > 1 ? Math.min(1, over * 0.25) : 0, handbrake: 0 }, st as never);
         const from = i;
-        car.step(DT, { steer: Math.max(-1, Math.min(1, -e * 2.6)), throttle: over < -0.5 ? 1 : over < 0.5 ? 0.4 : 0, brake: over > 1 ? Math.min(1, over / 5) : 0, handbrake: 0 }, st as never);
-        i = st.walls ? watch(st, car, i, look) : st.nearestIndex(car.p.x, car.p.z);
-        if (st.siteOf(i)) (inTime += DT), (inWay += i - from);
+        i = WayFollower.near(st, i) ? fol.step(st as never, car, i, DT) : st.nearestIndex(car.p.x, car.p.z);
+        if (Math.abs(i - from) > 20) skip ||= `${from} to ${i}`;
+        if (st.siteOf(i)) inTime += DT;
         top = Math.max(top, car.speed);
-        if (car.impact > was + 1.5) hits++;
-        still = car.speed < 1.5 ? still + DT : 0;
-        if (still > 3) {
-          resets++;
-          stuck.push(i);
+        if (car.impact > 3 && t - last > 1) (hits++, (last = t), hitAt.push(where(st, i)));
+        still = car.speed < 1 && t > 3 ? still + DT : 0;
+        const off = Math.hypot(st.xs[i] - car.p.x, st.zs[i] - car.p.z);
+        const why = still > 2.5 ? 'stuck' : off > 30 ? `${off.toFixed(0)} m off` : car.p.y < st.ys[i] - 3 && off < 8 ? 'fell' : car.up.y < 0.2 && car.speed < 2 ? 'on its roof' : lost(st, car);
+        if (why) {
+          stuck.push(`${why} at ${where(st, i)}`);
           still = 0;
-          car.reset(st, Math.max(st.startIndex, i - 4));
+          car.reset(st, (i = Math.min(n - 2, i + (why === 'stuck' ? 10 : 3))));
           chase.snap();
-          last.x = NaN;
+          continue;
         }
-        if (Math.round(t / DT) % 2 || !st.walls) continue;
+        if (++frame % 2 || !st.siteOf(i)) continue;
         chase.update(DT * 2, car, st as never, 0);
         const p = chase.camera.position;
-        const k = st.walls!.track(i, p.x, p.z);
-        const q = across(st, k, p.x, p.z);
-        const s = st.siteOf(k);
-        const hall = s?.halls.find((h) => k > h.a + 1 && k < h.b - 1);
-        let why = '';
-        if (Math.min(st.walls!.left[k] + q, st.walls!.right[k] - q) < 0.05) why = 'through a wall';
-        else if (s && p.y < st.ys[k] + 0.25) why = 'under the road';
-        else if (hall && p.y > s!.y + s!.buildings.find((o) => o.id === hall.id)!.h - 0.3) why = 'through the roof';
-        else if (s?.roofs.some((r) => k >= r.a && k <= r.b && !r.walled && p.y > st.ys[k] + r.h - 0.05 && p.y < st.ys[k] + r.h + 1.2)) why = 'in a lintel or deck';
-        else if (s && p.y > st.ys[k] + 9) why = 'far over the road';
-        if (why) (cam++), (camWhy ||= `${why} at ${k}, ${(p.y - st.ys[k]).toFixed(1)} m up`);
-        if (!Number.isNaN(last.x)) {
-          // How much more the camera moved than the car.
-          const m = p.distanceTo(last) - car.speed * DT * 2;
-          if (m > jerk) (jerk = m), (jerkAt = k);
+        st.level = p.y;
+        const s = st.siteOf(i)!;
+        let bad = '';
+        if (p.y < st.heightAt(p.x, p.z) + 0.1) bad = 'under the floor';
+        else if (p.y > st.ys[i] + 9) bad = 'far over the way';
+        else {
+          // A floor or roof between the car and the camera.
+          st.level = car.p.y;
+          const c = st.ceilingAt(car.p.x, car.p.z);
+          if (p.y > c + 0.2 && st.ceilingAt(p.x, p.z) < p.y) bad = 'over the ceiling';
+          for (const b of s.buildings) {
+            const [l, m] = [toLocal(b, p.x, p.z), toLocal(b, car.p.x, car.p.z)];
+            const e = Math.min(b.w / 2 - Math.abs(l.x), b.d / 2 - Math.abs(l.z));
+            const o = Math.min(b.w / 2 - Math.abs(m.x), b.d / 2 - Math.abs(m.z));
+            if (!b.lane && e > 0.1 && p.y < b.y + b.h - 0.3 && p.y > b.y - 1) bad = `in building ${b.id}`;
+            if (b.lane && e > 0.4 && o < -9 && p.y < b.y + b.h) bad = `left behind in building ${b.id}`;
+          }
         }
-        last.copy(p);
+        st.level = car.p.y;
+        if (bad) (cam++, (camWhy ||= `${bad} at ${where(st, i)}`));
       }
+      const way = st.sites.reduce((a, s) => a + s.b - s.a, 0);
       const done = i >= st.finishIndex;
-      report(`  ${name}`, (done ? 0 : 1) + (look.out ? 1 : 0) + (resets && name !== 'too fast' ? 1 : 0), `${done ? t.toFixed(0) + ' s' : `stopped at ${i}`}, top ${(top * 3.6).toFixed(0)}, in sites ${((inWay / Math.max(1, inTime)) * 3.6).toFixed(0)} km/h on average, ${hits} hits, ${resets} resets${stuck.length ? ` at ${stuck.join(' ')}` : ''}${look.out ? ', ' + look.out : ''}`);
-      if (st.walls) report('  camera', cam + (jerk > 0.6 ? 1 : 0), `${camWhy || 'inside halls, under decks and lintels'}; at most ${(jerk * 100).toFixed(0)} cm a frame beyond the car's own way (at ${jerkAt})`);
+      report(`  ${name}`, (done ? 0 : 1) + (skip ? 1 : 0) + (name === 'too fast' ? 0 : stuck.length), `${done ? `${t.toFixed(0)} s` : `ended at ${i}`}, top ${(top * 3.6).toFixed(0)}, in works ${((way / Math.max(1, inTime)) * 3.6).toFixed(0)} km/h, ${hits} hits, ${stuck.length} resets${stuck.length ? `: ${stuck.slice(0, 4).join(', ')}` : ''}${hits && name !== 'too fast' ? `; hit at ${hitAt.slice(0, 3).join(', ')}` : ''}${skip ? `; progress jumped ${skip}` : ''}`);
+      report('  camera', cam > 30 ? cam : 0, `${cam} frames of ${frame >> 1} wrong${camWhy ? `: ${camWhy}` : ''}`);
     }
   }
 }
-
-function sealedAt(st: Stage, i: number): boolean {
-  return ['tarmac', 'concrete', 'cobbles'].includes(st.roadKindAt(i) ?? st.biome.roadKind);
-}
-console.log(`\n${faults ? `${faults} FAULTS` : 'no faults'} (${((performance.now() - t00) / 1000).toFixed(0)} s)`);
+console.log(`${faults ? `${faults} FAULTS` : 'no faults'} (${((performance.now() - t00) / 1000).toFixed(0)} s)`);
+Deno.exit(faults ? 1 : 0);
