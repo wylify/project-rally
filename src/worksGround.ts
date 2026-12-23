@@ -455,6 +455,7 @@ export class SoftLand {
   /** As `share`, by the ground really built on: which of two works beside each other has the say. */
   near(x: number, z: number): number {
     let d = 60;
+    if (outside(this.claim, x, z) >= d) return 0;
     for (const r of this.rects) if ((x - r.x) ** 2 + (z - r.z) ** 2 < (r.hw + r.hd + d) ** 2) d = Math.min(d, outside(r, x, z));
     return 1 - smoothstep(0, 60, d);
   }

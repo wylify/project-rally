@@ -24,6 +24,9 @@ export function shoreRun(coast: Coast, kind: SiteKind, x: number, z: number, h: 
   const depth = harborDepth(kind);
   if (!depth) return null;
   const { side } = coast;
+  // (A road that has turned about more than once counts on.)
+  const turns = Math.round(h / (2 * Math.PI)) * 2 * Math.PI;
+  h -= turns;
   // The even line that fits the shore along it best.
   const line = (from: number): { g: number; at: (zz: number) => number; off: number } => {
     const n = 16;
@@ -52,20 +55,23 @@ export function shoreRun(coast: Coast, kind: SiteKind, x: number, z: number, h: 
   const arc = (turn: number) => ({ len: Math.max(1, Math.round(Math.abs(turn) * R)), turn });
   let shift = 0;
   let best: ShoreRun | null = null;
+  let ahead = z + 90;
   // (Where it gets to depends on how it goes there: put right once or twice.)
-  for (let pass = 0; pass < 4; pass++) {
-    const guess = line(z + 90);
+  for (let pass = 0; pass < 8; pass++) {
+    const guess = line(ahead);
     let legs: ShoreRun['legs'];
     if (Math.abs(shift) < 6) legs = [arc(guess.g - h), { len: 16, turn: 0 }];
     else {
-      const lean = guess.g + Math.sign(shift) * clamp(Math.abs(shift) / 70, 0.3, 0.75) * side;
+      const lean = guess.g + Math.sign(shift) * clamp(Math.abs(shift) / 80, 0.3, 1.05) * side;
       const by = Math.abs(lean - guess.g);
       // (Its two bends bring it over some of the way by themselves.)
       const along = Math.abs(shift) / Math.sin(by) - 2 * R * Math.tan(by / 2);
+      if (along < 0) continue;
       legs = [arc(lean - h), { len: Math.max(8, Math.round(along)), turn: 0 }, arc(guess.g - lean), { len: 16, turn: 0 }];
     }
     legs = legs.filter((l) => Math.abs(l.turn) > 0.02 || l.turn === 0);
     const e = walk(legs);
+    ahead = e.z;
     const real = line(e.z);
     if (real.off > 95) return null;
     const D = (real.at(e.z + len / 2) - (e.x + Math.tan(guess.g) * (len / 2))) * side * Math.cos(guess.g);
@@ -75,7 +81,7 @@ export function shoreRun(coast: Coast, kind: SiteKind, x: number, z: number, h: 
       break;
     }
     shift += D < lo ? D - lo - 6 : D > hi ? D - hi + 6 : 0;
-    if (Math.abs(shift) > 150) return null;
+    if (Math.abs(shift) > 420) return null;
   }
   return best;
 }

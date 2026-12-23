@@ -858,9 +858,20 @@ export class Past {
   const path: number[] = [best.b];
   for (let i = best.a; i >= 0; i = on[i] >= 0 ? -1 : from[i]) path.push(i);
   const P = path.map((i) => ({ x: x0 + (C[i] % nx) * G, z: z0 + Math.floor(C[i] / nx) * G, y: Y[i], on: on[i] }));
+  const grid = new Map<number, number[]>();
+  way.xs.forEach((x, i) => {
+    const q = Math.floor(x / 9) * 65536 + Math.floor(way.zs[i] / 9);
+    const l = grid.get(q);
+    if (l) l.push(i);
+    else grid.set(q, [i]);
+  });
   const edge = (x: number, z: number, y: number): number => {
+    // (Only asked whether it is within half a metre: the squares round about hold every sample that could be.)
     let d = Infinity;
-    for (let i = 0; i < way.xs.length; i++) if (Math.abs(ys[i] - y) < 2.2) d = Math.min(d, Math.hypot(way.xs[i] - x, way.zs[i] - z) - way.hw[i]);
+    const [cx, cz] = [Math.floor(x / 9), Math.floor(z / 9)];
+    for (let a = cx - 1; a <= cx + 1; a++)
+      for (let b = cz - 1; b <= cz + 1; b++)
+        for (const i of grid.get(a * 65536 + b) ?? NONE) if (Math.abs(ys[i] - y) < 2.2) d = Math.min(d, Math.hypot(way.xs[i] - x, way.zs[i] - z) - way.hw[i]);
     return d;
   };
   // The narrowest spot on it that lies off the marked way.
