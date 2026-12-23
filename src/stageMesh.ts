@@ -981,11 +981,13 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         out.lerp(tmpBed.copy(mixed).multiplyScalar(0.86 + fbm(x / 4, y / 1.4 + z / 6, b.seed + 67, 2) * 0.36), face);
         // (Rubble darkens the foot of a face, damp the lowest ground.)
         if (curv < 0) out.multiplyScalar(1 - 0.16 * smoothstep(0, 0.12, -curv));
-        if (b.groundKind === 'snow') out.lerp(white, (1 - face) * 0.72);
         out.lerp(q.way, smoothstep(hw + 2.5, hw + 0.3, d) * (1 - face) * 0.55);
         stoneTint ??= groundTint(ground.map);
         out.setRGB(out.r / stoneTint.r, out.g / stoneTint.g, out.b / stoneTint.b);
-        return [face, (1 - face) * 0.95];
+        // (Snow on the benches is the land's own, trodden and blown thin.)
+        const snow = b.groundKind === 'snow' ? (1 - face) * smoothstep(hw + 0.5, hw + 4, d) * (0.62 + fbm(x / 15, z / 15, b.seed + 69, 2) * 0.4) : 0;
+        if (snow > 0) out.lerp(white, Math.min(1, snow)).multiplyScalar(1 - snow * 0.12);
+        return [face, (1 - face) * (0.95 - Math.max(0, snow) * 0.75)];
       }
       const k = siteDirt(stage, x, z);
       if (k > 0) {
