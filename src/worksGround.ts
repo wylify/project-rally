@@ -8,6 +8,7 @@ import type { SiteGood } from './siteYard';
 import type { SiteArea, SiteBuilding, SiteLoose, SiteMachine, SiteMarker, SiteSpiral, SiteStep, FloorKind } from './siteTypes';
 import { eased } from './worksLay';
 import type { Floor, On, Pad } from './worksLay';
+import type { PitField } from './worksPit';
 
 /** Everything of a works, heights still over the ground of the pad `p` it stands on. */
 export interface Parts {
@@ -35,11 +36,13 @@ export interface Parts {
 
 /** Steepest a sloping lane between two terraces gets, on average. */
 const GRADE = 0.085;
+/** ...and on a hill. */
+export const HILL_GRADE = 0.105;
 /** How far a terrace lies from the land at most, where it can be helped (m). */
 const DIG = 5;
 
 /** The height of each terrace on land `h(x, z)`. */
-export function terraceHeights(s: Pick<Parts, 'pads' | 'terraces' | 'ties' | 'digs'>, land: (x: number, z: number) => number, lowest = -Infinity): number[] {
+export function terraceHeights(s: Pick<Parts, 'pads' | 'terraces' | 'ties' | 'digs'>, land: (x: number, z: number) => number, lowest = -Infinity, steep = GRADE): number[] {
   const n = s.terraces;
   // Terraces tied to each other move as one, each a fixed way over the first.
   const root = Array.from({ length: n }, (_, i) => i);
@@ -81,7 +84,7 @@ export function terraceHeights(s: Pick<Parts, 'pads' | 'terraces' | 'ties' | 'di
     size[g] += area;
   }
   const h = want.map((w, i) => (size[i] ? w / size[i] : 0));
-  const links = s.pads.filter((p) => p.a !== p.b).map((p) => ({ a: find(p.a), b: find(p.b), oa: over[p.a], ob: over[p.b], most: GRADE * p.hd * 2 })).filter((l) => l.a !== l.b);
+  const links = s.pads.filter((p) => p.a !== p.b).map((p) => ({ a: find(p.a), b: find(p.b), oa: over[p.a], ob: over[p.b], most: steep * p.hd * 2 })).filter((l) => l.a !== l.b);
   // (A terrace with no ground of its own goes by its neighbour.)
   for (const l of links) {
     if (!size[l.a]) h[l.a] = h[l.b] + l.ob - l.oa;
@@ -155,7 +158,7 @@ export function lift(s: Parts, H: readonly number[]): Lifted {
   const steps = s.steps.map((t): SiteStep => {
     const [a, b] = [t.pts[0], t.pts[t.pts.length - 1]];
     const [y0, y1] = [at(t.p, a[0], a[1]), at(t.p, b[0], b[1])];
-    return { pts: t.pts, kind: t.kind, top: [t.top[0] + y0, t.top[1] + y1], foot: [t.foot[0] + y0, t.foot[1] + y1] };
+    return { pts: t.pts, kind: t.kind, ...(t.low ? { low: t.low } : {}), top: [t.top[0] + y0, t.top[1] + y1], foot: [t.foot[0] + y0, t.foot[1] + y1] };
   });
   // Between two terraces: the higher one's edge.
   for (const m of s.seams) {
@@ -217,9 +220,8 @@ export function moveParts(s: Parts, f: { x: number; z: number; rot: number }): P
 // ---------------------------------------------------------------- the land round it
 /** Terrain cells (stage.ts). */
 const CELL = 2.5;
-/** How wide the sloping side of a pit is, and how far round it the land stands up to its brim (m). */
-const PIT_SIDE = 5;
-const BRIM = 42;
+/** How far round its yards the land eases to them where a quarry shapes it (m). */
+const PIT_SIDE = 14;
 /** The furthest corner of a terrain triangle from a point in it, and a little. */
 const NEAR = CELL * 1.42;
 
@@ -227,23 +229,16 @@ const NEAR = CELL * 1.42;
 export class WorksLand {
   private readonly rims: number[];
   readonly reach: number;
-  /** The height a pit is dug from, and the grounds down in it. */
-  private readonly brim: number;
-  private readonly pits: Pad[];
   readonly mid: { x: number; z: number; r: number };
   /** Ground floors by cell. */
   private readonly grid = new Map<number, number[]>();
 
-  constructor(private readonly pads: readonly Pad[], private readonly H: readonly number[], private readonly areas: readonly SiteArea[], land: (x: number, z: number) => number) {
+  constructor(private readonly pads: readonly Pad[], private readonly H: readonly number[], private readonly areas: readonly SiteArea[], land: (x: number, z: number) => number, private readonly pit: { field: PitField; y: number } | null = null) {
     let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
-    const dug = pads.some((p) => p.rim > 0);
-    this.brim = H[pads[0]?.a] ?? 0;
-    this.pits = pads.filter((p) => dug && Math.min(H[p.a], H[p.b]) < this.brim - 1.6);
     this.rims = pads.map((p) => {
       const r = Math.hypot(p.hw, p.hd);
       [x0, x1, z0, z1] = [Math.min(x0, p.x - r), Math.max(x1, p.x + r), Math.min(z0, p.z - r), Math.max(z1, p.z + r)];
-      // (Down in the pit all of it has steep sides.)
-      if (p.rim || (dug && H[p.a] < this.brim - 1.6)) return PIT_SIDE;
+      if (pit) return PIT_SIDE;
       let most = 0;
       for (const u of [-1, 0, 1]) for (const v of [-1, 0, 1]) {
         const q = toWorldAt(p, u * p.hw, v * p.hd);
@@ -251,10 +246,14 @@ export class WorksLand {
       }
       return clamp(most * 3, 18, 90);
     });
-    this.reach = Math.max(...this.rims, this.pits.length ? BRIM : 0);
+    this.reach = Math.max(...this.rims);
+    if (pit) {
+      const f = pit.field;
+      [x0, x1, z0, z1] = [Math.min(x0, f.x0), Math.max(x1, f.x0 + f.nx * CELL), Math.min(z0, f.z0), Math.max(z1, f.z0 + f.nz * CELL)];
+    }
     this.mid = { x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + this.reach };
     areas.forEach((a, k) => {
-      if ((a.level ?? 0) > 0) return;
+      if (a.level) return;
       const xs = a.poly.map((q) => q[0]);
       const zs = a.poly.map((q) => q[1]);
       for (let i = Math.floor((Math.min(...xs) - NEAR) / 10); i <= Math.floor((Math.max(...xs) + NEAR) / 10); i++)
@@ -270,12 +269,9 @@ export class WorksLand {
   /** The land `h` at (x, z) brought to the terraces' heights. */
   ground(x: number, z: number, h: number): number {
     if ((x - this.mid.x) ** 2 + (z - this.mid.z) ** 2 > this.mid.r ** 2) return h;
-    // Round a pit the land stands as high as where the way came in, or higher.
-    if (this.pits.length) {
-      let d = BRIM;
-      for (const p of this.pits) if ((x - p.x) ** 2 + (z - p.z) ** 2 < (p.hw + p.hd + d) ** 2) d = Math.min(d, outside(p, x, z));
-      const top = this.brim + 1.3 * Math.sin(x * 0.071 + z * 0.043) * Math.sin(z * 0.067 - x * 0.029);
-      if (d < BRIM && h < top) h += (top - h) * (1 - smoothstep(16, BRIM, d));
+    if (this.pit) {
+      const y = this.pit.field.at(x, z);
+      if (y === y) h = this.pit.y + y;
     }
     let sum = 0;
     let k = 0;
@@ -297,7 +293,7 @@ export class WorksLand {
     return k ? h + (sum / k - h) * most : h;
   }
 
-  /** The highest a corner of the terrain at (x, z) may be to stay under the works' floors; Infinity away from them. */
+  /** The highest a corner of the terrain at (x, z) may be to stay under the works' floors on the ground; Infinity away from them. */
   under(x: number, z: number): number {
     let y = Infinity;
     for (const k of this.grid.get(Math.floor(x / 10) * 65536 + Math.floor(z / 10)) ?? []) {
@@ -340,6 +336,77 @@ const LEAN = 0.028;
 /** What that slope comes to at most from the middle of a works to its corner (m). */
 const RISE = 3.4;
 
+/** How a hilly works lies: on the side of a hill, across a valley or a ridge, in a hollow or on a hill of its own; and the rock face it may stand under. */
+export interface Relief {
+  form: 'slope' | 'valley' | 'ridge' | 'hollow' | 'hill';
+  /** Height over the middle's, at a place on the map. */
+  at(x: number, z: number): number;
+  /** Highest terrace over the lowest (m). */
+  range: number;
+}
+/** No terrace of a hilly works is cut in or built up by more (m). */
+const CUT = 4.4;
+
+/**
+ * The hills that suit a works' terraces: many are held against them, and one of
+ * the best is taken. So what climbs climbs a hill, and what goes down and up
+ * again crosses a valley. Null: laid out too level for any.
+ */
+export function reliefFor(s: Pick<Parts, 'pads' | 'terraces' | 'ties' | 'digs'>, claim: SiteRect, r: () => number): Relief | null {
+  if (s.terraces < 2) return null;
+  const reach = Math.hypot(claim.hw, claim.hd);
+  const found: { it: Relief; score: number }[] = [];
+  // (The land goes on beyond the works for a while, then runs out.)
+  const [mx, mz] = [claim.hw + 30, claim.hd + 30];
+  for (let t = 0; t < 26; t++) {
+    const a = r() * Math.PI * 2;
+    const form = (['slope', 'slope', 'valley', 'ridge', 'hollow', 'hill'] as const)[Math.floor(r() * 6)];
+    const [ux, uz] = [Math.sin(a), Math.cos(a)];
+    const off = (r() - 0.5) * reach * 0.7;
+    const wave = r() * 6.3;
+    const shape = (g: number) => (x: number, z: number): number => {
+      const q = toLocal(claim, x, z);
+      const [lx, lz] = [clamp(q.x, -mx, mx), clamp(q.z, -mz, mz)];
+      const along = lx * ux + lz * uz;
+      const across = lx * uz - lz * ux;
+      // (Never quite even: spurs and dips across the slope.)
+      const rough = Math.sin(across / 47 + wave) * Math.min(1.5, g * 16) + Math.sin(along / 38 + wave * 2) * Math.min(0.8, g * 8);
+      const round = (v: number) => Math.sqrt(v * v + 400) - 20;
+      if (form === 'slope') return along * g + rough;
+      if (form === 'valley') return round(along - off) * g + rough;
+      if (form === 'ridge') return -round(along - off) * g + rough;
+      return round(Math.hypot(along - off, across * 0.8)) * (form === 'hollow' ? g : -g) + rough;
+    };
+    for (const g of [0.13, 0.105, 0.085, 0.068, 0.05, 0.036]) {
+      const at = shape(g);
+      const H = terraceHeights(s, at, -Infinity, HILL_GRADE);
+      let most = 0;
+      for (const p of s.pads) {
+        for (const u of [-1, 0, 1]) for (const v of [-1, 0, 1]) {
+          const q = toWorldAt(p, u * p.hw, v * p.hd);
+          most = Math.max(most, Math.abs(at(q.x, q.z) - padY(p, H, q.x, q.z)));
+        }
+        if (most > CUT) break;
+      }
+      if (most > CUT) continue;
+      const range = Math.max(...H) - Math.min(...H);
+      found.push({ it: { form, at, range }, score: range * (form === 'slope' ? 0.8 : 1) - most * 0.4 + r() * 3 });
+      break;
+    }
+  }
+  found.sort((p, q) => q.score - p.score);
+  return found[0]?.it ?? null;
+}
+
+/** A rock face behind a works: which way it lies from the middle, how high, and how far off its foot is there (m) across that way. */
+export interface Cliff {
+  ux: number;
+  uz: number;
+  h: number;
+  half: number;
+  foot: (across: number) => number;
+}
+
 /** The land round one works made gentle: hills stay about it, not under it. */
 export class SoftLand {
   private readonly y: number;
@@ -349,8 +416,11 @@ export class SoftLand {
   private readonly reach: number;
   /** Moved up or down as a whole with its works (m). */
   shift = 0;
+  cliff: Cliff | null = null;
+  private readonly lowest: number;
 
-  constructor(private readonly claim: SiteRect, private readonly rects: readonly SiteRect[], land: (x: number, z: number) => number, lowest: number) {
+  constructor(private readonly claim: SiteRect, private readonly rects: readonly SiteRect[], land: (x: number, z: number) => number, lowest: number, private readonly relief: Relief | null = null) {
+    this.lowest = lowest;
     const pts: [number, number, number][] = [];
     for (let u = -1; u <= 1; u += 0.2) for (let v = -1; v <= 1; v += 0.2) {
       const p = toWorldAt(claim, u * claim.hw, v * claim.hd);
@@ -368,10 +438,18 @@ export class SoftLand {
     if (g > lean) [gx, gz] = [(gx * lean) / g, (gz * lean) / g];
     this.y = Math.max(mean, lowest);
     [this.gx, this.gz] = [gx, gz];
+    if (relief) this.gx = this.gz = 0;
     let most = 0;
-    for (const [x, z, h] of pts) most = Math.max(most, Math.abs(h - mean - gx * x - gz * z));
+    for (const [x, z, h] of pts) most = Math.max(most, Math.abs(h - this.level(x + claim.x, z + claim.z)));
     this.keep = Math.min(1, ROUGH / Math.max(0.1, most));
-    this.reach = clamp(most * 6, 60, 340);
+    this.reach = clamp(most * (relief ? 9 : 6), relief ? 130 : 60, 340);
+  }
+
+  /** The even ground of it at (x, z). */
+  private level(x: number, z: number): number {
+    const c = this.claim;
+    const y = this.y + this.gx * (x - c.x) + this.gz * (z - c.z);
+    return this.relief ? Math.max(this.lowest - this.shift, y + this.relief.at(x, z)) : y;
   }
 
   /** As `share`, by the ground really built on: which of two works beside each other has the say. */
@@ -386,10 +464,19 @@ export class SoftLand {
   share(x: number, z: number, h: number): number {
     const c = this.claim;
     if ((x - c.x) ** 2 + (z - c.z) ** 2 > (c.hw + c.hd + this.reach) ** 2) return 0;
-    const w = 1 - smoothstep(8, this.reach, outside(c, x, z));
-    const flat = this.y + this.gx * (x - c.x) + this.gz * (z - c.z);
+    const w = 1 - smoothstep(this.relief ? 30 : 8, this.reach, outside(c, x, z));
+    const flat = this.level(x, z);
     // (Never more than that, whatever is done to the land later: fitted to the road, climbs, peaks.)
-    this.want = flat + clamp((h - flat) * this.keep, -ROUGH, ROUGH) + this.shift;
+    const rough = this.relief ? 0.8 : ROUGH;
+    this.want = flat + clamp((h - flat) * this.keep, -rough, rough) + this.shift;
+    const k = this.cliff;
+    if (k) {
+      const [dx, dz] = [x - c.x, z - c.z];
+      const across = dx * k.uz - dz * k.ux;
+      const d = dx * k.ux + dz * k.uz - k.foot(across);
+      // (Up in two steps, and gently down again behind.)
+      if (d > 0 && Math.abs(across) < k.half) this.want += k.h * smoothstep(k.half, k.half * 0.62, Math.abs(across)) * (0.55 * smoothstep(0, k.h * 0.5, d) + 0.45 * smoothstep(k.h * 0.7, k.h * 1.2, d)) * smoothstep(260, 90, d);
+    }
     return w;
   }
 }

@@ -68,7 +68,7 @@ function spaced(pts: P3[], step: number, ends = true): { p: P3; rot: number }[] 
 }
 
 /** What a marker is made of. */
-export function markerPieces(m: SiteMarker, style: { care: number; seed: number }, index: number): { pieces: WorksPiece[]; tapes: TapeRun[] } {
+export function markerPieces(m: SiteMarker, style: { care: number; seed: number; stone?: number }, index: number): { pieces: WorksPiece[]; tapes: TapeRun[] } {
   const pieces: WorksPiece[] = [];
   const tapes: TapeRun[] = [];
   const r = stream(style.seed * 31 + index, 0x3d29);
@@ -111,6 +111,15 @@ export function markerPieces(m: SiteMarker, style: { care: number; seed: number 
       break;
     case 'tires':
       for (let i = 1; i < m.pts.length; i++) spaced([m.pts[i - 1], m.pts[i]], 0.7, false).forEach((q, k) => put('tires', q.p, r() * 3, 0.68, 0.84, 0.68, Math.floor(k / 2) % 2 ? c1 : c0, loose('worksPlastic')));
+      break;
+    case 'berm':
+      // A bank of rubble thrown up along an edge, piece on to piece. (`seed`: how much it climbs over its length.)
+      for (let i = 1; i < m.pts.length; i++) {
+        const [a, b] = [m.pts[i - 1], m.pts[i]];
+        const L = Math.hypot(b[0] - a[0], b[2] - a[2]);
+        const n = Math.max(1, Math.round(L / 3.2));
+        for (const q of spaced([a, b], L / n, false)) pieces.push({ k: 'berm', x: q.p[0], y: q.p[1], z: q.p[2], rot: q.rot + Math.PI / 2, w: L / n + 0.3, h: 1.05, d: 2.3, hex: style.stone ?? 0xa89a84, seed: Math.round(((b[1] - a[1]) / n) * 1000) });
+      }
       break;
     case 'board': {
       const [a, b] = [m.pts[0], m.pts[m.pts.length - 1]];
@@ -198,7 +207,7 @@ export function loosePieces(l: SiteLoose): WorksPiece[] {
 /** The car's obstacles among them: one box a stretch, in the works' frame. */
 export function markerSolids(m: SiteMarker): SiteSolid[] {
   if (!m.solid) return [];
-  const [half, h] = ({ concrete: [0.3, 0.92], rail: [0.14, 0.84], tires: [0.36, 0.84], plastic: [0.23, 0.95], board: [0.2, 1.7], cones: [0.2, 0.7], tape: [0.05, 1] } as const)[m.kind];
+  const [half, h] = ({ concrete: [0.3, 0.92], rail: [0.14, 0.84], tires: [0.36, 0.84], plastic: [0.23, 0.95], board: [0.2, 1.7], cones: [0.2, 0.7], tape: [0.05, 1], berm: [0.55, 0.95] } as const)[m.kind];
   const out: SiteSolid[] = [];
   for (let i = 1; i < m.pts.length; i++) {
     const [a, b] = [m.pts[i - 1], m.pts[i]];
@@ -222,6 +231,12 @@ const cone = (sk: Skin, hex: number, h: number, r = 0.15) => {
   sk.set(ST.PANEL, 0x26282a).box(0, 0.03, 0, 0.42, 0.06, 0.42);
   const bands = [[0.06, 0.4, hex], [0.4, 0.62, 0xf0f0ec], [0.62, 1, hex]];
   for (const [a, b, c] of bands) sk.set(ST.PANEL, c).tube([0, a * h, 0], [0, b * h, 0], r * (1.06 - a * 0.85), r * (1.06 - b * 0.85), 7, b === 1 ? 1 : 0);
+};
+
+/** A steady random number (0-1) for a spot. */
+const hashOf = (x: number, z: number): number => {
+  const q = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return q - Math.floor(q);
 };
 
 const PIECES: Record<string, Draw> = {
@@ -292,6 +307,22 @@ const PIECES: Record<string, Draw> = {
     // A red eye every length.
     sk.set(ST.PANEL, 0xe04a30);
     for (const s of [-1, 1]) sk.box(0, 0.6, s * 0.07, 0.12, 0.08, 0.03, 0);
+  },
+  berm(sk, _d, p) {
+    const dy = p.seed / 1000;
+    const w = p.w / 2;
+    const h = hashOf(p.x, p.z);
+    const [t0, t1] = [p.h * (0.82 + hashOf(p.x + 1, p.z) * 0.36), p.h * (0.82 + h * 0.36)];
+    const c = (x: number, y: number, z: number): V => [x, y - (dy * x) / (2 * w), z];
+    const [m0, m1] = [(h - 0.5) * 0.4, (hashOf(p.x, p.z + 1) - 0.5) * 0.4];
+    for (const s of [-1, 1]) {
+      const [a, b] = [(p.d / 2) * s, (p.d / 2) * s * (0.86 + h * 0.2)];
+      sk.set(ST.RUBBLE, shade(p.hex, (s > 0 ? 0.9 : 0.8) + h * 0.26));
+      sk.poly([c(-w, -0.25, a), c(w, -0.25, b), c(w, t1, m1)], [0, 0.8, s]);
+      sk.poly([c(-w, -0.25, a), c(w, t1, m1), c(-w, t0, m0)], [0, 0.8, s]);
+    }
+    // A stone or two on it.
+    if (h > 0.45) sk.set(ST.RUBBLE, shade(p.hex, 0.66 + h * 0.34)).box((h - 0.7) * w * 2, p.h * 0.55, (h - 0.6) * 1.6, 0.5 + h * 0.5, 0.5 + h * 0.3, 0.5 + h * 0.3, 8);
   },
   tires(sk, _d, p, r) {
     for (let k = 0; k < 3; k++) {
@@ -381,7 +412,7 @@ PIECES.railing = (sk, _d, p) => {
 
 /** The same from afar: a box or two of its colour. */
 export function drawFar(sk: Skin, p: WorksPiece): void {
-  const hex = { concrete: p.hex || 0xaaa69a, rail: 0xa8aeae, tires: 0x343436, board: p.hex, cone: 0xe85a1c }[p.k] ?? p.hex;
+  const hex = { concrete: p.hex || 0xaaa69a, rail: 0xa8aeae, tires: 0x343436, board: p.hex, cone: 0xe85a1c, berm: shade(p.hex, 0.95) }[p.k] ?? p.hex;
   const y = p.k === 'rail' || p.k === 'railing' || p.k === 'board' ? p.h * 0.5 : 0;
   sk.at(p.x, p.y, p.z, p.rot);
   sk.set(ST.PANEL, hex).box(0, (p.h + y) / 2, 0, p.w, p.h - y, p.k === 'concrete' ? 0.3 : p.d * 0.8, y ? 0 : 8);

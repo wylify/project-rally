@@ -17,6 +17,8 @@ import type { FloorKind, SiteBuilding } from './siteTypes';
 
 /** One storey up (m): room to drive under, floor included. */
 export const STOREY = 5.8;
+/** Half the width of a sunken lane between its walls (m). */
+export const LANE = 4.6;
 /** A deck's structure (m). */
 const THICK = 0.55;
 
@@ -436,6 +438,34 @@ function grade(L: Lay): boolean {
   return L.exit(0, len);
 }
 
+/** A street up (or down) the hill, houses beside it on terraces of their own, one above the other. */
+function terraces(L: Lay): boolean {
+  const hw = wide(L, 4.1);
+  const half = hw + 1.6;
+  const len = L.n(66, 98);
+  const out = half + L.n(10, 14);
+  if (!L.claim(-out, 0, out, len, -8, 12, true)) return false;
+  const kind = yard(L);
+  const from = L.cur.terrace;
+  const road = L.slope(-half, 0, half, len, kind);
+  const to = L.cur.terrace;
+  for (const s of [-1, 1]) {
+    // (Not opposite each other: one side changes level further up.)
+    const mid = len * L.n(0.4, 0.6);
+    for (const [a, b, t] of [[0, mid, from], [mid, len, to]] as const) {
+      L.cur.terrace = t;
+      L.pad(s < 0 ? -out : half, a, s < 0 ? -half : out, b, kind);
+      fill(L, s * (half + 1.3), a + 1.5, s * (out - 0.4), b - 1.5, L.r() < 0.75 ? 'house' : undefined);
+    }
+  }
+  L.cur.terrace = to;
+  L.on = road;
+  L.to(0, 3, 16, { hw });
+  const s = L.r() < 0.5 ? 1 : -1;
+  if (L.r() < 0.5) L.to(s * 1.2, len * 0.35, 40).to(-s * 1.2, len * 0.65, 40);
+  return L.exit(0, len);
+}
+
 /** Up over the crest of a slag heap and down its other side. */
 function crest(L: Lay): boolean {
   const H = L.n(2.4, 3.8);
@@ -544,21 +574,18 @@ function dockRow(L: Lay): boolean {
   return L.exit(0, len);
 }
 
-/** A long lane, all but straight: `avenue` between the works' houses, `stacks` between what lies in store, `bench` along the foot of a rock face. */
-function speedway(L: Lay, how: 'avenue' | 'stacks' | 'bench'): boolean {
+/** A long lane, all but straight: `avenue` between the works' houses, `stacks` between what lies in store. */
+function speedway(L: Lay, how: 'avenue' | 'stacks'): boolean {
   const hw = wide(L, 5.4);
   const len = L.n(178, 250);
-  const half = hw + (how === 'bench' ? 4 : 3.2);
-  const D = how === 'avenue' ? L.n(13, 22) : how === 'stacks' ? L.n(9, 14) : 0;
-  const pit = how === 'bench';
-  if (pit && L.depth > -4) return false;
-  if (!L.claim(-half - D, 0, half + D, len, pit ? -16 : -0.6, pit ? 10 : 16, pit)) return false;
-  if (pit) L.pad(-half, 0, half, len, pick(['gravel', 'dirt', 'sand'], L.r()), { rim: 11 });
-  else L.pad(-half - (how === 'stacks' ? D : 0), 0, half + (how === 'stacks' ? D : 0), len, yard(L));
+  const half = hw + 3.2;
+  const D = how === 'avenue' ? L.n(13, 22) : L.n(9, 14);
+  if (!L.claim(-half - D, 0, half + D, len, -0.6, 16)) return false;
+  L.pad(-half - (how === 'stacks' ? D : 0), 0, half + (how === 'stacks' ? D : 0), len, yard(L));
   // Never quite straight: a long bow to one side and back, taken without lifting.
   const s = L.r() < 0.5 ? 1 : -1;
   const bow = L.n(2, 3) * s;
-  L.call('narrows', how === 'avenue' ? 'WORKS AVENUE, FLAT OUT' : how === 'stacks' ? 'LONG LANE, FLAT OUT' : 'ALONG ROCK FACE, FLAT OUT', 10, 60);
+  L.call('narrows', how === 'avenue' ? 'WORKS AVENUE, FLAT OUT' : 'LONG LANE, FLAT OUT', 10, 60);
   L.to(0, 4, 60, { hw }).to(bow, len * 0.36, 420).to(bow, len * 0.62, 420).to(0, len - 5, 60);
   if (how === 'avenue') {
     for (const sd of [-1, 1]) {
@@ -575,7 +602,7 @@ function speedway(L: Lay, how: 'avenue' | 'stacks' | 'bench'): boolean {
     // Pipes and belts cross overhead, lamps stand along it.
     for (let v = L.n(24, 40); v < len - 20; v += L.n(44, 70)) L.prop('pipe', 0, v, half * 2, 1.8, 2, { y: L.n(6, 7) });
     for (let v = 14, k = 0; v < len - 10; v += 34, k++) L.good('mast', (k % 2 ? 1 : -1) * (half - 0.9), v, 0.5, 9, 0.5, k % 2 ? Math.PI / 2 : -Math.PI / 2);
-  } else if (how === 'stacks') {
+  } else {
     const k = L.k.kind === 'warehouse' ? 'containers' : L.k.kind === 'scrapyard' ? 'scrap' : L.k.kind === 'steelworks' ? pick(['slabs', 'beams', 'tubes'], L.r()) : pick(['pallets', 'heap'], L.r());
     for (const sd of [-1, 1])
       for (let v = 3; v < len - 14; ) {
@@ -584,12 +611,6 @@ function speedway(L: Lay, how: 'avenue' | 'stacks' | 'bench'): boolean {
         v = e + L.n(1.5, 5);
       }
     for (let v = 18, q = 0; v < len - 10; v += 40, q++) L.good('mast', (q % 2 ? 1 : -1) * (half - 0.7), v, 0.5, 9, 0.5, q % 2 ? Math.PI / 2 : -Math.PI / 2);
-  } else {
-    // Boulders come down off the face, and what is loaded there.
-    for (let v = 12; v < len - 10; v += L.n(18, 34)) {
-      const sd = L.r() < 0.7 ? -s : s;
-      L.prop('heap', sd * (half - 1.4) - (sd * 0), v, L.n(2.2, 3.4), L.n(2.2, 3.4), L.n(1, 1.9));
-    }
   }
   return L.exit(0, len);
 }
@@ -1267,11 +1288,13 @@ function under(L: Lay, how: 'cutting' | 'basement' | 'tunnel'): boolean {
   const H = how === 'cutting' ? L.n(3.6, 4.4) : 5;
   const run = H / 0.135;
   const flat = how === 'cutting' ? L.n(12, 24) : how === 'basement' ? L.n(40, 66) : L.n(44, 90);
-  const half = how === 'basement' ? 6.5 : 4.6;
-  const len = 4 + run + flat + run + 4;
+  const half = LANE;
+  /** Level ground before the ramp: room for rails that lead a car on it. */
+  const v0 = 9;
+  const len = v0 + run + flat + run + 4;
   const rim = 4.6;
-  const lane = 4.6;
-  const [v1, v2] = [4 + run, 4 + run + flat];
+  const lane = LANE;
+  const [v1, v2] = [v0 + run, v0 + run + flat];
   const kind = yard(L);
   if (!L.claim(-lane - rim, 0, lane + rim, v1, -H - 0.6, 5.2) || !L.claim(-lane - rim, v2, lane + rim, len, -H - 0.6, 5.2)) return false;
   const deep: FloorKind = how === 'cutting' ? kind : pick(['slab', 'broken', 'slab', 'cinder'], L.r());
@@ -1293,12 +1316,12 @@ function under(L: Lay, how: 'cutting' | 'basement' | 'tunnel'): boolean {
   const sides = (a: number, b: number) => {
     for (const s of [-1, 1]) L.floorAt(L.rect(s * lane, a, s * (lane + rim), b), 0, kind, -1, 0);
   };
-  L.floorAt(L.rect(-lane, 0, lane, 4), 0, kind, -1, 0);
+  L.floorAt(L.rect(-lane, 0, lane, v0), 0, kind, -1, 0);
   L.floorAt(L.rect(-lane, len - 4, lane, len), 0, kind, -1, 0);
   sides(0, v1);
   sides(v2, len);
   L.call('ramp', text, 14, len);
-  L.ramp(-lane, 4, lane, v1, 0, -H, deep);
+  L.ramp(-lane, v0, lane, v1, 0, -H, deep);
   L.ramp(-lane, v2, lane, len - 4, -H, 0, deep);
   let inside = -1;
   if (how === 'basement') {
@@ -1319,18 +1342,25 @@ function under(L: Lay, how: 'cutting' | 'basement' | 'tunnel'): boolean {
   // (A basement is as wide as its house: its own walls hold the ground back.)
   const deepW = how === 'basement' ? W / 2 : half;
   L.floorAt(L.rect(-deepW, v1, deepW, v2), -H, deep, inside === -2 ? -1 : inside, -1);
-  // Its walls, from the floor up to the ground and a rail on top where it is open.
+  // Its walls, from the floor up to the ground and a rail on top where it is open: right on the edge. (Any shelf between them,
+  // and a car along the side rides up on it with two wheels while the ramp goes down under the others.)
+  const edge = lane - 0.14;
   const w = how === 'cutting' ? H : H - 0.3;
   for (const s of [-1, 1]) {
-    L.wall(EASE.map(([t]) => [s * lane, 4 + run * t]).filter((_, i) => i === 0 || i === EASE.length - 1) as [number, number][], [0, 0], [0, -H]);
+    L.wall(EASE.map(([t]) => [s * lane, v0 + run * t]).filter((_, i) => i === 0 || i === EASE.length - 1) as [number, number][], [0, 0], [0, -H]);
     L.wall([[s * lane, v2], [s * lane, len - 4]], [0, 0], [-H, 0]);
     if (how !== 'basement') L.wall([[s * half, v1], [s * half, v2]], [-H + w, -H + w], [-H, -H]);
-    const top: [number, number][][] = how === 'cutting' ? [[[s * (lane + 0.4), 3], [s * (lane + 0.4), len - 3]]] : [[[s * (lane + 0.4), 3], [s * (lane + 0.4), v1 - 0.2]], [[s * (lane + 0.4), v2 + 0.2], [s * (lane + 0.4), len - 3]]];
+    const top: [number, number][][] = how === 'cutting' ? [[[s * edge, v0 - 1], [s * edge, len - 3]]] : [[[s * edge, v0 - 1], [s * edge, v1 - 0.2]], [[s * edge, v2 + 0.2], [s * edge, len - 3]]];
     for (const q of top) L.line('rail', q);
+    // Nobody gets in behind the rail, to end up over the tunnel's mouth.
+    L.line('rail', [[s * edge, v0 - 1], [s * (lane + rim - 0.1), 0.4]]);
+    L.line('rail', [[s * edge, len - 3], [s * (lane + rim - 0.1), len - 0.4]]);
+    // Down there the walls lead to the way out, not to the corner beside it.
+    if (how === 'basement') for (const [v, w] of [[v1, 1], [v2, -1]]) L.line('rail', [[s * (lane + 0.1), v + w * 0.3], [s * (W / 2 - 0.3), v + w * Math.min(13, W / 2 - lane + 2)]], -H);
   }
   if (how === 'cutting') L.prop('bridge', 0, (v1 + v2) / 2, 2 * lane + 7, L.n(5, 8), 0.5, { y: 0.35 });
   else for (const v of [v1, v2]) L.line('concrete', [[-lane, v + (v === v1 ? -0.2 : 0.2)], [lane, v + (v === v1 ? -0.2 : 0.2)]], 0.0);
-  L.to(0, 4, 16, { hw: 3.7, up: 0 }).to(0, v1, 16, { up: -H });
+  L.to(0, v0, 16, { hw: 3.7, up: 0 }).to(0, v1, 16, { up: -H });
   if (how === 'basement') {
     // Between the piers that carry the floor above.
     const n = Math.max(2, Math.round(flat / 20));
@@ -1343,58 +1373,6 @@ function under(L: Lay, how: 'cutting' | 'basement' | 'tunnel'): boolean {
   }
   L.to(0, v2, 16, { hw: 3.7, up: -H }).to(0, len - 4, 16, { up: 0 });
   return L.exit(0, len);
-}
-
-// ---------------------------------------------------------------- quarries
-/** Down (or up) a bench road cut in the side of the pit, with a square turn at its end. */
-function bench(L: Lay, down: boolean): boolean {
-  if (down ? L.depth < -11 : L.depth > -2) return false;
-  const dy = down ? -L.n(4.5, 6.5) : Math.min(6.5, Math.max(-L.depth > 9 ? 4.5 : -L.depth, 3));
-  const hw = 5;
-  const half = hw + 2.2;
-  const len = Math.abs(dy) / 0.095;
-  const r = L.n(15, 20);
-  const turn = L.r() < 0.75;
-  const U = r + 8;
-  const V = len + r + 7;
-  if (!L.claim(-half, 0, half, len, -16, 10, true)) return false;
-  if (turn && !L.claim(-half, len, U, V + half, -16, 10, true)) return false;
-  const kind = yard(L);
-  L.call('ramp', down ? 'DOWN INTO PIT' : 'UP OUT OF PIT', 14, len);
-  L.slope(-half, 0, half, len, kind, dy, 11);
-  L.to(0, 3, 16, { hw });
-  if (!turn) {
-    L.to(0, len - 1, 16);
-    return L.exit(0, len);
-  }
-  L.pad(-half, len, U, V + half, kind, { rim: 11 });
-  L.to(0, V, r);
-  const c = hw + 1.6 + (r - hw - 1.6) * 0.3;
-  if (U - c > 7) L.prop('heap', c + 5, V - c - 5, 8, 8, 3);
-  return L.exit(U, V, 90);
-}
-
-/** A wide slide over the floor of the pit. */
-function pitFloor(L: Lay): boolean {
-  if (L.depth > -4) return false;
-  const r = L.n(22, 32);
-  const hw = 7;
-  const out = hw + L.n(4, 9);
-  const back = L.r() < 0.45;
-  const [U, V] = [back ? 2 * r : r + L.n(12, 24), r + L.n(12, 24)];
-  if (!L.claim(-out, 0, U + (back ? out : 0), V + out, -16, 10, true)) return false;
-  L.pad(-out, 0, U + (back ? out : 0), V + out, pick(['gravel', 'sand', 'dirt', 'gravel'], L.r()), { rim: 11 });
-  L.to(0, 4, 16, { hw });
-  const g = hw + 2;
-  if (back) {
-    L.to(0, V, r).to(2 * r, V, r).to(2 * r, 4, 16);
-    fill(L, g + 1, 3, 2 * r - g - 1, V - r + (r - g) * 0.4, 'heap');
-    return L.exit(2 * r, 0, 180);
-  }
-  L.to(0, V, r);
-  const c = g + (r - g) * 0.3;
-  fill(L, c + 1, 3, U - 3, V - c - 1, 'heap');
-  return L.exit(U, V, 90);
 }
 
 // ---------------------------------------------------------------- the list
@@ -1414,6 +1392,7 @@ export const SPACES: Record<string, Space> = {
   containers: { from: 'ground', len: 75, pace: 0.4, put: (L) => (L.r() < 0.5 ? zed(L, 'containers') : slalom(L, 'containers')) },
   weighbridge: { from: 'ground', len: 54, pace: 0.6, put: weighbridge },
   grade: { from: 'ground', len: 68, pace: 0.8, put: grade },
+  terraces: { from: 'ground', len: 82, pace: 0.7, put: terraces },
   crest: { from: 'ground', len: 68, pace: 0.9, levels: 'over', put: crest },
   basin: { from: 'ground', len: 80, pace: 0.5, put: basin },
   wagons: { from: 'ground', len: 82, pace: 0.7, put: wagons },
@@ -1448,9 +1427,5 @@ export const SPACES: Record<string, Space> = {
   gapBridge: { from: 'up', len: 90, pace: 0.9, levels: 'down', put: gapBridge },
   avenue: { from: 'ground', len: 215, pace: 1, fast: true, put: (L) => speedway(L, 'avenue') },
   stackLane: { from: 'ground', len: 215, pace: 1, fast: true, put: (L) => speedway(L, 'stacks') },
-  benchRun: { from: 'ground', len: 215, pace: 1, fast: true, put: (L) => speedway(L, 'bench') },
   greatHall: { from: 'ground', indoors: true, len: 178, pace: 1, fast: true, put: greatHall },
-  benchDown: { from: 'ground', len: 90, pace: 0.7, levels: 'down', put: (L) => bench(L, true) },
-  benchUp: { from: 'ground', len: 90, pace: 0.7, levels: 'up', put: (L) => bench(L, false) },
-  pitFloor: { from: 'ground', len: 100, pace: 0.8, put: pitFloor },
 };

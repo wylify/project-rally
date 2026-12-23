@@ -17,6 +17,8 @@ async function hold() {
   held = true;
   window.requestAnimationFrame = (f) => (queue.push(f), 1);
   while (!queue.length) await new Promise((r) => setTimeout(r, 10));
+  // (In a hidden pane that may take minutes: time must not run backwards then.)
+  clock = performance.now();
   g.renderer.info.autoReset = false;
 }
 export function release() {
@@ -139,6 +141,8 @@ export async function shots(list, { cols = 3, w = 620, lead = 45, grip = 0.75 } 
     // (After a jump there everything near is built first.)
     g.scene && g.sites?.()?.ready({ x: g.car.p.x, z: g.car.p.z }, 4000);
     await drive({ to: i, grip });
+    // (The canvas may have been emptied while `drive` waited.)
+    step();
     out.push([cut(w), `${name ?? ''} ${i} ${Math.round(g.car.speed * 3.6)} km/h`]);
   }
   return sheet(out, cols);
