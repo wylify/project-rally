@@ -74,7 +74,7 @@ const HOLE = 2;
 /**
  * Draws the bays of hall `h` that begin in the stretch [lo, hi).
  */
-export function roadHall(pen: KitPen, road: FeatRoad, h: CoveredSpan, lo: number, hi: number, out: HallLight): void {
+export function* roadHall(pen: KitPen, road: FeatRoad, h: CoveredSpan, lo: number, hi: number, out: HallLight): Generator<void, void, void> {
   const { sk, dec, env } = pen;
   const n = Math.max(2, Math.round((h.b - h.a) / BAY));
   const ts = Array.from({ length: n + 1 }, (_, i) => h.a + ((h.b - h.a) * i) / n);
@@ -171,6 +171,7 @@ export function roadHall(pen: KitPen, road: FeatRoad, h: CoveredSpan, lo: number
     const tm = (t0 + t1) / 2;
     const rb = stream(h.a * 131 + i * 977, HALL_SALT ^ 0x99);
     for (const sd of [-1, 1]) {
+      yield;
       const inn = scale(sideways(tm), -sd);
       const outn = neg(inn);
       const g = Math.min(ground(t0, sd * (S(t0) + 1)), ground(t1, sd * (S(t1) + 1))) - 0.8;

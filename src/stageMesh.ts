@@ -83,6 +83,31 @@ export class TerrainStream {
     private readonly slack = 250,
   ) {}
 
+  /** Pieces along the whole stage, each hidden while it lies farther off than `far` (they are drawn call by call). */
+  private pieces: { mesh: THREE.Mesh; x: number; z: number; far: number }[] = [];
+  private seenFrom = [NaN, NaN];
+
+  /** V1: trees, bushes, road and verge under `root` are drawn only out to the solid haze, where the ground ends too,
+   *  and small ones only while they are more than half a dot of the picture. */
+  hideFar(root: THREE.Object3D, haze: number): void {
+    for (const o of root.children) {
+      const mesh = o as THREE.InstancedMesh;
+      const strip = mesh.isMesh && mesh.material instanceof THREE.ShaderMaterial && ('ROAD_EDGE' in mesh.material.defines || 'TERRAIN' in mesh.material.defines);
+      if (!mesh.isInstancedMesh && !strip) continue;
+      const ball = mesh.isInstancedMesh ? mesh.boundingSphere : mesh.geometry.boundingSphere;
+      if (!ball || ball.radius > 600) continue;
+      if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+      const size = mesh.isInstancedMesh && !mesh.geometry.attributes.aCard ? mesh.geometry.boundingSphere!.radius : Infinity;
+      this.pieces.push({ mesh, x: ball.center.x, z: ball.center.z, far: Math.min(haze, Math.max(700, size * 1100)) + ball.radius });
+    }
+  }
+
+  private hide(x: number, z: number): void {
+    if (Math.hypot(x - this.seenFrom[0], z - this.seenFrom[1]) < 8) return;
+    this.seenFrom = [x, z];
+    for (const p of this.pieces) p.mesh.visible = (p.x - x) ** 2 + (p.z - z) ** 2 < p.far ** 2;
+  }
+
   /** Everything in reach of (x, z), at once (before the start). */
   prime(x: number, z: number): void {
     this.update(x, z, Infinity);
@@ -90,6 +115,7 @@ export class TerrainStream {
 
   /** Drops chunks well out of reach and spends about `ms` on the nearest coming into it. */
   update(x: number, z: number, ms = 2): void {
+    if (this.pieces.length) this.hide(x, z);
     const r2 = this.radius ** 2;
     const drop2 = (this.radius + this.slack) ** 2;
     const must2 = Math.min(MUST_BUILD, this.radius) ** 2;
@@ -1978,6 +2004,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   addCity(root, stage);
   // (Their detail is picked once a frame: main.ts.)
   root.userData.sites = addSites(root, stage);
+  if (b.family === 'industrial') (root.userData.terrain as TerrainStream | undefined)?.hideFar(root, b.fogFar * reach * 1.6);
 
   // ---------------------------------------------------------------- gantries
   const gantry = (index: number, color: number, label: string) => placeGantry(root, stage, index, color, label);

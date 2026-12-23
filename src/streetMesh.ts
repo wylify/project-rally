@@ -55,7 +55,7 @@ const wave = (o: number) => {
   return k < 2 ? k - 1 : 3 - k;
 };
 
-export function sideStreet(k: Kit, s: Street): void {
+export function* sideStreet(k: Kit, s: Street): Generator<void, void, void> {
   const { gb, road } = k;
   const m = s.mouth!;
   const run = s.run!;
@@ -88,6 +88,7 @@ export function sideStreet(k: Kit, s: Street): void {
       row.push({ x: p.x, z: p.z, y: mouthLevel(run, { ...e, a: Math.max(0, e.a) }), t, off, v: [e.f, e.a, e.i] });
     }
     grid.push(row);
+    if (a % 3 === 2) yield;
   }
   const top = KERB + 0.03;
   const UNDER = under(Math.max(road.halfAt(Math.round(m.a)), road.halfAt(Math.round(m.e))));
@@ -112,19 +113,22 @@ export function sideStreet(k: Kit, s: Street): void {
       else if (on((c) => c.v[0] - WALK)) face(p, r, -0.3, top, mul(PAVING, 0.8));
     }
   };
-  for (let a = 0; a < nt; a++)
+  for (let a = 0; a < nt; a++) {
+    if (a % 4 === 3) yield;
     for (let b = 0; b < no; b++) {
       const [p, r, u, w] = [grid[a][b], grid[a][b + 1], grid[a + 1][b + 1], grid[a + 1][b]];
       if (Math.max(p.v[1], r.v[1], u.v[1], w.v[1]) < -UNDER || Math.min(p.v[0], r.v[0], u.v[0], w.v[0]) > WALK) continue;
       piece([p, r, u]);
       piece([p, u, w]);
     }
+  }
   // ---- the street
   const ts: number[] = [];
   for (let t = m.full; t < h.t - 0.5; t += 2) ts.push(t);
   ts.push(h.t);
   const square = h.kind === 'square';
   for (let i = 0; i + 1 < ts.length; i++) {
+    if (i % 5 === 0) yield;
     const [a, b] = [ts[i], ts[i + 1]];
     const offs = [-W, -W / 2, 0, W / 2, W];
     for (let c = 0; c < 4; c++) {
@@ -150,12 +154,14 @@ export function sideStreet(k: Kit, s: Street): void {
     paint.surf = SURF.CONCRETE;
     for (const row of [0, 0.45]) for (let o = -W + 0.35; o < W - 0.5; o += 0.95) up4(k, at(m.full + 0.8 + row, o, 0.065), at(m.full + 1.05 + row, o, 0.065), at(m.full + 1.05 + row, o + 0.6, 0.065), at(m.full + 0.8 + row, o + 0.6, 0.065), 0x9a9a96, paint);
   }
+  yield;
   // The rally's closure, square across it just past the corners.
   const c = onAxis(q, m.full + 2.4, 0);
   closure(k, [c.x, levelAt(run, m.full + 2.4) + 0.04, c.z], q.ux, q.uz, W);
   // Lamps, on alternate sides.
   let side = m.hand;
   for (let t = m.full + 9; t < h.t - 4; t += 24, side = -side as 1 | -1) lamp(k, at(t, side * (W + WALK - 0.25), top), Math.atan2(side * q.uz, -side * q.ux));
+  yield;
   if (square) squareAt(k, s);
   if (h.kind === 'gate') gateAt(k, s);
 }
@@ -320,11 +326,12 @@ function gutter(k: Kit, r: KerbRun): void {
 }
 
 /** The pavements along the road between the fronts and the mouths. */
-export function kerbRuns(k: Kit, runs: KerbRun[]): void {
+export function* kerbRuns(k: Kit, runs: KerbRun[]): Generator<void, void, void> {
   const { gb, road } = k;
   gb.at(0, 0, 0, 0);
   gb.surf = SURF.CONCRETE;
   for (const r of runs) {
+    yield;
     gutter(k, r);
     if (r.front) continue;
     gb.surf = SURF.CONCRETE;

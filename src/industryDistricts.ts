@@ -20,10 +20,12 @@ import type { CellOwners } from './industryHarbour';
 
 const LAND_SALT = 0x2b6d1f55;
 
-export function districtLandmarks(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, districtAt: (i: number) => District | null, densityAt: (i: number) => number, owners: CellOwners, solid?: Solid): void {
+export function* districtLandmarks(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, districtAt: (i: number) => District | null, densityAt: (i: number) => number, owners: CellOwners, solid?: Solid): Generator<void, void, void> {
   const r = stream(ctx.k * 7919 + 13, LAND_SALT);
   signals(k, ctx, road, districtAt, solid);
+  yield;
   fringe(k, fx, ctx, road, densityAt, r, solid);
+  yield;
   harbour(k, fx, ctx, road, owners, (i) => districtAt(i)?.kind ?? null, densityAt, solid);
 }
 

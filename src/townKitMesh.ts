@@ -135,6 +135,12 @@ function kindMaterial(b: Biome, kind: RoadKind): THREE.Material {
   return m;
 }
 
+/** V1: paints the pictures of a stage's road surfaces before the start (a tenth of a second each, else on first sight). */
+export function readySurfaces(b: Biome, kinds: Iterable<RoadKind>): void {
+  tarmacMaterial(b);
+  for (const kind of new Set(kinds)) kindMaterial(b, kind);
+}
+
 /** The road's colour at (x, z), as the road ribbon paints a paved stretch of it. */
 function tarmacColour(b: Biome, x: number, z: number, out: THREE.Color): THREE.Color {
   const n = fbm(x / 12, z / 12, b.seed + 11, 2) * 0.5 + 0.5;
@@ -956,8 +962,6 @@ function street(k: Kit, s: Street): void {
 }
 
 function streetOn(k: Kit, s: Street): void {
-  // (V1: industry: planned whole, sideStreets.ts.)
-  if (s.mouth) return sideStreet(k, s);
   const { gb, road } = k;
   const jp = k.fam === 'japan';
   const dx = s.x1 - s.x0;
@@ -1250,7 +1254,7 @@ export function buildTown(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownH
 }
 
 /** `buildTown` in small steps (setpieces.ts spreads them over frames). */
-export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownHooks> = {}, extra?: (k: Kit) => void): Generator<void, Built | null, void> {
+export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<TownHooks> = {}, extra?: (k: Kit) => void | Generator<void, void, void>): Generator<void, Built | null, void> {
   const f: Fabric = ctx.fabric;
   if (!extra && !f.plots.length && !f.streets.length && !f.poles.length && !f.links.length) return null;
   const road = roadIn as unknown as FabricRoad & { dropFabricPlot?(id: number): void };
@@ -1265,7 +1269,9 @@ export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<Town
   }
   const group = new THREE.Group();
   // A style's own pieces (halls, rails, landmarks) go into the same merged meshes.
-  extra?.(k);
+  const more = extra?.(k);
+  if (more) yield* more;
+  yield;
 
   // Plots the road has since come through (endless roads): neither drawn nor solid.
   const dead = new Set<number>();
@@ -1284,17 +1290,25 @@ export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<Town
     const lay = layoutPlot(p, fam);
     lays.set(p.id, lay);
     H.pad(k, p, lay);
-    lay.buildings.forEach((bp) => H.building(k, p, bp, p.row === 0 || !!p.lane));
+    for (const bp of lay.buildings) {
+      yield;
+      H.building(k, p, bp, p.row === 0 || !!p.lane);
+    }
     // Props and fences only where the eye reaches them: no clutter behind the second row.
     if (p.row <= 1) {
-      for (const q of lay.props) looseProp(k, p, q, H.prop);
+      yield;
+      for (const [n, q] of lay.props.entries()) {
+        if (n % 8 === 7) yield;
+        looseProp(k, p, q, H.prop);
+      }
+      yield;
       H.fence(k, p, lay);
     }
     yield;
   }
   // Town-layout-2: pavements and forecourts from the kerb to the plots, steps and ramps up to them.
-  frontage(k, plots, lays);
-  if (f.kerbs) kerbRuns(k, f.kerbs);
+  yield* frontage(k, plots, lays);
+  if (f.kerbs) yield* kerbRuns(k, f.kerbs);
   yield;
   const poles = f.poles;
   // The pole falls; its stay wire stays behind and goes slack with the other wires.
@@ -1303,13 +1317,22 @@ export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<Town
     if (pl.stay && H.stay) looseWire(k, { pole: 0, x: pl.x, y: pl.y + 7.4, z: pl.z }, { x: pl.x + pl.stay.x * 3.6, y: pl.y, z: pl.z + pl.stay.z * 3.6 }, () => H.stay!(k, pl));
   }
   yield;
-  for (const s of f.streets) H.street(k, s);
+  for (const s of f.streets) {
+    // (V1: industry: planned whole, sideStreets.ts.)
+    if (s.mouth && !s.run?.drop) {
+      k.surface = (k.road as { roadKindAt?(i: number): RoadKind | null }).roadKindAt?.(s.i) ?? null;
+      yield* sideStreet(k, s);
+      k.surface = null;
+    } else H.street(k, s);
+    yield;
+  }
   yield;
   const gone = (e: End) => e.plot !== undefined && (dead.has(e.plot) || (!drawn.has(e.plot) && f.plots.some((p) => p.id === e.plot)));
   for (const l of f.links) {
     if (gone(l.a) || gone(l.b)) continue;
     if (l.kind !== 'wires') H.link(k, l);
     else looseWire(k, l.a, l.b, () => H.link(k, l));
+    if (l.kind !== 'wires') yield;
   }
   yield;
 
@@ -1319,29 +1342,37 @@ export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<Town
   const car = (x: number, y: number, z: number, yaw: number, lean?: { gx: number; gz: number }) => {
     leaning([k.gb, k.win], x, y, z, yaw, lean?.gx ?? 0, lean?.gz ?? 0, () => drawCar(k.gb, k.win, k.night, pickCar(x, z, fam)));
   };
-  placed.forEach((s, i) => {
+  yield;
+  for (const [i, s] of placed.entries()) {
+    if (i % 6 === 5) yield;
     if (s.thing === 'car') car(s.x, s.y, s.z, s.yaw, carStance(k.plots!.get(s.plot), road, s.x, s.y, s.z, s.yaw));
     else if (s.thing === 'vending')
       knockable(k, 'vending', s.x, s.y, s.z, s.yaw, () => vendingMachine(k, 0, 0, VEND[s.tint % VEND.length]));
     // The small loose things are the first to go on the lower graphics settings.
     else if (t >= 1 || i % 2 === 0) knockable(k, s.thing, s.x, s.y, s.z, s.yaw, () => smallThing(k.gb, s.thing as 'bin' | 'crate', 0.7 + (s.tint % 3) * 0.15));
-  });
-  for (const p of plots) for (const c of lotCars(p, lays.get(p.id)!)) car(c.x, p.y + 0.03, c.z, c.yaw);
+  }
+  for (const p of plots) {
+    const lot = lotCars(p, lays.get(p.id)!);
+    for (const [n, c] of lot.entries()) {
+      if (n % 3 === 0) yield;
+      car(c.x, p.y + 0.03, c.z, c.yaw);
+    }
+  }
   yield;
   const atlas = surfaceAtlas();
   const lit = material('lit', () => retroMaterial({ side: THREE.DoubleSide, atlas }));
 
   let tris = 0;
   const meshes = new Map<GB, THREE.Mesh>();
-  const add = (g: GB, mat: THREE.Material) => {
-    const geometry = g.geometry();
+  const add = function* (g: GB, mat: THREE.Material): Generator<void, void, void> {
+    const geometry = yield* g.geometrySteps();
     if (!geometry) return;
     tris += geometry.getAttribute('position').count / 3;
     const mesh = new THREE.Mesh(geometry, mat);
     meshes.set(g, mesh);
     group.add(mesh);
   };
-  add(k.gb, lit);
+  yield* add(k.gb, lit);
   yield;
   if (k.tar && k.tar.idx.length) {
     tris += k.tar.idx.length / 3;
@@ -1352,9 +1383,10 @@ export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<Town
     tris += d.idx.length / 3;
     group.add(new THREE.Mesh(d.geometry(['color', 'uv']), kindMaterial(b, kind)));
   }
-  if (k.paint) add(k.paint, material('paint', () => onGround(retroMaterial({ side: THREE.DoubleSide, atlas }), 4)));
-  add(k.win, material(k.night ? 'win-night' : 'win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: k.night ? 1.6 : 1.9 })));
-  add(k.metal, material('metal', () => retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30, atlas })));
+  yield;
+  if (k.paint) yield* add(k.paint, material('paint', () => onGround(retroMaterial({ side: THREE.DoubleSide, atlas }), 4)));
+  yield* add(k.win, material(k.night ? 'win-night' : 'win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: k.night ? 1.6 : 1.9 })));
+  yield* add(k.metal, material('metal', () => retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30, atlas })));
   yield;
   k.loose!.register(group, meshes, k.ground);
   group.userData.town = { plots: plots.length, dropped: dead.size, tris, draws: group.children.length } satisfies TownStats;

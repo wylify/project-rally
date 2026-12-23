@@ -251,13 +251,40 @@ export class GB {
   }
 
   geometry(): THREE.BufferGeometry | null {
+    const it = this.geometrySteps();
+    for (;;) {
+      const r = it.next();
+      if (r.done) return r.value;
+    }
+  }
+
+  /** `geometry` in small steps: a street's buildings are a hundred thousand corners. */
+  *geometrySteps(): Generator<void, THREE.BufferGeometry | null, void> {
     if (!this.pos.length) return null;
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    g.setAttribute('aCell', new THREE.Float32BufferAttribute(this.cell, 1));
-    g.computeVertexNormals();
+    const PART = 36000;
+    for (const [name, list, size] of [['position', this.pos, 3], ['color', this.col, 3], ['uv', this.uv, 2], ['aCell', this.cell, 1]] as const) {
+      const out = new Float32Array(list.length);
+      for (let i = 0; i < list.length; ) {
+        for (const e = Math.min(list.length, i + PART); i < e; i++) out[i] = list[i];
+        yield;
+      }
+      g.setAttribute(name, new THREE.BufferAttribute(out, size));
+    }
+    // (Each triangle has corners of its own: their normals are its own.)
+    const p = g.attributes.position.array;
+    const nor = new Float32Array(p.length);
+    for (let i = 0; i < p.length; ) {
+      for (const e = Math.min(p.length, i + PART); i < e; i += 9) {
+        const [ax, ay, az] = [p[i + 6] - p[i + 3], p[i + 7] - p[i + 4], p[i + 8] - p[i + 5]];
+        const [bx, by, bz] = [p[i] - p[i + 3], p[i + 1] - p[i + 4], p[i + 2] - p[i + 5]];
+        const [x, y, z] = [Math.fround(ay * bz - az * by), Math.fround(az * bx - ax * bz), Math.fround(ax * by - ay * bx)];
+        const l = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+        for (let c = i; c < i + 9; c += 3) (nor[c] = x * l), (nor[c + 1] = y * l), (nor[c + 2] = z * l);
+      }
+      yield;
+    }
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     g.computeBoundingSphere();
     return g;
   }

@@ -122,7 +122,7 @@ for (const spec of specs) {
     count[m.head.kind]++;
     // Drawn as in the game.
     const k = { gb: new GB(), win: new GB(), metal: new GB(), paint: new GB(), b: st.biome, fam: 'industrial', night: false, road: st, surface: null, tar: new Drape(st as never, 0.05, [3, 2], 0.018) } as unknown as Kit;
-    sideStreet(k, s);
+    for (const _ of sideStreet(k, s));
     const tar = k.tar!;
     const cells = new Map<string, T[]>();
     const put = (t: T) => {

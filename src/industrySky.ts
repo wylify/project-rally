@@ -82,7 +82,7 @@ export function roadClear(road: SetRoad, x: number, z: number, d: number, from =
  * get to it. `put` takes each one with its smoke, for endless roads, which
  * may still come to where it stands; elsewhere all go `into` one skin.
  */
-export function skyline(env: SiteEnv, ctx: StretchCtx, road: SetRoad, density: (i: number) => number, stand: Landmark[], into: Skin | null, open: boolean, solid: Solid, put: (at: Landmark, sk: Skin, smoke: SmokeSource[], lights: V[]) => void): void {
+export function* skyline(env: SiteEnv, ctx: StretchCtx, road: SetRoad, density: (i: number) => number, stand: Landmark[], into: Skin | null, open: boolean, solid: Solid, put: (at: Landmark, sk: Skin, smoke: SmokeSource[], lights: V[]) => void): Generator<void, void, void> {
   const mid = (ctx.a + ctx.e) >> 1;
   const d = density(mid);
   const r = stream(ctx.k * 6151 + 29, SKY_SALT ^ Math.floor(ctx.rng() * 1e9));
@@ -114,6 +114,7 @@ export function skyline(env: SiteEnv, ctx: StretchCtx, road: SetRoad, density: (
     const what = r();
     const [s1, s2, s3] = [r(), r(), r()];
     for (let t = 0; t < 6; t++) {
+      yield;
       const i = Math.floor(ctx.a + r() * (ctx.e - ctx.a));
       const side = r() < 0.5 ? -1 : 1;
       const off = (open ? 270 : 130) + r() * (open ? 330 : 400);
