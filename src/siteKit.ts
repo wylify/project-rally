@@ -64,6 +64,21 @@ export function envOf(b: Biome): SiteEnv {
 const night = { value: new THREE.Vector2(0, 0) };
 let skinMat: THREE.ShaderMaterial | null = null;
 let decalMat: THREE.ShaderMaterial | null = null;
+let aisleMat: THREE.ShaderMaterial | null = null;
+
+/** What lies over a road's edge in a hall: the road is drawn as if nearer (`onGround`), so this has to be too, more so than the road and less than the light on it. */
+function aisleMaterial(env: SiteEnv): THREE.ShaderMaterial {
+  const { skin } = siteMaterials(env);
+  if (!aisleMat) {
+    aisleMat = retroMaterial({ atlas: siteAtlas().map, site: { glow: siteAtlas().glow, night } });
+    aisleMat.polygonOffset = true;
+    aisleMat.polygonOffsetFactor = -3.5;
+    aisleMat.polygonOffsetUnits = -100;
+  }
+  aisleMat.uniforms.uMap.value = skin.uniforms.uMap.value;
+  aisleMat.uniforms.uMap2.value = skin.uniforms.uMap2.value;
+  return aisleMat;
+}
 
 /** The two materials everything of the kit is drawn with: tiles, and cut-out pictures. */
 export function siteMaterials(env: SiteEnv): { skin: THREE.ShaderMaterial; decal: THREE.ShaderMaterial } {
@@ -291,7 +306,7 @@ export function drawSite(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, d
 }
 
 /** The same in parts of a few milliseconds each, to be run in turn. */
-function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Skin, light: LightAt, smoke: Smoke[], floors?: FloorsOf): (() => void)[] {
+function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Skin, light: LightAt, smoke: Smoke[], floors?: FloorsOf, over?: Skin): (() => void)[] {
   const p = sitePlan(b);
   // Buildings nobody drives through are not looked into: no inside at all.
   const open = b.lane !== null || b.doors.some((d) => d.road) || b.look === 'ruin';
@@ -309,7 +324,7 @@ function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Sk
       items(p.inside);
     } else items(p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low));
   } else if (inner && lod < 2) {
-    steps.push(() => (drawFloor(p, sk, inner, lod), drawAisle(pen), drawDecks(pen, lod === 0)));
+    steps.push(() => (drawFloor(p, sk, inner, lod), over && drawAisle({ ...pen, sk: over }), drawDecks(pen, lod === 0)));
     if (lod === 0) {
       steps.push(() => (drawStructure(pen), drawLamps(pen)));
       items(p.inside);
@@ -370,12 +385,12 @@ export class SiteMesh {
   }
 
   /** Levels being made, part by part. */
-  private readonly due: ({ sk: Skin; dec: Skin; ground: Ground; steps: (() => void)[] } | null)[] = [null, null, null];
+  private readonly due: ({ sk: Skin; dec: Skin; ground: Ground; over: Skin; steps: (() => void)[] } | null)[] = [null, null, null];
 
   private begin(lod: number, smoke: Smoke[] = []): void {
     if (this.due[lod]) return;
-    const [sk, dec, ground] = [new Skin(), new Skin(), new Ground()];
-    this.due[lod] = { sk, dec, ground, steps: siteSteps(this.b, this.env, lod, sk, dec, this.light, smoke, { ground, inlays: this.inlays }) };
+    const [sk, dec, ground, over] = [new Skin(), new Skin(), new Ground(), new Skin()];
+    this.due[lod] = { sk, dec, ground, over, steps: siteSteps(this.b, this.env, lod, sk, dec, this.light, smoke, { ground, inlays: this.inlays }, over) };
   }
 
   /** Does the next part of a level; the last one makes its meshes. */
@@ -384,9 +399,11 @@ export class SiteMesh {
     const step = due.steps.shift();
     if (step) return step(), null;
     this.due[lod] = null;
-    const { sk, dec, ground } = due;
+    const { sk, dec, ground, over } = due;
     const g = new THREE.Group();
-    this.triangles[lod] = addSkins(g, this.env, sk, dec) + ground.triangles;
+    this.triangles[lod] = addSkins(g, this.env, sk, dec) + ground.triangles + over.triangles;
+    const slab = over.geometry();
+    if (slab) g.add(new THREE.Mesh(slab, aisleMaterial(this.env)));
     if (ground.triangles) g.add(...ground.meshes(this.env));
     g.visible = false;
     this.levels[lod] = g;

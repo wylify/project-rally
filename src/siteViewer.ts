@@ -22,7 +22,10 @@ import { without } from './sunPatches';
 import { coolingTower, blastFurnace, chimney, gantry, gasHolder, pylon, silos } from './siteLandmarks';
 import { Skin } from './siteSkin';
 import { addSkins } from './siteKit';
-import { buildSky } from './stageMesh';
+import { Industry } from './industry';
+import { Stage } from './stage';
+import { buildSky, buildStageScene } from './stageMesh';
+import { specById, withLevels } from './tracks';
 import { applyConditions, conditionsFor } from './weather';
 import type { TimeOfDay, Weather } from './weather';
 
@@ -47,7 +50,11 @@ if (set === 'works') {
     whole = { works: q, buildings: q.buildings };
   } else whole = sampleWorks();
 }
-const list = whole ? whole.buildings : set === 'types' ? layout([deepHall(0), ...typeSamples(2)], 6) : layout(samples());
+/** A real stage (`?set=stage&id=trial-steelworks`), looked at along its road with `sites.way`. */
+let real: Stage | null = null;
+let pieces: Industry | null = null;
+let lastAt = -1e9;
+const list = set === 'stage' ? [samples()[0]] : whole ? whole.buildings : set === 'types' ? layout([deepHall(0), ...typeSamples(2)], 6) : layout(samples());
 
 type View = 'orbit' | 'drive' | 'street' | 'inside';
 const state = {
@@ -78,7 +85,8 @@ function build(): void {
   works = null;
   for (const s of sites) s.dispose();
   scene = new THREE.Scene();
-  const raw = applySeason(BIOMES.find((b) => b.id === (params.get('biome') ?? 'ironworks'))!, state.season);
+  const spec = set === 'stage' ? withLevels(specById(params.get('id') ?? 'trial-steelworks')!) : null;
+  const raw = applySeason(BIOMES.find((b) => b.id === (spec?.biome ?? params.get('biome') ?? 'ironworks'))!, state.season);
   const b = applyConditions(raw, conditionsFor(raw, state.time, state.weather));
   const u = retroUniforms;
   u.uNight.value = b.night ? 1 : 0;
@@ -96,6 +104,18 @@ function build(): void {
   pipeline.setLight(b.sun, b.ambient, b.night ? 0 : Math.max(0.15, 1 - b.cloudiness * 0.8) * (b.groundKind === 'snow' ? 0.5 : 1));
   sky = buildSky(b);
   scene.add(sky);
+  if (spec) {
+    knock.clear();
+    real = new Stage(b, spec);
+    const g = buildStageScene(real);
+    pieces = new Industry(real, b, spec.seed);
+    scene.add(g, pieces.root);
+    sites = [];
+    raining = !!b.precip;
+    precip.set(b.precip ?? null, new THREE.Color(b.fog).lerp(new THREE.Color(0xffffff), 0.3));
+    if (raining) scene.add(precip.points);
+    return;
+  }
   const env = envOf(b);
   const t0 = performance.now();
   if (whole) {
@@ -275,6 +295,21 @@ function step(dt: number): void {
     camera.lookAt(fixed[3], fixed[4], fixed[5]);
   } else aim();
   sky.position.copy(camera.position);
+  if (real) {
+    const g = scene.children.find((c) => c.userData.terrain);
+    g?.userData.terrain.prime(camera.position.x, camera.position.z);
+    while (g?.userData.sites?.ready());
+    g?.userData.sites?.update(camera.position);
+    let [at, best] = [0, Infinity];
+    for (let i = 0; i < real.xs.length; i += 4) {
+      const d = (real.xs[i] - camera.position.x) ** 2 + (real.zs[i] - camera.position.z) ** 2;
+      if (d < best) [at, best] = [i, d];
+    }
+    // (Its stretches are made a little in each frame: enough of them for a picture at once.)
+    if (Math.abs(at - lastAt) > 40) for (let k = 0; k < 400; k++) pieces?.update(0, at, camera.position);
+    lastAt = at;
+    pieces?.update(0.016, at, camera.position);
+  }
   if (works) works.update(camera.position);
   else for (const s of sites) s.update(camera.position);
   if (raining) precip.update(camera.position);
@@ -286,7 +321,7 @@ let last = performance.now();
 function frame(now: number): void {
   step(Math.min(0.05, (now - last) / 1000));
   last = now;
-  const s = sites[state.b];
+  const s = sites[state.b] ?? { triangles: [] };
   info.textContent = `${count[0]} calls  ${count[1]} tris in view\nthis one: near ${s.triangles[0] ?? '-'}  mid ${s.triangles[1] ?? '-'}  far ${s.triangles[2] ?? '-'} tris`;
   requestAnimationFrame(frame);
 }
@@ -299,23 +334,24 @@ Object.assign(window, {
     get meshes() { return sites; },
     get works() { return works; },
     get whole() { return whole; },
+    get real() { return real; },
     worksLoose,
     get count() { return count; },
     get times() { return times; },
     /** Looks from one point at another (building `b`'s own frame, all unturned here), and draws. */
     look(b: number, v: number[] | null, n = 3) {
       state.b = b;
-      const q = whole ? { x: 0, y: 0, z: 0 } : list[b];
+      const q = whole || real ? { x: 0, y: 0, z: 0 } : list[b];
       fixed = v && [v[0] + q.x, v[1] + q.y, v[2] + q.z, v[3] + q.x, v[4] + q.y, v[5] + q.z];
       if (v && whole) for (const h of sites) (Math.hypot(h.b.x - v[0], h.b.z - v[2]) < 110) && h.prepare(0);
-      else if (v) sites[b].prepare(0);
+      else if (v && !real) sites[b].prepare(0);
       for (let i = 0; i < n; i++) step(0.016);
       return [...count];
     },
     shot() { step(0); return canvas.toDataURL('image/jpeg', 0.92); },
     /** Looks along the way of a works from `at` (0-1), as the car's camera does. */
     way(at: number) {
-      const W = whole!.works.wear;
+      const W = real ? Array.from(real.xs, (x, k) => [x, real!.ys[k], real!.zs[k]]) : whole!.works.wear;
       const i = Math.min(W.length - 12, Math.round(at * W.length));
       let [k, d] = [i, 0];
       while (k > 0 && d < 5.4) d += Math.hypot(W[k][0] - W[k - 1][0], W[k][2] - W[k - 1][2]), k--;

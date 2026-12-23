@@ -90,8 +90,10 @@ export class WorksMesh {
   readonly smoke: SiteMesh['smoke'] = [];
   /** Longest single piece of building work so far (ms), and all of it. */
   slowest = 0;
+  /** The pieces that took over 8 ms, with their names (for measuring). */
+  readonly slow: [string, number][] = [];
   spent = 0;
-  private readonly todo: { d: number; run: () => void }[] = [];
+  private readonly todo: { d: number; name: string; run: () => void }[] = [];
   private readonly patches: Patch[] = [];
   private readonly byId = new Map<number, SiteBuilding>();
   private readonly made = new Map<number, SiteMesh>();
@@ -100,10 +102,10 @@ export class WorksMesh {
     for (const b of buildings) this.byId.set(b.id, b);
     const first = works.wear[0];
     const at = o.from ?? (first ? { x: first[0], z: first[2] } : { x: 0, z: 0 });
-    for (const b of buildings) this.todo.push({ d: Math.hypot(b.x - at.x, b.z - at.z) - Math.max(b.w, b.d) / 2, run: () => void this.hall(b) });
+    for (const b of buildings) this.todo.push({ d: Math.hypot(b.x - at.x, b.z - at.z) - Math.max(b.w, b.d) / 2, name: `building ${b.id}`, run: () => void this.hall(b) });
     this.plan(at);
     this.todo.sort((p, q) => p.d - q.d);
-    if (o.smoke !== false) this.todo.push({ d: Infinity, run: () => smokeFor(this.group, this.smoke) });
+    if (o.smoke !== false) this.todo.push({ d: Infinity, name: 'smoke', run: () => smokeFor(this.group, this.smoke) });
   }
 
   /** Builds for about `ms` milliseconds. True once there is nothing left to do. */
@@ -111,8 +113,10 @@ export class WorksMesh {
     const t0 = performance.now();
     let t = t0;
     while (this.todo.length) {
-      this.todo.shift()!.run();
+      const job = this.todo.shift()!;
+      job.run();
       const q = performance.now();
+      if (q - t > 8) this.slow.push([job.name, Math.round(q - t)]);
       this.slowest = Math.max(this.slowest, q - t);
       t = q;
       if (t - t0 > ms) break;
@@ -211,12 +215,12 @@ export class WorksMesh {
       this.patches.push(patch);
       this.group.add(patch.near, patch.far, patch.plain);
       const d = Math.hypot(c.x - at.x, c.z - at.z) - PATCH * 0.7;
-      const job = (more: number, run: () => void) => this.todo.push({ d: d + more, run });
-      job(0, () => this.ground(patch, only));
-      job(6, () => this.solid(patch, c.solid, only));
-      for (let i = 0; i < c.loose.length; i += 40) job(12, () => this.loose(patch, c.loose.slice(i, i + 40), i ? [] : c.tapes));
-      if (!c.loose.length && c.tapes.length) job(12, () => this.loose(patch, [], c.tapes));
-      if (c.machines.length) job(18, () => this.machines(patch, c.machines));
+      const job = (more: number, name: string, run: () => void) => this.todo.push({ d: d + more, name, run });
+      job(0, 'ground', () => this.ground(patch, only));
+      job(6, 'solid', () => this.solid(patch, c.solid, only));
+      for (let i = 0; i < c.loose.length; i += 40) job(12, 'loose', () => this.loose(patch, c.loose.slice(i, i + 40), i ? [] : c.tapes));
+      if (!c.loose.length && c.tapes.length) job(12, 'loose', () => this.loose(patch, [], c.tapes));
+      if (c.machines.length) job(18, 'machines', () => this.machines(patch, c.machines));
     }
   }
 
@@ -288,6 +292,9 @@ export class WorksMesh {
       if (!g) return null;
       const flat = g.toNonIndexed();
       flat.computeBoundingSphere();
+      // (Corners are read and moved when a piece is hit: memory.ts must not let go of them.)
+      (flat.getAttribute('position') as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage);
+      flat.userData.keep = true;
       const q = new THREE.Mesh(flat, mat);
       q.renderOrder = 1;
       p.near.add(q);

@@ -197,6 +197,13 @@ const FILMS = { oil: [FILM.OIL, 0x15130f], water: [FILM.WATER, 0x2c3134], dust: 
 /** A shade for each floor so that two of one kind next to each other are not the same slab of concrete. */
 const TINTS = [0xffffff, 0xf4efe4, 0xe6e8ea, 0xf0e2d2, 0xe0dcd4, 0xf8f4f0];
 
+/** Whether a side of an outline comes within `d` of a spot. */
+const reaches = (a: P2, b: P2, p: P2, d: number): boolean => {
+  const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dz * t) < d;
+};
+
 const near = (a: P2, b: P2, p: P2, gap: number): boolean => {
   const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
   const l = Math.hypot(dx, dz) || 1;
@@ -220,7 +227,8 @@ export function drawAreas(g: Ground, w: SiteWorks, seed: number, o: AreaOptions 
     const r = stream(seed + a.id * 131, 0x2f6b);
     const layer = layerOf(a.kind);
     const rot = o.heading ?? headingOf(a.poly);
-    const tint = TINTS[Math.floor(r() * TINTS.length)];
+    // (Loose ground is one heap wherever it lies: no seams between its areas.)
+    const tint = LOOSE[layer] ? TINTS[(seed + layer) % TINTS.length] : TINTS[Math.floor(r() * TINTS.length)];
     const [ox, oz] = a.poly[0];
     const [c, s] = [Math.cos(rot), Math.sin(rot)];
     // Everything in the pattern's own frame, about the first corner.
@@ -264,7 +272,12 @@ export function drawAreas(g: Ground, w: SiteWorks, seed: number, o: AreaOptions 
     for (const f of a.films) {
       const [x, z] = into([f.x, f.z]);
       const [kind, hex] = FILMS[f.kind];
-      if (mine([[x, z]])) g.patch(kind, x, z, f.r * 2, f.r * (1.3 + r() * 0.7), r() * 3, y, Math.min(1, 0.3 + f.k * 0.7), hex, parts);
+      const [deep, turn] = [f.r * (1.3 + r() * 0.7), r() * 3];
+      if (!mine([[x, z]])) continue;
+      g.patch(kind, x, z, f.r * 2, deep, turn, y, Math.min(1, 0.3 + f.k * 0.7), hex, parts);
+      // Over the border too, on to ground that lies level with this.
+      for (const b of list) if (b !== a && b.poly.some((p, i) => reaches(p, b.poly[(i + 1) % b.poly.length], [f.x, f.z], f.r)) && Math.abs(areaY(b, f.x, f.z) - areaY(a, f.x, f.z)) < 0.04 && Math.abs(b.gx - a.gx) + Math.abs(b.gz - a.gz) < 0.004)
+        g.patch(kind, x, z, f.r * 2, deep, turn, y, Math.min(1, 0.3 + f.k * 0.7), hex, convexParts(b.poly.map(into)));
     }
   }
   g.at();

@@ -367,7 +367,7 @@ function puffMaterial(kind: Puff['kind']): THREE.ShaderMaterial {
     }));
   return (steamMat ??= new THREE.ShaderMaterial({
     uniforms, vertexShader: PUFF, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    fragmentShader: 'uniform vec3 uAmbient; uniform vec3 uSunColor; varying vec2 vAt; varying float vAge; varying float vLit; void main() { float d = dot(vAt, vAt); if (d > 1.0) discard; vec3 l = min(vec3(1.0), uAmbient + uSunColor * 0.4 + (1.0 - vLit) * 0.5); gl_FragColor = vec4(vec3(0.9, 0.93, 0.95) * l, (1.0 - d) * 0.42 * (1.0 - vAge) * smoothstep(0.0, 0.12, vAge)); }',
+    fragmentShader: 'uniform vec3 uAmbient; uniform vec3 uSunColor; varying vec2 vAt; varying float vAge; varying float vLit; void main() { float d = dot(vAt, vAt); if (d > 1.0) discard; vec3 l = min(vec3(1.0), uAmbient + uSunColor * 0.4 + (1.0 - vLit) * 0.5); gl_FragColor = vec4(vec3(0.9, 0.93, 0.95) * l, (1.0 - d) * 0.6 * (1.0 - vAge) * smoothstep(0.0, 0.12, vAge)); }',
   }));
 }
 
@@ -382,7 +382,7 @@ export function puffMeshes(list: Puff[]): THREE.Mesh[] {
       for (let k = 0; k < p.n; k++) {
         from.push(...p.p);
         go.push(...p.v);
-        life.push((k / p.n) * T, T * (1 + (k % 3) * 0.13), kind === 'sparks' ? 0.022 : 0.5, p.r);
+        life.push((k / p.n) * T, T * (1 + (k % 3) * 0.13), kind === 'sparks' ? 0.034 : 0.85, p.r);
         work.push(p.every, p.on, p.phase, p.lit);
         seed.push((k * 0.618) % 1, (k * 0.367 + 0.2) % 1, (k * 0.791 + 0.4) % 1);
       }

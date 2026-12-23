@@ -8,7 +8,7 @@ import type { WorksPiece } from './siteMarkers';
 import { PIC } from './siteArt';
 import { areaY } from './siteGround';
 import type { Ground } from './siteGround';
-import { layerOf } from './siteGroundArt';
+import { MORE } from './siteGroundArt';
 import { insideOf } from './siteLevels';
 import { ST } from './siteTiles';
 import { shade } from './siteSkin';
@@ -197,7 +197,7 @@ function wall(sk: Skin, dec: Skin, e: Edge, way: number, P: At, T: Run, F: Run, 
     if (h > 1.4 && r() < 0.5) {
       const q = (u + v) / 2;
       sk.set(ST.STEEL, 0x2a2826).beam(P(q, F(q) + 0.8, e.low * 0.2), P(q, F(q) + 0.8, e.low * 0.27), 0.16);
-      dec.set(0, 0xffffff).picture(P(q - 0.35, F(q) - 0.05, e.low * 0.215), [e.d[0] * 0.7, 0, e.d[1] * 0.7], [0, 0.85, 0], [e.n[0] * e.low, 0, e.n[1] * e.low], PIC.SOOT);
+      dec.set(0, 0x2a2620).picture(P(q - 0.35, F(q) - 0.05, e.low * 0.215), [e.d[0] * 0.7, 0, e.d[1] * 0.7], [0, 0.85, 0], [e.n[0] * e.low, 0, e.n[1] * e.low], PIC.SOOT);
     }
     if (r() < 0.3) dec.set(0, 0xffffff).picture(P(u + 0.4, F(u) - 0.05, e.low * 0.5), [e.d[0] * 2.2, 0, e.d[1] * 2.2], [0, 0.9, 0], [e.n[0] * e.low, 0, e.n[1] * e.low], PIC.WEEDS);
   }
@@ -238,10 +238,9 @@ function bank(sk: Skin, dec: Skin, ground: Ground, e: Edge, P: At, T: Run, F: Ru
     // Steeper at the top, running out at the foot; the grass stops where goods are thrown down.
     const out = (q: number) => Math.min(q * 1.25, 3.4) * s;
     const [m0, m1] = [T(u) - h * 0.6, T(v) - k * 0.6];
-    const green = (e.seed + i) % 4 !== 0;
-    const hex = green ? 0x8c9a62 : 0xffffff;
-    ground.floor([P(u, T(u) + 0.03, 0), P(v, T(v) + 0.03, 0), P(v, m1, out(k) * 0.42), P(u, m0, out(h) * 0.42)], layerOf('dirt'), hex);
-    ground.floor([P(u, m0, out(h) * 0.42), P(v, m1, out(k) * 0.42), P(v, F(v) - 0.05, out(k)), P(u, F(u) - 0.05, out(h))], layerOf('dirt'), shade(hex, 0.92));
+    const hex = shade(0xffffff, 0.94 + ((e.seed + i) % 3) * 0.03);
+    ground.floor([P(u, T(u) + 0.03, 0), P(v, T(v) + 0.03, 0), P(v, m1, out(k) * 0.42), P(u, m0, out(h) * 0.42)], MORE.GRASS, hex);
+    ground.floor([P(u, m0, out(h) * 0.42), P(v, m1, out(k) * 0.42), P(v, F(v) - 0.05, out(k)), P(u, F(u) - 0.05, out(h))], MORE.GRASS, shade(hex, 0.92));
     if (!near) continue;
     for (let q = 0; q < 2; q++) if (r() < 0.75) {
       const [t, o] = [u + r() * (v - u), 0.2 + r() * 0.6];

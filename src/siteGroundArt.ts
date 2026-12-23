@@ -34,7 +34,7 @@ function spot(k: number, u: number, v: number, x: number, y: number, w: number[]
       let c = mix(hex(0x9b968c), hex(0x837e76), clamp(0.5 + soft * 1.7, 0, 1));
       c = mul(c, 1 + grit * 0.07 + (pfbm(u, v, 14, 31, 3) - 0.5) * 0.12);
       const crack = ridged(u, v, 3, 91, 4);
-      if (crack > 0.83 && pnoise(u * 3, v * 3, 3, 17) > 0.5) c = mul(c, 0.72);
+      if (crack > 0.875 && pnoise(u * 3, v * 3, 3, 17) > 0.5) c = mul(c, 0.82);
       const j = Math.min(line(u, 1), line(v, 1)) * 5;
       return mul(c, j < 0.035 ? 0.42 : j < 0.075 ? 1.13 : 1);
     }
@@ -96,8 +96,8 @@ function spot(k: number, u: number, v: number, x: number, y: number, w: number[]
       return a < 0.36 ? mul(hex(0x80868a), 0.95 + soft * 0.4) : b < 0.22 ? mul(hex(0x6a7074), 0.9) : hex(0x24282b);
     }
     case 10: { // Cobbles in bows, dark joints, worn heads.
-      const row = Math.floor((v + Math.sin(u * Math.PI * 2) * 0.03) * 16);
-      const vv = ((v + Math.sin(u * Math.PI * 2) * 0.03) * 16) % 1;
+      const row = Math.floor((v + Math.sin(u * Math.PI * 2) * 0.012) * 16);
+      const vv = ((v + Math.sin(u * Math.PI * 2) * 0.012) * 16) % 1;
       const s = u * 14 + (((row % 2) + 2) % 2) * 0.5;
       const uu = s % 1;
       const id = hash(Math.floor(s) % 14, ((row % 16) + 16) % 16, 23);

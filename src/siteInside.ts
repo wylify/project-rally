@@ -246,7 +246,8 @@ export function drawAisle(q: Pen): void {
       const P = (e: typeof u, o: number, y: number): V => [e.x + e.nx * o, e.y + y, e.z + e.nz * o];
       for (const sd of [-1, 1]) {
         const [a, c] = [inner(u), inner(v)];
-        const wide = 2 * COVERED * 1.2;
+        // (Past the last of the crumbs, which wander by a quarter of a metre.)
+        const wide = 0.52;
         sk.set(ST.CONC, shade(0x9a968a, 0.94 + (i % 2) * 0.05));
         sk.poly([P(u, sd * a, AISLE), P(v, sd * c, AISLE), P(v, sd * c * (1 + wide), AISLE), P(u, sd * a * (1 + wide), AISLE)], [0, 1, 0]);
         // Its edge toward the road, and the line on it, worn away here and there.

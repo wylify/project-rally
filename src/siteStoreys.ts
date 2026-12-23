@@ -79,6 +79,14 @@ export function drawFloors(q: Pen, g: Ground, inlays: Inlay[], near: boolean): v
     const tint = [0xffffff, 0xf2ece2, 0xe8eaec, 0xeee4d8][(b.seed + i) & 3];
     for (const o of gridded(rest, step)) g.floor(o.map(([x, z]) => [x, l.y + ROAD_LIFT, z] as V), layer, tint, undefined, b.w > b.d);
     for (const a of mine) for (const o of gridded(pieces.map((e) => within(e, a.poly)).filter((e) => e.length), step)) g.floor(o.map(([x, z]) => [x, a.y(x, z) + ROAD_LIFT, z] as V), a.layer, tint, undefined, b.w > b.d);
+    // Through the walls, where one drives in and out.
+    for (const d of b.doors) {
+      if (!d.road || Math.abs(d.y - l.y) > 0.3) continue;
+      const wall = (d.side % 2 ? b.w : b.d) / 2 - TH / 2 + 0.02;
+      const at = (d.side < 2 ? 1 : -1) * wall;
+      const sill = d.side % 2 ? rectOf(at, d.at, TH + 0.06, d.w) : rectOf(d.at, at, d.w, TH + 0.06);
+      g.floor(sill.map(([x, z]) => [x, d.y + ROAD_LIFT - 0.004, z] as V), layerOf('plate'), 0xb8b4ac);
+    }
     if (!near) return;
     // ---- what lies on it: given spots, shade at the foot of walls, machines and columns, old spills
     const flat = () => l.y;
@@ -497,7 +505,7 @@ export function lampCones(p: SitePlan, env: { night: boolean; dull: boolean }, h
     beams.push({ c: [h.x, h.y - 0.05, h.z], u: [R, 0, 0], v: [0, 0, R], d: [0, floor - h.y + 0.1, 0], k: -k * (tall < 5 ? 0.6 : 1) });
     const w = R * 1.2;
     const frame = ([a, , c]: V): P2 => [(a - h.x) / w, (c - h.z) / w];
-    patches.push({ c: [h.x, floor + 0.05, h.z], u: [w, 0, 0], v: [0, 0, w], n: [0, 1, 0], k: 0.5 * k, lamp: true, pieces: landFloors(p, [[h.x - w, h.y, h.z - w], [h.x + w, h.y, h.z - w], [h.x + w, h.y, h.z + w], [h.x - w, h.y, h.z + w]], [0, -1, 0], h.y, hw, hd, frame, h.level) });
+    patches.push({ c: [h.x, floor + 0.05, h.z], u: [w, 0, 0], v: [0, 0, w], n: [0, 1, 0], k: 0.36 * k, lamp: true, pieces: landFloors(p, [[h.x - w, h.y, h.z - w], [h.x + w, h.y, h.z - w], [h.x + w, h.y, h.z + w], [h.x - w, h.y, h.z + w]], [0, -1, 0], h.y, hw, hd, frame, h.level) });
   }
   return { beams, patches };
 }

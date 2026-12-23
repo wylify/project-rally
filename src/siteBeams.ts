@@ -496,7 +496,7 @@ function shadeOf(b: SitePlan['b'], pts: SiteLane['pts'], env: SiteEnv, light: (q
   const rows = laneRows(pts, 2.5).map((r): Shade[] => {
     // Up to the slab that lies over the road's edge (siteInside.ts `drawAisle`), else to the edge itself.
     const slab = aisleEdge(b, r.x, r.y, r.z, r.road);
-    const h = slab !== null ? slab + 0.01 : r.road !== undefined ? r.road + (!env.night ? 0.15 : r.y > 0.3 ? -0.35 : RIBBON) : r.half + 0.5;
+    const h = slab !== null ? slab - 0.03 : r.road !== undefined ? r.road + (!env.night ? 0.15 : r.y > 0.3 ? -0.35 : RIBBON) : r.half + 0.5;
     return Array.from({ length: across + 1 }, (_, q) => {
       const o = ((q / across) * 2 - 1) * h;
       const P: V = [r.x + r.nx * o, r.y + LAID, r.z + r.nz * o];
