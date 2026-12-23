@@ -17,6 +17,8 @@ async function hold() {
   held = true;
   window.requestAnimationFrame = (f) => (queue.push(f), 1);
   while (!queue.length) await new Promise((r) => setTimeout(r, 10));
+  // (In a hidden pane that may take minutes: time must not run backwards then.)
+  clock = performance.now();
   g.renderer.info.autoReset = false;
 }
 export function release() {

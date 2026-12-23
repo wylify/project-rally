@@ -543,6 +543,8 @@ export interface Track {
   finishIndex: number;
   checkpoints: number[];
   waterLevel: number | null;
+  /** Dug below the water's level and kept dry (a quarry). */
+  dryPit?(x: number, z: number): boolean;
   /** The sea beside the road, if any. */
   readonly coast?: Coast | null;
   fords?: Ford[];
@@ -1101,6 +1103,36 @@ export class Stage implements Track {
   pitAt(x: number, z: number, least = 0.4): SitePlan | null {
     for (const s of this.sites) if (s.field?.has(x, z) && s.field.dugAt(x, z) > least) return s;
     return null;
+  }
+
+  /** Dug below the water's level, and kept dry: no lake or sea there. */
+  dryPit(x: number, z: number): boolean {
+    return this.sites.length > 0 && this.pitAt(x, z, 0.05) !== null;
+  }
+
+  /** The cells of quarries that lie below the water's level: [x0, x1, z], one CELL deep, by rows. The water is not drawn over them. */
+  dryRows(): [number, number, number][] {
+    const out: [number, number, number][] = [];
+    const water = this.waterLevel;
+    if (water === null) return out;
+    for (const { field: f } of this.sites) {
+      if (!f) continue;
+      const low = (i: number, j: number) => this.groundAt(f.x0 + i * CELL, f.z0 + j * CELL) < water + 0.1;
+      const dug = (i: number, j: number) => f.dug[j * f.nx + i] > 0.05;
+      const any = (t: typeof low, i: number, j: number) => t(i, j) || t(i + 1, j) || t(i, j + 1) || t(i + 1, j + 1);
+      for (let j = 0; j + 1 < f.nz; j++) {
+        let from = -1;
+        for (let i = 0; i < f.nx; i++) {
+          const open = i + 1 < f.nx && any(dug, i, j) && any(low, i, j);
+          if (open && from < 0) from = i;
+          if (!open && from >= 0) {
+            out.push([f.x0 + from * CELL, f.x0 + i * CELL, f.z0 + j * CELL]);
+            from = -1;
+          }
+        }
+      }
+    }
+    return out;
   }
 
   /** The road level through the sites, and brought to them evenly. */
@@ -4425,7 +4457,7 @@ export class Stage implements Track {
       const w = creekWater(this.creekHost, x, z);
       if (w) return { surface: FORD_WATER, onRoad: false, dist: d, depth: w.depth };
     }
-    if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06) return { surface: SURF_WATER, onRoad, dist: d };
+    if (this.coast && this.heightAt(x, z) < SEA_LEVEL + 0.06 && !this.dryPit(x, z)) return { surface: SURF_WATER, onRoad, dist: d };
     const br = this.bridges.length ? this.bridgeOn(x, z) : null;
     if (br) {
       const ice = b.ice && this.iceAt(x, z) ? b.ice.surface : null;

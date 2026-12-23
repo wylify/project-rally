@@ -14,7 +14,7 @@ import { addCity } from './cityMesh';
 import type { DeckLayer, RoadWalls } from './expressway';
 import { addSites } from './siteScene';
 import { siteDirt } from './sitePaving';
-import { addPits, groundTint, pitLook } from './sitePitMesh';
+import { addPits, groundTint, pitLook, waterSheet } from './sitePitMesh';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, ROCKINESS, SHRUB_SOFT, Stage } from './stage';
 import { cacti } from './trail/cactus';
@@ -1340,7 +1340,11 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
 
   // ---------------------------------------------------------------- water
   if (water !== null && b.water) {
-    const geo = colorGeo(new THREE.PlaneGeometry(fnx * FAR_CELL, fnz * FAR_CELL).rotateX(-Math.PI / 2), b.water.color);
+    // (Open over a quarry that goes below it. Its corners are measured from the middle, as the plain sheet's are.)
+    const [cx, cz, hx, hz] = [fx0 + (fnx * FAR_CELL) / 2, fz0 + (fnz * FAR_CELL) / 2, (fnx * FAR_CELL) / 2, (fnz * FAR_CELL) / 2];
+    const open = stage.dryRows();
+    const sheet = open.length ? waterSheet(-hx, hx, -hz, hz, open.map(([p, q, z]) => [p - cx, q - cx, z - cz])) : new THREE.PlaneGeometry(fnx * FAR_CELL, fnz * FAR_CELL).rotateX(-Math.PI / 2);
+    const geo = colorGeo(sheet, b.water.color);
     const m = new THREE.Mesh(geo, retroMaterial({ water: true, gloss: b.water.ice ? 0.15 : 1 }));
     m.position.set(fx0 + (fnx * FAR_CELL) / 2, water, fz0 + (fnz * FAR_CELL) / 2);
     root.add(m);

@@ -151,6 +151,8 @@ if (PART === 'ground') {
             if (!jumping(i) && Math.abs(h - st.ys[i]) > (o ? 0.45 : 0.36)) hole.add(`${at(i)} side ${o} is ${(h - st.ys[i]).toFixed(2)}`);
           }
           if (Math.abs(st.nearestIndex(st.xs[i], st.zs[i]) - i) > 6) layer.add(`${at(i)} taken for ${st.nearestIndex(st.xs[i], st.zs[i])}`);
+          // (Under a lake's or the sea's level the game puts a car back on the road.)
+          if (st.waterLevel !== null && st.ys[i] < st.waterLevel + 0.1 && !st.dryPit(st.xs[i], st.zs[i])) water.add(`${at(i)} is ${(st.waterLevel - st.ys[i]).toFixed(1)} m under water`);
           const c = st.ceilingAt(st.xs[i], st.zs[i]) - st.ys[i];
           low = Math.min(low, c);
           if (c < 3.1 && !jumping(i)) roof.add(`${at(i)} only ${c.toFixed(1)} m of room`);
@@ -232,7 +234,7 @@ if (PART === 'ground') {
     dug.say('terraces', `at most ${worst.toFixed(1)} m from the land beside quarries`);
     marks.say('start, splits, finish', 'clear');
     sector.say('equal sectors', `at most ${(uneven * 100).toFixed(1)} % off an even quarter`);
-    water.say('water', 'none in the way');
+    water.say('water', 'none in the way, no way under it');
     slow.say('building', `middle ${mid(ms).toFixed(0)} ms, slowest ${Math.max(...ms).toFixed(0)} ms; longer than asked by ${mid(extra).toFixed(0)} m, at most ${Math.max(...extra).toFixed(0)} m`);
   }
 }

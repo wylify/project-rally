@@ -12,6 +12,9 @@ import { shade } from './siteSkin';
 import type { Skin, V } from './siteSkin';
 import type { Obstacle, Stage } from './stage';
 
+/** Terrain cells (stage.ts). */
+const CELL = 2.5;
+
 /** How a quarry's ground looks: beds of rock by height, its dust, its rolled ways. */
 export interface PitLook {
   beds: THREE.Color[];
@@ -135,4 +138,31 @@ export function drawBelts(at: (x: number, z: number) => Skin, s: SitePlan, groun
       sk.beam(Q(o0, y0), Q(-o1, y1), 0.12);
     }
   }
+}
+
+/** A sheet of water over [x0, x1] by [z0, z1] at height 0, open where quarries go below it (Stage.dryRows). */
+export function waterSheet(x0: number, x1: number, z0: number, z1: number, rows: readonly [number, number, number][]): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const quad = (a: number, b: number, c: number, d: number) => {
+    if (b > a && d > c) pos.push(a, 0, c, a, 0, d, b, 0, c, b, 0, c, a, 0, d, b, 0, d);
+  };
+  const by = new Map<number, [number, number][]>();
+  for (const [a, b, z] of rows) by.set(z, [...(by.get(z) ?? []), [a, b]]);
+  let z = z0;
+  for (const [at, open] of [...by].sort((a, b) => a[0] - b[0])) {
+    if (at < z0 || at + CELL > z1) continue;
+    quad(x0, x1, z, at);
+    let x = x0;
+    for (const [a, b] of open.sort((p, q) => p[0] - q[0])) {
+      quad(x, a, at, at + CELL);
+      x = Math.max(x, b);
+    }
+    quad(x, x1, at, at + CELL);
+    z = at + CELL;
+  }
+  quad(x0, x1, z, z1);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  return g;
 }
