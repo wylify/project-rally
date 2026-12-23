@@ -2,7 +2,7 @@
 
 Rust Yards (`ironworks`) and Docklands (`docks`) get factories that are **generated**, each one different, instead of one
 steelworks repeated. v1 (faults, building kit, first steelworks) is done and on dev in 0.28.0-alpha15; it is kept at the
-end. Nothing of 0.28 ships before this is done. **Status (2026-12-23): F1, G1, K1 and J1 done, on dev in 0.28.0-alpha17. The user drove it; next round below.**
+end. Nothing of 0.28 ships before this is done. **Status (2026-12-23): F1, G1, K1, J1 on dev in 0.28.0-alpha17. T1 and V1 merged into `industry/works` and checked together, not on dev yet. H1 and I2 run now, then E1.**
 
 ## What the user found in alpha15, with causes
 
@@ -52,6 +52,10 @@ Liked: factories much better, variety, finding the way, pace, handbrake (final: 
 | Phone: rare small dips from 60 to 55-58 frames | V1 |
 
 Order: T1 and V1 side by side, then H1 and I2 side by side, then E1.
+
+T1 and V1 are done (`docs/industry-handover/t1.md`, `v1.md`). Left over: Docklands works often 200-600 m from the sea
+(H1); hills round ordinary works look gentle, fewer long works reach 105 km/h (I2); Docklands stages take up to 3.1 s to
+lay out, limit 3.2 (both must not add to it); junctions in Japan have a milder form of the old fault (later).
 
 ## The generator
 
