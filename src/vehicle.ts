@@ -297,6 +297,9 @@ function obstacleTop(o: Obstacle): number {
   }
 }
 
+/** How much of the car's weight the handbrake can hold at a standstill (times the surface's grip). */
+const PARK_GRIP = 0.6;
+
 export class Vehicle {
   params: VehicleParams = { ...defaultParams };
   /** Fitted tyres: every surface the wheels touch goes through them. */
@@ -984,6 +987,18 @@ export class Vehicle {
       const k = (brake * P.brakeAssist * gripK * 9.81 * m * Math.min(1, this.speed / 3)) / this.speed;
       this.force.x -= this.v.x * k;
       this.force.z -= this.v.z * k;
+    }
+
+    if (pulled && throttle < 0.05 && grounded >= 2 && this.speed < 3) {
+      // Parked: the locked wheels hold the car still, on a slope too. Cancels
+      // the speed and the pull along the car's floor, as far as the grip goes.
+      const blend = 1 - smoothstep(2, 3, this.speed);
+      const u = this.up;
+      const hold = tmp.a.copy(this.v).multiplyScalar(m / dt).add(this.force);
+      hold.addScaledVector(u, -hold.dot(u));
+      const most = PARK_GRIP * this.surfaceGripRatio() * 9.81 * m;
+      this.force.addScaledVector(hold, -blend * Math.min(1, most / Math.max(hold.length(), 1e-6)));
+      this.w.addScaledVector(u, -this.w.dot(u) * blend * (1 - Math.exp(-dt * 20)));
     }
 
     // ------------------------------------------------------------ integrate
