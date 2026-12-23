@@ -4043,7 +4043,7 @@ function frame(now: number): void {
 
     // Upside down / stuck hint
     // Driven into a lake: put the car back on the road.
-    if (state === 'running' && stage.waterLevel !== null && car.p.y < stage.waterLevel - 0.2) {
+    if (state === 'running' && stage.waterLevel !== null && car.p.y < stage.waterLevel - 0.2 && !stage.dryPit?.(car.p.x, car.p.z)) {
       waterTimer += dt;
       if (waterTimer > 0.7) {
         waterTimer = 0;

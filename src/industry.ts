@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { knock } from './knock';
 import type { Biome } from './biomes';
+import type { RoadKind } from './features';
 import { SetPieces } from './setpieces';
 import type { Built, SetRoad, StretchCtx } from './setpieces';
 import { surfaceAtlas } from './atlas';
@@ -18,7 +19,7 @@ import { beamMeshes } from './siteBeams';
 import { kitPen } from './industryKit';
 import { roadHall } from './industryHall';
 import type { HallLight } from './industryHall';
-import { townSteps } from './townKitMesh';
+import { readySurfaces, townSteps } from './townKitMesh';
 import type { Kit, TownHooks } from './townKitMesh';
 import type { FeatRoad } from './industryMesh';
 import { canyon, coneMesh, padCones, platform, quay, railCrossing, spillMesh } from './industryMesh';
@@ -69,6 +70,8 @@ export class Industry extends SetPieces<IndustryBuilt> {
 
   constructor(road: SetRoad, b: Biome, seed: number) {
     super(road, b, seed, 'industrial', SALT);
+    const paving = (road as { paving?: { kind: RoadKind }[] }).paving;
+    if (road.fabric?.kerbs?.length) readySurfaces(road.biome, (paving ?? []).map((p) => p.kind));
     this.start();
   }
 
@@ -103,19 +106,25 @@ export class Industry extends SetPieces<IndustryBuilt> {
     const open = road.fabrics !== undefined;
     const sky: { at: Landmark; group: THREE.Object3D }[] = [];
     const far = new Skin();
-    const town = townSteps(ctx, road, this.hooks, (k: Kit) => {
+    const town = townSteps(ctx, road, this.hooks, function* (this: Industry, k: Kit): Generator<void, void, void> {
         if (yards) {
-          for (const h of yards.halls) if (h.b >= ctx.a && h.a <= ctx.e) roadHall(pen, road as unknown as FeatRoad, h, ctx.a, ctx.e, halls);
+          for (const h of yards.halls) if (h.b >= ctx.a && h.a <= ctx.e) {
+            yield* roadHall(pen, road as unknown as FeatRoad, h, ctx.a, ctx.e, halls);
+            yield;
+          }
           for (const rc of yards.rails) if (rc.i >= ctx.a && rc.i < ctx.e) railCrossing(k, rc, ctx.a, ctx.e);
           for (const y of yards.raised) if (y.b >= ctx.a && y.a <= ctx.e) platform(k, y, ctx.a, ctx.e);
+          yield;
           for (const c of yards.canyons) if (c.b >= ctx.a && c.a <= ctx.e) canyon(k, c, ctx.a, ctx.e, (x, z) => road.heightAt(x, z));
+          yield;
           for (const q of yards.quays) if (q.b >= ctx.a && q.a <= ctx.e) quay(k, q, ctx.a, ctx.e, (x, z) => road.heightAt(x, z));
+          yield;
         }
-        districtLandmarks(k, fx, ctx, road, (i) => this.district(i), (i) => this.density(i), this.cells, solid);
+        yield* districtLandmarks(k, fx, ctx, road, (i) => this.district(i), (i) => this.density(i), this.cells, solid);
         const mine: Landmark[] = [];
         // (Only stretches before this one, so that a stretch built again comes out the same.)
         const all = [...this.stand].flatMap(([n, l]) => (n < ctx.k ? l : []));
-        skyline(pen.env, ctx, road, (i) => this.density(i), all, open ? null : far, open, solid, (at, sk, smoke, lights) => {
+        yield* skyline(pen.env, ctx, road, (i) => this.density(i), all, open ? null : far, open, solid, (at, sk, smoke, lights) => {
           mine.push(at);
           for (const [x, y, z] of lights) k.win.at(x, y, z, 0), k.win.box(0, 0, 0, 1.4, 1.4, 1.4, 0xff2a1a);
           if (!open) return void fx.smoke.push(...smoke);
@@ -125,7 +134,7 @@ export class Industry extends SetPieces<IndustryBuilt> {
           sky.push({ at, group: g });
         });
         this.stand.set(ctx.k, mine);
-      });
+      }.bind(this));
     let built: Built | null = null;
     for (;;) {
       // (The hooks draw into this stretch only while it is being worked on.)
@@ -155,8 +164,11 @@ export class Industry extends SetPieces<IndustryBuilt> {
       g.add(m);
     };
     add(fx.glow.geometry(), glowMaterial());
+    yield;
     addSkins(g, pen.env, pen.sk, pen.dec);
+    yield;
     addSkins(g, pen.env, far, new Skin());
+    yield;
     s.light = [...halls.shade, ...beamMeshes(halls.beams, halls.patches)].map((mesh) => {
       g.add(mesh);
       const c = mesh.geometry.boundingSphere!;

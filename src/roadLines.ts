@@ -71,6 +71,11 @@ function gapsOf(f: Fabric, road: LineRoad): Gap[] {
   if (out) return out;
   out = [];
   for (const s of f.streets) {
+    if (s.mouth) {
+      // V1: the edge line stops where the corners of the mouth begin; the others run on past it.
+      out.push({ a: Math.floor(s.mouth.a) - 1, b: Math.ceil(s.mouth.e) + 1, side: s.mouth.hand });
+      continue;
+    }
     const side = Math.sign((s.x1 - road.xs[s.i]) * -road.dzs[s.i] + (s.z1 - road.zs[s.i]) * road.dxs[s.i]) || 1;
     out.push({ a: s.i - 6, b: s.i + 6, side: 0 }, { a: s.i - 9, b: s.i + 9, side });
   }

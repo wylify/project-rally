@@ -138,6 +138,76 @@ const OWN: Record<string, Draw> = {
     sk.box(2.3, 0.62, 0, 0.12, 1.05, 2.6, 0);
     for (const z of [-1.3, 1.3]) for (const n of [-1, 1]) sk.poly([[2.3, 0.1, z], [3.2, 0.08, z], [2.3, 1.1, z]], [0, 0, n]);
   },
+  digger({ sk }, i, r) {
+    // An excavator on tracks, its arm out ahead, the bucket at the rock.
+    const hex = pick([0xe0a428, 0xd88a24, 0xd8d0b8, 0xc8602c], r());
+    for (const s of [-1, 1]) {
+      sk.set(ST.STEEL, 0x26282a);
+      const prof: [number, number][] = [[-2.3, 0.35], [-1.9, 0], [1.9, 0], [2.3, 0.35], [2.2, 0.8], [1.8, 1], [-1.8, 1], [-2.2, 0.8]];
+      for (const o of [-0.32, 0.32]) sk.poly(prof.map(([z, y]): V => [s * 1.25 + o, y, z]), [Math.sign(o), 0, 0]);
+      for (let q = 0; q < prof.length; q++) {
+        const [a, b] = [prof[q], prof[(q + 1) % prof.length]];
+        sk.poly([[s * 1.25 - 0.32, a[1], a[0]], [s * 1.25 + 0.32, a[1], a[0]], [s * 1.25 + 0.32, b[1], b[0]], [s * 1.25 - 0.32, b[1], b[0]]], [0, (a[1] + b[1]) / 2 - 0.5, (a[0] + b[0]) / 2]);
+      }
+    }
+    box(sk, ST.STEEL, 0x3a3e40, 0, 1.1, 0, 1.9, 0.3, 1.9, 0);
+    box(sk, ST.STEEL, hex, 0, 1.95, -0.9, 3, 1.4, 3, 0);
+    box(sk, ST.STEEL, shade(hex, 0.7), 0, 1.8, -2.55, 2.9, 1.2, 0.5, 0);
+    box(sk, ST.STEEL, 0x1e2a32, -0.95, 2.4, 1.1, 1, 1.9, 1.5, 0);
+    box(sk, ST.STEEL, hex, -0.95, 3.4, 1.1, 1.1, 0.12, 1.6, 0);
+    const [bend, tip] = [4.6 + r() * 1, 1.6 + r() * 2.4];
+    sk.set(ST.STEEL, hex).beam([0.35, 1.8, 0.7], [0.35, bend, 3.4], 0.55, 0.75);
+    sk.beam([0.35, bend, 3.3], [0.35, tip + 0.6, 6], 0.4, 0.55);
+    sk.set(ST.STEEL, 0xb8bcbc).beam([0.35, 2.2, 1.6], [0.35, bend - 0.7, 2.8], 0.16);
+    sk.set(ST.STEEL, 0x4a4c4c).box(0.35, tip, 6.1, 1.5, 1, 0.9, 0);
+    for (let q = -2; q <= 2; q++) sk.beam([0.35 + q * 0.3, tip - 0.4, 6.4], [0.35 + q * 0.3, tip - 0.75, 6.75], 0.12);
+  },
+  dumper({ sk, env }, i, r) {
+    // A quarry truck: great wheels, a tipping body full of stone, the cab beside its bonnet.
+    const hex = pick([0xe0a428, 0xd8a83a, 0xd8d0b8, 0xc8602c], r());
+    for (const z of [2.6, -2.1]) for (const s of [-1, 1]) {
+      sk.set(ST.STEEL, 0x1c1d1f).tube([s * 1.2, 1.05, z], [s * 2.05, 1.05, z], 1.05, 1.05, 11, 1);
+      sk.set(ST.STEEL, hex).disc([s * 2.06, 1.05, z], [s, 0, 0], [0, 0, 1], 0.5, 8);
+    }
+    box(sk, ST.STEEL, 0x34383a, 0, 1.35, 0.2, 1.8, 0.7, 7.4, 0);
+    box(sk, ST.STEEL, hex, 0, 2, 3.5, 3.7, 1.1, 1.3, 0);
+    box(sk, ST.STEEL, 0x2a2e30, 0, 1.75, 4.17, 2.2, 0.9, 0.06, 0);
+    box(sk, ST.STEEL, 0x1e2a32, -1.1, 3.15, 3.1, 1.3, 1.3, 1.4, 0);
+    box(sk, ST.STEEL, hex, -1.1, 3.88, 3.1, 1.5, 0.14, 1.7, 0);
+    if (env.night) sk.glow = [0.5, 0.46, 0.4];
+    for (const s of [-1.45, 1.45]) box(sk, ST.PANEL, 0xe8e6d8, s, 1.9, 4.18, 0.4, 0.3, 0.06, 0);
+    sk.glow = null;
+    // The body, its canopy over the cab.
+    const full = r() < 0.7;
+    sk.set(ST.STEEL, shade(hex, 0.92));
+    const [f, b, top] = [2.3, -4.1, 3.5];
+    for (const s of [-1, 1]) {
+      sk.poly([[s * 2, 1.9, f], [s * 2, 2.6, b], [s * 2, top, b + 0.2], [s * 2, top + 0.3, f]], [s, 0, 0]);
+      if (!full) sk.poly([[s * 1.85, 1.9, f], [s * 1.85, 2.6, b], [s * 1.85, top, b + 0.2], [s * 1.85, top + 0.3, f]], [-s, 0, 0]);
+    }
+    sk.poly([[-2, 1.9, f], [2, 1.9, f], [2, top + 0.3, f], [-2, top + 0.3, f]], [0, 0, 1]);
+    sk.poly([[-2, 1.9, f], [2, 1.9, f], [2, 2.6, b], [-2, 2.6, b]], [0, full ? -1 : 1, 0]);
+    sk.poly([[-2, 1.9, f], [2, 1.9, f], [2, 2.6, b], [-2, 2.6, b]], [0, -1, 0]);
+    sk.poly([[-2, top + 0.35, f - 0.1], [2, top + 0.35, f - 0.1], [2, top + 0.75, f + 2], [-2, top + 0.75, f + 2]], [0, 1, 0]);
+    sk.poly([[-2, top + 0.3, f - 0.1], [2, top + 0.3, f - 0.1], [2, top + 0.7, f + 2], [-2, top + 0.7, f + 2]], [0, -1, 0]);
+    if (full) {
+      const rock = pick([0xb0a48e, 0x9c9488, 0xa88a70], r());
+      const P: V[] = [[-1.9, top, f], [1.9, top, f], [1.9, top - 0.2, b + 0.3], [-1.9, top - 0.2, b + 0.3]];
+      const m: V = [r() - 0.5, top + 0.9, -0.8];
+      for (let q = 0; q < 4; q++) sk.set(ST.RUBBLE, shade(rock, 0.85 + r() * 0.3)).poly([P[q], P[(q + 1) % 4], m], [0, 1, 0]);
+    }
+  },
+  drill({ sk }, i, r) {
+    // A drilling rig at the top or foot of a face, its mast up.
+    const hex = pick([0xe0a428, 0xc8402c, 0x3f8a7a], r());
+    for (const s of [-1, 1]) box(sk, ST.STEEL, 0x26282a, s * 1, 0.4, 0, 0.5, 0.8, 3.4, 0);
+    box(sk, ST.STEEL, hex, 0, 1.4, -0.5, 2, 1.2, 2.6, 0);
+    box(sk, ST.STEEL, 0x1e2a32, -0.6, 2.4, 0.2, 0.9, 1.1, 1.1, 0);
+    sk.set(ST.STEEL, shade(hex, 0.85)).beam([0.5, 1.2, 0.8], [0.5, 1.6, 2], 0.3);
+    sk.beam([0.5, 0.1, 2.1], [0.5, i.h + 1.5, 2.3], 0.34, 0.34);
+    sk.set(ST.STEEL, 0x8a9092).beam([0.5, 0, 2.4], [0.5, i.h + 1, 2.55], 0.1);
+    box(sk, ST.STEEL, 0x3a3e40, 0.5, i.h * 0.7, 2.45, 0.5, 0.8, 0.4, 0);
+  },
   truck({ sk, env }, i, r) {
     const hex = pick(LORRY, r());
     const L = i.d;

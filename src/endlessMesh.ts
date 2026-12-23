@@ -1033,7 +1033,7 @@ export class EndlessView {
         for (let i = pc.a; i < pc.b; i += 2) {
           if ((i - pc.a) % 24 === 0) yield;
           const next = section(Math.min(pc.b, i + 2), side);
-          if (!tr.tunnelIdx(i) && !alongCreek(tr, prev, next) && (this.drawRoadAt(i) || this.drawRoadAt(Math.min(pc.b, i + 2)))) this.stripAt(drape, prev, next, i, 'verge');
+          if (!tr.tunnelIdx(i) && !alongCreek(tr, prev, next) && !tr.pavedSide(side, i, Math.min(pc.b, i + 2)) && (this.drawRoadAt(i) || this.drawRoadAt(Math.min(pc.b, i + 2)))) this.stripAt(drape, prev, next, i, 'verge');
           prev = next;
         }
       }
@@ -1057,7 +1057,7 @@ export class EndlessView {
           if (tr.tunnelIdx(i, 4)) continue;
           const x = tr.xs[i] - tr.dzs[i] * side * (tr.halfAt(i) + 1.4);
           const z = tr.zs[i] + tr.dxs[i] * side * (tr.halfAt(i) + 1.4);
-          if (noGrowth(tr, x, z)) continue;
+          if (noGrowth(tr, x, z) || tr.inMouth(x, z, 0)) continue;
           list.push({ x, z, y: tr.heightAt(x, z), rot: 0, s: 1 });
         }
       if (list.length) {
@@ -1115,7 +1115,7 @@ export class EndlessView {
           const off = this.growOut(i, this.growFrom(i) + 3 + Math.pow(rng(), 1.3) * 40);
           const x = tr.xs[i] - tr.dzs[i] * side * off + (rng() - 0.5) * 3;
           const z = tr.zs[i] + tr.dxs[i] * side * off + (rng() - 0.5) * 3;
-          if (tr.distanceToRoad(x, z) < this.growFrom(i) + 2.5 || !dry(x, z) || (tr.coast && tr.coast.sandAt(x, z) > 0.3) || tr.clearSpot(x, z)) continue;
+          if (tr.distanceToRoad(x, z) < this.growFrom(i) + 2.5 || !dry(x, z) || (tr.coast && tr.coast.sandAt(x, z) > 0.3) || tr.clearSpot(x, z) || tr.pavedAtPoint(x, z)) continue;
           list.push({ x, z, y: tr.heightAt(x, z) - 0.1, rot: rng() * 6.28, s: 0.6 + rng() * 0.7, bright: 0.75 + rng() * 0.35 });
         }
         if (list.length) instanced(group, kit.bushGeo, kit.bushMat, list, 1e6);
@@ -1137,6 +1137,7 @@ export class EndlessView {
         tr.normalAt(x, z, nrm);
         if (nrm.y < 0.75) continue;
         if (rng() < tr.forestAt(x, z) * 0.6) continue;
+        if (tr.pavedAtPoint(x, z)) continue;
         const it = { x, z, y: tr.heightAt(x, z) - 0.05, rot: rng() * 3.14, s: 0.6 + rng() * 0.8, sy: 0.7 + rng() * 0.6, bright: 0.62 + rng() * 0.35 };
         if (midPal.flowers && rng() < 0.18) flowery.push(it);
         else plain.push(it);

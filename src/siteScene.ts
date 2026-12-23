@@ -20,6 +20,7 @@ import { addSkins, drawSite, envOf } from './siteKit';
 import type { SiteEnv, SiteMesh } from './siteKit';
 import { blastFurnace, chimney, gasHolder } from './siteLandmarks';
 import { lampPools } from './sitePaving';
+import { drawBelts } from './sitePitMesh';
 import { Skin, shade } from './siteSkin';
 import type { LightAt, V } from './siteSkin';
 import { GATE_H, OPEN, gatesOf, outside, toLocal, toWorldAt } from './sites';
@@ -139,6 +140,7 @@ class Drawer {
     const smoke: SmokeSource[] = mesh.smoke;
     this.fence();
     this.gates();
+    if (s.pit) drawBelts((x, z) => this.patch(x, z).sk, s, (x, z) => this.stage.groundAt(x, z), s.style!.paint);
     const jobs = new Map<Patch, (() => void)[]>();
     const job = (x: number, z: number, f: () => void) => {
       const p = this.patch(x, z);

@@ -55,9 +55,11 @@ export function wallPieces(b: SiteBuilding, side: 0 | 1 | 2 | 3): [number, numbe
 }
 
 /** Height and half thickness of a line of markers that stops a car (m). */
-const LINE: Partial<Record<SiteMarker['kind'], [number, number]>> = { concrete: [0.86, 0.26], rail: [0.95, 0.09], tires: [0.9, 0.34], board: [1.5, 0.08], plastic: [0.8, 0.22] };
+const LINE: Partial<Record<SiteMarker['kind'], [number, number]>> = { concrete: [0.86, 0.26], rail: [0.95, 0.09], tires: [0.9, 0.34], board: [1.5, 0.08], plastic: [0.8, 0.22], berm: [0.95, 0.55] };
 /** How far under its foot a thing on the ground still stops a car: ground is never quite even (m). */
 const ROOTS = 0.5;
+/** ...and a house, which may stand at the edge of its terrace, the bank going down beside it. */
+const FOOTING = 1.8;
 
 /** The posts under decks in the open. */
 export const postColliders = (posts: readonly Post[]): Obstacle[] =>
@@ -147,10 +149,20 @@ export function siteColliders(s: Lifted, inner = true): Obstacle[] {
       const box: ObstacleBox = { cx: b.x, cz: b.z, ux, uz, hw: b.w / 2, hd: b.d / 2 };
       const nx = Math.max(1, Math.round(b.w / 9));
       const nz = Math.max(1, Math.round(b.d / 9));
+      const dug = s.areas.some((a) => (a.level ?? 0) < 0 && a.poly.some((q, k) => {
+        const e = a.poly[(k + 1) % a.poly.length];
+        const steps = Math.ceil(Math.hypot(e[0] - q[0], e[1] - q[1]) / 3) || 1;
+        for (let t = 0; t < steps; t++) {
+          const [dx, dz] = [q[0] + ((e[0] - q[0]) * t) / steps - b.x, q[1] + ((e[1] - q[1]) * t) / steps - b.z];
+          if (Math.abs(dx * ux + dz * uz) < b.w / 2 + 3 && Math.abs(-dx * uz + dz * ux) < b.d / 2 + 3) return true;
+        }
+        return false;
+      }));
       for (let i = 0; i < nx; i++)
         for (let j = 0; j < nz; j++) {
           const p = toWorldAt(b, ((i + 0.5) / nx - 0.5) * b.w, ((j + 0.5) / nz - 0.5) * b.d);
-          out.push({ ...p, r: Math.min(b.w / nx, b.d / nz) / 2, kind: 'house', scale: 1, box, y0: b.y - (b.basement ? 0.2 : ROOTS), y1: b.y + b.h });
+          // (The box is the whole house: dug anywhere under it, its foot stays up.)
+          out.push({ ...p, r: Math.min(b.w / nx, b.d / nz) / 2, kind: 'house', scale: 1, box, y0: b.y - (b.basement ? 0.2 : dug ? ROOTS : FOOTING), y1: b.y + b.h });
         }
       continue;
     }

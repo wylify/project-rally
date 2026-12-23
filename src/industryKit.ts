@@ -116,8 +116,6 @@ export function plotChimney(pen: KitPen, b: SiteBuilding, r: () => number, smoke
   smoke.push({ x: q.x, y: b.y + h + 0.4, z: q.z, r: R * 0.66, kind: 'smoke' });
 }
 
-/** Whether a plot's building is a blast furnace instead of a hall. */
-export const furnacePlot = (p: Plot, bp: BuildingPart): boolean => p.district === 'steelworks' && bp.w >= 34 && bp.d >= 21 && stream(bp.seed, PLOT_SALT ^ 0x55)() < 0.4;
 
 /** A blast furnace on its own walled platform, which is as large as the plot's building would be. */
 export function plotFurnace(pen: KitPen, p: Plot, bp: BuildingPart, smoke: Smoke[]): void {

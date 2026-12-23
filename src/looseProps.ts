@@ -30,6 +30,7 @@ registerKnockKind('crate', { r: 0.5, h: 0.9, mass: 25, fling: 0.9 });
 registerKnockKind('aboard', { r: 0.3, h: 0.95, mass: 6, fling: 1.2 });
 registerKnockKind('pots', { r: 0.35, h: 0.7, mass: 9, fling: 1.1 });
 registerKnockKind('pallet', { r: 0.6, h: 0.6, mass: 20, fling: 0.9 });
+registerKnockKind('marketStall', { r: 1.0, h: 2.5, mass: 130, fling: 0.35 });
 registerKnockKind('barrier', { r: 0.25, h: 1.05, mass: 18, fling: 0.95 });
 registerKnockKind('barrierCone', { r: 0.22, h: 0.6, mass: 3, fling: 1.25 });
 

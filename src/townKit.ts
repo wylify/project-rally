@@ -17,6 +17,7 @@ import { industrialExtras } from './industryPlots';
 import { layoutJapan } from './nipponLayout';
 import type { JpProp, JpType, ShopKind } from './nipponLayout';
 import { stream } from './noise';
+import { levelAt } from './sideStreets';
 import type { Obstacle } from './stage';
 
 export const STOREY = 3.2;
@@ -24,6 +25,8 @@ export const STOREY = 3.2;
 const LAYOUT_SALT = 0x3a11b0d1;
 const SLOT_SALT = 0x4c2d9e63;
 const STREET_SALT = 0x51f3a7b9;
+/** V1: what stands in the yard at the end of a side street. */
+const YARD_SALT = 0x35d8c17b;
 /** Town-layout-2: which fabric car slots keep their car. */
 const CAR_SALT = 0x2c71a4e9;
 
@@ -210,6 +213,27 @@ export function layoutPlot(p: Plot, fam: Family): PlotLayout {
   // The districts of the industrial family add their own things (industryPlots.ts).
   // (Not the rail yard's: a wagon alone on a plot, with no track under it. Tracks belong to sites, sites.ts.)
   if (!jp && p.district !== 'railyard') industrialExtras(p, out);
+  if (p.gateAt !== undefined) {
+    // V1: the yard at the end of a side street: its gate where the street comes in, and the way in kept free.
+    out.gate = p.gateAt;
+    out.props = out.props.filter((q) => Math.abs(q.lx - p.gateAt!) > q.w / 2 + 2.6 || q.lz < -d / 2 + 6);
+    // A shed in one of its far corners, turned to the gate; goods stacked along the other side.
+    const own = stream(p.seed, YARD_SALT);
+    const hand = own() < 0.5 ? -1 : 1;
+    const [bw, bd] = [7 + own() * 2, 6 + own() * 1.5];
+    out.buildings.push({ lx: hand * (w / 2 - bw / 2 - 0.6), lz: -d / 2 + bd / 2 + 0.8, w: bw, d: bd, h: 3.8 + own() * 1.2, roof: roofOf(bw), seed: Math.floor(own() * 1e9) });
+    const free = (lx: number, lz: number, pw: number, pd: number) =>
+      out.buildings.every((b) => Math.abs(b.lx - lx) > (b.w + pw) / 2 + 0.8 || Math.abs(b.lz - lz) > (b.d + pd) / 2 + 0.8) && out.props.every((q) => Math.abs(q.lx - lx) > (q.w + pw) / 2 + 0.3 || Math.abs(q.lz - lz) > (q.d + pd) / 2 + 0.3);
+    out.props = out.props.filter((q) => out.buildings.every((b) => Math.abs(b.lx - q.lx) > (b.w + q.w) / 2 + 0.5 || Math.abs(b.lz - q.lz) > (b.d + q.d) / 2 + 0.5));
+    for (let lz = -d / 2 + 2.6; lz < d / 2 - 4; lz += 3.1) {
+      const roll = own();
+      const kind: PropKind = roll < 0.35 ? 'container' : roll < 0.7 ? 'crate' : 'barrel';
+      const [pw, pd, ph] = kind === 'container' ? [6.1, 2.5, own() < 0.4 ? 5.2 : 2.6] : kind === 'crate' ? [1.6 + own(), 1.6 + own() * 0.6, 1.3 + own()] : [1.4, 1.4, 1];
+      const lx = -hand * (w / 2 - pw / 2 - 0.7);
+      const seed = Math.floor(own() * 1e9);
+      if (free(lx, lz, pw, pd)) out.props.push({ kind, lx, lz, w: pw, d: pd, h: ph, seed, solid: true });
+    }
+  }
   return gateUp(p, out);
 }
 
@@ -366,9 +390,26 @@ export function placeSlots(f: Fabric, fam: Family, road: FabricRoad): Placed[] {
     const hw = thing === 'car' ? CAR_W / 2 : 0.45;
     const hd = thing === 'car' ? CAR_L / 2 : 0.45;
     if (!roomFor(s.x, s.z, yaw, hw, hd, f, road, posts, out)) continue;
-    out.push({ x: s.x, y: hasFront(p) ? frontY(p, road, s.x, s.z) : road.heightAt(s.x, s.z), z: s.z, yaw, thing, tint: Math.floor(r() * 6), plot: s.plot });
+    const y = hasFront(p) ? frontY(p, road, s.x, s.z) : road.heightAt(s.x, s.z);
+    // (V1: no car where the ground twists under it, so that a wheel would hang.)
+    if (fam === 'industrial' && thing === 'car' && carStance(p, road, s.x, y, s.z, yaw).off > 0.12) continue;
+    out.push({ x: s.x, y, z: s.z, yaw, thing, tint: Math.floor(r() * 6), plot: s.plot });
   }
   return out;
+}
+
+/** V1: how a car parked at (x, z) leans with its ground (rise per metre along x and z), and how far a wheel is then off it. */
+export function carStance(p: Plot | undefined, road: FabricRoad, x: number, y: number, z: number, yaw: number): { gx: number; gz: number; off: number } {
+  const surf = (u: number, v: number) => (p && hasFront(p) ? frontY(p, road, u, v) : road.heightAt(u, v));
+  const lean = (dx: number, dz: number) => Math.max(-0.2, Math.min(0.2, (surf(x + dx, z + dz) - surf(x - dx, z - dz)) / 2.4));
+  const [gx, gz] = [lean(1.2, 0), lean(0, 1.2)];
+  let off = 0;
+  for (const a of [-1, 1])
+    for (const b of [-1, 1]) {
+      const q = toWorld(0, 0, yaw, a * (CAR_W / 2 - 0.15), b * (CAR_L / 2 - 0.8));
+      off = Math.max(off, Math.abs(y + q.x * gx + q.z * gz - surf(x + q.x, z + q.z)));
+    }
+  return { gx, gz, off };
 }
 
 /** Is a footprint (centre, yaw, half sizes) clear of the road, the tight corners, the plots, the side
@@ -622,6 +663,14 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
     const dx = (s.x1 - s.x0) / len;
     const dz = (s.z1 - s.z0) / len;
     const yaw = Math.atan2(dx, dz);
+    if (s.mouth) {
+      // V1: the bed in the middle of the square, or the closed gate and its fence (streetMesh.ts).
+      const { t, d, kind } = s.mouth.head;
+      const y = levelAt(s.run!, t);
+      if (kind === 'square') out.push({ plot: -1, o: { x: s.x0 + dx * (t + d / 2 - 0.4), z: s.z0 + dz * (t + d / 2 - 0.4), r: 2.6, kind: 'wall', scale: 1, y1: y + 2.4 } });
+      if (kind === 'gate') addBox(out, -1, s.x0 + dx * (t + 0.4), s.z0 + dz * (t + 0.4), yaw, s.half + 4.2, 0.2, y + 2.2, 'wall');
+      continue;
+    }
     // Town-layout-2: the building across its end. (The closure boards near its mouth are knocked over.)
     const mouth = streetMouth(s, road);
     const te = streetEndAt(s) - STREET_END_D / 2;

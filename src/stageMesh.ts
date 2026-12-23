@@ -4,6 +4,7 @@
 // (chevrons, bales, spectators behind tape), gantries and the sky dome.
 
 import { FineMesh, type FineCell } from './stonePaving';
+import { addCut, type CutCell } from './worksCut';
 import { hasLines, RoadLines, type LineRow } from './roadLines';
 import { addVistas } from './vistaMesh';
 import { addEnds } from './endsMesh';
@@ -13,6 +14,7 @@ import { addCity } from './cityMesh';
 import type { DeckLayer, RoadWalls } from './expressway';
 import { addSites } from './siteScene';
 import { siteDirt } from './sitePaving';
+import { addPits, groundTint, pitLook, waterSheet } from './sitePitMesh';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, ROCKINESS, SHRUB_SOFT, Stage } from './stage';
 import { cacti } from './trail/cactus';
@@ -33,6 +35,7 @@ import type { DV } from './ground';
 import { SEA_LEVEL } from './coast';
 import { fleet, lighthouse, parasol, surfGeometry, surfMaterial } from './coastMesh';
 import { DECK_LOOK, ROAD_LOOK, landmarkClear, sealed } from './features';
+import { inStreet, pavedSide, pavedTown } from './kerbRuns';
 import { addStacks, blockGeometry, tireGeometry } from './cornerStacks';
 import { addArches, addFords, addTunnels, fordBlocks } from './featureMesh';
 import { addLandmarks } from './landmarkMesh';
@@ -82,6 +85,31 @@ export class TerrainStream {
     private readonly slack = 250,
   ) {}
 
+  /** Pieces along the whole stage, each hidden while it lies farther off than `far` (they are drawn call by call). */
+  private pieces: { mesh: THREE.Mesh; x: number; z: number; far: number }[] = [];
+  private seenFrom = [NaN, NaN];
+
+  /** V1: trees, bushes, road and verge under `root` are drawn only out to the solid haze, where the ground ends too,
+   *  and small ones only while they are more than half a dot of the picture. */
+  hideFar(root: THREE.Object3D, haze: number): void {
+    for (const o of root.children) {
+      const mesh = o as THREE.InstancedMesh;
+      const strip = mesh.isMesh && mesh.material instanceof THREE.ShaderMaterial && ('ROAD_EDGE' in mesh.material.defines || 'TERRAIN' in mesh.material.defines);
+      if (!mesh.isInstancedMesh && !strip) continue;
+      const ball = mesh.isInstancedMesh ? mesh.boundingSphere : mesh.geometry.boundingSphere;
+      if (!ball || ball.radius > 600) continue;
+      if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+      const size = mesh.isInstancedMesh && !mesh.geometry.attributes.aCard ? mesh.geometry.boundingSphere!.radius : Infinity;
+      this.pieces.push({ mesh, x: ball.center.x, z: ball.center.z, far: Math.min(haze, Math.max(700, size * 1100)) + ball.radius });
+    }
+  }
+
+  private hide(x: number, z: number): void {
+    if (Math.hypot(x - this.seenFrom[0], z - this.seenFrom[1]) < 8) return;
+    this.seenFrom = [x, z];
+    for (const p of this.pieces) p.mesh.visible = (p.x - x) ** 2 + (p.z - z) ** 2 < p.far ** 2;
+  }
+
   /** Everything in reach of (x, z), at once (before the start). */
   prime(x: number, z: number): void {
     this.update(x, z, Infinity);
@@ -89,6 +117,7 @@ export class TerrainStream {
 
   /** Drops chunks well out of reach and spends about `ms` on the nearest coming into it. */
   update(x: number, z: number, ms = 2): void {
+    if (this.pieces.length) this.hide(x, z);
     const r2 = this.radius ** 2;
     const drop2 = (this.radius + this.slack) ** 2;
     const must2 = Math.min(MUST_BUILD, this.radius) ** 2;
@@ -886,6 +915,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const a = altitude(y);
     return a > 0 ? Math.min(1, bare * (1 + 0.6 * a)) : bare;
   };
+  const tmpBed = new THREE.Color();
+  let stoneTint: THREE.Color | null = null;
   /** Writes the ground colour into `out` and returns [rockMix, dirtMix]. */
   const groundAt = (x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw = ROAD_HALF, curv = 0): [number, number] => {
     const n = fbm(x / 30, z / 30, b.seed + 5, 2) * 0.5 + 0.5;
@@ -965,6 +996,26 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     }
     // Industrial sites: trodden dirt and gravel under the broken edges of their paving, out past the fence.
     if (stage.sites.length) {
+      const pit = stage.pitAt(x, z, 0.25);
+      if (pit) {
+        // Bare rock in beds of their own colours; the benches dusty and pale, the way rolled darker.
+        const q = pitLook(pit, b);
+        const face = smoothstep(0.93, 0.8, ny);
+        const bed = y / q.bed + fbm(x / 70, z / 70, b.seed + 63, 2) * 0.8 + (x * q.dip[0] + z * q.dip[1]);
+        const i = Math.floor(bed);
+        const mixed = q.beds[((i % q.beds.length) + q.beds.length) % q.beds.length];
+        out.copy(q.flat).multiplyScalar(0.94 + fbm(x / 12, z / 12, b.seed + 65, 3) * 0.2);
+        out.lerp(tmpBed.copy(mixed).multiplyScalar(0.86 + fbm(x / 4, y / 1.4 + z / 6, b.seed + 67, 2) * 0.36), face);
+        // (Rubble darkens the foot of a face, damp the lowest ground.)
+        if (curv < 0) out.multiplyScalar(1 - 0.16 * smoothstep(0, 0.12, -curv));
+        out.lerp(q.way, smoothstep(hw + 2.5, hw + 0.3, d) * (1 - face) * 0.55);
+        stoneTint ??= groundTint(ground.map);
+        out.setRGB(out.r / stoneTint.r, out.g / stoneTint.g, out.b / stoneTint.b);
+        // (Snow on the benches is the land's own, trodden and blown thin.)
+        const snow = b.groundKind === 'snow' ? (1 - face) * smoothstep(hw + 0.5, hw + 4, d) * (0.62 + fbm(x / 15, z / 15, b.seed + 69, 2) * 0.4) : 0;
+        if (snow > 0) out.lerp(white, Math.min(1, snow)).multiplyScalar(1 - snow * 0.12);
+        return [face, (1 - face) * (0.95 - Math.max(0, snow) * 0.75)];
+      }
       const k = siteDirt(stage, x, z);
       if (k > 0) {
         out.lerp(yardCol, k * (b.groundKind === 'snow' ? 0.3 : 0.92)).multiplyScalar(1 + fbm(x / 11, z / 11, b.seed + 61, 2) * 0.14 * k);
@@ -1040,9 +1091,10 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     mix[n * 2 + 1] = m1;
   };
   /** The cells of block (bi, bj) drawn finer, if any (worked out once: neighbouring chunks ask too). */
-  const fineBlocks = new Map<number, (FineCell | null)[] | null>();
-  const fineOf = (bi: number, bj: number): (FineCell | null)[] | null => {
-    const F = stage.fineGround;
+  const fineBlocks = new Map<number, (FineCell | CutCell | null)[] | null>();
+  const fineOf = (bi: number, bj: number): (FineCell | CutCell | null)[] | null => {
+    // (Or cut open over what a works has dug.)
+    const F = stage.fineGround ?? stage.worksCut;
     if (!F) return null;
     const key = bj * bnx + bi;
     let l = fineBlocks.get(key);
@@ -1091,7 +1143,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       return steps[k];
     };
     const full: number[] = [];
-    const fine = stage.fineGround ? new FineMesh() : null;
+    const fine = stage.fineGround || stage.worksCut ? new FineMesh() : null;
     for (let j = cj; j < Math.min(cj + CHUNK, nz - 1); j += BLOCK) {
       for (let i = ci; i < Math.min(ci + CHUNK, nx - 1); i += BLOCK) {
         const bi = i / BLOCK;
@@ -1103,7 +1155,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
             const li = i - wi0 + (k % BLOCK);
             const lj = j - wj0 + Math.floor(k / BLOCK);
             const v = lj * lnx + li;
-            if (c) fine.add(c, stage.ox + (wi0 + li) * CELL, stage.oz + (wj0 + lj) * CELL, [v, v + 1, v + lnx, v + lnx + 1], grid);
+            if (c && 'pieces' in c) addCut(fine, c, stage.ox + (wi0 + li) * CELL, stage.oz + (wj0 + lj) * CELL, [v, v + 1, v + lnx, v + lnx + 1], grid);
+            else if (c) fine.add(c, stage.ox + (wi0 + li) * CELL, stage.oz + (wj0 + lj) * CELL, [v, v + 1, v + lnx, v + lnx + 1], grid);
           });
         blockTriangles(full, lnx, i - wi0, j - wj0, Math.min(BLOCK, nx - 1 - i), Math.min(BLOCK, nz - 1 - j), stepAt(bi, bj), [stepAt(bi - 1, bj), stepAt(bi + 1, bj), stepAt(bi, bj - 1), stepAt(bi, bj + 1)], own ? (p, q) => !!own[(q - j + wj0) * BLOCK + p - i + wi0] : undefined);
       }
@@ -1316,7 +1369,11 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
 
   // ---------------------------------------------------------------- water
   if (water !== null && b.water) {
-    const geo = colorGeo(new THREE.PlaneGeometry(fnx * FAR_CELL, fnz * FAR_CELL).rotateX(-Math.PI / 2), b.water.color);
+    // (Open over a quarry that goes below it. Its corners are measured from the middle, as the plain sheet's are.)
+    const [cx, cz, hx, hz] = [fx0 + (fnx * FAR_CELL) / 2, fz0 + (fnz * FAR_CELL) / 2, (fnx * FAR_CELL) / 2, (fnz * FAR_CELL) / 2];
+    const open = stage.dryRows();
+    const sheet = open.length ? waterSheet(-hx, hx, -hz, hz, open.map(([p, q, z]) => [p - cx, q - cx, z - cz])) : new THREE.PlaneGeometry(fnx * FAR_CELL, fnz * FAR_CELL).rotateX(-Math.PI / 2);
+    const geo = colorGeo(sheet, b.water.color);
     const m = new THREE.Mesh(geo, retroMaterial({ water: true, gloss: b.water.ice ? 0.15 : 1 }));
     m.position.set(fx0 + (fnx * FAR_CELL) / 2, water, fz0 + (fnz * FAR_CELL) / 2);
     root.add(m);
@@ -1553,7 +1610,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
           const next = vergeRow(r + 1, side);
           const i = r * step;
           drape.level = stage.ys[i] + 0.5;
-          if (!stage.city && !stage.siteOf(i) && !stage.siteOf(i + step) && !onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next)) strip(drape, prev, next);
+          if (!stage.city && !stage.siteOf(i) && !stage.siteOf(i + step) && !onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next) && !(stage.fabric?.kerbs && pavedSide(stage.fabric, side, i, i + step))) strip(drape, prev, next);
           prev = next;
         }
         if (drape.idx.length) root.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), vergeMat));
@@ -1639,6 +1696,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const n = Math.round(18000 * quality * b.grass);
     const plain: Inst[] = [];
     const flowery: Inst[] = [];
+    // (V1: nothing grows on the pavements and side streets of the industrial towns.)
+    const bare = b.family === 'industrial' && stage.fabric ? (x: number, z: number) => pavedTown(stage.fabric!, stage, stage.fabricIndex.plotsNear(x, z, 9), x, z) : null;
     for (let k = 0; k < n; k++) {
       const i = Math.floor(rng() * stage.length);
       const side = rng() < 0.5 ? -1 : 1;
@@ -1654,6 +1713,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       if (nrm.y < 0.75) continue;
       // Thin out under dense forest.
       if (rng() < stage.forestAt(x, z) * 0.6) continue;
+      if (bare?.(x, z)) continue;
       const it = { x, z, y: stage.heightAt(x, z) - 0.05, rot: rng() * 3.14, s: 0.6 + rng() * 0.8, sy: 0.7 + rng() * 0.6, bright: 0.62 + rng() * 0.35 };
       if (b.flowers && rng() < 0.18) flowery.push(it);
       else plain.push(it);
@@ -1749,7 +1809,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const off = stage.hw[i] + 1.4;
         const x = stage.xs[i] - stage.dzs[i] * side * off;
         const z = stage.zs[i] + stage.dxs[i] * side * off;
-        if (noGrowth(stage, x, z)) continue;
+        if (noGrowth(stage, x, z) || inStreet(stage.fabric, stage, x, z)) continue;
         list.push({ x, z, y: stage.heightAt(x, z), rot: 0, s: 1 });
       }
     }
@@ -1881,6 +1941,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const geo = riverGeometry(rv, b.water.color);
         if (geo) root.add(new THREE.Mesh(geo, retroMaterial({ water: true, gloss: b.water.ice ? 0.15 : 0.8 })));
       }
+    addPits(root, stage);
     // Puddles: murky water that reflects the sky (or ice when it freezes).
     if (stage.puddles.length) {
       const pg = new Drape(stage, 0.045, [3]);
@@ -1974,6 +2035,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   addCity(root, stage);
   // (Their detail is picked once a frame: main.ts.)
   root.userData.sites = addSites(root, stage);
+  if (b.family === 'industrial') (root.userData.terrain as TerrainStream | undefined)?.hideFar(root, b.fogFar * reach * 1.6);
 
   // ---------------------------------------------------------------- gantries
   const gantry = (index: number, color: number, label: string) => placeGantry(root, stage, index, color, label);

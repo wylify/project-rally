@@ -30,13 +30,14 @@ export const PICKS: [string, string, string, Season, number][] = [
   ['touge-kohaku', 'Kohaku Valley', 'touge', 'autumn', 3042],
 ];
 
-/** What the ready-made industrial stages build (docs/industry-handover/r1.md). Changed on purpose only. */
+/** What the ready-made industrial stages build (docs/industry-handover/r1.md; v1.md: belt and harbor, whose calls for the
+ *  bridges overhead moved with the bridges, the roads are the same). Changed on purpose only. */
 const ROADS: Record<string, string> = {
   'ironworks-sprint': 'ec53d96f 2962 29 compact steelworks/railyard/warehouses',
   'ironworks-foundry': '3a0f228 4269 53 core scrapyard/steelworks/warehouses',
-  'ironworks-belt': '1e9a4750 4995 60 pearls railyard/estate/warehouses/steelworks',
+  'ironworks-belt': '1d951edc 4995 60 pearls railyard/estate/warehouses/steelworks',
   'docks-dash': '3f4323ce 3082 47 compact gasstation/containers/railyard/drydock',
-  'docks-harbor': 'fd1a436b 4159 61 core railyard/quay/warehouses',
+  'docks-harbor': 'bb9437fb 4159 61 core railyard/quay/warehouses',
   'docks-quay': 'b9f72ecc 4816 54 crescendo drydock/fishmarket/quay',
 };
 
