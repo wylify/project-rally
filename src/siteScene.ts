@@ -459,7 +459,8 @@ class Drawer {
     dec.at();
     if (g.k === 'mast') {
       const q = toWorldAt(g, 0, 3.4);
-      this.pool(q.x, g.y + 0.075, q.z, 16, 2.1);
+      // (Wet ground swallows light, pale dry concrete throws it back.)
+      this.pool(q.x, g.y + 0.075, q.z, 16, this.env.wet ? 1.9 : 0.8);
     }
     if (g.k === 'ladlecar') this.pool(g.x, g.y + 0.06, g.z, 7, 0.8);
   }

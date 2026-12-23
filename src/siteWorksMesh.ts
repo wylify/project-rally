@@ -153,7 +153,12 @@ export class WorksMesh {
     // (One after the other, the nearest first: together the parts of several halls would cost a frame.)
     for (const h of this.halls) h.gone = h.distance(camera);
     this.halls.sort((p, q) => p.gone - q.gone);
-    for (const h of this.halls) h.update(camera, performance.now() < until);
+    for (const h of this.halls) {
+      const t = performance.now();
+      h.update(camera, t < until);
+      const took = performance.now() - t;
+      if (took > 8) this.slow.push([`detail of ${h.b.id}`, Math.round(took)]);
+    }
     const t = retroUniforms.uTime.value;
     const k = this.env.low ? 0.7 : 1;
     for (const p of this.patches) {

@@ -93,9 +93,9 @@ export async function drive({ to = Infinity, grip = 0.75, dt = 1 / 60, each } = 
   g.input.update = (d) => ({ ...own(d), ...(g.state === 'running' ? pilot() : { steer: 0, throttle: 0, brake: 0, handbrake: 0 }) });
   const slow = [];
   const all = [];
-  let most = 0, mostAt = 0, calls = 0, hits = [], still = 0, resets = [], frames = 0, last = -9, tardy = [], known = 0, made = g.renderer.info.programs.length;
+  let most = 0, mostAt = 0, calls = 0, hits = [], still = 0, resets = [], frames = 0, last = -9, tardy = [], known = 0, top = g.progress, moved = g.raceTime, made = g.renderer.info.programs.length;
   const from = g.progress;
-  while (g.progress < Math.min(to, st.finishIndex) && frames < 60 * 900) {
+  while (g.progress < Math.min(to, st.finishIndex) && frames < 60 * 420) {
     const f = step(dt);
     frames++;
     if (g.state === 'running') {
@@ -108,7 +108,8 @@ export async function drive({ to = Infinity, grip = 0.75, dt = 1 / 60, each } = 
       calls = Math.max(calls, f.calls);
       if (g.car.impact > 3 && g.raceTime - last > 1) hits.push(g.progress), (last = g.raceTime);
       still = g.car.speed < 1 && g.raceTime > 3 ? still + dt : 0;
-      if (still > 2.5) resets.push(g.progress), g.warp(g.progress + 8), (still = 0);
+      if (still > 2.5 || g.raceTime - moved > 25) resets.push(g.progress), g.warp(g.progress + 12), (still = 0), (moved = g.raceTime);
+      if (g.progress > top) [top, moved] = [g.progress, g.raceTime];
     }
     if (frames % 10 === 0) for (const l of late()) if (tardy.length < 12) tardy.push(`${g.progress}: ${l}`);
     each?.(g.progress);
@@ -132,7 +133,9 @@ const cut = (w) => {
 export async function shots(list, { cols = 3, w = 620, lead = 45, grip = 0.75 } = {}) {
   const out = [];
   for (const [i, name] of [...list].sort((a, b) => a[0] - b[0])) {
-    if (g.progress > i || g.progress < i - 260) g.warp(Math.max(g.stage.startIndex, i - lead));
+    // (With run enough for a jump on the way there.)
+    const jump = g.stage.sites.flatMap((s) => s.jumps).find((j) => j > i - lead - 30 && j < i + 5);
+    if (g.progress > i || g.progress < i - 260) g.warp(Math.max(g.stage.startIndex, jump ? jump - 110 : i - lead));
     // (After a jump there everything near is built first.)
     g.scene && g.sites?.()?.ready({ x: g.car.p.x, z: g.car.p.z }, 4000);
     await drive({ to: i, grip });
@@ -157,6 +160,105 @@ export function above(k, w = 620, turn = 0.7, high = 0.62, near = 1) {
   const [x, z] = [(x0 + x1) / 2, (z0 + z1) / 2];
   const R = (Math.hypot(x1 - x0, z1 - z0) / 2) * 1.15 * near + 30;
   return look([x + Math.sin(turn) * R, s.y + R * high, z + Math.cos(turn) * R, x, s.y, z], w);
+}
+/** Puts the car back on the way at every 15th metre of the works: is it on the right floor, and does it stay there? */
+export function resets(every = 15) {
+  const st = g.stage;
+  const bad = [];
+  let n = 0;
+  while (g.state === 'countdown') step(1 / 30);
+  for (const s of st.sites)
+    for (let i = s.a + s.gates[0]; i < s.b - s.gates[0]; i += every) {
+      if (s.jumps.some((j) => i > j - 8 && i < j + 12)) continue;
+      g.warp(i);
+      for (let k = 0; k < 40; k++) step(1 / 60);
+      n++;
+      const dy = g.car.p.y - st.ys[g.progress];
+      if (Math.abs(dy) > 1.3 || Math.abs(g.progress - i) > 14) bad.push(`${i} (${s.kind}, up ${(st.ys[i] - s.y).toFixed(1)}): ${dy.toFixed(1)} over it, counted at ${g.progress}`);
+    }
+  return { spots: n, bad };
+}
+/** A drive off the clean line: whatever is knocked over must come to rest on a floor near the height it stood at. */
+export async function rough(...q) {
+  await load(...q);
+  const { knock } = await import('/src/knock.ts');
+  const st = g.stage;
+  const hit = new Map();
+  const r = await drive({ grip: 1.15, each: (i) => {
+    // (A nudge now and then, so that it runs along the sides.)
+    if (i % 60 < 12) g.car.v.addScaledVector({ x: -st.dzs[i], y: 0, z: st.dxs[i] }, (Math.floor(i / 60) % 2 ? 1 : -1) * 0.35);
+    for (const it of knock.down) if (it.body) hit.set(it, { x: it.body.group.position.x, y: it.body.group.position.y, z: it.body.group.position.z });
+  } });
+  const bad = [];
+  let up = 0, under = 0;
+  for (const [it, p] of hit) {
+    const s = st.sites.find((e) => Math.hypot(e.claim.x - p.x, e.claim.z - p.z) < e.claim.hw + e.claim.hd);
+    if (!s) continue;
+    st.level = p.y + 0.3;
+    const y = st.heightAt(p.x, p.z);
+    if (it.y > s.y + 3.5) up++;
+    if (it.y < s.y - 3) under++;
+    if (p.y - y > 1.6 || p.y < y - 0.5 || p.y > it.y + 3) bad.push(`${it.name} stood at ${it.y.toFixed(1)}, lies at ${p.y.toFixed(1)}, floor ${y.toFixed(1)}`);
+  }
+  st.level = NaN;
+  return { hit: hit.size, up, under, bad: bad.slice(0, 8), n: bad.length, resets: r.resets.length, state: r.state, errors: r.errors };
+}
+/** Two runs of the same stage: does the ghost drive on the floors, and are all splits taken? */
+export async function ghost(...q) {
+  await load(...q);
+  const one = await drive({ grip: 0.7 });
+  const first = [...g.splits];
+  for (let k = 0; k < 30; k++) step(1 / 30);
+  await load(...q);
+  const st = g.stage;
+  let most = 0, seen = 0, up = 0, where = 0;
+  const two = await drive({ grip: 0.7, each: (i) => {
+    const r = g.ghost.root;
+    if (!r.visible || g.state !== 'running') return;
+    seen++;
+    st.level = r.position.y + 0.6;
+    const off = Math.abs(r.position.y - st.heightAt(r.position.x, r.position.z));
+    const s = st.siteOf(i);
+    if (s && r.position.y > s.y + 3) up++;
+    if (off > most && !(s && s.jumps.some((j) => Math.abs(j - i) < 40))) [most, where] = [off, i];
+  } });
+  return { times: [one.time, two.time], splits: [first.map(Math.round), [...g.splits].map(Math.round)], ghost: { frames: seen, upstairs: up, most: +most.toFixed(2), where } };
+}
+/** One works on a card 1280 wide: from above, and twice from the driving camera. `spots`: road samples. */
+export async function card(n, k, spots, { light = '', turn = 0.7, near = 0.8, high = 0.6, top = null } = {}) {
+  const st = g.stage;
+  const s = st.sites[k];
+  top ??= above(k, 853, turn, high, near);
+  const two = [];
+  for (const i of spots) {
+    const jump = s.jumps.find((j) => j > i - 75 && j < i + 5);
+    g.warp(Math.max(st.startIndex, jump ? jump - 110 : i - 60));
+    g.sites().ready({ x: g.car.p.x, z: g.car.p.z }, 4000);
+    await drive({ to: i });
+    two.push(cut(427));
+  }
+  const c = document.createElement('canvas');
+  c.width = 1280;
+  c.height = 480 + 30;
+  const x = c.getContext('2d');
+  x.fillStyle = '#16181a';
+  x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(top, 0, 30);
+  two.forEach((q, i) => x.drawImage(q, 853, 30 + i * 240));
+  const most = s.parts.up.reduce((a, v) => Math.max(a, v), 0);
+  const deep = s.kind === 'quarry' ? Math.max(...s.H) - Math.min(...s.H) : -s.parts.up.reduce((a, v) => Math.min(a, v), 0);
+  const floors = 1 + (most > 4 ? Math.round(most / 5.6) : 0) + (s.kind !== 'quarry' && deep > 3 ? 1 : 0);
+  const levels = s.kind === 'quarry' ? `pit ${deep.toFixed(0)} m deep` : `${floors === 1 ? 'one level' : `${floors} levels`}${deep > 3 ? ', one under ground' : ''}`;
+  const through = new Set(s.halls.map((h) => h.id)).size;
+  const land = st.biome.id === 'docks' ? 'Docklands' : 'Rust Yards';
+  x.font = 'bold 15px Helvetica';
+  x.fillStyle = '#fff';
+  x.fillText(`${n}  ${s.kind.toUpperCase()}  ${s.b - s.a} m of way · ${s.buildings.length ? `${s.buildings.length} buildings, ${through || 'none'} driven through` : 'no buildings'} · ${levels}`, 10, 20);
+  x.font = '13px Helvetica';
+  x.fillStyle = '#b8bcc0';
+  const t = `${land} ${st.spec.seed} · ${light}`;
+  x.fillText(t, 1270 - x.measureText(t).width, 20);
+  return c.toDataURL('image/jpeg', 0.84);
 }
 export function sheet(list, cols = 3) {
   const [w, h] = [list[0][0].width, Math.max(...list.map((c) => c[0].height))];

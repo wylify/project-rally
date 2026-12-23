@@ -1257,7 +1257,8 @@ function gapBridge(L: Lay): boolean {
   L.calls.push({ at: L.pts.length - 1, before: 30, kind: 'jump', text: 'JUMP OVER GAP, FLAT OUT', length: 24 });
   L.jumps.push(L.pts.length - 1);
   L.to(0, a + gap + 0.6, 14, { up: low }).to(0, a + gap + 16, 14, { up: low }).to(0, a + gap + 16 + run, 14, { up: 0 }).to(0, len - 2, 14, { hw: 4.4 });
-  // (The second half stands on posts: whoever fell drives out to the side and along it.)
+  // (The second half stands on posts: whoever fell drives out to the side and along it. Nothing else is put there.)
+  for (let v = a; v < len; v += 12) L.drops.push(L.rect(-half - 1.5, v, half + side, v + 14));
   return L.exit(0, len);
 }
 

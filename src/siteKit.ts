@@ -320,7 +320,7 @@ function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Sk
     if (floors) steps.push(() => drawFloors(pen, floors.ground, floors.inlays, lod === 0));
     steps.push(() => drawStoreys(pen, lod === 0), () => drawDecks(pen, lod === 0));
     if (lod === 0) {
-      steps.push(() => (drawStructure(pen), drawHung(pen)));
+      steps.push(() => drawStructure(pen), () => drawHung(pen));
       items(p.inside);
     } else items(p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low));
   } else if (inner && lod < 2) {
