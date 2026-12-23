@@ -11,7 +11,7 @@ import { fbm, smoothstep, stream } from './noise';
 import { retroMaterial } from './retro';
 import { LAMP_LAYERS, lampMaterial } from './siteBeams';
 import type { SiteEnv } from './siteKit';
-import { OPEN, toLocal, toWorldAt } from './sites';
+import { OPEN, fromSite, toLocal, toWorldAt } from './sites';
 import type { SitePlan } from './sites';
 import type { Stage } from './stage';
 import { without } from './sunPatches';
@@ -224,6 +224,8 @@ class Flat {
 export function siteDirt(stage: Stage, x: number, z: number): number {
   const s = stage.siteOn(x, z, 15);
   if (!s) return 0;
+  // (A quarry's ground has its own look: only round its yards.)
+  if (s.pit) return smoothstep(9, -3, fromSite({ claim: s.claim, rects: s.rects.slice(0, s.parts.pads.length) }, x, z, 20) + fbm(x / 9, z / 9, 77, 3) * 9);
   const p = toLocal(s.claim, x, z);
   const d = Math.max(Math.abs(p.x) - s.claim.hw, Math.abs(p.z) - s.claim.hd);
   return smoothstep(9, -3, d + fbm(x / 9, z / 9, 77, 3) * 9);

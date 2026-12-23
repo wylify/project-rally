@@ -17,6 +17,8 @@ import type { Spiral } from './worksFloors';
 import { SoftLand, WorksLand, lift, moveParts, padY, softened, terraceHeights } from './worksGround';
 import type { Lifted, Parts } from './worksGround';
 import { LEAD, planWorks, sharedSpaces, spacesOf, type Works } from './worksPlan';
+import { PitField, movePit, pitStone } from './worksPit';
+import type { PitPlan } from './worksPit';
 import type { SampleIndex } from './worksProgress';
 
 /** A deck's structure under its road (m). */
@@ -154,6 +156,9 @@ export interface SitePlan extends SiteRoad {
   soft: SoftLand | null;
   /** All of it at its height. */
   lifted: Lifted | null;
+  /** A quarry's pit: its plan (samples from the site's first), and its ground once settled. */
+  pit?: PitPlan;
+  field?: PitField;
   /** Finds the sample of its way nearest a point. */
   samples?: SampleIndex;
 }
@@ -170,8 +175,8 @@ export interface SiteOptions {
 
 /** The kinds of works each landscape builds, with their odds. A new kind: worksKinds.ts, and its odds here. */
 export const SITE_KINDS: Record<string, [SiteKind, number][]> = {
-  ironworks: [['steelworks', 3], ['brickworks', 2], ['scrapyard', 2], ['warehouse', 1.2], ['quarry', 1.6]],
-  docks: [['warehouse', 3], ['brickworks', 2], ['scrapyard', 2], ['steelworks', 1.4]],
+  ironworks: [['steelworks', 3], ['brickworks', 2], ['scrapyard', 2], ['warehouse', 1.2], ['quarry', 2.2]],
+  docks: [['warehouse', 3], ['brickworks', 2], ['scrapyard', 2], ['steelworks', 1.4], ['quarry', 1.2]],
 };
 
 // ---------------------------------------------------------------- a works as a site
@@ -203,7 +208,9 @@ export function planSite(kind: SiteKind, o: SiteOptions): SitePlan | null {
   const gates: [number, number] = [LEAD, n - 1 - LEAD];
   const lim = (list: number[]) => list.map((v, i) => (i < gates[0] || i > gates[1] ? OPEN : v));
   const names = L.used.filter((u) => u[0] !== '~').slice(1, -1);
-  const [claim, rects] = groundOf(closed.parts);
+  const [claim, rects] = groundOf(closed.parts, w.pit?.strips);
+  const pit = w.pit?.plan;
+  if (pit) names.splice(names.indexOf('pit'), 1, `pit(${pit.style}, ${Math.round(Math.max(pit.rim, pit.edges.length - 10) * pit.rise)} m: ${pit.moves.join(' ')})`);
   const s: SitePlan = {
     kind,
     variant: `${w.levels}, ${names.length} spaces: ${names.join(' ')}`,
@@ -217,7 +224,7 @@ export function planSite(kind: SiteKind, o: SiteOptions): SitePlan | null {
     rise: way.up,
     left: lim(closed.left),
     right: lim(closed.right),
-    surf: way.xs.map(() => 'concrete' as RoadKind),
+    surf: way.xs.map((_, i) => (pit && i >= pit.from && i <= pit.to ? 'gravel' : 'concrete') as RoadKind),
     claim,
     buildings: closed.parts.buildings,
     props: closed.parts.props,
@@ -233,9 +240,10 @@ export function planSite(kind: SiteKind, o: SiteOptions): SitePlan | null {
     goods: closed.parts.goods,
     style: styleOf(w),
     past: { shut: closed.shut, open: closed.open },
-    works: { areas: [], steps: [], markers: [], loose: [], machines: [], wear: [], style: { markers: closed.markers, care: 0.5, seed: o.seed } },
+    works: { areas: [], steps: [], markers: [], loose: [], machines: [], wear: [], style: { markers: closed.markers, care: 0.5, seed: o.seed, ...(pit ? { stone: pitStone(o.seed).beds[0] } : {}) } },
     parts: closed.parts,
     rects,
+    ...(pit ? { pit } : {}),
     gates,
     H: [],
     yIn: 0,
@@ -261,8 +269,8 @@ function styleOf(w: Works): SiteStyle {
 }
 
 /** The rectangle all of it fits into, and each piece of its ground. */
-function groundOf(p: Parts): [SiteRect, SiteRect[]] {
-  const rects: SiteRect[] = [...p.pads.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.hw, hd: q.hd })), ...p.buildings.map((b) => ({ x: b.x, z: b.z, rot: b.rot, hw: b.w / 2, hd: b.d / 2 })), ...p.props.filter((q) => q.kind === 'heap').map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.w / 2, hd: q.d / 2 }))];
+function groundOf(p: Parts, more: readonly SiteRect[] = []): [SiteRect, SiteRect[]] {
+  const rects: SiteRect[] = [...p.pads.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.hw, hd: q.hd })), ...p.buildings.map((b) => ({ x: b.x, z: b.z, rot: b.rot, hw: b.w / 2, hd: b.d / 2 })), ...p.props.filter((q) => q.kind === 'heap').map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.w / 2, hd: q.d / 2 })), ...more];
   return [boundsOf(rects), rects];
 }
 
@@ -385,6 +393,7 @@ export function placeSite(s: SitePlan, at: number, x: number, z: number, h: numb
     heads: s.heads.map((v) => v + h),
     claim: move(s.claim),
     rects: s.rects.map(move),
+    ...(s.pit ? { pit: movePit(s.pit, f) } : {}),
     parts,
     buildings: parts.buildings,
     props: parts.props,
@@ -416,8 +425,8 @@ export function shiftSite(s: SitePlan, dy: number): void {
   s.yOut += dy;
 }
 
-/** Everything on it lifted to its height, and the land round it shaped: `land` as it was. */
-export function settleSite(s: SitePlan, land: (x: number, z: number) => number): void {
+/** Everything on it lifted to its height, and the land round it shaped: `land` as it was; `free` 0-1: how much a quarry may do to it beyond its rim. */
+export function settleSite(s: SitePlan, land: (x: number, z: number) => number, free?: (x: number, z: number) => number): void {
   const p = s.parts;
   const l = lift(p, s.H);
   s.lifted = l;
@@ -427,7 +436,14 @@ export function settleSite(s: SitePlan, land: (x: number, z: number) => number):
   s.goods = l.goods;
   s.fence = l.fence;
   s.floors = new Floors(l.areas, l.spirals as Spiral[]);
-  s.land = new WorksLand(p.pads, s.H, l.areas, land);
+  let pit: { field: PitField; y: number } | null = null;
+  if (s.pit) {
+    // (Its heights are over the yard the way comes from.)
+    const y = s.H[p.pads[p.on[s.pit.from]].a];
+    s.field = new PitField(s.pit, { xs: s.xs, zs: s.zs, hw: s.hw, up: p.up }, (x, z) => land(x, z) - y, free);
+    pit = { field: s.field, y };
+  }
+  s.land = new WorksLand(p.pads, s.H, l.areas, land, pit);
   s.works = { ...s.works, areas: l.areas, steps: l.steps, markers: l.markers, loose: l.loose, machines: l.machines, spirals: l.spirals };
   s.rise = s.xs.map((x, i) => {
     const want = padY(p.pads[p.on[i]], s.H, x, s.zs[i]) + p.up[i];
@@ -486,6 +502,8 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     // (The last one fills what is left, never a scrap of it.)
     if (!fixed && left - len < 240) len = clamp(left, 260, Math.min(hi * 1.15, room));
     len = Math.max(len, LEAST[kind] ?? 0);
+    // (A quarry is large wherever there is way enough for it: small ones are for a change.)
+    if (kind === 'quarry' && Math.min(left, room) > 1050 && r() < 0.78) len = clamp(len, 1050 + r() * 500, Math.min(left * 1.1, room, 2500));
     last = size;
     // (Another one where it would have too much of a works that is there already.)
     let o!: SiteOptions;

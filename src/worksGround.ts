@@ -8,6 +8,7 @@ import type { SiteGood } from './siteYard';
 import type { SiteArea, SiteBuilding, SiteLoose, SiteMachine, SiteMarker, SiteSpiral, SiteStep, FloorKind } from './siteTypes';
 import { eased } from './worksLay';
 import type { Floor, On, Pad } from './worksLay';
+import type { PitField } from './worksPit';
 
 /** Everything of a works, heights still over the ground of the pad `p` it stands on. */
 export interface Parts {
@@ -155,7 +156,7 @@ export function lift(s: Parts, H: readonly number[]): Lifted {
   const steps = s.steps.map((t): SiteStep => {
     const [a, b] = [t.pts[0], t.pts[t.pts.length - 1]];
     const [y0, y1] = [at(t.p, a[0], a[1]), at(t.p, b[0], b[1])];
-    return { pts: t.pts, kind: t.kind, top: [t.top[0] + y0, t.top[1] + y1], foot: [t.foot[0] + y0, t.foot[1] + y1] };
+    return { pts: t.pts, kind: t.kind, ...(t.low ? { low: t.low } : {}), top: [t.top[0] + y0, t.top[1] + y1], foot: [t.foot[0] + y0, t.foot[1] + y1] };
   });
   // Between two terraces: the higher one's edge.
   for (const m of s.seams) {
@@ -217,9 +218,8 @@ export function moveParts(s: Parts, f: { x: number; z: number; rot: number }): P
 // ---------------------------------------------------------------- the land round it
 /** Terrain cells (stage.ts). */
 const CELL = 2.5;
-/** How wide the sloping side of a pit is, and how far round it the land stands up to its brim (m). */
-const PIT_SIDE = 5;
-const BRIM = 42;
+/** How far round its yards the land eases to them where a quarry shapes it (m). */
+const PIT_SIDE = 14;
 /** The furthest corner of a terrain triangle from a point in it, and a little. */
 const NEAR = CELL * 1.42;
 
@@ -227,23 +227,16 @@ const NEAR = CELL * 1.42;
 export class WorksLand {
   private readonly rims: number[];
   readonly reach: number;
-  /** The height a pit is dug from, and the grounds down in it. */
-  private readonly brim: number;
-  private readonly pits: Pad[];
   readonly mid: { x: number; z: number; r: number };
   /** Ground floors by cell. */
   private readonly grid = new Map<number, number[]>();
 
-  constructor(private readonly pads: readonly Pad[], private readonly H: readonly number[], private readonly areas: readonly SiteArea[], land: (x: number, z: number) => number) {
+  constructor(private readonly pads: readonly Pad[], private readonly H: readonly number[], private readonly areas: readonly SiteArea[], land: (x: number, z: number) => number, private readonly pit: { field: PitField; y: number } | null = null) {
     let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
-    const dug = pads.some((p) => p.rim > 0);
-    this.brim = H[pads[0]?.a] ?? 0;
-    this.pits = pads.filter((p) => dug && Math.min(H[p.a], H[p.b]) < this.brim - 1.6);
     this.rims = pads.map((p) => {
       const r = Math.hypot(p.hw, p.hd);
       [x0, x1, z0, z1] = [Math.min(x0, p.x - r), Math.max(x1, p.x + r), Math.min(z0, p.z - r), Math.max(z1, p.z + r)];
-      // (Down in the pit all of it has steep sides.)
-      if (p.rim || (dug && H[p.a] < this.brim - 1.6)) return PIT_SIDE;
+      if (pit) return PIT_SIDE;
       let most = 0;
       for (const u of [-1, 0, 1]) for (const v of [-1, 0, 1]) {
         const q = toWorldAt(p, u * p.hw, v * p.hd);
@@ -251,7 +244,11 @@ export class WorksLand {
       }
       return clamp(most * 3, 18, 90);
     });
-    this.reach = Math.max(...this.rims, this.pits.length ? BRIM : 0);
+    this.reach = Math.max(...this.rims);
+    if (pit) {
+      const f = pit.field;
+      [x0, x1, z0, z1] = [Math.min(x0, f.x0), Math.max(x1, f.x0 + f.nx * CELL), Math.min(z0, f.z0), Math.max(z1, f.z0 + f.nz * CELL)];
+    }
     this.mid = { x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + this.reach };
     areas.forEach((a, k) => {
       if (a.level) return;
@@ -270,12 +267,9 @@ export class WorksLand {
   /** The land `h` at (x, z) brought to the terraces' heights. */
   ground(x: number, z: number, h: number): number {
     if ((x - this.mid.x) ** 2 + (z - this.mid.z) ** 2 > this.mid.r ** 2) return h;
-    // Round a pit the land stands as high as where the way came in, or higher.
-    if (this.pits.length) {
-      let d = BRIM;
-      for (const p of this.pits) if ((x - p.x) ** 2 + (z - p.z) ** 2 < (p.hw + p.hd + d) ** 2) d = Math.min(d, outside(p, x, z));
-      const top = this.brim + 1.3 * Math.sin(x * 0.071 + z * 0.043) * Math.sin(z * 0.067 - x * 0.029);
-      if (d < BRIM && h < top) h += (top - h) * (1 - smoothstep(16, BRIM, d));
+    if (this.pit) {
+      const y = this.pit.field.at(x, z);
+      if (y === y) h = this.pit.y + y;
     }
     let sum = 0;
     let k = 0;

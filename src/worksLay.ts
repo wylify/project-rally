@@ -374,7 +374,7 @@ export class Lay {
 }
 
 /** Markers that stop a car. */
-export const HARD = new Set<SiteMarker['kind']>(['concrete', 'rail', 'tires']);
+export const HARD = new Set<SiteMarker['kind']>(['concrete', 'rail', 'tires', 'berm']);
 
 /** A slope eased in and out, as [share of the way, share of the height]. */
 export const EASE: [number, number][] = [[0, 0], [0.1, 0.035], [0.22, 0.14], [0.78, 0.86], [0.9, 0.965], [1, 1]];

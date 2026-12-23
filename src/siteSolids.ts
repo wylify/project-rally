@@ -55,7 +55,7 @@ export function wallPieces(b: SiteBuilding, side: 0 | 1 | 2 | 3): [number, numbe
 }
 
 /** Height and half thickness of a line of markers that stops a car (m). */
-const LINE: Partial<Record<SiteMarker['kind'], [number, number]>> = { concrete: [0.86, 0.26], rail: [0.95, 0.09], tires: [0.9, 0.34], board: [1.5, 0.08], plastic: [0.8, 0.22] };
+const LINE: Partial<Record<SiteMarker['kind'], [number, number]>> = { concrete: [0.86, 0.26], rail: [0.95, 0.09], tires: [0.9, 0.34], board: [1.5, 0.08], plastic: [0.8, 0.22], berm: [0.95, 0.55] };
 /** How far under its foot a thing on the ground still stops a car: ground is never quite even (m). */
 const ROOTS = 0.5;
 

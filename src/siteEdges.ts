@@ -76,7 +76,7 @@ export function edgesOf(w: SiteWorks): Edge[] {
       const mid = (mt + mf) / 2;
       // (A floor at its foot on one side only: that is the low side, whatever lies over it. A tunnel's ground covers both.)
       const footed = [1, -1].map((q) => w.areas.some((o) => insideOf(o.poly, mx + n[0] * 0.9 * q, mz + n[1] * 0.9 * q) && Math.abs(areaY(o, mx + n[0] * 0.9 * q, mz + n[1] * 0.9 * q) - mf) < 0.7));
-      const low = footed[0] !== footed[1] && mt - mf > 1 ? (footed[0] ? 1 : -1) : side[0] !== null && side[0] > mid ? -1 : side[1] !== null && side[1] > mid ? 1 : side[0] !== null ? 1 : side[1] !== null ? -1 : 0;
+      const low = s.low ? s.low : footed[0] !== footed[1] && mt - mf > 1 ? (footed[0] ? 1 : -1) : side[0] !== null && side[0] > mid ? -1 : side[1] !== null && side[1] > mid ? 1 : side[0] !== null ? 1 : side[1] !== null ? -1 : 0;
       const e: Edge = { a, b, L, d, n, top, foot, low, kind: s.kind, seed: w.style.seed * 77 + i * 13 + k, stairs: null };
       const h = mt - mf;
       const run = (h / 0.18) * 0.28;
@@ -165,7 +165,7 @@ export function drawEdges(sk: Skin, dec: Skin, ground: Ground, w: SiteWorks, nea
     const r = stream(e.seed, 0x91c);
     sk.light = dec.light = light;
     if (e.kind === 'bank') bank(sk, dec, ground, e, P, T, F, r, near, heapOf(w, e));
-    else if (e.kind === 'rock') rock(sk, e, T, F, near);
+    else if (e.kind === 'rock') rock(sk, e, T, F, near, w.style.stone);
     else wall(sk, dec, e, way, P, T, F, r, near);
   }
   sk.light = dec.light = null;
@@ -262,7 +262,7 @@ function bank(sk: Skin, dec: Skin, ground: Ground, e: Edge, P: At, T: Run, F: Ru
   }
 }
 
-function rock(sk: Skin, e: Edge, T: Run, F: Run, near: boolean): void {
+function rock(sk: Skin, e: Edge, T: Run, F: Run, near: boolean, stone = 0xa89c88): void {
   const step = near ? 2 : 6;
   const n = Math.max(1, Math.round(e.L / step));
   const deep = Math.max(heightAt(e, 0), heightAt(e, e.L));
@@ -283,7 +283,7 @@ function rock(sk: Skin, e: Edge, T: Run, F: Run, near: boolean): void {
       for (let j = 0; j < m; j++) {
         const [a, b, c, d] = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
         const tone = 0.82 + hash2(i + e.seed, j, 0x51) * 0.3;
-        sk.set(ST.RUBBLE, shade(j % 2 ? 0x968c7c : 0xa89c88, tone));
+        sk.set(ST.RUBBLE, shade(stone, j % 2 ? tone * 0.89 : tone));
         const N: V = [e.n[0] * s, 0.35, e.n[1] * s];
         if ((i + j) % 2) sk.poly([a, b, c], N), sk.poly([a, c, d], N);
         else sk.poly([a, b, d], N), sk.poly([b, c, d], N);

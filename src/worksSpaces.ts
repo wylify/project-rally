@@ -546,21 +546,18 @@ function dockRow(L: Lay): boolean {
   return L.exit(0, len);
 }
 
-/** A long lane, all but straight: `avenue` between the works' houses, `stacks` between what lies in store, `bench` along the foot of a rock face. */
-function speedway(L: Lay, how: 'avenue' | 'stacks' | 'bench'): boolean {
+/** A long lane, all but straight: `avenue` between the works' houses, `stacks` between what lies in store. */
+function speedway(L: Lay, how: 'avenue' | 'stacks'): boolean {
   const hw = wide(L, 5.4);
   const len = L.n(178, 250);
-  const half = hw + (how === 'bench' ? 4 : 3.2);
-  const D = how === 'avenue' ? L.n(13, 22) : how === 'stacks' ? L.n(9, 14) : 0;
-  const pit = how === 'bench';
-  if (pit && L.depth > -4) return false;
-  if (!L.claim(-half - D, 0, half + D, len, pit ? -16 : -0.6, pit ? 10 : 16, pit)) return false;
-  if (pit) L.pad(-half, 0, half, len, pick(['gravel', 'dirt', 'sand'], L.r()), { rim: 11 });
-  else L.pad(-half - (how === 'stacks' ? D : 0), 0, half + (how === 'stacks' ? D : 0), len, yard(L));
+  const half = hw + 3.2;
+  const D = how === 'avenue' ? L.n(13, 22) : L.n(9, 14);
+  if (!L.claim(-half - D, 0, half + D, len, -0.6, 16)) return false;
+  L.pad(-half - (how === 'stacks' ? D : 0), 0, half + (how === 'stacks' ? D : 0), len, yard(L));
   // Never quite straight: a long bow to one side and back, taken without lifting.
   const s = L.r() < 0.5 ? 1 : -1;
   const bow = L.n(2, 3) * s;
-  L.call('narrows', how === 'avenue' ? 'WORKS AVENUE, FLAT OUT' : how === 'stacks' ? 'LONG LANE, FLAT OUT' : 'ALONG ROCK FACE, FLAT OUT', 10, 60);
+  L.call('narrows', how === 'avenue' ? 'WORKS AVENUE, FLAT OUT' : 'LONG LANE, FLAT OUT', 10, 60);
   L.to(0, 4, 60, { hw }).to(bow, len * 0.36, 420).to(bow, len * 0.62, 420).to(0, len - 5, 60);
   if (how === 'avenue') {
     for (const sd of [-1, 1]) {
@@ -577,7 +574,7 @@ function speedway(L: Lay, how: 'avenue' | 'stacks' | 'bench'): boolean {
     // Pipes and belts cross overhead, lamps stand along it.
     for (let v = L.n(24, 40); v < len - 20; v += L.n(44, 70)) L.prop('pipe', 0, v, half * 2, 1.8, 2, { y: L.n(6, 7) });
     for (let v = 14, k = 0; v < len - 10; v += 34, k++) L.good('mast', (k % 2 ? 1 : -1) * (half - 0.9), v, 0.5, 9, 0.5, k % 2 ? Math.PI / 2 : -Math.PI / 2);
-  } else if (how === 'stacks') {
+  } else {
     const k = L.k.kind === 'warehouse' ? 'containers' : L.k.kind === 'scrapyard' ? 'scrap' : L.k.kind === 'steelworks' ? pick(['slabs', 'beams', 'tubes'], L.r()) : pick(['pallets', 'heap'], L.r());
     for (const sd of [-1, 1])
       for (let v = 3; v < len - 14; ) {
@@ -586,12 +583,6 @@ function speedway(L: Lay, how: 'avenue' | 'stacks' | 'bench'): boolean {
         v = e + L.n(1.5, 5);
       }
     for (let v = 18, q = 0; v < len - 10; v += 40, q++) L.good('mast', (q % 2 ? 1 : -1) * (half - 0.7), v, 0.5, 9, 0.5, q % 2 ? Math.PI / 2 : -Math.PI / 2);
-  } else {
-    // Boulders come down off the face, and what is loaded there.
-    for (let v = 12; v < len - 10; v += L.n(18, 34)) {
-      const sd = L.r() < 0.7 ? -s : s;
-      L.prop('heap', sd * (half - 1.4) - (sd * 0), v, L.n(2.2, 3.4), L.n(2.2, 3.4), L.n(1, 1.9));
-    }
   }
   return L.exit(0, len);
 }
@@ -1356,58 +1347,6 @@ function under(L: Lay, how: 'cutting' | 'basement' | 'tunnel'): boolean {
   return L.exit(0, len);
 }
 
-// ---------------------------------------------------------------- quarries
-/** Down (or up) a bench road cut in the side of the pit, with a square turn at its end. */
-function bench(L: Lay, down: boolean): boolean {
-  if (down ? L.depth < -11 : L.depth > -2) return false;
-  const dy = down ? -L.n(4.5, 6.5) : Math.min(6.5, Math.max(-L.depth > 9 ? 4.5 : -L.depth, 3));
-  const hw = 5;
-  const half = hw + 2.2;
-  const len = Math.abs(dy) / 0.095;
-  const r = L.n(15, 20);
-  const turn = L.r() < 0.75;
-  const U = r + 8;
-  const V = len + r + 7;
-  if (!L.claim(-half, 0, half, len, -16, 10, true)) return false;
-  if (turn && !L.claim(-half, len, U, V + half, -16, 10, true)) return false;
-  const kind = yard(L);
-  L.call('ramp', down ? 'DOWN INTO PIT' : 'UP OUT OF PIT', 14, len);
-  L.slope(-half, 0, half, len, kind, dy, 11);
-  L.to(0, 3, 16, { hw });
-  if (!turn) {
-    L.to(0, len - 1, 16);
-    return L.exit(0, len);
-  }
-  L.pad(-half, len, U, V + half, kind, { rim: 11 });
-  L.to(0, V, r);
-  const c = hw + 1.6 + (r - hw - 1.6) * 0.3;
-  if (U - c > 7) L.prop('heap', c + 5, V - c - 5, 8, 8, 3);
-  return L.exit(U, V, 90);
-}
-
-/** A wide slide over the floor of the pit. */
-function pitFloor(L: Lay): boolean {
-  if (L.depth > -4) return false;
-  const r = L.n(22, 32);
-  const hw = 7;
-  const out = hw + L.n(4, 9);
-  const back = L.r() < 0.45;
-  const [U, V] = [back ? 2 * r : r + L.n(12, 24), r + L.n(12, 24)];
-  if (!L.claim(-out, 0, U + (back ? out : 0), V + out, -16, 10, true)) return false;
-  L.pad(-out, 0, U + (back ? out : 0), V + out, pick(['gravel', 'sand', 'dirt', 'gravel'], L.r()), { rim: 11 });
-  L.to(0, 4, 16, { hw });
-  const g = hw + 2;
-  if (back) {
-    L.to(0, V, r).to(2 * r, V, r).to(2 * r, 4, 16);
-    fill(L, g + 1, 3, 2 * r - g - 1, V - r + (r - g) * 0.4, 'heap');
-    return L.exit(2 * r, 0, 180);
-  }
-  L.to(0, V, r);
-  const c = g + (r - g) * 0.3;
-  fill(L, c + 1, 3, U - 3, V - c - 1, 'heap');
-  return L.exit(U, V, 90);
-}
-
 // ---------------------------------------------------------------- the list
 export const SPACES: Record<string, Space> = {
   courtyard: { from: 'ground', len: 50, pace: 0.4, put: (L) => corner(L, { r: [12, 17], hw: 4.8, out: 3 }) },
@@ -1459,9 +1398,5 @@ export const SPACES: Record<string, Space> = {
   gapBridge: { from: 'up', len: 90, pace: 0.9, levels: 'down', put: gapBridge },
   avenue: { from: 'ground', len: 215, pace: 1, fast: true, put: (L) => speedway(L, 'avenue') },
   stackLane: { from: 'ground', len: 215, pace: 1, fast: true, put: (L) => speedway(L, 'stacks') },
-  benchRun: { from: 'ground', len: 215, pace: 1, fast: true, put: (L) => speedway(L, 'bench') },
   greatHall: { from: 'ground', indoors: true, len: 178, pace: 1, fast: true, put: greatHall },
-  benchDown: { from: 'ground', len: 90, pace: 0.7, levels: 'down', put: (L) => bench(L, true) },
-  benchUp: { from: 'ground', len: 90, pace: 0.7, levels: 'up', put: (L) => bench(L, false) },
-  pitFloor: { from: 'ground', len: 100, pace: 0.8, put: pitFloor },
 };

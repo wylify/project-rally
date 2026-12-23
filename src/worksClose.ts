@@ -17,6 +17,8 @@ import { lift, padY, terraceHeights } from './worksGround';
 import type { Parts } from './worksGround';
 import { odds, pick } from './worksLay';
 import type { Lay, Pad, WorksKind } from './worksLay';
+import { dressPit } from './worksPitLay';
+import type { LaidPit } from './worksPitLay';
 import { wayTime } from './worksRoute';
 import type { Way } from './worksRoute';
 import { LANE, fill, stock } from './worksSpaces';
@@ -288,11 +290,8 @@ function sides(L: Lay, near: Near, H: number[], ports: { x: number; z: number }[
 /** Points along a side, `o` metres out over it. */
 const along = (s: Side, t: number, o: number) => ({ x: s.x + Math.cos(s.h) * t + Math.sin(s.h) * o, z: s.z - Math.sin(s.h) * t + Math.cos(s.h) * o });
 
-/** Ground this far under the works' own is a pit: rock round it, not a fence (m). */
-const PIT = 1.6;
-
 // ---------------------------------------------------------------- all of it
-export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
+export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPit): Closed {
   const r = stream(seed, 0x51de);
   // (The pad under it: the next point's, or still the last one's where a slope runs on.)
   const on = way.next.map((j, i) => {
@@ -306,6 +305,9 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
   const flat = () => 0;
   const H = terraceHeights({ pads: L.pads, terraces: L.terraces, ties: L.ties, digs: L.digs }, flat);
   clearWay(L, way, on, H);
+  // (A quarry's pit has its own ground and things: worksPitLay.ts.)
+  const dug = pit ? dressPit(L, way, pit, stream(seed, 0x7c15)) : null;
+  const under = dug ? (x: number, z: number) => (dug.dugAt(x, z) > 0.4 ? H[L.pads[pit!.pad].a] + dug.at(x, z) : NaN) : null;
   const ys = way.xs.map((x, i) => padY(L.pads[on[i]], H, x, way.zs[i]) + way.up[i]);
   const near = new Near(way, ys);
   const halls = doors(L, way, on);
@@ -343,8 +345,6 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
   // ---- side buildings and yards against the free sides
   const free = sides(L, near, H, ports).filter((s) => s.what === 'none' && s.t1 - s.t0 > 9 && L.pads[s.p].a === L.pads[s.p].b);
   for (const s of free) {
-    // (Round a pit the land itself stands: WorksLand.)
-    if (L.digs.length && H[L.pads[0].a] - H[L.pads[s.p].a] > PIT) continue;
     if (r() > 0.35 + k.dense * 0.65) continue;
     let at = s.t0;
     while (s.t1 - at > 8.5) {
@@ -467,20 +467,6 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
     const o = -0.45;
     if (s.what === 'none') {
       const [c, d] = [along(s, s.t0, o), along(s, s.t1, o)];
-      // Down in a pit: rock, up to where the slope over it begins (WorksLand).
-      const [y0, y1] = [H[L.pads[0].a] - padY(p, H, a.x, a.z), H[L.pads[0].a] - padY(p, H, b.x, b.z)];
-      if (L.digs.length && Math.max(y0, y1) > PIT) {
-        const n = Math.max(1, Math.round((s.t1 - s.t0) / 11));
-        let last = 0.5 + r() * 0.35;
-        for (let i = 0; i < n; i++) {
-          const [f, g] = [i / n, (i + 1) / n];
-          const [e, l] = [along(s, s.t0 + (s.t1 - s.t0) * f, 0), along(s, s.t0 + (s.t1 - s.t0) * g, 0)];
-          const next = 0.5 + r() * 0.35;
-          L.steps.push({ pts: [[e.x, e.z], [l.x, l.z]], top: [(y0 + (y1 - y0) * f) * last, (y0 + (y1 - y0) * g) * next], foot: [0, 0], kind: 'rock', p: s.p });
-          last = next;
-        }
-        if (Math.min(y0, y1) > PIT) continue;
-      }
       fence.push({ x0: c.x, z0: c.z, x1: d.x, z1: d.z, p: s.p });
       continue;
     }
@@ -574,7 +560,7 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
   const open: number[] = [];
   const T = wayTime(way, () => 0.9).t;
   const gone = new Set<string>();
-  const past = new Past(lift(parts(), H));
+  const past = new Past(lift(parts(), H), under ?? undefined, pit && boundsBy(pit.strips));
   for (let pass = 0; pass < 60; pass++) {
     const found = past.find(way, ys, T, gone);
     if (!found) break;
@@ -646,6 +632,13 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
     return Math.max(d, 2);
   });
   const [left, right] = [free2(-1), free2(1)];
+  if (dug && pit)
+    // In the pit the faces beside the way are its walls.
+    for (let i = pit.plan.from; i <= pit.plan.to; i++)
+      for (const [s, room] of [[-1, left], [1, right]] as const) {
+        const [ux, uz] = [-Math.cos(way.heads[i]) * s, Math.sin(way.heads[i]) * s];
+        for (let d = way.hw[i] + 1.5; d < room[i]; d += 0.75) if (dug.at(way.xs[i] + ux * d, way.zs[i] + uz * d) > way.up[i] + 1.6) room[i] = d;
+      }
   // The way is as wide as what stands beside it leaves it, and widens gently.
   for (let i = 0; i < n; i++) {
     let w = way.hw[i];
@@ -656,6 +649,8 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number): Closed {
   for (let i = n - 2; i >= 0; i--) way.hw[i] = Math.min(way.hw[i], way.hw[i + 1] + 0.2);
   return { parts: parts(), halls, shut, open, left, right, markers: [...new Set([...L.hard, ...L.soft])] };
 }
+
+const boundsBy = (l: readonly SiteRect[]): [number, number, number, number] => [Math.min(...l.map((q) => q.x - q.hw)), Math.max(...l.map((q) => q.x + q.hw)), Math.min(...l.map((q) => q.z - q.hd)), Math.max(...l.map((q) => q.z + q.hd))];
 
 /** Tells every building what of the works stands in it. */
 function takenIn(L: Lay, now: ReturnType<typeof lift>): void {
@@ -704,12 +699,16 @@ export class Past {
   private readonly Y: number[] = [];
   private readonly C: number[] = [];
   private readonly shutOff: Uint8Array;
+  /** Too steep to stand on: a pit's faces, only good for coming down. */
+  private readonly steep: Uint8Array;
 
-  constructor(s: ReturnType<typeof lift>) {
+  /** `ground`: a pit's own ground, wherever no floor lies. */
+  constructor(s: ReturnType<typeof lift>, private readonly ground?: (x: number, z: number) => number, reach?: readonly [number, number, number, number]) {
     const floors = (this.floors = new Floors(s.areas, s.spirals));
     const solids = (this.solids = new Solids().add(siteColliders(s, false)));
     let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
     for (const a of s.areas) for (const [x, z] of a.poly) [x0, x1, z0, z1] = [Math.min(x0, x), Math.max(x1, x), Math.min(z0, z), Math.max(z1, z)];
+    if (ground && reach) [x0, x1, z0, z1] = [Math.min(x0, reach[0]), Math.max(x1, reach[1]), Math.min(z0, reach[2]), Math.max(z1, reach[3])];
     const nx = Math.ceil((x1 - x0) / G) + 1;
     const nz = Math.ceil((z1 - z0) / G) + 1;
     [this.x0, this.z0, this.nx, this.nz] = [x0, z0, nx, nz];
@@ -720,6 +719,10 @@ export class Past {
       first[c] = Y.length;
       const [x, z] = [x0 + (c % nx) * G, z0 + Math.floor(c / nx) * G];
       floors.all(x, z, buf);
+      if (!buf.length && ground) {
+        const y = ground(x, z);
+        if (y === y) buf.push({ y, area: -1 });
+      }
       for (let q = 0; q < buf.length; q++) {
         const y = buf[q].y;
         if (q && y - buf[q - 1].y < 0.4) continue;
@@ -730,6 +733,12 @@ export class Past {
     }
     first[nx * nz] = Y.length;
     this.shutOff = new Uint8Array(Y.length);
+    this.steep = new Uint8Array(Y.length);
+    if (ground)
+      for (let q = 0; q < Y.length; q++) {
+        const [x, z] = [x0 + (C[q] % nx) * G, z0 + Math.floor(C[q] / nx) * G];
+        if (Math.hypot(ground(x + 1, z) - ground(x - 1, z), ground(x, z + 1) - ground(x, z - 1)) > 1) this.steep[q] = 1;
+      }
   }
 
   /** Something solid more, from (x0, z0) to (x1, z1). */
@@ -743,8 +752,14 @@ export class Past {
       }
   }
 
+  /** The ground under a car at height `level` (a floor's, or the pit's). */
+  private under(x: number, z: number, level: number): number {
+    const y = this.floors.at(x, z, level);
+    return Number.isNaN(y) && this.ground ? this.ground(x, z) : y;
+  }
+
   find(way: Pick<Way, 'xs' | 'zs' | 'hw' | 'heads'>, ys: readonly number[], T: ArrayLike<number>, skip: ReadonlySet<string> = new Set(), most = SAVES): Shortcut | null {
-  const { floors, solids, x0, z0, nx, nz, first, Y, C, shutOff } = this;
+  const { floors, solids, x0, z0, nx, nz, first, Y, C, shutOff, steep } = this;
   const N = Y.length;
   const t = new Float64Array(N).fill(Infinity);
   const from = new Int32Array(N).fill(-1);
@@ -806,9 +821,10 @@ export class Past {
         for (let q = first[e]; q < first[e + 1]; q++) {
           if (shutOff[q]) continue;
           const dy = Y[q] - Y[i];
-          if (dy > 0.55 || dy < -9) continue;
+          if (dy > (this.ground ? 0.8 : 0.55) || dy < -9) continue;
+          if ((steep[q] || steep[i]) && dy > -0.4) continue;
           // (Down only where the floor it is on ends.)
-          if (dy < -0.6 && Math.abs(floors.at(x0 + ax * G, z0 + az * G, Y[i]) - Y[q]) > 0.3) continue;
+          if (dy < -0.6 && !this.ground && Math.abs(floors.at(x0 + ax * G, z0 + az * G, Y[i]) - Y[q]) > 0.3) continue;
           const d = (Math.hypot(dx, dz) * G) / OFF + (on[i] >= 0 ? LOSS / 2 : 0) + (on[q] >= 0 ? LOSS / 2 : 0) + (dy < -1 ? 0.8 : 0);
           const u = v + d;
           if (on[q] >= 0) {
@@ -855,7 +871,7 @@ export class Past {
       for (let d = 0.5; d < 16; d += 0.5) {
         const [x, z] = [m.x + ux * sd * d, m.z + uz * sd * d];
         if (solids.hit(x, z, m.y + 0.35, m.y + 1.1, 0.05)) return d;
-        const f = floors.at(x, z, m.y);
+        const f = this.under(x, z, m.y);
         if (!(Math.abs(f - m.y) < 1)) return d;
         // (As far as the way itself: past its edge the next stretch is found on its own.)
         if (edge(x, z, m.y) < 0.45) return d - 0.5;

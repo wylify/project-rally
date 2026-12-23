@@ -50,10 +50,10 @@ export const KINDS: Partial<Record<SiteKind, WorksKind>> = {
     hard: ['rail', 'concrete'], soft: ['plastic', 'cones'],
     size: 1.16, width: 1.1, dense: 0.6, indoors: 0.5, fence: ['mesh'],
   },
-  // Down into the pit by the benches, over its floor, up past the crusher.
+  // A pit (worksPit.ts); these spaces only before it or after it.
   quarry: {
     kind: 'quarry', name: 'QUARRY',
-    spaces: { benchRun: 6, stackLane: 0.8, sweeper: 4, sway: 3, kicker: 2.4, benchDown: 6, benchUp: 6, pitFloor: 7, crest: 1.6, craneBay: 0.6, slideYard: 1.4, slalom: 1, longHall: 1.4, turnHall: 1, hairpin: 1, weighbridge: 1.2, courtyard: 1, siloRing: 1.2 },
+    spaces: { sway: 2, kicker: 1.4, craneBay: 1, slideYard: 1.4, longHall: 2.4, turnHall: 1.4, weighbridge: 1.6, courtyard: 1, siloRing: 1, sweeper: 1 },
     hall: { looks: [['steel', 3], ['concrete', 2]], roofs: [['gable', 2], ['flat', 1]], h: [9, 14], floor: [['gravel', 2], ['slab', 1], ['dirt', 1]], care: [0.3, 0.6], working: 0.7, types: [['crusher', 4], ['silos', 2], ['mill', 0.6]] },
     yard: [['gravel', 4], ['dirt', 2], ['sand', 1.4]],
     fill: [['heap', 6], ['sand', 3], ['silos', 1], ['tank', 0.7], ['house', 0.7], ['trucks', 1], ['bunkers', 1]],

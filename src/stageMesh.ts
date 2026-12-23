@@ -14,6 +14,7 @@ import { addCity } from './cityMesh';
 import type { DeckLayer, RoadWalls } from './expressway';
 import { addSites } from './siteScene';
 import { siteDirt } from './sitePaving';
+import { addPits, groundTint, pitLook } from './sitePitMesh';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, ROCKINESS, SHRUB_SOFT, Stage } from './stage';
 import { cacti } from './trail/cactus';
@@ -887,6 +888,8 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const a = altitude(y);
     return a > 0 ? Math.min(1, bare * (1 + 0.6 * a)) : bare;
   };
+  const tmpBed = new THREE.Color();
+  let stoneTint: THREE.Color | null = null;
   /** Writes the ground colour into `out` and returns [rockMix, dirtMix]. */
   const groundAt = (x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw = ROAD_HALF, curv = 0): [number, number] => {
     const n = fbm(x / 30, z / 30, b.seed + 5, 2) * 0.5 + 0.5;
@@ -966,6 +969,24 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     }
     // Industrial sites: trodden dirt and gravel under the broken edges of their paving, out past the fence.
     if (stage.sites.length) {
+      const pit = stage.pitAt(x, z, 0.25);
+      if (pit) {
+        // Bare rock in beds of their own colours; the benches dusty and pale, the way rolled darker.
+        const q = pitLook(pit, b);
+        const face = smoothstep(0.93, 0.8, ny);
+        const bed = y / q.bed + fbm(x / 70, z / 70, b.seed + 63, 2) * 0.8 + (x * q.dip[0] + z * q.dip[1]);
+        const i = Math.floor(bed);
+        const mixed = q.beds[((i % q.beds.length) + q.beds.length) % q.beds.length];
+        out.copy(q.flat).multiplyScalar(0.94 + fbm(x / 12, z / 12, b.seed + 65, 3) * 0.2);
+        out.lerp(tmpBed.copy(mixed).multiplyScalar(0.86 + fbm(x / 4, y / 1.4 + z / 6, b.seed + 67, 2) * 0.36), face);
+        // (Rubble darkens the foot of a face, damp the lowest ground.)
+        if (curv < 0) out.multiplyScalar(1 - 0.16 * smoothstep(0, 0.12, -curv));
+        if (b.groundKind === 'snow') out.lerp(white, (1 - face) * 0.72);
+        out.lerp(q.way, smoothstep(hw + 2.5, hw + 0.3, d) * (1 - face) * 0.55);
+        stoneTint ??= groundTint(ground.map);
+        out.setRGB(out.r / stoneTint.r, out.g / stoneTint.g, out.b / stoneTint.b);
+        return [face, (1 - face) * 0.95];
+      }
       const k = siteDirt(stage, x, z);
       if (k > 0) {
         out.lerp(yardCol, k * (b.groundKind === 'snow' ? 0.3 : 0.92)).multiplyScalar(1 + fbm(x / 11, z / 11, b.seed + 61, 2) * 0.14 * k);
@@ -1884,6 +1905,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const geo = riverGeometry(rv, b.water.color);
         if (geo) root.add(new THREE.Mesh(geo, retroMaterial({ water: true, gloss: b.water.ice ? 0.15 : 0.8 })));
       }
+    addPits(root, stage);
     // Puddles: murky water that reflects the sky (or ice when it freezes).
     if (stage.puddles.length) {
       const pg = new Drape(stage, 0.045, [3]);

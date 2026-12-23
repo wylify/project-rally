@@ -13,6 +13,8 @@ import type { Closed } from './worksClose';
 import { KINDS } from './worksKinds';
 import { Lay, odds, overlap, pick } from './worksLay';
 import type { Call, Pad, WorksKind } from './worksLay';
+import { layPit, wayWith } from './worksPitLay';
+import type { LaidPit } from './worksPitLay';
 import { sampleWay, tightest } from './worksRoute';
 import type { Way } from './worksRoute';
 import { SPACES, fill } from './worksSpaces';
@@ -58,6 +60,8 @@ export interface Layout {
   way: Way;
   levels: Levels;
   score: number;
+  /** A quarry's pit. */
+  pit?: LaidPit;
 }
 
 export interface Works extends Layout {
@@ -143,19 +147,83 @@ function wayIn(L: Lay, k: WorksKind): number {
   return deep;
 }
 
-/** One try: spaces put down until the way is long enough and leads out. Null: stuck. */
-function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 1 | -1, known: ReadonlySet<string>): Layout | null {
-  const r = stream(seed, 0x3a4b);
-  const L = new Lay(r, k);
+/** The road in, and the way through the gate. Returns the way so far (m). */
+function begin(L: Lay, k: WorksKind): number {
   L.used.push('gate');
   L.pts.push({ x: 0, z: 0, up: 0, hw: 4.2, r: 14, space: 0, p: 0 });
   // The road in: nothing is built there.
   L.claims.push({ x: 0, z: LEAD - FREE / 2, rot: 0, hw: 11, hd: FREE / 2, y0: -30, y1: 40, terrace: -1, space: 0 });
   L.cur.z = LEAD;
-  const deep = wayIn(L, k);
+  return LEAD + wayIn(L, k);
+}
+
+/** Is there room for the gate and the road out, in a direction that leads on? */
+function freeOut(L: Lay): boolean {
+  const h = Math.atan2(Math.sin(L.cur.h), Math.cos(L.cur.h));
+  if (L.cur.up > 0.1 || Math.abs(h) > 1.7) return false;
+  const o = { ...L.at(0, 8 + FREE / 2), rot: L.cur.h, hw: 11, hd: FREE / 2 + 8 };
+  return !L.claims.some((c) => c.space !== L.space && overlap(o, c));
+}
+
+/** The yard at the way out, its gate and the road on. False: no room. */
+function wayOut(L: Lay, k: WorksKind): boolean {
+  const { r } = L;
+  L.used.push('gate');
+  const [d, w] = [11 + r() * 5, 7 + r() * 4];
+  if (!L.claim(-w, 0, w, d)) return false;
+  L.pad(-w, 0, w, d, odds(k.yard, r()));
+  L.to(0, 2, 14, { hw: 4.2 });
+  L.exit(0, d);
+  L.claims.push({ ...L.at(0, FREE / 2), rot: L.cur.h, hw: 11, hd: FREE / 2, y0: -30, y1: 40, terrace: -1, space: L.space });
+  L.to(0, LEAD, 14, { hw: 4.2 });
+  return true;
+}
+
+/** One try at a quarry: a space or none, the pit, a space or none. */
+function quarry(k: WorksKind, seed: number, len: number, mirror: 1 | -1): Layout | null {
+  const r = stream(seed, 0x3a4b);
+  const L = new Lay(r, k);
+  let done = begin(L, k);
+  /** One of the kind's own spaces, if one fits. */
+  const extra = () => {
+    const list = Object.entries(k.spaces);
+    for (let t = 0; t < 6; t++) {
+      const name = odds(list, r());
+      const undo = L.mark_();
+      const cur = { ...L.cur };
+      L.s = (r() < 0.5 ? mirror : -mirror) as 1 | -1;
+      L.used.push(name);
+      const before = L.pts.length;
+      if (SPACES[name].put(L) && roomAhead(L) && Math.abs(L.cur.h) < 1.75 && tightest(L.pts.slice(Math.max(0, before - 4))) > TIGHT) {
+        done += SPACES[name].len;
+        return;
+      }
+      undo();
+      L.cur = cur;
+    }
+  };
+  if (len > 760 && r() < 0.6) extra();
+  const late = len > 960 && r() < 0.5;
+  const pit = layPit(L, Math.floor(r() * 2 ** 30), Math.max(380, len - done - 40 - (late ? 70 : 0)), r);
+  if (!pit) return null;
+  if (late) extra();
+  if (!freeOut(L) || !wayOut(L, k)) return null;
+  const way = wayWith(L, pit);
+  const { moves } = pit.plan;
+  // Varied, near the length asked for; up and down more than round and round.
+  let score = new Set(moves).size * 0.45 + (moves.includes('jump') ? 0.8 : 0) - (Math.abs(way.xs.length - len) / len) * 5;
+  score -= Math.abs(Math.atan2(Math.sin(L.cur.h), Math.cos(L.cur.h))) * 0.3 + (way.zs[way.zs.length - 1] < 0 ? 1.5 : 0);
+  return { L, way, levels: 'under', score, pit };
+}
+
+/** One try: spaces put down until the way is long enough and leads out. Null: stuck. */
+function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 1 | -1, known: ReadonlySet<string>): Layout | null {
+  const r = stream(seed, 0x3a4b);
+  const L = new Lay(r, k);
+  let done = begin(L, k);
 
   // The ground it is to fill: about as wide as deep, so that the way folds up and comes by itself again.
-  const span = Math.sqrt(len * (k.digs ? 62 : 52)) * (0.9 + r() * 0.35);
+  const span = Math.sqrt(len * 52) * (0.9 + r() * 0.35);
   const wide = span * (0.75 + r() * 0.6);
   const aside = (r() - 0.5) * wide * 0.8 * mirror;
   const deepest = (span * span) / wide + LEAD + 20;
@@ -167,7 +235,6 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
 
   type Mark = { undo: () => void; len: number; name: string };
   const stack: Mark[] = [];
-  let done = LEAD + deep;
   let fails = 0;
   const count = (n: string) => L.used.reduce((s, u) => s + (u === n ? 1 : 0), 0);
   const total = (from: number) => {
@@ -209,33 +276,18 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
         w *= left < 60 ? 8 : left < 130 ? 3 : m > 3 ? 3 : m > 0 ? 1 : 0.5;
       } else if (q.levels === 'up') w *= levels === 'high' && left > 200 ? 3 : 0;
       else if (left < 40) w *= 0.1;
-    } else if (!k.digs) {
+    } else {
       if (q.levels === 'up') w *= levels === 'flat' || levels === 'under' ? 0 : did('up') ? (len > 1100 ? 0.5 : 0) : left < 190 ? 0 : 5;
       if (name === 'parking' || name === 'spiralUp') w *= levels === 'high' ? 4 : 0.5;
       if (q.levels === 'under') w *= levels === 'under' ? (did('under') ? 0.6 : 5) : levels === 'flat' ? 0 : 0.35;
       if (q.levels === 'over') w *= levels === 'flat' ? 0.4 : 0.8;
-    } else if (q.levels === 'up') w *= left < 160 ? 6 : 0.7;
-    else if (q.levels === 'down') w *= left < 220 ? 0 : L.depth > -1 ? 2 : 0.8;
+    }
     return w;
   };
-  const freeOut = (): boolean => {
-    const h = Math.atan2(Math.sin(L.cur.h), Math.cos(L.cur.h));
-    if (L.cur.up > 0.1 || L.depth < -2.2 || Math.abs(h) > 1.7) return false;
-    const o = { ...L.at(0, 8 + FREE / 2), rot: L.cur.h, hw: 11, hd: FREE / 2 + 8 };
-    return !L.claims.some((c) => c.space !== L.space && overlap(o, c));
-  };
-
   for (let step = 0; step < 400; step++) {
-    if (done >= len * 0.86 && freeOut()) {
+    if (done >= len * 0.86 && freeOut(L)) {
       const undo = L.mark_();
-      L.used.push('gate');
-      const [d, w] = [11 + r() * 5, 7 + r() * 4];
-      if (L.claim(-w, 0, w, d)) {
-        L.pad(-w, 0, w, d, odds(k.yard, r()));
-        L.to(0, 2, 14, { hw: 4.2 });
-        L.exit(0, d);
-        L.claims.push({ ...L.at(0, FREE / 2), rot: L.cur.h, hw: 11, hd: FREE / 2, y0: -30, y1: 40, terrace: -1, space: L.space });
-        L.to(0, LEAD, 14, { hw: 4.2 });
+      if (wayOut(L, k)) {
         const way = sampleWay(L.pts);
         return { L, way, levels, score: rate(L, way, k, len, levels) };
       }
@@ -308,8 +360,7 @@ function rate(L: Lay, way: Way, k: WorksKind, len: number, levels: Levels): numb
   const fast = names.some((n) => SPACES[n].fast);
   score -= Math.max(0, Math.max(run, way.xs.length - last) - (fast ? 270 : 70)) * 0.03;
   if (len > 800) score += fast ? 1.6 : 0;
-  if (levels !== 'flat' && !k.digs && !names.some((n) => SPACES[n].levels)) score -= 1.5;
-  if (k.digs && !names.includes('pitFloor')) score -= 3;
+  if (levels !== 'flat' && !names.some((n) => SPACES[n].levels)) score -= 1.5;
   // Folded up rather than one long line; its way out not back where it came in.
   const n = way.xs.length - 1;
   let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
@@ -339,7 +390,14 @@ export function planWorks(b: WorksBrief): Works | null {
   // (Of few spaces there are few best ways to lay them: chance has more of a say in small works.)
   const luck = b.len < 700 ? 2.2 : 0.8;
   // (Tries go on while the best one has too much of another works on the stage.)
-  for (let i = 0; i < 110 && (found < 10 || (found < 48 && best && others.some((o) => sharedSpaces(spacesOf(best!.L), o) > 0.33))); i++) {
+  if (k.digs)
+    for (let i = 0; i < 40 && found < 2; i++) {
+      const l = quarry(k, Math.floor(r() * 2 ** 31), b.len, b.mirror ? -1 : 1);
+      if (!l) continue;
+      found++;
+      if (!best || l.score > best.score) best = l;
+    }
+  else for (let i = 0; i < 110 && (found < 10 || (found < 48 && best && others.some((o) => sharedSpaces(spacesOf(best!.L), o) > 0.33))); i++) {
     const l = chain(k, Math.floor(r() * 2 ** 31), b.len, levels, b.mirror ? -1 : 1, known);
     if (!l) continue;
     found++;
@@ -349,16 +407,16 @@ export function planWorks(b: WorksBrief): Works | null {
   }
   let out: Works | null = null;
   if (best) {
-    const { L, way } = best;
+    const { L, way, pit } = best;
     let closed: Closed | null = null;
-    const core = [...L.pads.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.hw, hd: q.hd })), ...L.buildings.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.w / 2, hd: q.d / 2 }))];
+    const core = [...L.pads.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.hw, hd: q.hd })), ...L.buildings.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.w / 2, hd: q.d / 2 })), ...(pit?.strips ?? [])];
     out = {
       ...best,
       brief: b,
       k,
       core,
       get closed() {
-        return (closed ??= close(L, way, k, b.seed));
+        return (closed ??= close(L, way, k, b.seed, pit));
       },
     };
   }

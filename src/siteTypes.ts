@@ -147,11 +147,13 @@ export interface SiteStep {
   top: [number, number];
   foot: [number, number];
   kind: 'wall' | 'bank' | 'rock';
+  /** The side the ground lies lower on, +1 to the right going from its first point; left out: found out from the floors. */
+  low?: 1 | -1;
 }
 
 /** What closes off or lines the way. `solid`: stops the car; the others tear or fly. */
 export interface SiteMarker {
-  kind: 'tape' | 'cones' | 'plastic' | 'concrete' | 'rail' | 'tires' | 'board';
+  kind: 'tape' | 'cones' | 'plastic' | 'concrete' | 'rail' | 'tires' | 'board' | 'berm';
   pts: [number, number, number][];
   solid: boolean;
 }
@@ -190,8 +192,8 @@ export interface SiteWorks {
   machines: SiteMachine[];
   /** The driven line, for faint wear: x, y, z and how strongly (0-1). */
   wear: [number, number, number, number][];
-  /** Which kinds of marker, colours and age this works uses. */
-  style: { markers: SiteMarker['kind'][]; care: number; seed: number };
+  /** Which kinds of marker, colours and age this works uses; the colour of a quarry's stone. */
+  style: { markers: SiteMarker['kind'][]; care: number; seed: number; stone?: number };
   /** Winding ramps, heights absolute: the same as on their building, with what they are made of. (G1) */
   spirals?: (SiteSpiral & { kind: FloorKind; inside: number })[];
 }

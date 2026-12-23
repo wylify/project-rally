@@ -54,6 +54,7 @@ import type { SitePlan, SiteRect, SiteSchedule } from './sites';
 import { postColliders, siteColliders } from './siteSolids';
 import { spansOf } from './worksSpans';
 import type { SiteKind } from './siteTypes';
+import { beltColliders } from './sitePitMesh';
 import { WorksCut } from './worksCut';
 import { FloorSurfaces } from './worksFloors';
 import { softened } from './worksGround';
@@ -1004,7 +1005,7 @@ export class Stage implements Track {
         shiftSite(S[k - 1], (Math.sign(d) * over) / 2);
       }
     this.softs = S.map((s) => s.soft);
-    for (const s of S) settleSite(s, (x, z) => this.softLand(x, z));
+    for (const s of S) settleSite(s, (x, z) => this.softLand(x, z), s.pit ? this.awayFrom(s) : undefined);
     const cut = new WorksCut(S.flatMap((s) => s.works.areas));
     this.worksCut = cut.none ? null : cut;
     // Built up as it is on them, nothing else is planned there. (Neither open land, where power lines
@@ -1015,6 +1016,38 @@ export class Stage implements Track {
       for (const s of this.sites)
         f.districts = f.districts.flatMap((d) => (d.to <= s.a - 8 || d.from >= s.b + 8 ? [d] : [{ ...d, to: s.a - 8 }, { ...d, from: s.b + 8 }].filter((e) => e.to - e.from > 40)));
     }
+  }
+
+  /** 0-1: how far (x, z) is from every road and works but `own`: there a quarry may shape the land beyond its rim. */
+  private awayFrom(own: SitePlan): (x: number, z: number) => number {
+    const [C, R] = [10, 120];
+    const near = new Map<number, number>();
+    const put = (x: number, z: number) => {
+      const [cx, cz] = [Math.round(x / C), Math.round(z / C)];
+      for (let a = -R / C; a <= R / C; a++)
+        for (let b = -R / C; b <= R / C; b++) {
+          const d = Math.hypot((cx + a) * C - x, (cz + b) * C - z);
+          const k = (cx + a) * 65536 + cz + b;
+          if (d < (near.get(k) ?? R)) near.set(k, d);
+        }
+    };
+    const c = own.claim;
+    const far = c.hw + c.hd + 500;
+    for (let i = 0; i < this.length; i += 9) if ((i < own.a || i > own.b) && Math.abs(this.xs[i] - c.x) + Math.abs(this.zs[i] - c.z) < far) put(this.xs[i], this.zs[i]);
+    for (const s of this.sites) if (s !== own) for (const r of s.rects) if (Math.abs(r.x - c.x) + Math.abs(r.z - c.z) < far) put(r.x, r.z);
+    return (x, z) => {
+      const [fx, fz] = [x / C, z / C];
+      const [i, j] = [Math.floor(fx), Math.floor(fz)];
+      const at = (a: number, b: number) => near.get((i + a) * 65536 + j + b) ?? R;
+      const d = lerp(lerp(at(0, 0), at(1, 0), fx - i), lerp(at(0, 1), at(1, 1), fx - i), fz - j);
+      return smoothstep(24, R - 6, d);
+    };
+  }
+
+  /** The quarry whose pit (dug or thrown up) lies at (x, z), if any. */
+  pitAt(x: number, z: number, least = 0.4): SitePlan | null {
+    for (const s of this.sites) if (s.field?.has(x, z) && s.field.dugAt(x, z) > least) return s;
+    return null;
   }
 
   /** The road level through the sites, and brought to them evenly. */
@@ -1108,6 +1141,7 @@ export class Stage implements Track {
     this.tapes = this.tapes.filter(([x, z, u, v]) => !off({ x, z }) && !off({ x: u, z: v }));
     for (const s of this.sites) {
       for (const o of siteColliders(s.lifted!)) this.addObstacle(o);
+      if (s.pit) for (const o of beltColliders(s, (x, z) => this.groundAt(x, z))) this.addObstacle(o);
       for (const o of postColliders(spansOf(s.works, s.buildings, (x, z) => this.groundAt(x, z)).posts)) this.addObstacle(o);
     }
     this.floorKinds = new FloorSurfaces(this.biome);
@@ -1120,6 +1154,7 @@ export class Stage implements Track {
   onWorks(i: number): boolean {
     const s = this.siteOf(i);
     if (!s?.floors) return false;
+    if (s.pit && i > s.a + s.pit.from && i < s.a + s.pit.to) return false;
     if (i >= s.a + s.gates[0] && i <= s.a + s.gates[1]) return true;
     return !Number.isNaN(s.floors.at(this.xs[i], this.zs[i], NaN));
   }
@@ -4285,6 +4320,14 @@ export class Stage implements Track {
         let film: 'oil' | 'water' | 'dust' | null = null;
         if (area >= 0) for (const f of s.works.areas[area].films) if ((f.x - x) ** 2 + (f.z - z) ** 2 < f.r * f.r) film = f.kind;
         return { surface: this.floorKinds.of(kind, inside >= 0, film), onRoad: true, dist: this.distanceToRoad(x, z) };
+      }
+      const p = this.pitAt(x, z);
+      if (p) {
+        const y = this.heightAt(x, z) - p.y;
+        const d = this.distanceToRoad(x, z);
+        for (const q of p.pit!.ponds) if (y < q.y - 0.06 && Math.hypot(q.x - x, q.z - z) < q.r * 1.3) return { surface: FORD_WATER, onRoad: false, dist: d, depth: q.y - y };
+        // (The way is rolled hard, the benches beside it are loose.)
+        return { surface: this.floorKinds.of(d < this.hw[Math.max(0, this.nearestIndex(x, z))] + 0.6 ? 'gravel' : 'dirt', false, null), onRoad: true, dist: d };
       }
     }
     const d = this.distanceToRoad(x, z);
