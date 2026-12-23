@@ -369,7 +369,7 @@ export function planPit(seed: number, style: PitStyle, len: number): PitWay | nu
   const face = rise / 1.75 + 0.4;
   // The core: an uneven round of five to seven corners.
   const corners = (small ? 5 : 4) + Math.floor(r() * 3);
-  const [A, B] = small ? [n(14, 28), n(8, 15)] : [n(56, 104), n(15, 30)];
+  const [A, B] = small ? [n(11, 40), n(8, 17)] : [n(56, 104), n(15, 30)];
   const spin = r() * 6.28;
   const core: P2[] = [];
   for (let i = 0; i < corners; i++) {

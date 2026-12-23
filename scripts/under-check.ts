@@ -35,7 +35,7 @@ else for (const biome of lands) for (let q = 0; q < num('seeds', 12); q++) stage
 
 const bad = new Map<string, string[]>();
 const add = (k: string, s: string) => void (bad.get(k) ?? bad.set(k, []).get(k)!).push(s);
-let below = 0, walls = 0, points = 0, cars = 0, wedged = 0, slow = 0, astray = 0, aside = 0;
+let below = 0, walls = 0, points = 0, cars = 0, wedged = 0, thrown = 0, slow = 0, astray = 0, aside = 0;
 
 for (const build of stages) {
   const st = build();
@@ -145,6 +145,8 @@ for (const build of stages) {
               const moves = car.up.y > 0.7 && !!old && spots.slice(-7).some((q) => Math.hypot(q[0] - old[0], q[1] - old[1]) > 3);
               if ((end - i) * way > 0 && moves) astray++;
               else if ((end - i) * way > 0 && Math.hypot(st.xs[i] - car.p.x, st.zs[i] - car.p.z) > 7) aside++; // (between the pillars and shelves of a basement, off the way)
+              // (Thrown off a quarry's bench onto its roof or side: the game puts it back after 4 s, main.ts autoReset.)
+              else if ((end - i) * way > 0 && s.pit && car.up.y < 0.3) thrown++;
               else if ((end - i) * way > 0) {
                 wedged++;
                 const o = toLocal({ x: st.xs[i], z: st.zs[i], rot: Math.atan2(st.dxs[i], st.dzs[i]) }, car.p.x, car.p.z);
@@ -154,7 +156,7 @@ for (const build of stages) {
     }
   }
 }
-console.log(`${stages.length} stages, ${below} stretches below ground, ${walls} walls, ${points} points of floor, ${cars} cars (${slow} times one had to back out, ${astray} lost their way, ${aside} stopped well off it, ${wedged} wedged or on their side)`);
+console.log(`${stages.length} stages, ${below} stretches below ground, ${walls} walls, ${points} points of floor, ${cars} cars (${slow} times one had to back out, ${astray} lost their way, ${aside} stopped well off it, ${wedged} wedged or on their side, ${thrown} on their roof in a quarry)`);
 for (const [k, l] of bad) console.log(`FAIL ${k}: ${l.length}\n   ${l.filter((_, i) => i % Math.max(1, Math.floor(l.length / 8)) === 0).slice(0, 8).join('\n   ')}`);
 if (!bad.size) console.log('no faults');
 Deno.exit(bad.size ? 1 : 0);

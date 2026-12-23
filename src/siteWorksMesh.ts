@@ -261,6 +261,7 @@ export class WorksMesh {
       const d = Math.hypot(c.x - at.x, c.z - at.z) - PATCH * 0.7;
       const job = (more: number, name: string, run: () => void) => this.todo.push({ d: d + more, name, run });
       job(0, 'ground', () => this.ground(patch, only));
+      job(1, 'wear', () => this.wear(patch, only));
       for (let i = 0; i === 0 || i < c.solid.length; i += 60) job(6, 'solid', () => this.solid(patch, c.solid.slice(i, i + 60), only, i === 0));
       for (let i = 0; i < c.loose.length; i += 40) job(12, 'loose', () => this.loose(patch, c.loose.slice(i, i + 40), i ? [] : c.tapes));
       if (!c.loose.length && c.tapes.length) job(12, 'loose', () => this.loose(patch, [], c.tapes));
@@ -276,19 +277,26 @@ export class WorksMesh {
 
   private ground(p: Patch, only: (x: number, z: number) => boolean): void {
     const w = this.works;
-    const [g, wear] = [new Ground(), new Ground()];
+    const g = new Ground();
     // (Ground named as inside something that draws no floors lies here like any other.)
     const open = w.areas.some((a) => a.inside >= 0 && !this.floors(a.inside)) ? { ...w, areas: w.areas.map((a) => (a.inside >= 0 && !this.floors(a.inside) ? { ...a, inside: -1 } : a)) } : w;
     drawAreas(g, open, w.style.seed, { only, lightAt: this.under });
+    for (const m of g.meshes(this.env)) (m.renderOrder ? p.near : p.far).add(m);
+    p.triangles += g.triangles;
+  }
+
+  /** The tracks driven into it. */
+  private wear(p: Patch, only: (x: number, z: number) => boolean): void {
+    const w = this.works;
+    const wear = new Ground();
     const lit = (q: V, n: V): V => {
       const l = this.lightAt(q[0], q[1], q[2]);
       return l ? l(q, n) : [-1, 0, 0];
     };
     const soft = (x: number, y: number, z: number) => w.areas.some((a) => (a.kind === 'dirt' || a.kind === 'gravel' || a.kind === 'cinder' || a.kind === 'sand' || a.kind === 'coal') && Math.abs(areaY(a, x, z) - y) < 0.4 && insideOf(a.poly, x, z));
     drawWear(wear, w.wear, { only, lightAt: lit, loose: soft });
-    for (const m of g.meshes(this.env)) (m.renderOrder ? p.near : p.far).add(m);
     for (const m of wear.meshes(this.env)) p.near.add(m);
-    p.triangles += g.triangles + wear.triangles;
+    p.triangles += wear.triangles;
   }
 
   private skins(into: THREE.Group, sk: Skin, dec: Skin): void {
