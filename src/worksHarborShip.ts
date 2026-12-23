@@ -4,7 +4,7 @@
 
 import type { Front, HarborPlan, HarborSpace } from './worksHarbor';
 import { odds, pick } from './worksLay';
-import { afloat, line3, offing, wOf } from './worksHarborSpaces';
+import { afloat, line3, offing, seaward, wOf } from './worksHarborSpaces';
 import { fill } from './worksSpaces';
 
 /** Height of the car deck, and of the open deck, over the quay (m). */
@@ -138,7 +138,7 @@ function aboard(F: Front): boolean {
   const to = pick([0, L.n(-F.I * 0.4, 8)], L.r());
   L.to(to, e, r, { hw: 4.4 }).to(to, V - 1, 14, { hw: 4.6 });
   // The ship itself.
-  L.good('ferry', uc, (s0 + s1) / 2, BEAM, over ? 1 : 0.5, s1 - s0, 0, 0, false);
+  L.good('ferry', uc, (s0 + s1) / 2, BEAM, hall, s1 - s0, 0, 0, false);
   L.good('ferryin', uc, s0 + hall / 2, BEAM, 5.6, hall, 0, DECK, false);
   // Where the way comes off the quay and on again, nothing leads past.
   for (const v of [a + 9, e - 9]) L.line('chain', [[-F.I + 0.6, v], [W - 0.8, v]]);
@@ -147,7 +147,15 @@ function aboard(F: Front): boolean {
   L.line('concrete', [[-F.I + 0.6, e + 2], [to - 7.5, e + 2]]);
   L.line('concrete', [[7.5, 4], [W - 0.6, 4]]);
   L.line('concrete', [[to + 7.5, V - 3], [W - 0.6, V - 3]]);
-  carsOn(F, 8, a + 13, W - 9, e - 13);
+  // The terminal on the quay, and the gangway from its upper floor across to the ship's.
+  const g = s0 + hall * 0.5;
+  const back = Math.max(9, W - 36);
+  L.building(back, g - 19, W - 13, g + 19, 10, { plain: true });
+  const [g0, g1] = [W - 13.4, uc - BEAM / 2 + 2.4];
+  L.good('gangway', (g0 + g1) / 2, g, g1 - g0, 11, 3.2, seaward(L));
+  for (const v of [g - 19, g + 19]) L.line('concrete', [[W - 13, v], [W - 0.8, v]]);
+  carsOn(F, 8, a + 13, W - 9, g - 21);
+  carsOn(F, 8, g + 21, W - 9, e - 13);
   carsOn(F, -F.I + 2, a + 13, -6, e - 13);
   carsOn(F, -F.I + 2, 2, -8, a + 5);
   F.take(0, V);
@@ -169,19 +177,45 @@ function carsOn(F: Front, u0: number, v0: number, u1: number, v1: number): void 
   else fill(L, u0, v0, Math.min(u1, u0 + 34), v1, k);
 }
 
+/** Between the booths where tickets are shown, under the roof over them. */
+function checkin(F: Front): boolean {
+  const { L } = F;
+  const V = L.n(50, 62);
+  if (!F.claim(V)) return false;
+  F.ground(V, F.kind, [], 'chain');
+  const at = V * 0.5;
+  const k = Math.max(0, Math.min(2, Math.floor((Math.min(F.I - 3, F.W - 14) - 4) / 8)));
+  const half = 4.95 + 8 * k;
+  L.good('booths', 0, at, half * 2, 6.2, 11, 0);
+  L.call('narrows', 'THROUGH CHECK-IN', 18, 12);
+  L.to(0, 3, 14, { hw: 4.4 }).to(0, at - 7, 20, { hw: 2.9 }).to(0, at + 7, 20).to(0, V - 2, 14, { hw: 4.4 });
+  if (F.I - half > 1.5) L.line('concrete', [[-F.I + 0.6, at], [-half, at]]);
+  L.line('concrete', [[half, at], [F.W - 0.6, at]]);
+  // The lanes painted up to it and on from it.
+  const n = half * 2 - 2;
+  L.good('marks', 0, at / 2 - 2, n, 0.1, at - 14, 0, 0, false);
+  L.good('marks', 0, V - (V - at) / 2 + 2, n, 0.1, V - at - 14, 0, 0, false);
+  carsOn(F, 8, 1, Math.min(half, F.W - 12), at - 9);
+  carsOn(F, half + 2, 1, F.W - 10, at - 3);
+  carsOn(F, half + 2, at + 3, F.W - 10, V - 1);
+  if (F.I > 18) carsOn(F, -F.I + 2, at + 9, -8, V - 1);
+  return F.leave(0, V);
+}
+
 /** The lanes where they queue: slalom between the rows. */
 function carLanes(F: Front): boolean {
   const { L } = F;
   const V = L.n(74, 112);
   if (!F.claim(V)) return false;
   F.ground(V, F.kind, [], pick(['chain', 'kerb'] as const, L.r()));
+  L.good('marks', 0, V / 2, 28, 0.1, V - 8, 0, 0, false);
   L.to(0, 3, 14, { hw: 4.4 });
   let s = L.r() < 0.5 ? 1 : -1;
   const [lo, hi] = [-F.I + 2, F.W - 14];
   for (let v = 20; v < V - 14; v += L.n(25, 31), s = -s) {
     const u = -s * 5.2;
     L.to(u, v - 4, 21).to(u, v + 4, 21);
-    if (s > 0) fill(L, u + 6.6, v - 7, Math.min(hi, u + 24), v + 7, L.r() < 0.5 ? 'cars' : 'trucks');
+    if (s > 0) fill(L, u + 6.6, v - 7, Math.min(hi, u + 24), v + 7, L.r() < 0.35 ? 'cars' : 'trucks');
     else fill(L, Math.max(lo, u - 24), v - 7, u - 6.6, v + 7, L.r() < 0.5 ? 'cars' : 'trucks');
   }
   L.to(0, V - 3, 21);
@@ -195,6 +229,7 @@ function carLanes(F: Front): boolean {
 
 export const SHIP_SPACES: Record<string, HarborSpace> = {
   aboard: { len: 330, W: 40, I: 14, put: aboard },
+  checkin: { len: 56, W: 26, I: 9, put: checkin },
   carLanes: { len: 92, W: 30, I: 14, put: carLanes },
 };
 

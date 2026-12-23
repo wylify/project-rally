@@ -3,7 +3,8 @@
 // cranes, carriers, hulls, boats, a mole. Each in its own frame, foot at 0, w
 // along x and d along z. What floats has its waterline at 0.
 
-import { PIC, letterRect } from './siteArt';
+import { letterRect, markRect } from './siteArt';
+import { boothsOf } from './worksHarborGoods';
 import type { Draw } from './siteInside';
 import { LAMPS } from './siteKitHarborShell';
 import { shade } from './siteSkin';
@@ -22,15 +23,15 @@ const [CW, CH, CL] = [2.44, 2.6, 12.2];
 
 /** One container; `skip` as `Skin.box`. Its doors at the +z end. */
 function can(sk: Skin, hex: number, x: number, y: number, z: number, skip: number, r: R, near = true): void {
-  sk.set(ST.SHEET, hex).box(x, y + CH / 2, z, CW, CH - 0.06, CL, skip | 48);
+  sk.set(ST.SHEET, hex).box(x, y + CH / 2, z, CW, CH - 0.02, CL, skip | 48);
   if (!(skip & 16)) {
-    sk.set(ST.PANEL, shade(hex, 0.9)).box(x, y + CH / 2, z, CW, CH - 0.06, CL, 63 - 16);
+    sk.set(ST.PANEL, shade(hex, 0.9)).box(x, y + CH / 2, z, CW, CH - 0.02, CL, 63 - 16);
     if (near) {
       sk.set(ST.STEEL, shade(hex, 0.55));
       for (const o of [-0.8, -0.32, 0.32, 0.8]) sk.poly([[x + o - 0.05, y + 0.12, z + CL / 2 + 0.03], [x + o + 0.05, y + 0.12, z + CL / 2 + 0.03], [x + o + 0.05, y + CH - 0.16, z + CL / 2 + 0.03], [x + o - 0.05, y + CH - 0.16, z + CL / 2 + 0.03]], [0, 0, 1]);
     }
   }
-  if (!(skip & 32)) sk.set(ST.SHEET, shade(hex, 0.92)).box(x, y + CH / 2, z, CW, CH - 0.06, CL, 63 - 32);
+  if (!(skip & 32)) sk.set(ST.SHEET, shade(hex, 0.92)).box(x, y + CH / 2, z, CW, CH - 0.02, CL, 63 - 32);
   // A field in another color on its side: whose it is.
   if (r() < 0.4)
     for (const s of [1, -1]) {
@@ -52,6 +53,20 @@ function block(sk: Skin, x: number, y: number, z: number, nx: number, nz: number
   const at = (i: number, j: number) => H[i]?.[j] ?? 0;
   // (Ships come with many of one line: every block has two or three colors that come again and again.)
   const own = [pick(CANS, r()), pick(CANS, r()), pick(CANS, r())];
+  // (One does not see through between them: something dark a hand's breadth behind their faces.)
+  sk.set(ST.STEEL, 0x1a1c1e);
+  const [hw, hd] = [(nx * sw) / 2, (nz * sl) / 2];
+  const back = (a: V, b: V, h: number, n: V) => sk.poly([a, b, [b[0], b[1] + h, b[2]], [a[0], a[1] + h, a[2]]], n);
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < nx; i++) {
+      const [q, e] = [x - hw + i * sw, z + s * (hd - gl / 2 - 0.2)];
+      back([q + (i ? 0 : 0.2), y, e], [q + sw - (i < nx - 1 ? 0 : 0.2), y, e], at(i, s > 0 ? nz - 1 : 0) * CH - 0.1, [0, 0, s]);
+    }
+    for (let j = 0; j < nz; j++) {
+      const [q, e] = [z - hd + j * sl, x + s * (hw - 0.26)];
+      back([e, y, q + (j ? 0 : 0.4)], [e, y, q + sl - (j < nz - 1 ? 0 : 0.4)], at(s > 0 ? nx - 1 : 0, j) * CH - 0.1, [s, 0, 0]);
+    }
+  }
   for (let i = 0; i < nx; i++)
     for (let j = 0; j < nz; j++)
       for (let k = 0; k < at(i, j); k++) {
@@ -311,6 +326,109 @@ export const HARBOR_GOODS: Record<string, Draw> = {
     sk.glow = null;
   },
 
+  /** Painted on the ground. `h` 0.1: lanes to queue in, along z; 0.12: a hatched field, a number in it. */
+  marks({ sk, dec }, i) {
+    const y = 0.03;
+    const [a, b] = [i.w / 2, i.d / 2];
+    const line = (x0: number, z0: number, x1: number, z1: number, t: number) => {
+      const l = Math.hypot(x1 - x0, z1 - z0) || 1;
+      const [p, q] = [((z1 - z0) / l) * t, (-(x1 - x0) / l) * t];
+      sk.poly([[x0 - p, y, z0 - q], [x0 + p, y, z0 + q], [x1 + p, y, z1 + q], [x1 - p, y, z1 - q]], [0, 1, 0]);
+    };
+    if (i.h < 0.11) {
+      sk.set(ST.PANEL, 0xe4e0d0);
+      const n = Math.max(1, Math.round(i.w / 4));
+      for (let k = 0; k <= n; k++) {
+        const x = -a + (k * i.w) / n;
+        for (let z = -b; z < b - 1; z += 24) line(x, z, x, Math.min(b, z + 23), 0.09);
+      }
+      for (let k = 0; k < n; k++) dec.set(0, 0xe4e0d0).picture([-a + ((k + 0.5) * i.w) / n - 0.9, y, b - 1.4], [1.8, 0, 0], [0, 0, -2.6], [0, 1, 0], markRect(k % 6));
+      return;
+    }
+    sk.set(ST.PANEL, 0xe0b428);
+    line(-a, -b, a, -b, 0.12), line(-a, b, a, b, 0.12), line(-a, -b, -a, b, 0.12), line(a, -b, a, b, 0.12);
+    for (let s = -a - b + 1.5; s < a + b; s += 2.6) {
+      // (Slanting strokes, cut off at the field's edge.)
+      const [x0, x1] = [Math.max(-a, s - b), Math.min(a, s + b)];
+      if (x1 - x0 > 0.3) line(x0, x0 - s, x1, x1 - s, 0.1);
+    }
+    dec.set(0, 0xf0ece0).picture([-1.6, y + 0.02, 1.6], [3.2, 0, 0], [0, 0, -3.2], [0, 1, 0], markRect(i.seed % 6));
+  },
+
+  /** Booths in a row across the way, a roof over all of them, booms down but for the middle one. */
+  booths({ sk, dec, env }, i) {
+    const at = boothsOf(i.w);
+    const [b, top] = [i.d / 2, i.h - 0.9];
+    at.forEach((x, k) => {
+      box(sk, ST.CONC, 0xa8a69c, x, 0.09, 0, 1.64, 0.18, 7);
+      for (const z of [-3.3, 3.3]) sk.set(ST.PANEL, 0xe0b428).tube([x, 0.18, z], [x, 1.1, z], 0.16, 0.16, 8);
+      box(sk, ST.PANEL, 0xe8e6dc, x, 0.7, 0, 1.5, 1.1, 2.7);
+      if (env.night) sk.glow = [0.9, 0.8, 0.55];
+      box(sk, ST.STEEL, env.night ? 0xffe8b0 : 0x24343e, x, 1.75, 0, 1.4, 1, 2.6, 12);
+      sk.glow = null;
+      box(sk, ST.PANEL, 0x2a5a8a, x, 2.45, 0, 1.7, 0.4, 2.9, 0);
+      sk.set(ST.STEEL, 0xd0d2cc).box(x, (top + 2.6) / 2, 0, 0.35, top - 2.6, 0.35, 12);
+      const next = at[k + 1];
+      if (next !== undefined && next * x > 0) for (let q = 0; q < 8; q++) box(sk, ST.PANEL, q % 2 ? 0xf0ece0 : 0xc83028, x + 1 + (q + 0.5) * 0.75, 1, 0.6, 0.75, 0.14, 0.1, 0);
+    });
+    box(sk, ST.PANEL, 0xd8dad4, 0, top + 0.3, 0, i.w + 2, 0.5, i.d, 0);
+    for (const s of [-1, 1]) {
+      box(sk, ST.STEEL, 0x2a5a8a, 0, top + 0.45, s * (b + 0.05), i.w + 2.1, 0.9, 0.16, 0);
+      // Which lanes are open.
+      for (let k = 0; k <= at.length; k++) {
+        const x = k === 0 ? at[0] - 4 : at[k - 1] + 4;
+        if (Math.abs(x) > i.w / 2) continue;
+        sk.glow = x === 0 ? [0.3, 2.2, 0.6] : [2.2, 0.3, 0.2];
+        box(sk, ST.PANEL, x === 0 ? 0x40e070 : 0xe04030, x, top + 0.45, s * (b + 0.16), 0.7, 0.5, 0.08, 0);
+        sk.glow = null;
+        if (env.night) dec.light = () => [0.9, 0.9, 0.85];
+        dec.set(0, 0xf0ece0).picture([x + (s > 0 ? 1.1 : -1.1), top + 0.1, s * (b + 0.15)], [s * 0.7, 0, 0], [0, 0.7, 0], [0, 0, s], markRect(k % 6));
+        dec.light = null;
+      }
+    }
+    sk.glow = env.night ? [2.6, 2.4, 1.9] : null;
+    for (const x of at) for (const z of [-b * 0.6, b * 0.6]) box(sk, ST.PANEL, 0xf4f0e0, x, top - 0.02, z, 1.6, 0.1, 0.3, 4);
+    sk.glow = null;
+  },
+
+  /** From the terminal's upper floor (-x) over to the ship: glazed, on one leg. */
+  gangway({ sk, env }, i) {
+    const [a, b] = [i.w / 2, i.d / 2];
+    const y = 7.4;
+    box(sk, ST.PANEL, 0xd8dad4, 0, y, 0, i.w, 0.4, i.d, 0);
+    box(sk, ST.PANEL, 0xd8dad4, 0, y + 3, 0, i.w, 0.4, i.d + 0.4, 0);
+    if (env.night) sk.glow = [0.9, 0.84, 0.62];
+    box(sk, ST.STEEL, env.night ? 0xffeec0 : 0x3a5a68, 0, y + 1.5, 0, i.w, 2.7, i.d - 0.2, 12);
+    sk.glow = null;
+    for (let x = -a; x <= a + 0.1; x += i.w / Math.round(i.w / 2.4)) box(sk, ST.STEEL, 0x2a5a8a, x, y + 1.5, 0, 0.16, 2.9, i.d + 0.04, 0);
+    sk.set(ST.STEEL, 0x8a9294);
+    for (const z of [-b + 0.3, b - 0.3]) sk.beam([i.w * 0.1, 0, z], [i.w * 0.1, y, z], 0.5);
+    sk.beam([i.w * 0.1, 5, -b + 0.3], [i.w * 0.1, 5, b - 0.3], 0.3);
+    box(sk, ST.PANEL, 0xe0b428, a - 0.6, y + 1.5, 0, 1.2, 3.3, i.d + 0.5, 1);
+  },
+
+  /** On the front of a store (out along +x): loading doors one over the other, the beam over them, a load on its way. */
+  hoist({ sk }, i, r) {
+    const hex = pick([0x4a6a5a, 0x6a3a2c, 0x3a4a5e, 0x7a6240], r());
+    const n = Math.max(2, Math.floor((i.h - 2.2) / 3.4));
+    for (let k = 0; k < n; k++) {
+      const y = k * 3.4 + 0.15;
+      box(sk, ST.CONC, 0xb8b0a0, 0.06, y + 1.25, 0, 0.12, 2.7, 2.7, 2);
+      box(sk, ST.WOOD, shade(hex, 0.9 + r() * 0.2), 0.13, y + 1.2, 0, 0.12, 2.3, 2.2, 2);
+      sk.set(ST.STEEL, 0x26282a).box(0.2, y + 1.2, 0, 0.03, 2.3, 0.07, 2);
+      if (k) box(sk, ST.WOOD, 0x7a6248, 0.45, y - 0.02, 0, 0.9, 0.14, 2.5, 0);
+    }
+    const top = n * 3.4 + 0.5;
+    sk.set(ST.STEEL, 0x2e3234).beam([-0.2, top, 0], [2, top, 0], 0.24, 0.34);
+    sk.beam([0, top - 1, 0], [1.3, top - 0.1, 0], 0.14);
+    if (r() < 0.6) {
+      const y = 3.6 + r() * (top - 5.4);
+      sk.beam([1.75, top - 0.2, 0], [1.75, y + 0.9, 0], 0.05);
+      if (r() < 0.5) box(sk, ST.WOOD, 0xa8865c, 1.75, y + 0.4, 0, 0.9, 0.8, 0.9, 0);
+      else sk.set(ST.RUBBLE, 0xc8b48c).turned(1.75, 0, [[0.05, y], [0.5, y + 0.25], [0.42, y + 0.7], [0.08, y + 0.95]], 8);
+    } else sk.beam([1.75, top - 0.2, 0], [1.75, top - 1.4, 0], 0.06);
+  },
+
   /** A reach stacker, its boom over the cab, a container across before it. */
   reach({ sk }, i, r) {
     const hex = ofWorks([0xd8a028, 0xc8502c, 0xe0ddd0], i);
@@ -390,7 +508,7 @@ export const HARBOR_GOODS: Record<string, Draw> = {
   },
 
   /** A ship on its blocks in a dry dock. Its forefoot is at +z; the bow goes on over it. */
-  hull({ sk, dec }, i, r) {
+  hull({ sk }, i, r) {
     const [B, L, H] = [i.w / 2, i.d, i.h];
     const hex = pick([0x2f4a66, 0x7a332c, 0x3a5a4c, 0x4a4e52, 0xb0a890], r());
     const keel = 1.5;
@@ -411,8 +529,6 @@ export const HARBOR_GOODS: Record<string, Draw> = {
       const [s, z, y, w, h] = [r() < 0.5 ? 1 : -1, z0 + 8 + r() * (L - 32), 3.2 + r() * (H - 6.5), 1.6 + r() * 3.6, 0.9 + r() * 1.6];
       sk.set(ST.STEEL, pick([0xa85a3c, 0x8a8478, 0x9a4a34, 0x6e6a62], r())).poly([[s * (B + 0.04), y, z], [s * (B + 0.04), y, z + w], [s * (B + 0.04), y + h, z + w], [s * (B + 0.04), y + h, z]], [s, 0, 0]);
     }
-    void dec;
-    void PIC;
     // Rudder and screw at the stern.
     sk.set(ST.STEEL, shade(red, 0.9)).box(0, keel + 2.6, z0 + 1.4, 0.35, 4.6, 2.4, 0);
     sk.set(ST.STEEL, 0x6a5a4a).tube([0, keel + 2.2, z0 + 7], [0, keel + 2.2, z0 + 3.4], 0.7, 0.35, 9, 1);

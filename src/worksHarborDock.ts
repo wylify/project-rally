@@ -96,7 +96,7 @@ function dryDock(F: Front): boolean {
   // The ship, its forefoot where the bend begins, the bow far out over the way.
   const m = (v0 + v1) / 2;
   const stern = u0 + 5;
-  const fore = turn + 2.5;
+  const fore = turn + Math.max(2.5, R - 8.5);
   // (Its bow, +z in its own frame, points to the water.)
   const bow = -Math.PI / 2;
   L.good('hull', (stern + fore) / 2, m, beam, 14.5, fore - stern, bow, -H);

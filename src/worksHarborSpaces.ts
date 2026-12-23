@@ -152,6 +152,7 @@ function craneApron(F: Front): boolean {
   for (let i = 0; i < n; i++) {
     const v = b + 12 + ((straight - 24) * (i + 0.5)) / n + L.n(-3, 3);
     L.good('sts', ua, v, g, 34, 15.5, seaward(L));
+    L.good('marks', ua, v, g - 3, 0.12, 13, 0, 0, false);
     if (L.r() < 0.7) L.good('boxtruck', hi + 2.2, v + L.n(-18, 18), 2.6, 3.9, 13, L.r() < 0.5 ? 0 : Math.PI);
   }
   F.berths.push([F.v + b - 16, F.v + c + 16]);
@@ -297,7 +298,10 @@ function stores(F: Front, u0: number, v0: number, u1: number, v1: number): void 
   for (let v = v0; v < v1 - 1; ) {
     let e = v + L.n(15, 24);
     if (v1 - e < 11) e = v1;
-    L.building(u0, v + 0.06, u1, e - 0.06, L.n(10.5, 16.5), { type: 'quaystore', look: 'brick', roof: 'gable', plain: true });
+    const h = L.n(10.5, 16.5);
+    L.building(u0, v + 0.06, u1, e - 0.06, h, { type: 'quaystore', look: 'brick', roof: 'gable', plain: true });
+    // Loading doors one over the other under a hoist, to the water and to the street.
+    for (const [u, turn] of [[u1, 0], [u0, Math.PI]]) if (L.r() < 0.75) L.good('hoist', u, (v + e) / 2 + L.n(-1.5, 1.5), 0.3, h, 3, seaward(L) + turn, 0, false);
     v = e;
   }
 }

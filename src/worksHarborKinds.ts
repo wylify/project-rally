@@ -52,7 +52,7 @@ export const HARBOR_KINDS: Partial<Record<SiteKind, WorksKind>> = {
   // On board, over the car deck, off again.
   ship: {
     kind: 'ship', name: 'FERRY PORT',
-    spaces: { carLanes: 5, craneApron: 1.4, dockRow: 1.6, sway: 2, longHall: 1.6, boxLanes: 1, kicker: 1.4 },
+    spaces: { checkin: 7, carLanes: 5, craneApron: 1.4, dockRow: 1.6, sway: 2, longHall: 1.6, boxLanes: 1, kicker: 1.4 },
     hall: { looks: [['modern', 5], ['concrete', 1]], roofs: [['flat', 5], ['saw', 1]], h: [8, 10], floor: [['polished', 3], ['slab', 1]], care: [0.75, 0.95], working: 0.95, types: [['modern', 2], ['warehouse', 2]] },
     yard: [['tarmac', 5], ['slab', 1]],
     fill: [['trucks', 5], ['cars', 5], ['containers', 1.4]],
