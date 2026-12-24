@@ -9,7 +9,7 @@ import { seaward } from './worksHarborSpaces';
 /** Of each kind: half a lane with its verge, and the strip along the water that stays free (m). */
 const roomOf = (F: Front) => {
   const old = F.L.k.kind === 'brickquay';
-  return { old, side: old ? 5.2 : 7.6, strip: old ? 14.4 : F.L.k.kind === 'terminal' ? F.apron : 12, hw: old ? 3.7 : 4.5 };
+  return { old, side: old ? 5.7 : 7.6, strip: old ? 14.4 : F.L.k.kind === 'terminal' ? F.apron : 12, hw: old ? 3.7 : 4.5 };
 };
 const edgeOf = (F: Front): Edge => odds([['chain', 3], ['kerb', 2], ['concrete', 1]] as [Edge, number][], F.L.r());
 
@@ -54,7 +54,7 @@ function pierRun(F: Front): boolean {
   L.pad(W, p0, out, p1, F.kind);
   L.on = on;
   F.edge([[W, 0], [W, p0], [out, p0], [out, p1], [W, p1], [W, V]], edgeOf(F));
-  const r = L.n(9.8, 12);
+  const r = old ? L.n(8.8, 10) : L.n(9.8, 12);
   const to = onward(F);
   L.call('narrows', 'OUT ALONG PIER', 24, ut);
   L.to(0, 3, 14, { hw }).to(0, a, r).to(ut, a, r).to(ut, b, r).to(to, b, r).to(to, V - 2, 14);
@@ -99,7 +99,7 @@ function basinRound(F: Front): boolean {
   const e = 0.55;
   for (const pts of [[[W, 0], [W, c0]], [[head, c0], [W, c0]], [[head, c0], [head, c1]], [[head, c1], [W, c1]], [[W, c1], [W, V]]] as [number, number][][]) F.edge(pts, null);
   L.line(how, [[W - e, 0], [W - e, c0 - e], [head - e, c0 - e], [head - e, c1 + e], [W - e, c1 + e], [W - e, V]]);
-  const r = L.n(9.8, 13);
+  const r = old ? L.n(8.8, 10) : L.n(9.8, 13);
   const to = onward(F);
   L.call('narrows', 'ROUND BASIN', 24, wide);
   L.to(0, 3, 14, { hw }).to(0, a, r).to(lane, a, r).to(lane, b, r).to(to, b, r).to(to, V - 2, 14);

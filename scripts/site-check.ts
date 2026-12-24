@@ -208,6 +208,9 @@ if (PART === 'ground') {
             if (!p || p.inside >= 0) continue;
             // deno-lint-ignore no-explicit-any
             const cut = Math.abs(st.ys[i] - s.parts.up[i - s.a] - (st as any).softLand(st.xs[i], st.zs[i]));
+            // (A harbor's pier stands in the water: how deep that is there does not count.)
+            // deno-lint-ignore no-explicit-any
+            if (s.harbor && (st as any).softLand(st.xs[i], st.zs[i]) < 0) continue;
             worst = Math.max(worst, cut);
             if (cut > 6.5) dug.add(`${at(i)} ${cut.toFixed(1)} m`);
           }
