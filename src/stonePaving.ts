@@ -88,7 +88,45 @@ const BED_CLEAR = 0.25;
 const EDGES = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]] as const;
 
 type V3 = [number, number, number];
-const pointKey = (a: number, b: number): number => (a + (1 << 24)) * 67108864 + (b + (1 << 24));
+
+/** Numbers at whole points of a plane, in tiles of 64 x 64: many times quicker to look up than a map with a key per point. */
+class Field {
+  private tiles = new Map<number, Float64Array>();
+  private key = NaN;
+  private tile: Float64Array | null = null;
+  /** How many points are set. */
+  size = 0;
+
+  clear(): void {
+    this.tiles.clear();
+    this.key = NaN;
+    this.tile = null;
+    this.size = 0;
+  }
+
+  private find(a: number, b: number): Float64Array | null {
+    const key = ((a >> 6) + 16384) * 32768 + (b >> 6) + 16384;
+    if (key !== this.key) {
+      this.key = key;
+      this.tile = this.tiles.get(key) ?? null;
+    }
+    return this.tile;
+  }
+
+  /** The number at (a, b), or Infinity: none set. */
+  get(a: number, b: number): number {
+    const t = this.find(a, b);
+    return t ? t[(a & 63) * 64 + (b & 63)] : Infinity;
+  }
+
+  set(a: number, b: number, v: number): void {
+    let t = this.find(a, b);
+    if (!t) this.tiles.set(this.key, (t = this.tile = new Float64Array(4096).fill(Infinity)));
+    const k = (a & 63) * 64 + (b & 63);
+    if (t[k] === Infinity) this.size++;
+    t[k] = v;
+  }
+}
 
 /** How a cell is drawn: the heights of its (FINE + 1) x (FINE + 1) points (row by row along z), or of its four corners. */
 export interface FineCell {
@@ -98,12 +136,12 @@ export interface FineCell {
 
 export class FineGround {
   /** Per half-step point: how far what lies there is under the terrain, with its clearance (-Infinity: nothing there). */
-  private overs = new Map<number, number>();
-  private bases = new Map<number, number>();
-  private beds = new Map<number, number>();
-  private wets = new Map<number, boolean>();
+  private overs = new Field();
+  private bases = new Field();
+  private beds = new Field();
+  private wets = new Field();
   /** The lowest of those pieces over each half-step point, and the plots and creek ends whose pieces are in. */
-  private fronts = new Map<number, number>();
+  private fronts = new Field();
   private laid = new Set<number | Plot>();
   /** The plots whose pads may lie over the cell in hand. */
   private pads: Plot[] = [];
@@ -123,7 +161,7 @@ export class FineGround {
   }
 
   /** The pieces of forecourts, lanes and creek ends that may lie over this cell, as they are drawn. */
-  private lay(x: number, z: number): void {
+  private *lay(x: number, z: number): Generator<void, void, void> {
     const quad = (a: V3, b: V3, c: V3, d: V3) => {
       this.piece(a, b, c);
       this.piece(a, c, d);
@@ -150,6 +188,7 @@ export class FineGround {
           if ((q.x - x) ** 2 + (q.z - z) ** 2 > 18 * 18 || this.laid.has(id)) continue;
           this.laid.add(id);
           capPieces(this.road as unknown as StreamHost['road'], run, k, dir, quad);
+          yield;
         }
       }
     const near = this.road.fabricIndex.plotsNear(x, z, 13);
@@ -160,6 +199,7 @@ export class FineGround {
       if (hasFront(p)) {
         const [l, r] = p.reach ?? reach(p, with_.filter(hasFront));
         forecourtPieces(forecourtColumns(p, this.road, -p.w / 2 - l, p.w / 2 + r), quad);
+        yield;
       }
       if (!paved(p)) continue;
       const ground = (gx: number, gz: number) => this.road.heightAt(gx, gz);
@@ -168,10 +208,13 @@ export class FineGround {
       const at = row.indexOf(p);
       for (const k of [at, at + 1]) {
         const l = at >= 0 && k > 0 && k < row.length ? alley(with_, this.road, row[k - 1], row[k]) : null;
-        if (l) drapeQuad(l.corners, ground, 0.07, quad);
+        if (!l) continue;
+        drapeQuad(l.corners, ground, 0.07, quad);
+        yield;
       }
       const b = backLane(with_, p);
       if (b) drapeQuad(b.corners, ground, 0.07, quad);
+      yield;
     }
   }
 
@@ -186,14 +229,6 @@ export class FineGround {
     const x1 = Math.max(a[0], b[0], c[0]) + EDGE;
     const z1 = Math.max(a[2], b[2], c[2]) + EDGE;
     const j0 = Math.ceil((Math.min(a[2], b[2], c[2]) - EDGE) / STEP);
-    const seg = (p: V3, q: V3, x: number, z: number): [number, number, number, number] => {
-      const ex = q[0] - p[0];
-      const ez = q[2] - p[2];
-      const t = Math.max(0, Math.min(1, ((x - p[0]) * ex + (z - p[2]) * ez) / (ex * ex + ez * ez || 1)));
-      const nx = p[0] + ex * t;
-      const nz = p[2] + ez * t;
-      return [(nx - x) ** 2 + (nz - z) ** 2, p[1] + (q[1] - p[1]) * t, nx, nz];
-    };
     for (let i = Math.ceil((Math.min(a[0], b[0], c[0]) - EDGE) / STEP); i * STEP <= x1; i++)
       for (let j = j0; j * STEP <= z1; j++) {
         const x = i * STEP;
@@ -205,21 +240,34 @@ export class FineGround {
         let y: number;
         if (s >= 0 && t >= 0 && s + t <= 1) y = a[1] + s * (b[1] - a[1]) + t * (c[1] - a[1]);
         else {
-          const [d2, h, nx, nz] = [seg(a, b, x, z), seg(b, c, x, z), seg(c, a, x, z)].reduce((m, q) => (q[0] < m[0] ? q : m));
+          // The nearest point of its three edges.
+          let [d2, h, nx, nz] = [Infinity, 0, 0, 0];
+          for (let e = 0; e < 3; e++) {
+            const p = e === 0 ? a : e === 1 ? b : c;
+            const q = e === 0 ? b : e === 1 ? c : a;
+            const ex = q[0] - p[0];
+            const ez = q[2] - p[2];
+            const f = Math.max(0, Math.min(1, ((x - p[0]) * ex + (z - p[2]) * ez) / (ex * ex + ez * ez || 1)));
+            const qx = p[0] + ex * f;
+            const qz = p[2] + ez * f;
+            const d = (qx - x) ** 2 + (qz - z) ** 2;
+            if (e && !(d < d2)) continue;
+            d2 = d;
+            h = p[1] + (q[1] - p[1]) * f;
+            nx = qx;
+            nz = qz;
+          }
           if (d2 > EDGE * EDGE) continue;
           // (Where the land rises from the edge, no lower under it than at the edge.)
           y = h + Math.max(0, this.base(i, j) - this.base(nx / STEP, nz / STEP));
         }
-        const key = pointKey(i, j);
-        const had = this.fronts.get(key);
-        if (had === undefined || y < had) this.fronts.set(key, y);
+        if (y < this.fronts.get(i, j)) this.fronts.set(i, j, y);
       }
   }
 
   private corner(i: number, j: number): number {
-    const key = (i + (1 << 20)) * 2097152 + (j + (1 << 20));
-    let y = this.bases.get(key);
-    if (y === undefined) this.bases.set(key, (y = this.grid(i * CELL, j * CELL)));
+    let y = this.bases.get(i, j);
+    if (y === Infinity) this.bases.set(i, j, (y = this.grid(i * CELL, j * CELL)));
     return y;
   }
 
@@ -240,9 +288,8 @@ export class FineGround {
   }
 
   private bed(a: number, b: number): number {
-    const key = pointKey(a, b);
-    let y = this.beds.get(key);
-    if (y === undefined) this.beds.set(key, (y = this.creek(a * STEP, b * STEP)));
+    let y = this.beds.get(a, b);
+    if (y === Infinity) this.beds.set(a, b, (y = this.creek(a * STEP, b * STEP)));
     return y;
   }
 
@@ -252,24 +299,22 @@ export class FineGround {
     if (!h) return false;
     const i = Math.floor(a / HALF);
     const j = Math.floor(b / HALF);
-    const key = pointKey(i, j);
-    let w = this.wets.get(key);
-    if (w === undefined) {
+    let w = this.wets.get(i, j);
+    if (w === Infinity) {
       const [x0, z0, x1, z1] = [i * CELL - STEP, j * CELL - STEP, (i + 1) * CELL + STEP, (j + 1) * CELL + STEP];
-      this.wets.set(key, (w = creekNear(h, x0, z0) || creekNear(h, x1, z0) || creekNear(h, x0, z1) || creekNear(h, x1, z1)));
+      this.wets.set(i, j, (w = creekNear(h, x0, z0) || creekNear(h, x1, z0) || creekNear(h, x0, z1) || creekNear(h, x1, z1) ? 1 : 0));
     }
-    return w;
+    return w > 0;
   }
 
   private over(a: number, b: number): number {
-    const key = pointKey(a, b);
-    let o = this.overs.get(key);
-    if (o === undefined) {
+    let o = this.overs.get(a, b);
+    if (o === Infinity) {
       const x = a * STEP;
       const z = b * STEP;
       let p = pavingAt(this.road, x, z, false, this.pads) - CLEAR;
-      const f = this.fronts.get(key);
-      if (f !== undefined && !(p <= f - CLEAR)) p = f - CLEAR;
+      const f = this.fronts.get(a, b);
+      if (f !== Infinity && !(p <= f - CLEAR)) p = f - CLEAR;
       // (The banks fall steeply: as low as the lowest of the bed a half step round it.)
       let c = NaN;
       if (this.wet(a, b)) for (let i = -1; i <= 1; i++)
@@ -278,13 +323,22 @@ export class FineGround {
           if (!(v >= c)) c = Number.isNaN(v) ? c : v;
         }
       const y = Number.isNaN(p) ? c : Number.isNaN(c) ? p : Math.min(p, c);
-      this.overs.set(key, (o = Number.isNaN(y) ? -Infinity : this.base(a, b) - y));
+      this.overs.set(a, b, (o = Number.isNaN(y) ? -Infinity : this.base(a, b) - y));
     }
     return o;
   }
 
   /** How cell (i, j) of the grid is drawn, or null: as its four corners stand. */
   cell(i: number, j: number): FineCell | null {
+    const it = this.cellSteps(i, j);
+    for (;;) {
+      const r = it.next();
+      if (r.done) return r.value;
+    }
+  }
+
+  /** `cell` in small steps: laying the pieces round it may take some milliseconds. */
+  *cellSteps(i: number, j: number): Generator<void, FineCell | null, void> {
     const mx = (i + 0.5) * CELL;
     const mz = (j + 0.5) * CELL;
     const ni = this.road.nearestIndex(mx, mz);
@@ -292,7 +346,7 @@ export class FineGround {
     const creek = !!this.road.creekHost && creekNear(this.road.creekHost, mx, mz);
     if (!creek && (ni < 0 || !byStone(this.road, ni) || this.road.distanceToRoad(mx, mz) > this.road.halfAt(ni) + 20)) return null;
     if (this.overs.size > 300000) this.forget();
-    this.lay(mx, mz);
+    yield* this.lay(mx, mz);
     this.pads = this.road.fabricIndex.plotsNear(mx, mz, 4).filter(hasFront);
     const at = (a: number, b: number) => this.over(i * HALF + a, j * HALF + b);
     // Under paving all over, and a little beyond (what lies over a point reaches EDGE past the paving itself)?

@@ -51,7 +51,7 @@ function paveTar(kit: Kit, c: [number, number][]): void {
 }
 
 /** Alleys between neighbouring plots and back lanes between rows. */
-export function lanes(h: LaneHost, plots: Plot[]): void {
+export function* lanes(h: LaneHost, plots: Plot[]): Generator<void, void, void> {
   const { kit, road } = h;
   const gb = kit.gb;
   const g = kit.ground;
@@ -70,6 +70,7 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
       const B = list[k];
       const lane = alley(plots, road, A, B);
       if (!lane) continue;
+      yield;
       const { corners, gap, mouth } = lane;
       const r = stream((A.seed ^ B.seed) >>> 0, LANE_SALT);
       if (stone(A) || !kit.tar) pave(gb, g, corners, 0.1, stone(A) ? 0x8a867e : 0x5c5c60, stone(A) ? SURF.STONE : SURF.CONCRETE);
@@ -105,6 +106,7 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
     if (!paved(A)) continue;
     const lane = backLane(plots, A);
     if (!lane) continue;
+    yield;
     const { corners, gap } = lane;
     const c = (lx: number, lz: number): [number, number] => {
       const w = toWorld(A.x, A.z, A.rot, lx, lz);

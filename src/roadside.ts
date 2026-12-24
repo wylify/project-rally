@@ -22,6 +22,8 @@ export interface GroundRule {
 
 /** People: flat or gentle, at road level or a bank above it. */
 export const CROWD_GROUND: GroundRule = { slope: 0.5, below: 0.6, above: 4, reach: 1.2 };
+/** Spectators further below the road than this (m) see nothing of it: there are none. */
+export const LOST_BELOW = 8;
 /** Signs, shrines, shelters and the like. */
 export const THING_GROUND: GroundRule = { slope: 0.35, below: 1, above: 2 };
 
