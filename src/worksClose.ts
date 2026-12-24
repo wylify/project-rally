@@ -865,7 +865,7 @@ export class Past {
   const P = path.map((i) => ({ x: x0 + (C[i] % nx) * G, z: z0 + Math.floor(C[i] / nx) * G, y: Y[i], on: on[i] }));
   const edge = (x: number, z: number, y: number): number => {
     let d = Infinity;
-    for (let i = 0; i < way.xs.length; i++) if (Math.abs(ys[i] - y) < 2.2) d = Math.min(d, Math.hypot(way.xs[i] - x, way.zs[i] - z) - way.hw[i]);
+    for (let i = 0; i < way.xs.length; i++) if (Math.abs(ys[i] - y) < 2.2 && Math.abs(way.xs[i] - x) < d + way.hw[i] && Math.abs(way.zs[i] - z) < d + way.hw[i]) d = Math.min(d, Math.hypot(way.xs[i] - x, way.zs[i] - z) - way.hw[i]);
     return d;
   };
   // The narrowest spot on it that lies off the marked way.

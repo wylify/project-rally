@@ -200,11 +200,17 @@ export class Lay {
     return this.used.length - 1;
   }
 
+  /** Sine and cosine of the heading last asked for: asked thousands of times for the same one. */
+  private turned = NaN;
+  private sin = 0;
+  private cos = 1;
+
   /** (u right, v ahead) of the space's way in, in the works' frame. */
   at(u: number, v: number): { x: number; z: number } {
     const { x, z, h } = this.cur;
     u *= this.s;
-    const [s, c] = [Math.sin(h), Math.cos(h)];
+    if (h !== this.turned) (this.turned = h), (this.sin = Math.sin(h)), (this.cos = Math.cos(h));
+    const { sin: s, cos: c } = this;
     return { x: x - c * u + s * v, z: z + s * u + c * v };
   }
 

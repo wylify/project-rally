@@ -230,7 +230,9 @@ export function kindFor(kind: SiteKind, inland = false): WorksKind | undefined {
   if (!q) {
     const rock = FLAT.has(kind) ? 0.35 : 1;
     const sum = Object.values(k.spaces).reduce((a, w) => a + w, 0);
-    q = { ...k, spaces: { ...k.spaces, rockCut: sum * 0.05 * rock, ledge: sum * 0.055 * rock }, haul: k.digs };
+    // (Scrapyards have few ways to lie on the map: some more.)
+    const more: Record<string, number> = kind === 'scrapyard' ? { rubbleCrest: sum * 0.07, siloRing: sum * 0.06, sweeper: sum * 0.06 } : {};
+    q = { ...k, spaces: { ...k.spaces, ...more, rockCut: sum * 0.05 * rock, ledge: sum * 0.055 * rock }, haul: k.digs };
     made.set(kind, q);
   }
   return q;
