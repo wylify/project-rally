@@ -114,6 +114,10 @@ export class Minimap {
         g.globalCompositeOperation = 'source-over';
         for (const w of wets) patch(w, -w.hw, w.hw, w.hd);
         patch(quay, side * 20, side * 400, quay.hd - 10);
+        // (And its piers out there.)
+        g.globalCompositeOperation = 'destination-out';
+        for (const p of s.parts.pads) if (((p.x - quay.x) * Math.cos(quay.rot) - (p.z - quay.z) * Math.sin(quay.rot)) * side > 4) patch(p, -p.hw, p.hw, p.hd);
+        g.globalCompositeOperation = 'source-over';
       }
     }
 

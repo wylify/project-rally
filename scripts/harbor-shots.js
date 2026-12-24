@@ -29,3 +29,21 @@ export async function drives(list, name) {
   await d.all(list);
   await post(name, d.runs);
 }
+/** Two samples of works `k` worth a look: `keys` name goods the way passes, 'sea' and 'land' where it is farthest out and in. */
+export function spots(k, keys) {
+  const st = game.stage;
+  const s = st.sites[k];
+  const q = s.harbor.quay;
+  const out = (i) => ((st.xs[i] - q.x) * Math.cos(q.rot) - (st.zs[i] - q.z) * Math.sin(q.rot)) * s.harbor.side;
+  return keys.map((n) => {
+    const g = s.goods.find((o) => o.k === n);
+    let [best, at] = [Infinity, s.a + 40];
+    for (let i = s.a + 40; i < s.b - 30; i++) {
+      const v = n === 'sea' ? -out(i) : n === 'land' ? out(i) : g ? Math.hypot(st.xs[i] - g.x, st.zs[i] - g.z) : 0;
+      if (v < best) [best, at] = [v, i];
+    }
+    return n === 'sea' || n === 'land' ? at : at - 14;
+  });
+}
+/** A card of works `k` (works-drive.js `card`), sent as `name`. */
+export const card = async (n, k, keys, light, name) => post(name, await d.card(n, k, spots(k, keys), { light, turn: game.stage.sites[k].harbor.side > 0 ? 1.2 : -1.2, near: 0.62, high: 0.6 }));
