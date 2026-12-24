@@ -20,9 +20,11 @@ function aboard(F: Front): boolean {
   const { L } = F;
   const over = L.r() < 0.5;
   const W = F.W;
-  const uc = W + OFF + BEAM / 2;
+  // (Close by the quay, or some way off it at the end of its piers.)
+  const off = L.r() < 0.5 ? OFF : L.n(14, 34);
+  const uc = W + off + BEAM / 2;
   const r = 13;
-  const a = L.n(20, 26);
+  const a = L.n(20, 48);
   const pier = 2 * r + 4;
   /** The pier at this end: from a - 14 on. */
   const p0 = a - 14;
@@ -135,7 +137,7 @@ function aboard(F: Front): boolean {
     L.to(uc, q0, 14, { up: 0 }).to(uc, e, r, { hw: 4.2 });
   }
   // Back over the pier on to the quay.
-  const to = pick([0, L.n(-F.I * 0.4, 8)], L.r());
+  const to = pick([0, L.n(-F.I * 0.4, 8), L.n(8, Math.max(9, W - 30)), -L.n(F.I * 0.3, F.I - 13)], L.r());
   L.to(to, e, r, { hw: 4.4 }).to(to, V - 1, 14, { hw: 4.6 });
   // The ship itself.
   L.good('ferry', uc, (s0 + s1) / 2, BEAM, hall, s1 - s0, 0, 0, false);
@@ -152,7 +154,7 @@ function aboard(F: Front): boolean {
   const back = Math.max(9, W - 36);
   L.building(back, g - 19, W - 13, g + 19, 10, { plain: true });
   const [g0, g1] = [W - 13.4, uc - BEAM / 2 + 2.4];
-  L.good('gangway', (g0 + g1) / 2, g, g1 - g0, 11, 3.2, seaward(L));
+  if (off < 6) L.good('gangway', (g0 + g1) / 2, g, g1 - g0, 11, 3.2, seaward(L));
   for (const v of [g - 19, g + 19]) L.line('concrete', [[W - 13, v], [W - 0.8, v]]);
   carsOn(F, 8, a + 13, W - 9, g - 21);
   carsOn(F, 8, g + 21, W - 9, e - 13);

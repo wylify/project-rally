@@ -49,6 +49,8 @@ export class Front {
   readonly busy: [number, number][] = [];
   /** Stretches with room for a large ship under the cranes. */
   readonly berths: [number, number][] = [];
+  /** Stretches where a pier of the way reaches out into the water. */
+  readonly piers: [number, number][] = [];
   /** Depth of the apron along the water (m), and the gauge of the cranes on it. */
   readonly apron: number;
   readonly gauge: number;
@@ -248,6 +250,11 @@ export interface HarborTools {
   wayOut(L: Lay, k: WorksKind): boolean;
 }
 
+/** Spaces to go flat out in. */
+const FAST = new Set(['quayRun', 'boxCanyon']);
+/** Spaces that take the way far off its line. */
+const TURNS = new Set(['pierRun', 'basinRound', 'boxLanes', 'plateYard']);
+
 /** One try at a harbor works; null: stuck. `shore`: metres from the road to the shoreline there. */
 export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record<string, HarborSpace>, len: number, shore: number, known: ReadonlySet<string>, t: HarborTools): Lay | null {
   let done = t.begin(L, k);
@@ -258,7 +265,7 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
   const first = L.used.length;
   // (Where among the others its great one comes; two of them in a very long one.)
   const want = len * 0.92 - 40;
-  const greats = [done + (want - done) * (len > 1500 ? L.n(0.12, 0.25) : L.n(0.1, 0.5)), ...(len > 1500 && plan.great !== 'aboard' ? [done + (want - done) * L.n(0.6, 0.75)] : [])];
+  const greats = [done + (want - done) * (len > 1500 ? L.n(0.12, 0.25) : L.n(0, 0.65)), ...(len > 1500 && plan.great !== 'aboard' ? [done + (want - done) * L.n(0.6, 0.75)] : [])];
   let fails = 0;
   const way = (from: number): number => {
     let s = 0;
@@ -269,17 +276,21 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
     if (fails > 24) return null;
     const last = L.used[L.used.length - 1];
     const great = greats.length > 0 && (done >= greats[0] || want - done < spaces[plan.great].len + 60);
+    // (A long one is fast somewhere, but for the old quay.)
+    const rush = len > 760 && k.kind !== 'brickquay' && !L.used.some((n) => FAST.has(n));
+    // (And every one leaves the straight line along the water somewhere.)
+    const plain = !L.used.some((n) => TURNS.has(n));
     const list = Object.entries(k.spaces).filter(([n]) => {
       const q = spaces[n];
       return q && n !== last && (q.W ?? 0) <= F.W && (q.I ?? 0) <= F.I && (greats.length ? q.len < want - done - 40 : q.len < want - done + 90);
-    }).map(([n, w]) => [n, w / (1 + 3.4 * L.used.filter((u) => u === n).length) / (known.has(n) ? 3 : 1)] as [string, number]);
+    }).map(([n, w]) => [n, (w * (rush && FAST.has(n) ? 16 : 1) * (plain && TURNS.has(n) ? 3 : 1)) / (1 + 3.4 * L.used.filter((u) => u === n).length) / (known.has(n) ? 3 : 1)] as [string, number]);
     if (!great && !list.length) {
       if (greats.length) return null;
       break;
     }
     const name = great ? plan.great : odds(list, r());
     const undo = L.mark_();
-    const was = { W: F.W, I: F.I, v: F.v, street: F.street, busy: F.busy.length, berths: F.berths.length };
+    const was = { W: F.W, I: F.I, v: F.v, street: F.street, busy: F.busy.length, berths: F.berths.length, piers: F.piers.length };
     const cur = { ...L.cur };
     const before = L.pts.length;
     L.used.push(name);
@@ -292,6 +303,7 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
       F.street = was.street;
       F.busy.length = was.busy;
       F.berths.length = was.berths;
+      F.piers.length = was.piers;
       fails++;
       continue;
     }

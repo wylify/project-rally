@@ -5,6 +5,7 @@
 
 import { inland } from './worksHarbor';
 import type { Box, Front, HarborPlan, HarborSpace } from './worksHarbor';
+import { BASIN_SPACES } from './worksHarborBasin';
 import { DOCK_SPACES, drydockFront } from './worksHarborDock';
 import { SHIP_SPACES, shipFront } from './worksHarborShip';
 import { odds, pick } from './worksLay';
@@ -120,16 +121,17 @@ function craneApron(F: Front): boolean {
   if (ua < 26) return false;
   const [lo, hi] = [-F.I + 1, F.W - 4 - g - 4.5];
   const hw = Math.min(6.4, g / 2 - 2.6);
-  const lean = L.n(0.62, 1);
-  const straight = L.n(84, 128);
-  const a = L.n(24, 34);
+  const lean = L.n(0.55, 1.35);
+  const straight = L.n(80, 150);
+  const a = L.n(20, 40);
   const b = a + ua * lean;
   const c = b + straight;
-  const list = [0, 0, L.n(-F.I + 14, -8), L.n(8, 20)].filter((u) => u > lo + 9 && u < hi - 6);
+  const list = [0, L.n(-F.I + 14, -8), L.n(8, 34)].filter((u) => u > lo + 9 && u < hi - 6);
   const to = pick(list, L.r());
-  const d = c + (ua - to) * lean;
+  const lean2 = L.n(0.55, 1.35);
+  const d = c + (ua - to) * lean2;
   const V = d + L.n(20, 28);
-  if (V > 330 || !F.claim(V, -0.6)) return false;
+  if (V > 390 || !F.claim(V, -0.6)) return false;
   // Nothing but a kerb, or not even that: this far from the way who goes in has asked for it.
   F.ground(V, F.kind, [], L.r() < 0.6 ? 'open' : 'kerb');
   const R = L.n(30, 42);
@@ -521,6 +523,7 @@ export const HARBOR_SPACES: Record<string, HarborSpace> = {
   kicker: inland('kicker'),
   ...DOCK_SPACES,
   ...SHIP_SPACES,
+  ...BASIN_SPACES,
 };
 
 /** Rails for the cranes along a stretch of the quay, flat in its paving, a buffer at either end. */
@@ -568,10 +571,11 @@ export function offing(F: Front, W: number, V: number): void {
     const d = L.n(70, 130);
     const v = V * ((i + L.n(0.25, 0.75)) / n);
     const turn = L.r() < 0.5 ? 0 : Math.PI;
+    if (F.piers.some(([a, b]) => v + d / 2 + 14 > a && v - d / 2 - 14 < b)) continue;
     L.good('mole', W + 74, v, 9, 4, d, turn, -3.2, false);
     if (i === 0) L.good('light', W + 74, v + (turn ? -1 : 1) * (d / 2 - 4), 6, 17, 6, 0, 0.4, false);
   }
-  for (let v = L.n(10, 60); v < V; v += L.n(70, 130)) L.good('buoy', W + L.n(48, 62), v, 2, 3.4, 2, 0, -3.2, false);
+  for (let v = L.n(10, 60); v < V; v += L.n(70, 130)) if (!F.piers.some(([a, b]) => v > a - 12 && v < b + 12)) L.good('buoy', W + L.n(48, 62), v, 2, 3.4, 2, 0, -3.2, false);
 }
 
 const terminalFront: HarborPlan = {

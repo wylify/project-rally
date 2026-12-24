@@ -531,11 +531,11 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     if (!fixed && size < 0) size = 0;
     const [lo, hi] = SIZES[Math.max(0, size)];
     let len = fixed ? left * (0.75 + r() * 0.5) : lo + r() * (hi - lo);
-    if (HARBOR.has(kind)) len = clamp(len, 520, 1300);
+    if (HARBOR.has(kind)) len = clamp(len, 640, 1300);
     // (The last one fills what is left, never a scrap of it.)
     if (!fixed && left - len < 240) len = clamp(left, 260, Math.min(hi * 1.15, room));
     len = Math.max(HARBOR.has(kind) && !fixed ? Math.min(len, 1300) : len, LEAST[kind] ?? 0);
-    if (ONCE.has(kind)) len = Math.min(len, 760);
+    if (ONCE.has(kind)) len = Math.min(len, 900);
     // (A quarry is large wherever there is way enough for it: small ones are for a change.)
     if (kind === 'quarry' && Math.min(left, room) > 1050 && (r() < 0.78 || fixed)) len = clamp(len, 1050 + r() * 500, Math.min(left * 1.1, room, 2500));
     last = size;
@@ -543,7 +543,7 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     let o!: SiteOptions;
     let plan: Works | null = null;
     const up = hills();
-    for (let t = 0; t < 4; t++) {
+    for (let t = 0; t < (HARBOR.has(kind) ? 8 : 4); t++) {
       const v: SiteOptions = { seed: Math.floor(r() * 2 ** 31), len: Math.round(Math.min(len, Math.max(260, room)) * (1 - 0.12 * Math.min(5, missed))), mirror: r() < 0.5, others: have.slice(), hills: up };
       // (Its way only: what closes it off is built where it is really laid.)
       const p = planWorks({ kind, ...v });
