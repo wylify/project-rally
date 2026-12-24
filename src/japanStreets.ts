@@ -154,9 +154,17 @@ function chooseHead(c: HeadCtx, want: Partial<Record<HeadKind, number>>, r: () =
       }
       const [hw, d] = kind === 'plaza' ? [9.5, 18] : kind === 'lot' ? [9.5, 15] : kind === 'shrine' ? [5.6, 17] : [HALF + WALK + 1.6, 4];
       const h: Head = { kind, t: Math.floor(t), hw, d };
-      if (c.fits(h)) return h;
+      if (c.fits(h) && dryRound(c, h)) return h;
     }
   return null;
+}
+
+/** No creek (or other structure) close round a wide end: each sets the ground a few metres about it. */
+function dryRound(c: HeadCtx, h: Head): boolean {
+  const pad = 4.5;
+  // (Before it only beside the street, which keeps its own distance.)
+  for (let t = -pad; t <= h.d + pad; t += 1.5) for (let o = -h.hw - pad; o <= h.hw + pad; o += 1.5) if ((t >= 0 || Math.abs(o) > HALF + WALK + 2.5) && !c.clear(h.t + t, o, -1e3)) return false;
+  return true;
 }
 
 /** A street that runs on round a bend, if there is room for it. */

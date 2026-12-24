@@ -227,8 +227,9 @@ for (const spec of specs) {
           }
         } else if (e.f > 0.05) {
           const y = Math.max(top(cells, p.x, p.z, g + 0.6), top(cells, p.x + 0.01, p.z + 0.007, g + 0.6), top(cells, p.x - 0.013, p.z + 0.011, g + 0.6));
-          if (y === -Infinity) bad('gap in the pavement', `${at} at ${t.toFixed(1)}, ${o.toFixed(1)}`);
-          else if (y < g - 0.02) bad('pavement under the ground', `${at} at ${t.toFixed(1)}, ${o.toFixed(1)} (mouth to ${m.full}, ${e.a.toFixed(1)} off the road): ${(y - g).toFixed(2)}`);
+          // (On a tight corner the kerb is a chord: tarmac may reach a hand's breadth past the curve.)
+          if (y === -Infinity && !(e.f < 0.2 && top(own, p.x, p.z, g + 0.6) > g - 0.05)) bad('gap in the pavement', `${at} at ${t.toFixed(1)}, ${o.toFixed(1)}`);
+          else if (y > -Infinity && y < g - 0.02) bad('pavement under the ground', `${at} at ${t.toFixed(1)}, ${o.toFixed(1)} (mouth to ${m.full}, ${e.a.toFixed(1)} off the road): ${(y - g).toFixed(2)}`);
           // (Its faces go down 0.3 m in Japan.)
           else if (y > g + (jp ? 0.45 : 0.35)) bad('pavement in the air', `${at} ${(y - g).toFixed(2)}`);
         }
