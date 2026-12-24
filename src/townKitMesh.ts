@@ -14,7 +14,6 @@
 // builders and returns nothing; the data (layouts, colliders) stays in
 // townKit.ts so the car hits what is drawn.
 
-import { streetLines } from './roadLines';
 import * as THREE from 'three';
 import { knockable, LooseList, looseProp, looseWire } from './looseProps';
 import { vendingMachine } from './nipponFixtures';
@@ -22,7 +21,7 @@ import { leaning } from './cityCars';
 import { drawCar, pickCar } from './parkedCars';
 import { SURF, surfaceAtlas } from './atlas';
 import type { Biome, Family } from './biomes';
-import type { End, Fabric, FabricRoad, Link, Plot, Pole, Street } from './fabric';
+import type { End, Fabric, FabricRoad, Link, Plot, Pole } from './fabric';
 import { beam, rope } from './highlandMesh';
 import type { P3 } from './highlandMesh';
 import { fbm, stream } from './noise';
@@ -30,10 +29,10 @@ import { Drape, onGround, ROAD_LIFT } from './ground';
 import { ROAD_LOOK, type RoadKind } from './features';
 import type { DV, HeightSource } from './ground';
 import * as T from './textures';
-import { JUNCTION_FLARE, STREET_BAND } from './townGround';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
 import type { Built, SetRoad, StretchCtx } from './setpieces';
+import { deepSnow } from './onsenHouses';
 import { GB, paletteFor } from './structures';
 import { frontage } from './townFront';
 import {
@@ -46,18 +45,11 @@ import {
   linkSupports,
   lotCars,
   placeSlots,
-  streetEnd,
-  streetLevel,
-  streetEndAt,
-  streetMouth,
   toWorld,
   townLog,
   townSurface,
   flightBox,
   BUND_H,
-  CLOSE_AT,
-  STREET_END_D,
-  STREET_WALK,
 } from './townKit';
 import { kerbRuns, sideStreet } from './streetMesh';
 import type { BuildingPart, GateBox, Placed, PlotLayout, PropPart } from './townKit';
@@ -95,6 +87,10 @@ export interface Kit {
   gates?: GateBox[];
   /** Town-layout-2: paint on the tarmac (drawn over it). */
   paint?: GB;
+  /** Flagstones of Japan's side streets and their ends: as wet as the stone street they leave. */
+  flags?: GB;
+  /** The street being drawn leaves an onsen street in winter (streetMesh.ts). */
+  wetStone?: boolean;
   /** Town-layout-4: what the street being drawn is made of: the road's own surface at its mouth where
    *  the road changes surface (`roadKindAt`), else (null) the landscape's road. */
   surface?: RoadKind | null;
@@ -224,7 +220,6 @@ export interface TownHooks {
   stay?(k: Kit, pole: Pole): void;
   /** A connector; the kit's own drawers are in `LINKS`. */
   link(k: Kit, l: Link): void;
-  street(k: Kit, s: Street): void;
 }
 
 export const mul = (hex: number, k: number) => new THREE.Color(hex).multiplyScalar(k).getHex();
@@ -951,215 +946,6 @@ const LINKS: Record<Link['kind'], (k: Kit, l: Link) => void> = {
 
 // ------------------------------------------------------------------ side streets
 
-function street(k: Kit, s: Street): void {
-  if (s.run?.drop) return;
-  k.surface = (k.road as { roadKindAt?(i: number): RoadKind | null }).roadKindAt?.(s.i) ?? null;
-  try {
-    streetOn(k, s);
-  } finally {
-    k.surface = null;
-  }
-}
-
-function streetOn(k: Kit, s: Street): void {
-  const { gb, road } = k;
-  const jp = k.fam === 'japan';
-  const dx = s.x1 - s.x0;
-  const dz = s.z1 - s.z0;
-  const len = streetEndAt(s);
-  const L = Math.hypot(dx, dz) || 1;
-  const ux = dx / L;
-  const uz = dz / L;
-  const nx = -uz;
-  const nz = ux;
-  const walk = jp ? 0x9a968c : 0x8e8c88;
-  const W = s.half;
-  const P = W + STREET_WALK;
-  const B = P + 0.6;
-  const Bw = P + STREET_BAND;
-  // Town-layout-2: its planned level (townGround.ts); the ground under it is set to that level.
-  const mouth = streetMouth(s, road);
-  const end = len - STREET_END_D + 0.5;
-  const lvl = (t: number) => streetLevel(s, road, t, mouth) - 0.03;
-  const at = (t: number, off: number, lift = 0): V3 => [s.x0 + ux * t + nx * off, lvl(t) + 0.04 + lift, s.z0 + uz * t + nz * off];
-  const G = (x: number, z: number) => road.heightAt(x, z);
-  // The carriageway: the road's own tarmac, draped on the ground (from the road's edge, with the apron).
-  // Old-town: off a stone street its first metres are the same stone, to a straight granite band.
-  const stoneIn = (road as { pavedAt?(i: number): boolean }).pavedAt?.(s.i) ? Math.min(STONE_IN, Math.max(0, end - mouth - JUNCTION_FLARE - 4)) : 0;
-  const t0s = mouth + JUNCTION_FLARE + stoneIn;
-  const ts: number[] = [];
-  for (let t = t0s; t < end; t += 2) ts.push(t);
-  ts.push(end);
-  for (let i = 0; i + 1 < ts.length; i++) {
-    const t0 = ts[i];
-    const t1 = ts[i + 1];
-    const offs = [-W, -W / 2, 0, W / 2, W];
-    for (let c = 0; c + 1 < offs.length; c++) tarmacQuad(k, at(t0, offs[c]), at(t0, offs[c + 1]), at(t1, offs[c]), at(t1, offs[c + 1]), [offs[c] / W, offs[c + 1] / W], [t0, t1]);
-  }
-  if (stoneIn > 0) {
-    const offs = [-W, -W / 2, 0, W / 2, W];
-    const tt = [mouth + JUNCTION_FLARE, mouth + JUNCTION_FLARE + stoneIn / 2, t0s - 0.5, t0s];
-    for (let i = 0; i + 1 < tt.length; i++)
-      for (let c = 0; c + 1 < offs.length; c++) stoneQuad(k, at(tt[i], offs[c], STONE_UP), at(tt[i], offs[c + 1], STONE_UP), at(tt[i + 1], offs[c + 1], STONE_UP), at(tt[i + 1], offs[c], STONE_UP), i === tt.length - 2 ? STONE_BAND : STONE_PAVE);
-  }
-  gb.at(0, 0, 0, 0);
-  gb.surf = SURF.CONCRETE;
-  // (Pavements all along, the stone part included.)
-  const ks: number[] = [];
-  for (let t = mouth + JUNCTION_FLARE; t < end; t += 2) ks.push(t);
-  ks.push(end);
-  for (let i = 0; i + 1 < ks.length; i++) {
-    const t0 = ks[i];
-    const t1 = ks[i + 1];
-    for (const sgn of [-1, 1]) {
-      // Kerb and pavement (a kerb's height over the street), out to the street's retaining walls.
-      const h = 0.14;
-      gb.quadW(at(t0, sgn * W, h), at(t1, sgn * W, h), at(t1, sgn * B, h), at(t0, sgn * B, h), walk);
-      gb.quadW(at(t0, sgn * W, h), at(t1, sgn * W, h), at(t1, sgn * W, -0.06), at(t0, sgn * W, -0.06), mul(walk, 1.15), 0.9);
-      // The land beyond the level ground: a wall up to it (cut) or down to it (fill), with a parapet over a drop.
-      const a = at(t0, sgn * Bw, 0.02);
-      const b = at(t1, sgn * Bw, 0.02);
-      const oa = at(t0, sgn * (Bw + 3));
-      const ob = at(t1, sgn * (Bw + 3));
-      const ga = G(oa[0], oa[2]);
-      const gbb = G(ob[0], ob[2]);
-      gb.surf = jp ? SURF.DRYSTONE : SURF.CONCRETE;
-      const stone = jp ? 0x8a867c : 0x9a9892;
-      if (ga > a[1] + 0.25 || gbb > b[1] + 0.25) {
-        // Cut: the face toward the street, up to the land above.
-        gb.quadW([a[0], Math.max(ga, a[1]) + 0.15, a[2]], [b[0], Math.max(gbb, b[1]) + 0.15, b[2]], b, a, stone, 0.85);
-        gb.quadW(a, b, [b[0], Math.max(gbb, b[1]) + 0.15, b[2]], [a[0], Math.max(ga, a[1]) + 0.15, a[2]], stone, 0.85);
-      }
-      if (ga < a[1] - 0.3 || gbb < b[1] - 0.3) {
-        // Fill: the wall down to the land below, and a low parapet along its top.
-        gb.quadW(a, b, [b[0], Math.min(gbb, b[1]) - 0.3, b[2]], [a[0], Math.min(ga, a[1]) - 0.3, a[2]], stone, 0.85);
-        gb.quadW([a[0], Math.min(ga, a[1]) - 0.3, a[2]], [b[0], Math.min(gbb, b[1]) - 0.3, b[2]], b, a, stone, 0.85);
-        if (a[1] - ga > 0.9 || b[1] - gbb > 0.9) {
-          const pa = at(t0, sgn * (Bw - 0.3), 0.02);
-          const pb = at(t1, sgn * (Bw - 0.3), 0.02);
-          const top = 0.75;
-          gb.quadW([pa[0], pa[1] + top, pa[2]], [pb[0], pb[1] + top, pb[2]], pb, pa, mul(stone, 1.05), 0.9);
-          gb.quadW(pa, pb, [pb[0], pb[1] + top, pb[2]], [pa[0], pa[1] + top, pa[2]], mul(stone, 1.05), 0.9);
-          gb.quadW([pa[0], pa[1] + top, pa[2]], [pb[0], pb[1] + top, pb[2]], [b[0], b[1] + top, b[2]], [a[0], a[1] + top, a[2]], mul(stone, 1.15), 0.9);
-        }
-      }
-      gb.surf = SURF.CONCRETE;
-    }
-  }
-  const run = end - t0s;
-  // Lines on paved streets only, as on the road (and from where the stone stops).
-  if ((k.surface ?? k.b.roadKind) === 'tarmac') streetLines(k.paint ?? gb, (t, off) => at(t0s + t * run, off, 0.01), run, W, jp);
-  // The junction: an apron from the road's edge, flared round both corners.
-  junction(k, s, mouth, at, stoneIn > 0);
-  // The rally's closure a few metres in: barrier boards on trestles, cones, tape.
-  closure(k, at(mouth + CLOSE_AT, 0), ux, uz, W);
-  // The end: a building across it (Japan: nipponLanes.ts puts a house there).
-  if (jp) return;
-  const kind = streetEnd(s, k.fam);
-  const te = len - STREET_END_D / 2;
-  const e = at(te, 0);
-  const yaw = Math.atan2(ux, uz);
-  const hs = hashOf(s.x1, s.z1);
-  const span = P * 2 + 2;
-  const brick = [0x7a3a2c, 0x8a5a3c, 0x6a6a6e, 0x9a8a6a][hs % 4];
-  gb.at(e[0], e[1] - 0.03, e[2], yaw);
-  const h = 5 + (hs % 3);
-  gb.surf = kind === 'shed' && hs % 2 ? SURF.METAL : SURF.BRICK;
-  gb.box(0, h / 2 - 0.4, 0, span, h + 0.8, STREET_END_D - 1, brick);
-  gb.surf = SURF.METAL;
-  gb.roof(span, STREET_END_D - 1, h + 0.4, 0.3, 0.3, 0x5a5e64, brick);
-  if (kind === 'shed') {
-    // A roller door onto the street, a small door beside it.
-    gb.surf = SURF.STEEL;
-    gb.box(0, 1.9, -(STREET_END_D - 1) / 2 - 0.05, 4.2, 3.8, 0.08, 0x8a9096);
-    gb.box(P - 0.4, 1.05, -(STREET_END_D - 1) / 2 - 0.05, 1, 2.1, 0.08, 0x4a5a6a);
-  } else {
-    // The works gate in a wall across the street, the shed behind it.
-    gb.surf = SURF.BRICK;
-    gb.box(0, 1.3, -STREET_END_D / 2 + 0.3, span, 2.6, 0.4, mul(brick, 0.9));
-    gb.surf = SURF.STEEL;
-    gb.box(0, 1.2, -STREET_END_D / 2 + 0.05, 4.6, 2.4, 0.12, 0x5a6068);
-    for (const sgn of [-1, 1]) gb.box(sgn * 2.5, 1.4, -STREET_END_D / 2 + 0.05, 0.3, 2.8, 0.3, 0x4a4c50);
-  }
-}
-
-/** The apron where a side street meets the road: from the road's edge to the street, flared round
- *  both corners, in the road's own tarmac on the ground set to it (townGround.ts). */
-function junction(k: Kit, s: Street, mouth: number, at: (t: number, off: number, lift?: number) => V3, stone = false): void {
-  const { gb, road } = k;
-  const len = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
-  const ux = (s.x1 - s.x0) / len;
-  const uz = (s.z1 - s.z0) / len;
-  const nx = -uz;
-  const nz = ux;
-  const W = s.half;
-  const P = W + STREET_WALK;
-  const offs = [-P - JUNCTION_FLARE, -P, -W, -W / 2, 0, W / 2, W, P, P + JUNCTION_FLARE];
-  const n = offs.length - 1;
-  const R = 4;
-  // Rows from the road's edge (r = 0) to the street (r = R); each point pulled onto the road's edge at r = 0.
-  const rows: V3[][] = [];
-  for (let r = 0; r <= R; r++) {
-    const row: V3[] = [];
-    const t = mouth + (JUNCTION_FLARE * r) / R;
-    for (const o of offs) {
-      const w = Math.sign(o) * Math.min(Math.abs(o), W + (P + JUNCTION_FLARE - W) * (1 - r / R));
-      let x = s.x0 + ux * t + nx * w;
-      let z = s.z0 + uz * t + nz * w;
-      const j = road.nearestIndex(x, z);
-      if (j >= 0) {
-        // Not into the road: start a little inside its edge so the two meet without a gap.
-        const d = road.distanceToRoad(x, z) - (road.halfAt(j) - 0.4);
-        if (d < 0 || r === 0) {
-          const cx = road.xs[j];
-          const cz = road.zs[j];
-          const l = Math.hypot(x - cx, z - cz) || 1;
-          x -= ((x - cx) / l) * d;
-          z -= ((z - cz) / l) * d;
-        }
-      }
-      row.push([x, 0, z]);
-    }
-    rows.push(row);
-  }
-  for (let r = 0; r < R; r++)
-    for (let c = 0; c < n; c++) {
-      const u0 = offs[c] / (P + JUNCTION_FLARE);
-      const u1 = offs[c + 1] / (P + JUNCTION_FLARE);
-      if (stone) {
-        // (Old-town: the apron in the street's stone, on the ground under it.)
-        const g = (p: V3): V3 => [p[0], road.heightAt(p[0], p[2]) + STONE_UP + 0.03, p[2]];
-        stoneQuad(k, g(rows[r][c]), g(rows[r][c + 1]), g(rows[r + 1][c + 1]), g(rows[r + 1][c]), STONE_PAVE);
-      } else tarmacQuad(k, rows[r][c], rows[r][c + 1], rows[r + 1][c], rows[r + 1][c + 1], [u0, u1], [mouth + r, mouth + r + 1]);
-    }
-  void gb;
-}
-
-/** Old-town: how far a side street off a stone street stays stone (m), and its look. */
-const STONE_IN = 6;
-const STONE_UP = 0.012;
-const STONE_LIFT = 0.05;
-const STONE_PAVE = 0x9e998e;
-const STONE_BAND = 0x5e5a54;
-
-/** A level quad of the old quarters' flagstones (the world-laid stone texture), facing up. */
-function stoneQuad(k: Kit, a: V3, b: V3, c: V3, d: V3, hex: number): void {
-  // (With the road paint: drawn over the road's verge, which is laid over the ground.)
-  const gb = k.paint ?? k.gb;
-  gb.at(0, 0, 0, 0);
-  gb.surf = SURF.STONE;
-  // (In pieces of half a metre or so, each corner on the ground: it follows every fold of the grid.)
-  const nu = Math.max(1, Math.ceil(Math.max(Math.hypot(b[0] - a[0], b[2] - a[2]), Math.hypot(c[0] - d[0], c[2] - d[2])) / 0.6));
-  const nv = Math.max(1, Math.ceil(Math.max(Math.hypot(d[0] - a[0], d[2] - a[2]), Math.hypot(c[0] - b[0], c[2] - b[2])) / 0.6));
-  const at = (u: number, v: number): V3 => {
-    const w = [(1 - u) * (1 - v), u * (1 - v), u * v, (1 - u) * v];
-    const x = a[0] * w[0] + b[0] * w[1] + c[0] * w[2] + d[0] * w[3];
-    const z = a[2] * w[0] + b[2] * w[1] + c[2] * w[2] + d[2] * w[3];
-    return [x, k.road.heightAt(x, z) + STONE_LIFT, z];
-  };
-  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) gb.paveW(at(i / nu, j / nv), at((i + 1) / nu, j / nv), at((i + 1) / nu, (j + 1) / nv), at(i / nu, (j + 1) / nv), hex);
-}
-
 /** Temporary closure across a side street: two trestles with red and white boards, cones, a tape. */
 export function closure(k: Kit, c: V3, ux: number, uz: number, W: number): void {
   const { gb } = k;
@@ -1226,7 +1012,6 @@ export const DEFAULT_HOOKS: TownHooks = {
   fence,
   pole,
   link: (k, l) => LINKS[l.kind](k, l),
-  street,
 };
 
 /** How much to draw: 1 on high graphics; lower ones drop the 3rd row and halve the small things. */
@@ -1318,12 +1103,12 @@ export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<Town
   }
   yield;
   for (const s of f.streets) {
-    // (V1: industry: planned whole, sideStreets.ts.)
+    // (Planned whole: sideStreets.ts.)
     if (s.mouth && !s.run?.drop) {
       k.surface = (k.road as { roadKindAt?(i: number): RoadKind | null }).roadKindAt?.(s.i) ?? null;
       yield* sideStreet(k, s);
       k.surface = null;
-    } else H.street(k, s);
+    }
     yield;
   }
   yield;
@@ -1385,6 +1170,11 @@ export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<Town
   }
   yield;
   if (k.paint) yield* add(k.paint, material('paint', () => onGround(retroMaterial({ side: THREE.DoubleSide, atlas }), 4)));
+  if (k.flags) {
+    const wet = Math.max(b.wet ?? 0, deepSnow(b) ? 0.75 : 0);
+    // (The road's own stone, nipponStreet.ts.)
+    yield* add(k.flags, material(`flags-${Math.round(wet * 10)}`, () => onGround(retroMaterial({ side: THREE.DoubleSide, atlas, reflect: Math.max(0.04, wet * 0.5), spec: 0.15 + wet * 1.2, gloss: 40 }), 4)));
+  }
   yield* add(k.win, material(k.night ? 'win-night' : 'win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: k.night ? 1.6 : 1.9 })));
   yield* add(k.metal, material('metal', () => retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30, atlas })));
   yield;

@@ -2,17 +2,20 @@
 // merged meshes: no draw call of their own. The shape comes whole from sideStreets.ts: the tarmac, the kerb
 // and the pavement of a mouth are cut out of one field, triangle by triangle, so they meet exactly.
 
-import { SURF } from './atlas';
+import { SURF, type Surf } from './atlas';
+import { tailHalf, tailLevel, tailWalk } from './streetTails';
 import type { Street } from './fabric';
 import { kerbPoint, type KerbRun } from './kerbRuns';
 import { knockable } from './looseProps';
 import { streetLines } from './roadLines';
-import { alongAxis, atMouth, axisOf, levelAt, mouthLevel, onAxis, WALK } from './sideStreets';
+import { deepSnow } from './onsenHouses';
+import { alongAxis, atMouth, axisOf, levelAt, mouthLevel, onAxis, onTail, WALK } from './sideStreets';
+import { GB } from './structures';
 import { KERB } from './townKit';
 import { closure, mul, tarmacTri, type Kit, type V3 } from './townKitMesh';
 
-const PAVING = 0x8e8c88;
-const KERBSTONE = 0xa5a29e;
+const INDUSTRY_PAVING = 0x8e8c88;
+const INDUSTRY_KERB = 0xa5a29e;
 /** Kerb stones' width. */
 const STONE = 0.3;
 /** Size of the pieces a mouth is cut from (m). */
@@ -55,8 +58,39 @@ const wave = (o: number) => {
   return k < 2 ? k - 1 : 3 - k;
 };
 
+/** Kerb and pavement over the road's level: in Japan's old quarters nearly flush, as the walks there are. */
+const WALK_JP = 0x9a968c;
+const STONE_WALK = 0xa8a296;
+const PAVE = 0x9e998e;
+const BAND_HEX = 0x5e5a54;
+/** How far the stone of an old quarter's street runs into a side street past its corners, and the granite band there (m). */
+const STONE_IN = 3;
+const GRANITE = 0.6;
+
+/** Flagstones lying on the ground, laid by the map as the street's are (with the road paint: over the verge). */
+function flag(k: Kit, p: [TV2, TV2, TV2], hex: number): void {
+  const gb = (k.flags ??= new GB());
+  gb.at(0, 0, 0, 0);
+  gb.surf = SURF.STONE;
+  const [a, b, c] = p.map((q): V3 => [q.x, k.road.heightAt(q.x, q.z) + 0.05, q.z]);
+  gb.paveTri(a, b, c, k.wetStone ? mul(hex, 0.52) : hex);
+}
+type TV2 = { x: number; z: number };
+
 export function* sideStreet(k: Kit, s: Street): Generator<void, void, void> {
   const { gb, road } = k;
+  const jp = k.fam === 'japan';
+  // (Off a stone street the mouth and the first metres are the same stone, to a band of granite across.)
+  const stone = jp && !!(road as { pavedAt?(i: number): boolean }).pavedAt?.(s.i);
+  // (As the street it leaves: dark where a hot spring keeps it wet in winter, its walks trodden grey.)
+  // (At the edge of an onsen street: as most of the road along its mouth.)
+  const warm = (road as { warmAt?(i: number): boolean }).warmAt?.bind(road);
+  let dark = 0;
+  if (stone && warm) for (let i = Math.ceil(s.mouth!.a); i <= s.mouth!.e; i++) dark += warm(i) ? 1 : -1;
+  k.wetStone = dark > 0;
+  const PAVING = stone ? (deepSnow(k.b) ? mul(STONE_WALK, 0.7) : STONE_WALK) : jp ? WALK_JP : INDUSTRY_PAVING;
+  const KERBSTONE = stone ? 0x6e6a64 : jp ? mul(WALK_JP, 1.15) : INDUSTRY_KERB;
+  const paveSurf = stone ? SURF.STONE : SURF.CONCRETE;
   const m = s.mouth!;
   const run = s.run!;
   const q = axisOf(s);
@@ -90,27 +124,38 @@ export function* sideStreet(k: Kit, s: Street): Generator<void, void, void> {
     grid.push(row);
     if (a % 3 === 2) yield;
   }
-  const top = KERB + 0.03;
+  const top = stone ? 0.09 : KERB + 0.03;
   const UNDER = under(Math.max(road.halfAt(Math.round(m.a)), road.halfAt(Math.round(m.e))));
   const EDGE = 1e-4;
-  const face = (p: P, r: P, y0: number, y1: number, hex: number) => gb.quadW([p.x, p.y + y1, p.z], [r.x, r.y + y1, r.z], [r.x, r.y + y0, r.z], [p.x, p.y + y0, p.z], hex, 0.88);
+  // (Japan: raised where the land at the road's edge would come up through it.)
+  // (And a little round about: between two corners of a tile it may lie higher.)
+  const lift = (p: P) => {
+    if (!jp) return top;
+    let g = road.heightAt(p.x, p.z);
+    if (g > p.y - 0.05) for (const [a, b] of [[0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]]) g = Math.max(g, road.heightAt(p.x + a, p.z + b) - 0.02);
+    return Math.max(top, g + 0.03 - p.y);
+  };
+  const face = (p: P, r: P, y0: number, y1: (p: P) => number, hex: number) => gb.quadW([p.x, p.y + y1(p), p.z], [r.x, r.y + y1(r), r.z], [r.x, r.y + y0, r.z], [p.x, p.y + y0, p.z], hex, 0.88);
   const piece = (tri: P[]) => {
     const all = keep(keep(tri, (p) => p.v[2] - m.a), (p) => m.e - p.v[2]);
     if (!all.length) return;
     const tar = keep(keep(all, (p) => 0.02 - p.v[0]), (p) => p.v[1] + UNDER);
-    for (let i = 1; i + 1 < tar.length; i++) tarmacTri(k, ...([tar[0], tar[i], tar[i + 1]].map((p) => ({ x: p.x, z: p.z, u: wave(p.off / W), v: p.t })) as [TV, TV, TV]));
+    for (let i = 1; i + 1 < tar.length; i++)
+      if (stone) flag(k, [tar[0], tar[i], tar[i + 1]], PAVE);
+      else tarmacTri(k, ...([tar[0], tar[i], tar[i + 1]].map((p) => ({ x: p.x, z: p.z, u: wave(p.off / W), v: p.t })) as [TV, TV, TV]));
     const walk = keep(keep(keep(all, (p) => p.v[0]), (p) => WALK - p.v[0]), (p) => p.v[1]);
     if (!walk.length) return;
-    gb.surf = SURF.CONCRETE;
+    gb.at(0, 0, 0, 0);
+    gb.surf = paveSurf;
     for (const [part, hex] of [[keep(walk, (p) => STONE - p.v[0]), KERBSTONE], [keep(walk, (p) => p.v[0] - STONE), PAVING]] as const)
-      for (let i = 1; i + 1 < part.length; i++) up(k, [part[0], part[i], part[i + 1]].map((p): V3 => [p.x, p.y + top, p.z]) as [V3, V3, V3], hex);
+      for (let i = 1; i + 1 < part.length; i++) up(k, [part[0], part[i], part[i + 1]].map((p): V3 => [p.x, p.y + lift(p), p.z]) as [V3, V3, V3], hex);
     // Its faces: the kerb over the tarmac (or the road), and down to the land at its back.
     for (let i = 0; i < walk.length; i++) {
       const p = walk[i];
       const r = walk[(i + 1) % walk.length];
       const on = (g: (c: P) => number) => Math.abs(g(p)) < EDGE && Math.abs(g(r)) < EDGE;
-      if (on((c) => c.v[0]) || on((c) => c.v[1])) face(p, r, -0.08, top, mul(KERBSTONE, 0.92));
-      else if (on((c) => c.v[0] - WALK)) face(p, r, -0.3, top, mul(PAVING, 0.8));
+      if (on((c) => c.v[0]) || on((c) => c.v[1])) face(p, r, jp ? -0.3 : -0.08, lift, mul(KERBSTONE, 0.92));
+      else if (on((c) => c.v[0] - WALK)) face(p, r, -0.3, lift, mul(PAVING, 0.8));
     }
   };
   for (let a = 0; a < nt; a++) {
@@ -123,8 +168,8 @@ export function* sideStreet(k: Kit, s: Street): Generator<void, void, void> {
     }
   }
   // ---- the street
-  const ts: number[] = [];
-  for (let t = m.full; t < h.t - 0.5; t += 2) ts.push(t);
+  const ts: number[] = stone ? [m.full, m.full + STONE_IN, m.full + STONE_IN + GRANITE] : [];
+  for (let t = stone ? m.full + STONE_IN + GRANITE + 2 : m.full; t < h.t - 0.5; t += 2) ts.push(t);
   ts.push(h.t);
   const square = h.kind === 'square';
   for (let i = 0; i + 1 < ts.length; i++) {
@@ -133,31 +178,54 @@ export function* sideStreet(k: Kit, s: Street): Generator<void, void, void> {
     const offs = [-W, -W / 2, 0, W / 2, W];
     for (let c = 0; c < 4; c++) {
       const v = (t: number, o: number): TV => ({ ...onAxis(q, t, o), u: wave(o / W), v: t });
+      if (stone && i < 2) {
+        const mid = (a + b) / 2;
+        for (const [t0, t1] of i ? [[a, b]] : [[a, mid], [mid, b]]) {
+          flag(k, [v(t0, offs[c]), v(t0, offs[c + 1]), v(t1, offs[c])], i ? BAND_HEX : PAVE);
+          flag(k, [v(t0, offs[c + 1]), v(t1, offs[c + 1]), v(t1, offs[c])], i ? BAND_HEX : PAVE);
+        }
+        continue;
+      }
       tarmacTri(k, v(a, offs[c]), v(a, offs[c + 1]), v(b, offs[c]));
       tarmacTri(k, v(a, offs[c + 1]), v(b, offs[c + 1]), v(b, offs[c]));
     }
-    gb.surf = SURF.CONCRETE;
+    gb.at(0, 0, 0, 0);
+    gb.surf = paveSurf;
+    // (Next to the mouth the land may still come up, as there.)
+    const on = (t: number, off: number): V3 => {
+      const c = onAxis(q, t, off);
+      const y = levelAt(run, t);
+      return [c.x, y + (t < m.full + 4 ? lift({ ...c, y, t, off, v: [0, 0, 0] }) : top), c.z];
+    };
     for (const g of [-1, 1]) {
-      up4(k, at(a, g * W, top), at(b, g * W, top), at(b, g * (W + STONE), top), at(a, g * (W + STONE), top), KERBSTONE);
-      up4(k, at(a, g * (W + STONE), top), at(b, g * (W + STONE), top), at(b, g * (W + WALK), top), at(a, g * (W + WALK), top), PAVING);
-      gb.quadW(at(a, g * W, top), at(b, g * W, top), at(b, g * W, -0.08), at(a, g * W, -0.08), mul(KERBSTONE, 0.92), 0.88);
-      gb.quadW(at(a, g * (W + WALK), top), at(b, g * (W + WALK), top), at(b, g * (W + WALK), -0.3), at(a, g * (W + WALK), -0.3), mul(PAVING, 0.8), 0.88);
+      up4(k, on(a, g * W), on(b, g * W), on(b, g * (W + STONE)), on(a, g * (W + STONE)), KERBSTONE);
+      up4(k, on(a, g * (W + STONE)), on(b, g * (W + STONE)), on(b, g * (W + WALK)), on(a, g * (W + WALK)), PAVING);
+      gb.quadW(on(a, g * W), on(b, g * W), at(b, g * W, -0.08), at(a, g * W, -0.08), mul(KERBSTONE, 0.92), 0.88);
+      gb.quadW(on(a, g * (W + WALK)), on(b, g * (W + WALK)), at(b, g * (W + WALK), -0.3), at(a, g * (W + WALK), -0.3), mul(PAVING, 0.8), 0.88);
     }
   }
   if ((k.surface ?? k.b.roadKind) === 'tarmac') {
     // Lines from behind the give-way marks at the mouth to a little before its end.
     const paint = k.paint ?? gb;
-    const from = m.full + 2.6;
+    const from = m.full + (stone ? STONE_IN + GRANITE + 0.3 : 2.6);
     const len = h.t - 1 - from;
-    streetLines(paint, (t, off) => at(from + t * len, off, 0.045), len, W, false);
+    if (len > 2) streetLines(paint, (t, off) => at(from + t * len, off, 0.045), len, W, jp);
     paint.at(0, 0, 0, 0);
     paint.surf = SURF.CONCRETE;
-    for (const row of [0, 0.45]) for (let o = -W + 0.35; o < W - 0.5; o += 0.95) up4(k, at(m.full + 0.8 + row, o, 0.065), at(m.full + 1.05 + row, o, 0.065), at(m.full + 1.05 + row, o + 0.6, 0.065), at(m.full + 0.8 + row, o + 0.6, 0.065), 0x9a9a96, paint);
+    // (Japan drives on the left: a stop line across the half that comes out.)
+    if (jp) {
+      if (!stone) up4(k, at(m.full + 0.9, 0.1, 0.065), at(m.full + 1.35, 0.1, 0.065), at(m.full + 1.35, W - 0.3, 0.065), at(m.full + 0.9, W - 0.3, 0.065), 0xd6d6ce, paint);
+    } else for (const row of [0, 0.45]) for (let o = -W + 0.35; o < W - 0.5; o += 0.95) up4(k, at(m.full + 0.8 + row, o, 0.065), at(m.full + 1.05 + row, o, 0.065), at(m.full + 1.05 + row, o + 0.6, 0.065), at(m.full + 0.8 + row, o + 0.6, 0.065), 0x9a9a96, paint);
   }
   yield;
   // The rally's closure, square across it just past the corners.
   const c = onAxis(q, m.full + 2.4, 0);
   closure(k, [c.x, levelAt(run, m.full + 2.4) + 0.04, c.z], q.ux, q.uz, W);
+  if (jp) {
+    yield;
+    yield* japanEnd(k, s, { paving: PAVING, kerb: KERBSTONE, surf: paveSurf, top });
+    return;
+  }
   // Lamps, on alternate sides.
   let side = m.hand;
   for (let t = m.full + 9; t < h.t - 4; t += 24, side = -side as 1 | -1) lamp(k, at(t, side * (W + WALK - 0.25), top), Math.atan2(side * q.uz, -side * q.ux));
@@ -167,6 +235,90 @@ export function* sideStreet(k: Kit, s: Street): Generator<void, void, void> {
 }
 
 type TV = { x: number; z: number; u: number; v: number };
+
+/** The surfaces of a Japanese street's end: the bend or lane it runs on in, or the floor of what it leads to.
+ *  What stands there is drawn by nipponEnds.ts. */
+function* japanEnd(k: Kit, s: Street, w: { paving: number; kerb: number; surf: Surf; top: number }): Generator<void, void, void> {
+  const { gb } = k;
+  const q = axisOf(s);
+  const h = s.mouth!.head;
+  const y0 = levelAt(s.run!, h.t);
+  const { top } = w;
+  gb.at(0, 0, 0, 0);
+  const T = h.tail;
+  if (T) {
+    const n = Math.ceil(T.len / 1.6);
+    const at = (d: number, o: number, lift: number): V3 => {
+      const p = onTail(q, h.t, T, d, o);
+      return [p.x, tailLevel(T, d) + lift, p.z];
+    };
+    for (let i = 0; i < n; i++) {
+      if (i % 5 === 4) yield;
+      const [a, b] = [(i / n) * T.len, ((i + 1) / n) * T.len];
+      const [ha, hb, wa, wb] = [tailHalf(T, a), tailHalf(T, b), tailWalk(T, a), tailWalk(T, b)];
+      const v = (d: number, half: number, u: number): TV => ({ ...onTail(q, h.t, T, d, u * half), u, v: h.t + d });
+      for (const u of [-1, -0.5, 0, 0.5]) {
+        tarmacTri(k, v(a, ha, u), v(a, ha, u + 0.5), v(b, hb, u));
+        tarmacTri(k, v(a, ha, u + 0.5), v(b, hb, u + 0.5), v(b, hb, u));
+      }
+      gb.surf = w.surf;
+      for (const g of [-1, 1]) {
+        const [a0, a1, a2] = [ha, ha + STONE, ha + wa].map((o) => at(a, g * o, top));
+        const [b0, b1, b2] = [hb, hb + STONE, hb + wb].map((o) => at(b, g * o, top));
+        up4(k, a0, b0, b1, a1, w.kerb);
+        up4(k, a1, b1, b2, a2, w.paving);
+        const down = (p: V3, d: number): V3 => [p[0], p[1] - d, p[2]];
+        gb.quadW(a0, b0, down(b0, top + 0.08), down(a0, top + 0.08), mul(w.kerb, 0.92), 0.88);
+        gb.quadW(a2, b2, down(b2, top + 0.3), down(a2, top + 0.3), mul(w.paving, 0.8), 0.88);
+      }
+    }
+    return;
+  }
+  // A floor from edge to edge: tarmac where cars go, else flagstones; a kerb round it, open where the street comes in.
+  const at = (t: number, off: number, lift: number): V3 => {
+    const p = onAxis(q, h.t + t, off);
+    return [p.x, y0 + lift, p.z];
+  };
+  const [nx, nz] = [Math.ceil((2 * h.hw) / 2.4), Math.ceil(h.d / 2.4)];
+  for (let a = 0; a < nz; a++) {
+    if (a % 3 === 2) yield;
+    for (let b = 0; b < nx; b++) {
+      const v = (i: number, j: number): TV => ({ ...onAxis(q, h.t + (i / nz) * h.d, -h.hw + (j / nx) * 2 * h.hw), u: wave((-h.hw + (j / nx) * 2 * h.hw) / s.half), v: h.t + (i / nz) * h.d });
+      const [p, r, u, x] = [v(a, b), v(a, b + 1), v(a + 1, b), v(a + 1, b + 1)];
+      if (h.kind === 'lot') tarmacTri(k, p, r, u), tarmacTri(k, r, x, u);
+      else flag(k, [p, r, u], PAVE), flag(k, [r, x, u], PAVE);
+    }
+  }
+  gb.at(0, 0, 0, 0);
+  gb.surf = w.surf;
+  const edge = (t0: number, o0: number, t1: number, o1: number) => {
+    // A kerb stone's width outward of the line, its two faces.
+    const [dt, dof] = [t1 - t0, o1 - o0];
+    const l = Math.hypot(dt, dof) || 1;
+    const [nt, no] = [(-dof / l) * STONE, (dt / l) * STONE];
+    const [a, b, c, d] = [at(t0, o0, top), at(t1, o1, top), at(t1 + nt, o1 + no, top), at(t0 + nt, o0 + no, top)];
+    up4(k, a, b, c, d, w.kerb);
+    for (const [p, r] of [[a, b], [d, c]]) gb.quadW(p, r, [r[0], y0 - 0.25, r[2]], [p[0], y0 - 0.25, p[2]], mul(w.kerb, 0.9), 0.88);
+  };
+  const W = s.half;
+  edge(0, h.hw - STONE, h.d, h.hw - STONE);
+  edge(h.d, -h.hw + STONE, 0, -h.hw + STONE);
+  edge(h.d - STONE, h.hw, h.d - STONE, -h.hw);
+  if (h.hw > W + WALK + 0.5) {
+    edge(STONE, -h.hw, STONE, -W - WALK);
+    edge(STONE, W + WALK, STONE, h.hw);
+  }
+  if (h.kind === 'lot') {
+    // White bay lines along the far side.
+    const paint = k.paint ?? gb;
+    paint.at(0, 0, 0, 0);
+    paint.surf = SURF.CONCRETE;
+    for (let i = 0; i <= 6; i++) {
+      const o = (i - 3) * 2.9;
+      up4(k, at(h.d - 5.8, o - 0.06, 0.065), at(h.d - 5.8, o + 0.06, 0.065), at(h.d - 1.2, o + 0.06, 0.065), at(h.d - 1.2, o - 0.06, 0.065), 0xd6d6ce, paint);
+    }
+  }
+}
 
 /** A triangle of paving, facing up whichever way round its corners came. */
 function up(k: Kit, [a, b, c]: [V3, V3, V3], hex: number, gb = k.gb): void {
@@ -212,6 +364,7 @@ function squareAt(k: Kit, s: Street): void {
     return [p.x, y + lift, p.z];
   };
   const top = KERB + 0.03;
+  const [PAVING, KERBSTONE] = [INDUSTRY_PAVING, INDUSTRY_KERB];
   const I = h.hw - 2;
   // The way: the street's own surface, from edge to edge.
   const nx = Math.ceil((2 * I) / 3);
@@ -328,6 +481,9 @@ function gutter(k: Kit, r: KerbRun): void {
 /** The pavements along the road between the fronts and the mouths. */
 export function* kerbRuns(k: Kit, runs: KerbRun[]): Generator<void, void, void> {
   const { gb, road } = k;
+  const jp = k.fam === 'japan';
+  const PAVING = jp ? WALK_JP : INDUSTRY_PAVING;
+  const KERBSTONE = jp ? mul(WALK_JP, 1.15) : INDUSTRY_KERB;
   gb.at(0, 0, 0, 0);
   gb.surf = SURF.CONCRETE;
   for (const r of runs) {

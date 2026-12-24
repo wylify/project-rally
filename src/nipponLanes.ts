@@ -1,19 +1,17 @@
 // Lanes and alleys of the Japanese towns: the gaps the fabric leaves between
 // neighbouring plots become paved alleys that open onto the road, the gap
 // between a front row and the row behind becomes a back lane, so the plots
-// stand in blocks with lanes round them, not as boxes on grass. The side
-// streets of the fabric get houses along them. Drawn into a stretch's own
+// stand in blocks with lanes round them, not as boxes on grass. (The houses
+// along the side streets: nipponEnds.ts.) Drawn into a stretch's own
 // builders (nippon.ts Scene): no draw calls of their own.
 
 import { alley, backLane, drapeQuad, paved } from './lanePieces';
 import { SURF } from './atlas';
 import type { Surf } from './atlas';
-import type { FabricRoad, Plot, Street } from './fabric';
+import type { FabricRoad, Plot } from './fabric';
 import { stream } from './noise';
-import { drawJapanese, mul } from './nipponHouses';
 import type { GB } from './structures';
-import type { BuildingPart } from './townKit';
-import { streetEndAt, streetLevel, toWorld, STREET_END_D, STREET_WALK } from './townKit';
+import { toWorld } from './townKit';
 import type { Kit } from './townKitMesh';
 import { tarmacQuad } from './townKitMesh';
 import { settings } from './settings';
@@ -25,11 +23,6 @@ const LANE_SALT = 0x7b3e91c5;
 export interface LaneHost {
   kit: Kit;
   road: FabricRoad;
-  /** On a plot or side street (or within m of one). */
-  covers(x: number, z: number, m: number): boolean;
-  /** A box the car hits (world centre, yaw, half sizes, top). */
-  solidBox(cx: number, cz: number, rot: number, hw: number, hd: number, y1: number): void;
-  solid(x: number, z: number, r: number, h: number): void;
 }
 
 /** A quad of ground (four world corners, in order round it) paved and laid over the land, cut into ~2 m cells. */
@@ -127,111 +120,4 @@ export function lanes(h: LaneHost, plots: Plot[]): void {
       pave(gb, g, [c(-hw, -A.d / 2 - 0.05), c(hw, -A.d / 2 - 0.05), c(hw, -A.d / 2 - 0.45), c(-hw, -A.d / 2 - 0.45)], 0.15, 0x7a7a76);
     }
   }
-}
-
-// ------------------------------------------------------------------ houses along the side streets
-
-const STREET_UNITS: { jp: BuildingPart['jp']; w: [number, number]; d: [number, number]; h: [number, number]; weight: number }[] = [
-  { jp: 'machiya', w: [3.8, 5.6], d: [5.2, 6.4], h: [5.6, 6.0], weight: 4 },
-  { jp: 'shop', w: [4, 6], d: [5, 6.4], h: [3.2, 6.4], weight: 2 },
-  { jp: 'modern', w: [5.8, 7.4], d: [5.6, 6.4], h: [6.2, 6.6], weight: 1.5 },
-  { jp: 'garage', w: [3, 4], d: [5, 6], h: [2.6, 2.8], weight: 1 },
-];
-
-/** Houses down both sides of each side street, their fronts to it, where the ground is free. */
-export function streetHouses(h: LaneHost, streets: Street[]): void {
-  const { kit, road } = h;
-  const g = kit.ground;
-  for (const s of streets) {
-    const dx = s.x1 - s.x0;
-    const dz = s.z1 - s.z0;
-    const full = Math.hypot(dx, dz);
-    // Town-layout-2: as far as it is planned to run (townGround.ts); not at all if it was dropped.
-    const len = streetEndAt(s);
-    if (s.run?.drop || len < 14) continue;
-    const ux = dx / full;
-    const uz = dz / full;
-    const r = stream(((Math.round(s.x0) * 73856093) ^ (Math.round(s.z0) * 19349663)) >>> 0, LANE_SALT);
-    for (const side of [-1, 1]) {
-      const nx = -uz * side;
-      const nz = ux * side;
-      // Fronts toward the street: local +z points back across to it.
-      const rot = Math.atan2(-nx, -nz);
-      let t = 7 + r() * 2;
-      let lastH = -1;
-      while (t < len - 3) {
-        const total = STREET_UNITS.reduce((a, u) => a + u.weight, 0);
-        let x = r() * total;
-        const u = STREET_UNITS.find((q) => (x -= q.weight) <= 0) ?? STREET_UNITS[0];
-        const w = u.w[0] + r() * (u.w[1] - u.w[0]);
-        const d = u.d[0] + r() * (u.d[1] - u.d[0]);
-        let hh = u.h[0] + r() * (u.h[1] - u.h[0]);
-        if (Math.abs(hh - lastH) < 0.3) hh += 0.4;
-        if (t + w > len - STREET_END_D - 0.3) break;
-        const off = s.half + 1.6 + d / 2;
-        const cx = s.x0 + ux * (t + w / 2) + nx * off;
-        const cz = s.z0 + uz * (t + w / 2) + nz * off;
-        // Every corner on free, dry land, clear of the road and the plots.
-        let ok = true;
-        let gmin = Infinity;
-        let gmax = -Infinity;
-        for (const a of [-0.5, 0, 0.5])
-          for (const b of [-0.5, 0.5]) {
-            const q = toWorld(cx, cz, rot, a * w, b * d);
-            if (road.distanceToRoad(q.x, q.z) < road.halfAt(s.i) + 3 || h.covers(q.x, q.z, 0.6) || (road.waterLevel !== null && g(q.x, q.z) < road.waterLevel + 0.5)) ok = false;
-            const y = g(q.x, q.z);
-            gmin = Math.min(gmin, y);
-            gmax = Math.max(gmax, y);
-          }
-        if (!ok || gmax - gmin > 2.5) {
-          t += 3;
-          continue;
-        }
-        // (Town-layout-2: at the street's level, not up on the highest ground; the slope behind runs into it.)
-        // (At the street's own level and a step up from its pavement: cut into the land or on a base over it.)
-        const sy = streetLevel(s, road, t + w / 2);
-        const y = sy + 0.3;
-        const foot = Math.min(gmin, y) - 0.5;
-        kit.gb.at(cx, foot, cz, rot);
-        kit.gb.surf = SURF.DRYSTONE;
-        kit.gb.box(0, (y - foot) / 2, 0, w + 0.1, y - foot, d + 0.1, mul(0x8a867c, 0.95));
-        const bp: BuildingPart = { lx: 0, lz: 0, w: w - 0.05, d, h: hh, roof: 'gable', seed: Math.floor(r() * 1e9), jp: u.jp };
-        kit.gb.at(cx, y + 0.03, cz, rot);
-        kit.win.at(cx, y + 0.03, cz, rot);
-        drawJapanese(kit, bp, true);
-        h.solidBox(cx, cz, rot, w / 2, d / 2, y + hh + 1.5);
-        lastH = hh;
-        t += w + (r() < 0.25 ? 1.2 : 0);
-      }
-    }
-    endHouse(h, s, len, ux, uz);
-  }
-}
-
-/** Town-layout-2 (#11): a house across the end of a side street, its front down the street. */
-function endHouse(h: LaneHost, s: Street, len: number, ux: number, uz: number): void {
-  const { kit, road } = h;
-  const g = kit.ground;
-  const te = len - STREET_END_D / 2;
-  const cx = s.x0 + ux * te;
-  const cz = s.z0 + uz * te;
-  const rot = Math.atan2(-ux, -uz);
-  const y = streetLevel(s, road, te) - 0.03;
-  const w = 2 * (s.half + STREET_WALK) + 1.2;
-  const d = STREET_END_D - 0.4;
-  let gmin = y;
-  for (const a of [-0.5, 0.5])
-    for (const b of [-0.5, 0.5]) {
-      const q = toWorld(cx, cz, rot, a * w, b * d);
-      gmin = Math.min(gmin, g(q.x, q.z));
-    }
-  const r = stream(((Math.round(s.x1) * 73856093) ^ (Math.round(s.z1) * 19349663)) >>> 0, LANE_SALT ^ 0x51ed);
-  kit.gb.at(cx, gmin - 0.5, cz, rot);
-  kit.gb.surf = SURF.DRYSTONE;
-  kit.gb.box(0, (y - gmin + 0.5) / 2, 0, w + 0.1, y - gmin + 0.5, d + 0.1, mul(0x8a867c, 0.95));
-  const jp: BuildingPart['jp'] = r() < 0.5 ? 'shop' : r() < 0.5 ? 'machiya' : 'modern';
-  const bp: BuildingPart = { lx: 0, lz: 0, w, d, h: 5.6 + r() * 1.0, roof: 'gable', seed: Math.floor(r() * 1e9), jp };
-  kit.gb.at(cx, y + 0.03, cz, rot);
-  kit.win.at(cx, y + 0.03, cz, rot);
-  drawJapanese(kit, bp, true);
 }

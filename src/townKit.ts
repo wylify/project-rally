@@ -17,7 +17,7 @@ import { industrialExtras } from './industryPlots';
 import { layoutJapan } from './nipponLayout';
 import type { JpProp, JpType, ShopKind } from './nipponLayout';
 import { stream } from './noise';
-import { levelAt } from './sideStreets';
+import { levelAt, onStreet } from './sideStreets';
 import type { Obstacle } from './stage';
 
 export const STOREY = 3.2;
@@ -455,6 +455,7 @@ function roomFor(x: number, z: number, yaw: number, hw: number, hd: number, f: F
   }
   for (const s of f.streets) {
     // Clear of a side street, its pavements and the flare of its mouth.
+    if (s.homes && Math.hypot(s.x0 - x, s.z0 - z) < 60 && [-1, 0, 1].some((u) => [-1, 0, 1].some((v) => onStreet(s, road, x + ux * u * hw + vx * v * hd, z + uz * u * hw + vz * v * hd, 0.2)))) return false;
     const dx = s.x1 - s.x0;
     const dz = s.z1 - s.z0;
     const len = Math.hypot(dx, dz) || 1;
@@ -663,6 +664,12 @@ export function kitColliders(f: Fabric, fam: Family, road: FabricRoad): KitColli
     const dx = (s.x1 - s.x0) / len;
     const dz = (s.z1 - s.z0) / len;
     const yaw = Math.atan2(dx, dz);
+    if (s.homes) {
+      // V2: the houses along a Japanese one, and what stands at its end.
+      for (const h of s.homes) addBox(out, -1, h.x, h.z, h.rot, h.w / 2, h.d / 2, h.y + h.h + 1.5);
+      for (const q of s.solids ?? []) addBox(out, -1, q.x, q.z, q.rot, q.hw, q.hd, q.y1, 'wall');
+      continue;
+    }
     if (s.mouth) {
       // V1: the bed in the middle of the square, or the closed gate and its fence (streetMesh.ts).
       const { t, d, kind } = s.mouth.head;

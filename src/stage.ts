@@ -21,7 +21,7 @@ import { sealed, CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUN
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
-import { planKerbs } from './kerbRuns';
+import { byStreets, hitsStreet, planKerbs, planMouthKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
 import { kitColliders } from './townKit';
@@ -673,6 +673,9 @@ const ROOM_EASE = 7;
 /** How far past the length asked for the last hand-made site may carry a stage (m). */
 const SITE_LATE = 330;
 
+/** Spectators further below the road than this (m) are taken away. */
+const LOST_BELOW = 8;
+
 export class Stage implements Track {
   readonly biome: Biome;
   readonly spec: TrackSpec;
@@ -886,6 +889,7 @@ export class Stage implements Track {
     this.placeMud();
     this.notes.sort((a, c) => a.index - c.index);
     this.wearRoad();
+    this.callUpLost();
   }
 
   /** The part of the road up on a deck, in a layer of its own over the ground (route stages). */
@@ -1512,11 +1516,18 @@ export class Stage implements Track {
     if (this.biome.family) {
       planStreets(this.fabric, this);
       if (this.biome.family === 'industrial') planKerbs(this.fabric, this, (i, side) => this.noKerb(i, side));
+      // V2: Japan: round the mouths of its side streets, where the road there is not of stone with walks of its own.
+      else if (this.biome.family === 'japan' && this.fabric.streets.length)
+        planMouthKerbs(this.fabric, this, (i, side) => {
+          const p = this.sideOf(clamp(i, 0, this.length - 1), side, this.hw[i] + 0.7);
+          return this.noKerb(i, side) || !!this.pavedAt?.(i) || (onsenSt && creekCovers(sh, p.x, p.z, 0.4));
+        });
       const floors = townFloors(this.fabric, this, this.biome.family);
       // (The stream's banks first: they win over the forecourts.)
       if (onsenSt) {
-        floors.unshift(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40));
-        floors.push(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40, FLOOR_WIDE));
+        const wide = streamFloors(sh, this.startIndex - 40, this.finishIndex + 40, FLOOR_WIDE);
+        floors.unshift(...streamFloors(sh, this.startIndex - 40, this.finishIndex + 40), ...byStreets(this.fabric, this, wide));
+        floors.push(...wide);
       }
       const sets = floorSets(floors, CELL, (x, z) => {
         const i = this.nearestIndex(x, z);
@@ -1731,6 +1742,9 @@ export class Stage implements Track {
     return !!this.yards && this.yards.rails.length > 0 && onRails(this.yards.rails, x, z, 1);
   }
 
+  /** Spectators to take away again, by place (see `callUpLost`). */
+  private lost = new Set<string>();
+
   /** A group of spectators behind a tape line, on one side of index `i`. */
   private crowd(i: number, side: number, count: number, rng: () => number, hw = ROAD_HALF): void {
     const n = this.length;
@@ -1770,7 +1784,21 @@ export class Stage implements Track {
       const rot = Math.atan2(this.xs[j] - x, this.zs[j] - z) + (rng() - 0.5) * 0.8;
       this.props.push({ kind: 'spectator', x, z, rot, seed: Math.floor(rng() * 1e6) });
       this.addObstacle({ x, z, r: 0.3, kind: 'person', scale: 1 });
+      const near = this.nearestIndex(x, z);
+      if (this.heightAt(x, z) < this.ys[near < 0 ? j : near] - LOST_BELOW) this.lost.add(`${x},${z}`);
     }
+  }
+
+  /**
+   * Takes away the spectators at the foot of a cliff, out of sight of the road. Only once all else stands:
+   * trees and rocks are scattered round them, and would all land elsewhere.
+   */
+  private callUpLost(): void {
+    if (!this.lost.size) return;
+    const gone = (o: Obstacle) => o.kind === 'person' && this.lost.has(`${o.x},${o.z}`);
+    this.props = this.props.filter((p) => p.kind !== 'spectator' || !this.lost.has(`${p.x},${p.z}`));
+    this.obstacles = this.obstacles.filter((o) => !gone(o));
+    for (const [k, list] of this.obsGrid) if (list.some(gone)) this.obsGrid.set(k, list.filter((o) => !gone(o)));
   }
 
   /** Fit ground by `rule`, seen from sample j and from whichever stretch of road is nearest. */
@@ -3081,6 +3109,7 @@ export class Stage implements Track {
           if (this.distanceToRoad(x, z) < room + 22 || !this.onMap(x, z, room + 10) || !this.dryAt(x, z) || this.inTown(x, z, 60) || this.nearTunnel(x, z)) continue;
           if (this.fieldAt(x, z, room) || (this.coast && this.coast.inland(x, z) < 30)) continue;
           if (this.landmarks.some((m) => (m.x - x) ** 2 + (m.z - z) ** 2 < 120 * 120)) continue;
+          if (hitsStreet(this.fabric, this, x, z, 0, room * 2, room * 2, 2)) continue;
           const y = this.groundAt(x, z);
           if (Math.abs(this.groundAt(x + room, z) - y) > room * 0.6 || Math.abs(this.groundAt(x, z + room) - y) > room * 0.6) continue;
           // Faces back down the straight.
@@ -4942,6 +4971,8 @@ export class Stage implements Track {
   /** Adds a building unless its ground is too steep to stand on (`force`: build anyway, levelled). */
   private addBuilding(bd: Building, force = false): boolean {
     if (this.siteOn(bd.x, bd.z, Math.hypot(bd.w, bd.d) / 2 + 2)) return false;
+    // (V2: a farm by a town in Japan keeps off its side streets.)
+    if (hitsStreet(this.fabric, this, bd.x, bd.z, bd.rot, bd.w, bd.d)) return false;
     const { lo, hi } = this.footprintRange(bd.x, bd.z, bd.w, bd.d, bd.rot);
     if (!force && hi - lo > Math.max(2.2, 0.3 * Math.max(bd.w, bd.d))) return false;
     this.buildings.push(bd);
@@ -5048,6 +5079,8 @@ export class Stage implements Track {
   }
 
   private fieldClear(f: Field): boolean {
+    // (V2: nor on a side street in Japan.)
+    if (hitsStreet(this.fabric, this, f.cx, f.cz, Math.atan2(-f.uz, f.ux), f.hl * 2, f.hd * 2)) return false;
     const nxs = -f.uz;
     const nzs = f.ux;
     for (let a = -1; a <= 1; a += 0.5)

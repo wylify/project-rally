@@ -110,6 +110,14 @@ const DEEP = 0.55;
 const FAR = 7;
 const key = (cx: number, cz: number) => (cx + 2048) * 4096 + cz + 2048;
 
+/** How finely and how far `foresee` looks ahead (s, steps). */
+const STEP = 0.12;
+const STEPS = 18;
+/** What a metre nearer to the road costs (m of room). */
+const TOWARD = 0.7;
+/** Room on the way there that is enough (m). */
+const CLEAR = 0.2;
+
 /** Offsets tried, as (away from the road, along it) metres. */
 const TRIES: [number, number][] = [];
 for (const out of [0.25, 0.5, 0.8, 1.3, 2, 2.8, 3.8, 5]) for (const side of [0, 1, -1, 2.2, -2.2]) TRIES.push([out, side]);
@@ -130,6 +138,11 @@ export class PeopleAside {
   private head = 0;
   private yawRate = 0;
   private carIndex = -1;
+  /** The least room of the last way `clearance` looked at (counted from what they have now, if that is little). */
+  private gap = 0;
+  /** The car was put here this frame: people are put aside with it (no way to walk). */
+  private warped = false;
+  private ahead = new Float64Array(STEPS * 16);
 
   /** False: a guest with nowhere to get out of the way to (not placed, not drawn). */
   add(spec: GroupSpec, world?: PeopleWorld): boolean {
@@ -373,14 +386,14 @@ export class PeopleAside {
   }
 
   /** Nothing solid, wet or steep at (x, z) for someone whose home is at height y0. */
-  private free(w: PeopleWorld, x: number, z: number, y0: number, ground: Group['ground'], onDeck: boolean): boolean {
+  private free(w: PeopleWorld, x: number, z: number, y0: number, ground: Group['ground'], onDeck: boolean, steep: number): boolean {
     if (!onDeck) {
       const i = w.nearestIndex(x, z);
       if (i >= 0 && w.distanceToRoad(x, z) < w.halfAt(i) + 0.45) return false;
       const host = w.creekHost;
       if (host && creekRuns(host).length && inChannel(host, x, z, BODY)) return false;
       if (w.waterLevel !== null && w.heightAt(x, z) < w.waterLevel + 0.3) return false;
-      if (Math.abs(ground(x, z) - y0) > 0.9) return false;
+      if (Math.abs(ground(x, z) - y0) > steep) return false;
     }
     for (const o of w.obstaclesNear(x, z, this.obs)) {
       if (o.kind === 'person' || o.soft) continue;
@@ -395,17 +408,17 @@ export class PeopleAside {
   }
 
   /** Can the whole group walk to offset (ox, oz) and stand there, clear of others? */
-  private room(w: PeopleWorld, g: Group, ox: number, oz: number, turn: number): boolean {
+  private room(w: PeopleWorld, g: Group, ox: number, oz: number, turn: number, y0 = g.y0, steep = 0.9): boolean {
     for (let k = 0; k < g.rx.length; k++) {
       const x0 = this.mx(g, k, g.ox, g.turn);
       const z0 = this.mz(g, k, g.oz, g.turn);
       const x1 = this.mx(g, k, ox, turn);
       const z1 = this.mz(g, k, oz, turn);
       const onDeck = !!g.deck && Math.abs(ox * g.deck.ax + oz * g.deck.az) <= g.deck.span;
-      if (!this.free(w, x1, z1, g.y0, g.ground, onDeck)) return false;
+      if (!this.free(w, x1, z1, y0, g.ground, onDeck, steep)) return false;
       // Nothing to walk through on the way (walls, the creek).
       const steps = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.8);
-      for (let s = 1; s < steps; s++) if (!this.free(w, x0 + ((x1 - x0) * s) / steps, z0 + ((z1 - z0) * s) / steps, g.y0, g.ground, onDeck)) return false;
+      for (let s = 1; s < steps; s++) if (!this.free(w, x0 + ((x1 - x0) * s) / steps, z0 + ((z1 - z0) * s) / steps, y0, g.ground, onDeck, steep)) return false;
       const ci = Math.floor(x1 / CELL);
       const cj = Math.floor(z1 / CELL);
       for (let i = ci - 1; i <= ci + 1; i++)
@@ -444,6 +457,17 @@ export class PeopleAside {
     const lx = speed > 1 ? c.vx / speed : c.fx;
     const lz = speed > 1 ? c.vz / speed : c.fz;
     const lat = (g.cx + g.ox - c.x) * lz - (g.cz + g.oz - c.z) * lx;
+    this.foresee(w, c);
+    // With the car right there and room enough: they stand still and let it by.
+    if (Math.hypot(g.cx + g.ox - c.x, g.cz + g.oz - c.z) < c.halfL + 3.5) {
+      this.clearance(c, g, g.ox, g.oz);
+      if (this.gap > 0.45) {
+        g.tx = g.ox;
+        g.tz = g.oz;
+        return true;
+      }
+    }
+    const home = w.distanceToRoad(g.cx, g.cz);
     // As much room as there is: plenty if it can be had, else just clear of the car.
     for (const margin of [this.margin(g) + 0.4, BODY + 0.9, BODY + 0.3]) {
       for (const [out, side] of TRIES) {
@@ -458,41 +482,146 @@ export class PeopleAside {
         }
         const to = (g.cx + ox - c.x) * lz - (g.cz + oz - c.z) * lx;
         if (to * lat < 0 && Math.abs(lat) > 0.3) continue;
-        if (this.threatened(c, g, ox, oz, turn, 0, margin) || !this.room(w, g, ox, oz, turn)) continue;
+        if (this.threatened(c, g, ox, oz, turn, 0, margin)) continue;
+        // (Nor along the road into its next bend, nor through where the car is about to be.)
+        if (!g.deck && w.distanceToRoad(g.cx + ox, g.cz + oz) < home - 0.8) continue;
+        this.clearance(c, g, ox, oz);
+        if (this.gap < CLEAR || !this.room(w, g, ox, oz, turn)) continue;
         g.tx = ox;
         g.tz = oz;
         return true;
       }
     }
-    // Nowhere with all that room: straight off the car's line, as far as there is ground.
-    const side = lat >= 0 ? 1 : -1;
+    return this.leastBad(w, c, g, turn);
+  }
+
+  /**
+   * Nowhere with all that room: the step that leaves most of it, whichever way the car goes on (straight,
+   * round as it is turning, or back along the road), counting where they are on the way there. Standing
+   * still is one of them: nobody runs across in front of a car, or back again, for less room than they have.
+   */
+  private leastBad(w: PeopleWorld, c: CarState, g: Group, turn: number): boolean {
     const from = w.distanceToRoad(g.cx + g.ox, g.cz + g.oz);
-    // Their own side first and away from the road; failing that, any way out.
-    for (let pass = 0; pass < 2; pass++)
-      for (let n = 0; n < 2; n++) {
-        const s = n ? -side : side;
-        if (!pass && s !== side && Math.abs(lat) > 0.5) continue;
-        for (let r = 4; r >= 1; r -= 0.5) {
-          const ox = g.ox + lz * s * r;
-          const oz = g.oz - lx * s * r;
-          // (Nor further and further from home.)
-          if (ox * ox + oz * oz > 64 || (!pass && w.distanceToRoad(g.cx + ox, g.cz + oz) < from - 0.3) || !this.room(w, g, ox, oz, turn)) continue;
-          g.tx = ox;
-          g.tz = oz;
-          return true;
-        }
-      }
-    // Still nothing: whichever step, any way, is clear of where the car is heading.
-    for (let r = 1; r <= 4; r += 1)
+    // (Steep is steep from where they stand by now, not from home; and they scramble up or down a bank if they must.)
+    const here = g.deck ? g.y0 : g.ground(g.cx + g.ox, g.cz + g.oz);
+    const spare = 4.5 - Math.abs(here - g.y0);
+    const keep = this.clearance(c, g, g.tx, g.tz) - Math.max(0, from - w.distanceToRoad(g.cx + g.tx, g.cz + g.tz)) * TOWARD;
+    let best = keep + 0.12;
+    let bx = g.tx;
+    let bz = g.tz;
+    const stay = this.clearance(c, g, g.ox, g.oz) + 0.1;
+    if (stay > best) (best = stay), (bx = g.ox), (bz = g.oz);
+    for (let r = 1; r <= 5; r++)
       for (let k = 0; k < 16; k++) {
         const ox = g.ox + Math.sin((k * Math.PI) / 8) * r;
         const oz = g.oz + Math.cos((k * Math.PI) / 8) * r;
-        if (ox * ox + oz * oz > 81 || this.threatened(c, g, ox, oz, turn, 0, BODY + 0.15) || !this.room(w, g, ox, oz, turn)) continue;
-        g.tx = ox;
-        g.tz = oz;
-        return true;
+        if (ox * ox + oz * oz > 256) continue;
+        // (No further than it takes, and toward the road only for a good deal more: the car comes back there.)
+        let s = this.clearance(c, g, ox, oz) - r * 0.02;
+        if (s <= best) continue;
+        s -= Math.max(0, from - w.distanceToRoad(g.cx + ox, g.cz + oz)) * TOWARD;
+        // (Nor off down the mountain.)
+        if (s <= best || (!g.deck && Math.abs(g.ground(g.cx + ox, g.cz + oz) - g.y0) > 4) || !this.room(w, g, ox, oz, turn, here, Math.max(0.9, Math.min(0.9 + r * 0.9, spare)))) continue;
+        best = s;
+        bx = ox;
+        bz = oz;
       }
-    return false;
+    const moved = bx !== g.tx || bz !== g.tz;
+    g.tx = bx;
+    g.tz = bz;
+    return moved;
+  }
+
+  /** Where the car will be over the next moments: straight on, on its curve, along the road (x, z, heading's sine and cosine). */
+  private foresee(w: PeopleWorld, c: CarState): void {
+    const speed = Math.hypot(c.vx, c.vz);
+    const F = this.ahead;
+    const h0 = Math.atan2(speed > 1 ? c.vx : c.fx, speed > 1 ? c.vz : c.fz);
+    const i0 = this.carIndex;
+    let side = 0;
+    let way = 1;
+    let onRoad = false;
+    if (i0 >= 0) {
+      const tx = w.xs[i0 + 1] - w.xs[i0];
+      const tz = w.zs[i0 + 1] - w.zs[i0];
+      const l = Math.hypot(tx, tz) || 1;
+      side = ((c.z - w.zs[i0]) * tx - (c.x - w.xs[i0]) * tz) / l;
+      const along = (tx * Math.sin(h0) + tz * Math.cos(h0)) / l;
+      way = along >= 0 ? 1 : -1;
+      // (Only a car that drives along it, by the road.)
+      onRoad = Math.abs(along) > 0.85 && Math.abs(side) < w.halfAt(i0) + 4;
+    }
+    let [x, z, h] = [c.x, c.z, h0];
+    for (let n = 0; n < STEPS; n++) {
+      const t = n * STEP;
+      const o = n * 16;
+      // (Or it stops where it is: nobody slips through just behind it.)
+      F[o + 12] = c.x;
+      F[o + 13] = c.z;
+      F[o + 14] = Math.sin(h0);
+      F[o + 15] = Math.cos(h0);
+      F[o] = c.x + c.vx * t;
+      F[o + 1] = c.z + c.vz * t;
+      F[o + 2] = Math.sin(h0);
+      F[o + 3] = Math.cos(h0);
+      F[o + 4] = x;
+      F[o + 5] = z;
+      F[o + 6] = Math.sin(h);
+      F[o + 7] = Math.cos(h);
+      h += this.yawRate * STEP;
+      x += Math.sin(h) * speed * STEP;
+      z += Math.cos(h) * speed * STEP;
+      // (Its place across the road kept for a moment, then nearer the middle.)
+      const i = i0 + way * Math.round(speed * t);
+      if (!onRoad || i < 0 || i + 1 >= w.xs.length) {
+        for (let k = 0; k < 4; k++) F[o + 8 + k] = F[o + k];
+        continue;
+      }
+      const tx = w.xs[i + 1] - w.xs[i];
+      const tz = w.zs[i + 1] - w.zs[i];
+      const l = Math.hypot(tx, tz) || 1;
+      const off = side * (1 - Math.min(1, t / 2.5) * 0.7);
+      F[o + 8] = w.xs[i] - (tz / l) * off;
+      F[o + 9] = w.zs[i] + (tx / l) * off;
+      F[o + 10] = (tx * way) / l;
+      F[o + 11] = (tz * way) / l;
+    }
+  }
+
+  /** How much room (the least of it, and a share of the rest) there is between the car and a group running to offset (ox, oz), over all `foresee` holds. */
+  private clearance(c: CarState, g: Group, ox: number, oz: number): number {
+    const dx = ox - g.ox;
+    const dz = oz - g.oz;
+    const d = Math.hypot(dx, dz);
+    // They have to pull up and set off first.
+    const late = d > 0.05 ? Math.hypot((dx / d) * RUN - g.vx, (dz / d) * RUN - g.vz) / ACCEL / 2 : 0;
+    let least = 2.5;
+    let sum = 0;
+    let now = 2.5;
+    for (let n = 0; n < STEPS; n++) {
+      let here = 2.5;
+      const f = d > 0.05 && !this.warped ? Math.min(1, (Math.max(0, n * STEP - late) * RUN) / d) : 1;
+      for (let k = 0; k < 4; k++) {
+        const o = n * 16 + k * 4;
+        const sin = this.ahead[o + 2];
+        const cos = this.ahead[o + 3];
+        for (let m = 0; m < g.rx.length; m++) {
+          const rx = this.mx(g, m, g.ox + dx * f, g.turn) - this.ahead[o];
+          const rz = this.mz(g, m, g.oz + dz * f, g.turn) - this.ahead[o + 1];
+          const a = Math.abs(rx * sin + rz * cos) - c.halfL - BODY;
+          const b = Math.abs(rx * cos - rz * sin) - c.halfW - BODY;
+          // (The further off in time, the less sure: it counts for less.)
+          const gap = (a > 0 || b > 0 ? Math.hypot(Math.max(0, a), Math.max(0, b)) : Math.max(a, b)) + (k < 3 ? n * STEP * 0.35 : 0);
+          if (gap < here) here = gap;
+        }
+      }
+      if (!n) now = here;
+      if (here < least) least = here;
+      sum += here;
+    }
+    this.gap = least - Math.min(0, now - CLEAR);
+    // (Right beside the car every way out is as tight to begin with: what comes after it counts too.)
+    return least + (sum / STEPS) * 0.4;
   }
 
   private list(g: Group): void {
@@ -518,6 +647,7 @@ export class PeopleAside {
     // A warp or reset: no path between the last spot and this one.
     const jumped = !(Math.hypot(c.x - this.px, c.z - this.pz) < speed * dt * 2 + 4);
     if (jumped) this.yawRate = 0;
+    this.warped = jumped;
     const ci = Math.floor(c.x / CELL);
     const cj = Math.floor(c.z / CELL);
     const R = Math.ceil(NEAR / CELL);

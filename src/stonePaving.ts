@@ -158,7 +158,7 @@ export class FineGround {
       this.laid.add(p);
       const with_ = this.drawnWith(p);
       if (hasFront(p)) {
-        const [l, r] = reach(p, with_.filter(hasFront));
+        const [l, r] = p.reach ?? reach(p, with_.filter(hasFront));
         forecourtPieces(forecourtColumns(p, this.road, -p.w / 2 - l, p.w / 2 + r), quad);
       }
       if (!paved(p)) continue;

@@ -20,6 +20,7 @@ import { densityAt, districtAt } from './districts';
 import { FOOT_CLEAR, FOOT_DECK, FOOT_OFF, inFootbridge, type Footbridge } from './yards';
 import { clamp, lerp, smoothstep, stream } from './noise';
 import type { KerbRun } from './kerbRuns';
+import { fitJapanStreets } from './japanStreets';
 import { planSideStreet, streetBoxes, streetPlots, type Mouth, type StreetEnv } from './sideStreets';
 
 const FABRIC_SALT = 0x0b1a5e77;
@@ -155,6 +156,24 @@ export interface Street {
   run?: StreetRun;
   /** V1: industry: the shape of its mouth and what it leads to (sideStreets.ts). */
   mouth?: Mouth;
+  /** V2: a Japanese street: the houses along it and round its end, what stands at its end (japanStreets.ts). */
+  homes?: Home[];
+  solids?: { x: number; z: number; rot: number; hw: number; hd: number; y1: number }[];
+  trees?: { x: number; z: number; y: number; h: number; kind: 'matsu' | 'maple' | 'sakura' }[];
+  cars?: { x: number; z: number; y: number; rot: number }[];
+}
+
+/** A house on a Japanese side street: `w` wide, `d` deep, its floor at `y`, its front along local +z. */
+export interface Home {
+  x: number;
+  z: number;
+  rot: number;
+  w: number;
+  d: number;
+  h: number;
+  y: number;
+  jp: 'machiya' | 'shop' | 'modern' | 'garage';
+  seed: number;
 }
 
 /** A side street's planned surface: one level a metre from (x0, z0), at most about 1 in 8. */
@@ -382,6 +401,8 @@ export interface FabricOptions {
   creek?: (x: number, z: number) => boolean;
   /** Plots already laid nearby (the stretch before, on an endless road). */
   prior?: Plot[];
+  /** V2: and its side streets. */
+  priorStreets?: Street[];
   /** First plot id (so ids stay unique along an endless road). */
   firstId?: number;
   /** Japan: where the pedestrian overpasses cross (yards.ts). */
@@ -663,6 +684,9 @@ export function layFabric(road: FabricRoad, b: Biome, at: (i: number) => Fullnes
     closeRows(['onsenstreet'], CLOSE_SALT);
     closeRows(['oldtown', 'matsuri'], CLOSE_OLD_SALT);
   }
+  // V2: the side streets' mouths and ends, fitted into what stands here now.
+  if (fam === 'japan' && out.streets.length)
+    fitJapanStreets(out, { road, seed, blocked: env.blocked, prior: o.prior ?? [], priorStreets: o.priorStreets ?? [], overlap, district: (i) => districtAt(at(i), i)?.kind ?? null });
   for (const p of out.plots) {
     if (!OLD_ROWS.has(p.district ?? '') || p.row !== 0 || (p.face ?? 0) <= PAD_STEP) continue;
     for (const q of near) {
