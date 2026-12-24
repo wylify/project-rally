@@ -106,6 +106,7 @@ export const TRIAL_TRACKS: TrackSpec[] = [
   base({ id: 'trial-expressway', name: 'Expressway Test', biome: 'neonward', season: 'summer', seed: 3501, length: 2447, width: [4.3, 6], farms: 0, puddles: 0, ditch: 0, elevation: 0.2, route: EXPRESSWAY_TEST }),
   base({ id: 'trial-harbor', name: 'Harbor Streets Test', biome: 'harborheights', season: 'autumn', seed: 8522, length: 1050, width: [2.3, 6.2], farms: 0, puddles: 0, ditch: 0, elevation: 0.2, route: HARBOR_TEST }),
   base({ id: 'trial-steelworks', name: 'Three Works Test', biome: 'ironworks', season: 'summer', seed: 3032, length: 4400, twist: 0.4, elevation: 0.35, width: [3.4, 3.9], town: -1, farms: 0, puddles: 0.3, ditch: 0.3, sites: 0.78, works: ['steelworks', 'brickworks', 'quarry'], pace: 'core' }),
+  base({ id: 'trial-docks', name: 'Four Quays Test', biome: 'docks', season: 'summer', seed: 3062, length: 4400, twist: 0.4, elevation: 0.3, width: [3.4, 3.9], town: -1, farms: 0, puddles: 0.3, ditch: 0.3, coast: { side: 1, cliffs: 0.08 }, sites: 0.75, works: ['terminal', 'drydock', 'brickquay', 'ship'], pace: 'core' }),
 ];
 
 /** Is this one of the stages being tried out (no records, no ghosts kept)? */
@@ -164,6 +165,7 @@ export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
   'trial-expressway': [2, 1],
   'trial-harbor': [2, 1],
   'trial-steelworks': [2, 2],
+  'trial-docks': [2, 2],
 };
 
 /** The levels a spec gets when none are chosen: from the table for a fixed

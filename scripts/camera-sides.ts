@@ -17,7 +17,7 @@ const MODE = text('mode', 'chase') as CamMode;
 const SHOW = Number(text('show', '2'));
 const DT = 1 / 60;
 const only = text('stage', '');
-const list = only ? [only] : ['trial-steelworks', 'ironworks#1000', 'ironworks#32676', 'docks#1000', 'docks#16838'];
+const list = only ? [only] : ['trial-steelworks', 'trial-docks', 'ironworks#1000', 'ironworks#32676', 'docks#1000', 'docks#16838', 'docks#72271'];
 
 function build(id: string): Stage {
   const m = id.match(/^(\w+)#(\d+)$/);

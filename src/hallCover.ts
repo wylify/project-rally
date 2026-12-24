@@ -9,6 +9,7 @@ import type { SiteEnv } from './siteKit';
 import type { SiteScene } from './siteScene';
 import type { V } from './siteSkin';
 import type { Stage } from './stage';
+import { ROOFED } from './worksInlandShapes';
 import { spansOf } from './worksSpans';
 import { HALL_ROOF, HALL_WALL } from './yards';
 
@@ -23,6 +24,7 @@ export class HallCover {
     this.env = envOf(stage.biome);
     for (const s of stage.sites) {
       for (const b of s.buildings) if (b.lane || b.look !== 'ruin') this.boxes.push({ x: b.x, z: b.z, rot: b.rot, hw: b.w / 2 - 0.1, hd: b.d / 2 - 0.1, top: b.y + b.h });
+      for (const g of s.goods ?? []) if (ROOFED.has(g.k)) this.boxes.push({ x: g.x, z: g.z, rot: g.rot, hw: g.w / 2, hd: g.d / 2, top: g.y + g.h });
       // Passages under ground.
       for (const t of spansOf(s.works, s.buildings).tunnels) this.boxes.push({ x: t.x, z: t.z, rot: t.rot, hw: t.hw, hd: t.hl, top: t.y1 + 0.2 });
     }

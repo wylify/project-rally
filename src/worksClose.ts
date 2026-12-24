@@ -17,11 +17,14 @@ import { lift, padY, terraceHeights } from './worksGround';
 import type { Parts } from './worksGround';
 import { odds, pick } from './worksLay';
 import type { Lay, Pad, WorksKind } from './worksLay';
+import { setMarks } from './worksInland';
+import { circlesOf, partsOf } from './worksInlandShapes';
 import { dressPit } from './worksPitLay';
 import type { LaidPit } from './worksPitLay';
 import { wayTime } from './worksRoute';
 import type { Way } from './worksRoute';
 import { LANE, fill, stock } from './worksSpaces';
+import { harborSolids } from './worksHarborGoods';
 
 /** Seconds a way past the markers may save before it is shut. */
 const SAVES = 1.7;
@@ -136,6 +139,10 @@ function clearWay(L: Lay, way: Way, on: number[], H: number[]): void {
     if (!g.solid) return true;
     // (A crane over a yard stands on its two sides only.)
     if (g.k === 'gantry') return [-1, 1].every((u) => free({ ...g, ...toWorldAt(g, (u * g.w) / 2, 0), w: 1.2 }, 0, 0.2));
+    const own = harborSolids(g);
+    if (own) return own.every((q) => free({ ...g, ...toWorldAt(g, q.u, q.v), w: q.hw * 2, d: q.hd * 2 }, 0, 0.1));
+    const parts = partsOf(g);
+    if (parts) return parts.every((q) => free({ ...toWorldAt(g, q.x, q.z), rot: g.rot + (q.rot ?? 0), w: q.hw * 2, d: q.hd * 2, h: q.y1, y: g.y, p: g.p }, q.round ? 1 : 0, 0.1));
     return free(g, roundness(g.k));
   });
   L.props = L.props.filter((q) => q.kind === 'pipe' || q.kind === 'bridge' || free(q, roundness(q.kind)));
@@ -275,6 +282,8 @@ function sides(L: Lay, near: Near, H: number[], ports: { x: number; z: number }[
             what = a === b ? 'open' : b - a === 1 && port && Math.hypot(port.x - e.x, port.z - e.z) < 13 ? 'open' : 'divide';
           }
           if (p.closed && what === 'none') what = null;
+          // (The quay's edge sees to itself.)
+          if (what === 'none' && L.wets.some((o) => { const l = toLocal(o, e.x, e.z); return Math.abs(l.x) < o.hw && Math.abs(l.z) < o.hd; })) what = null;
         }
         if (what && run && run.what === what && run.q === q) run.t1 = t + half / n;
         else {
@@ -344,6 +353,8 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
 
   // ---- side buildings and yards against the free sides
   const free = sides(L, near, H, ports).filter((s) => s.what === 'none' && s.t1 - s.t0 > 9 && L.pads[s.p].a === L.pads[s.p].b);
+  // (What a kind is known by from afar stands first.)
+  if (k.marks) setMarks(L, k, free, (s, t) => { const m = along(s, t, 0); frame(m.x, m.z, s.h, s.p); }, r);
   for (const s of free) {
     if (r() > 0.35 + k.dense * 0.65) continue;
     let at = s.t0;
@@ -380,7 +391,7 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
   }
 
   // ---- goods along the walls, out of the way
-  const taken: { x: number; z: number; r: number }[] = [...L.props, ...L.goods].map((q) => ({ x: q.x, z: q.z, r: Math.hypot(q.w, q.d) / 2 }));
+  const taken: { x: number; z: number; r: number }[] = [...L.props.map((q) => ({ x: q.x, z: q.z, r: Math.hypot(q.w, q.d) / 2 })), ...L.goods.flatMap(circlesOf)];
   for (let i = 0; i < L.pads.length; i++) {
     const p = L.pads[i];
     if (p.closed || p.a !== p.b || p.space >= own) continue;
@@ -403,7 +414,7 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
       if (L.drops.some((e) => Math.hypot(e.x - drop.x, e.z - drop.z) < e.hd + R)) continue;
       taken.push({ ...m, r: R });
       if (r() < 0.2) L.things(pick(['pallets', 'barrels', 'boxes', 'crates', 'sacks'] as const, r()), 0, 0, 2 + Math.floor(r() * 4));
-      else if (!stock(L, odds([['crates', 2], ['pallets', 2], ['drums', 1], ['spools', 1], ['pipes', 1], ['coils', k.kind === 'steelworks' ? 3 : 0], ['slabpile', k.kind === 'steelworks' ? 3 : 0]] as [string, number][], r()), -w / 2, -d / 2, w / 2, d / 2, 2)) L.things('boxes', 0, 0, 3);
+      else if (!stock(L, odds(k.lean ?? [['crates', 2], ['pallets', 2], ['drums', 1], ['spools', 1], ['pipes', 1], ['coils', k.kind === 'steelworks' ? 3 : 0], ['slabpile', k.kind === 'steelworks' ? 3 : 0]] as [string, number][], r()), -w / 2, -d / 2, w / 2, d / 2, 2)) L.things('boxes', 0, 0, 3);
     }
   }
 
@@ -618,7 +629,7 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
       const q = L.at(u, v);
       const y = padY(L.pads[b.p], H, b.x, b.z);
       if (near.gap(q.x, q.z, y, 4.6).d < 2.6 || [...L.goods, ...L.props, ...L.machines, ...L.loose].some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 2.4 + ('w' in o ? Math.hypot(o.w, o.d) / 2 : 1))) continue;
-      L.machine(k.kind === 'steelworks' ? pick(['sparks', 'pour', 'press', 'sparks'] as const, r()) : pick(['press', 'fan', 'steam', 'sparks'] as const, r()), u, v, 2, 2, 3);
+      L.machine(k.work ? pick(k.work, r()) : k.kind === 'steelworks' || k.kind === 'drydock' ? pick(['sparks', 'pour', 'press', 'sparks'] as const, r()) : pick(['press', 'fan', 'steam', 'sparks'] as const, r()), u, v, 2, 2, 3);
       i++;
     }
   }
@@ -661,7 +672,11 @@ function takenIn(L: Lay, now: ReturnType<typeof lift>): void {
       const p = toLocal(b, x, z);
       if (Math.abs(p.x) < b.w / 2 + hw && Math.abs(p.z) < b.d / 2 + hd && y1 > b.y - (b.basement ?? 0) - 0.5 && y0 < b.y + b.h) taken.push({ x: p.x, z: p.z, rot: rot - b.rot, hw, hd, y0: y0 - b.y, y1: y1 - b.y });
     };
-    for (const g of now.goods) put(g.x, g.z, g.rot, g.w / 2, g.d / 2, g.y, g.y + g.h);
+    for (const g of now.goods) {
+      const parts = partsOf(g);
+      if (!parts) put(g.x, g.z, g.rot, g.w / 2, g.d / 2, g.y, g.y + g.h);
+      else for (const q of parts) { const c = toWorldAt(g, q.x, q.z); put(c.x, c.z, g.rot + (q.rot ?? 0), q.hw, q.hd, g.y + q.y0, g.y + q.y1); }
+    }
     for (const g of now.props) put(g.x, g.z, g.rot, g.w / 2, g.d / 2, g.y, g.y + g.h);
     for (const g of now.machines) if (g.kind !== 'crane') put(g.x, g.z, g.rot, Math.max(1.3, g.w / 2), Math.max(1.2, g.d / 2), g.y, g.y + g.h);
     for (const g of now.loose) put(g.x, g.z, g.rot, 0.7 * g.n, 0.9, g.y, g.y + 1.2);
@@ -765,32 +780,39 @@ export class Past {
   const from = new Int32Array(N).fill(-1);
   /** The sample of the way a node lies on, or -1. */
   const on = new Int32Array(N).fill(-1);
-  const heap: [number, number][] = [];
+  // (The queue: times and nodes side by side, without an object for each.)
+  const HV: number[] = [];
+  const HI: number[] = [];
   const push = (v: number, i: number) => {
-    heap.push([v, i]);
-    let k = heap.length - 1;
+    let k = HV.length;
+    HV.push(v);
+    HI.push(i);
     while (k > 0) {
       const p = (k - 1) >> 1;
-      if (heap[p][0] <= heap[k][0]) break;
-      [heap[p], heap[k]] = [heap[k], heap[p]];
+      if (HV[p] <= v) break;
+      HV[k] = HV[p];
+      HI[k] = HI[p];
       k = p;
     }
+    HV[k] = v;
+    HI[k] = i;
   };
-  const pop = (): [number, number] => {
-    const top = heap[0];
-    const last = heap.pop()!;
-    if (heap.length) {
-      heap[0] = last;
-      for (let k = 0; ; ) {
-        let c = 2 * k + 1;
-        if (c >= heap.length) break;
-        if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++;
-        if (heap[c][0] >= heap[k][0]) break;
-        [heap[c], heap[k]] = [heap[k], heap[c]];
-        k = c;
-      }
+  const drop = () => {
+    const [v, i] = [HV.pop()!, HI.pop()!];
+    const n = HV.length;
+    if (!n) return;
+    let k = 0;
+    for (;;) {
+      let c = 2 * k + 1;
+      if (c >= n) break;
+      if (c + 1 < n && HV[c + 1] < HV[c]) c++;
+      if (HV[c] >= v) break;
+      HV[k] = HV[c];
+      HI[k] = HI[c];
+      k = c;
     }
-    return top;
+    HV[k] = v;
+    HI[k] = i;
   };
   for (let i = 0; i < way.xs.length; i++) {
     const w = way.hw[i] + 1.2;
@@ -807,8 +829,10 @@ export class Past {
   }
   for (let q = 0; q < N; q++) if (on[q] >= 0) push(t[q], q);
   let best = { gain: most, a: -1, b: -1 };
-  while (heap.length) {
-    const [v, i] = pop();
+  const DIAG = Math.hypot(1, 1);
+  while (HV.length) {
+    const [v, i] = [HV[0], HI[0]];
+    drop();
     if (v > t[i]) continue;
     const c = C[i];
     const [cx, cz] = [c % nx, Math.floor(c / nx)];
@@ -825,7 +849,7 @@ export class Past {
           if ((steep[q] || steep[i]) && dy > -0.4) continue;
           // (Down only where the floor it is on ends.)
           if (dy < -0.6 && !this.ground && Math.abs(floors.at(x0 + ax * G, z0 + az * G, Y[i]) - Y[q]) > 0.3) continue;
-          const d = (Math.hypot(dx, dz) * G) / OFF + (on[i] >= 0 ? LOSS / 2 : 0) + (on[q] >= 0 ? LOSS / 2 : 0) + (dy < -1 ? 0.8 : 0);
+          const d = ((dx && dz ? DIAG : 1) * G) / OFF + (on[i] >= 0 ? LOSS / 2 : 0) + (on[q] >= 0 ? LOSS / 2 : 0) + (dy < -1 ? 0.8 : 0);
           const u = v + d;
           if (on[q] >= 0) {
             if (on[i] >= 0 && Math.abs(on[q] - on[i]) < 12) continue;
@@ -853,9 +877,20 @@ export class Past {
   const path: number[] = [best.b];
   for (let i = best.a; i >= 0; i = on[i] >= 0 ? -1 : from[i]) path.push(i);
   const P = path.map((i) => ({ x: x0 + (C[i] % nx) * G, z: z0 + Math.floor(C[i] / nx) * G, y: Y[i], on: on[i] }));
+  const grid = new Map<number, number[]>();
+  way.xs.forEach((x, i) => {
+    const q = Math.floor(x / 9) * 65536 + Math.floor(way.zs[i] / 9);
+    const l = grid.get(q);
+    if (l) l.push(i);
+    else grid.set(q, [i]);
+  });
   const edge = (x: number, z: number, y: number): number => {
+    // (Only asked whether it is within half a metre: the squares round about hold every sample that could be.)
     let d = Infinity;
-    for (let i = 0; i < way.xs.length; i++) if (Math.abs(ys[i] - y) < 2.2) d = Math.min(d, Math.hypot(way.xs[i] - x, way.zs[i] - z) - way.hw[i]);
+    const [cx, cz] = [Math.floor(x / 9), Math.floor(z / 9)];
+    for (let a = cx - 1; a <= cx + 1; a++)
+      for (let b = cz - 1; b <= cz + 1; b++)
+        for (const i of grid.get(a * 65536 + b) ?? NONE) if (Math.abs(ys[i] - y) < 2.2) d = Math.min(d, Math.hypot(way.xs[i] - x, way.zs[i] - z) - way.hw[i]);
     return d;
   };
   // The narrowest spot on it that lies off the marked way.

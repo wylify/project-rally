@@ -158,7 +158,7 @@ export function lift(s: Parts, H: readonly number[]): Lifted {
   const steps = s.steps.map((t): SiteStep => {
     const [a, b] = [t.pts[0], t.pts[t.pts.length - 1]];
     const [y0, y1] = [at(t.p, a[0], a[1]), at(t.p, b[0], b[1])];
-    return { pts: t.pts, kind: t.kind, ...(t.low ? { low: t.low } : {}), top: [t.top[0] + y0, t.top[1] + y1], foot: [t.foot[0] + y0, t.foot[1] + y1] };
+    return { pts: t.pts, kind: t.kind, ...(t.low ? { low: t.low } : {}), ...(t.quay ? { quay: t.quay } : {}), top: [t.top[0] + y0, t.top[1] + y1], foot: [t.foot[0] + y0, t.foot[1] + y1] };
   });
   // Between two terraces: the higher one's edge.
   for (const m of s.seams) {
@@ -419,7 +419,7 @@ export class SoftLand {
   cliff: Cliff | null = null;
   private readonly lowest: number;
 
-  constructor(private readonly claim: SiteRect, private readonly rects: readonly SiteRect[], land: (x: number, z: number) => number, lowest: number, private readonly relief: Relief | null = null) {
+  constructor(private readonly claim: SiteRect, private readonly rects: readonly SiteRect[], land: (x: number, z: number) => number, lowest: number, private readonly relief: Relief | null = null, private readonly quay: number | null = null) {
     this.lowest = lowest;
     const pts: [number, number, number][] = [];
     for (let u = -1; u <= 1; u += 0.2) for (let v = -1; v <= 1; v += 0.2) {
@@ -442,7 +442,7 @@ export class SoftLand {
     let most = 0;
     for (const [x, z, h] of pts) most = Math.max(most, Math.abs(h - this.level(x + claim.x, z + claim.z)));
     this.keep = Math.min(1, ROUGH / Math.max(0.1, most));
-    this.reach = clamp(most * (relief ? 9 : 6), relief ? 130 : 60, 340);
+    this.reach = quay !== null ? 170 : clamp(most * (relief ? 9 : 6), relief ? 130 : 60, 340);
   }
 
   /** The even ground of it at (x, z). */
@@ -455,6 +455,7 @@ export class SoftLand {
   /** As `share`, by the ground really built on: which of two works beside each other has the say. */
   near(x: number, z: number): number {
     let d = 60;
+    if (outside(this.claim, x, z) >= d) return 0;
     for (const r of this.rects) if ((x - r.x) ** 2 + (z - r.z) ** 2 < (r.hw + r.hd + d) ** 2) d = Math.min(d, outside(r, x, z));
     return 1 - smoothstep(0, 60, d);
   }
@@ -469,6 +470,8 @@ export class SoftLand {
     // (Never more than that, whatever is done to the land later: fitted to the road, climbs, peaks.)
     const rough = this.relief ? 0.8 : ROUGH;
     this.want = flat + clamp((h - flat) * this.keep, -rough, rough) + this.shift;
+    // (Land by a quay lies as low as that; what is lower already is the shore's.)
+    if (this.quay !== null) this.want = h < this.quay ? h : this.quay + Math.min(1.2, (h - this.quay) * 0.12);
     const k = this.cliff;
     if (k) {
       const [dx, dz] = [x - c.x, z - c.z];
@@ -486,6 +489,16 @@ export function softened(list: readonly (SoftLand | null)[], x: number, z: numbe
   let sum = 0;
   let k = 0;
   let most = 0;
+  // (Hardly anywhere have two of them a say.)
+  let one: SoftLand | null = null;
+  let had = 0;
+  let n = 0;
+  for (const s of list) {
+    const w = s ? s.share(x, z, h) : 0;
+    if (w > 0) (n++, (one = s), (had = w));
+  }
+  if (!n) return h;
+  if (n === 1) return h + (one!.want - h) * had;
   for (const s of list) {
     const w = s ? s.share(x, z, h) : 0;
     if (w <= 0) continue;

@@ -20,6 +20,7 @@ import { addSkins, drawSite, envOf } from './siteKit';
 import type { SiteEnv, SiteMesh } from './siteKit';
 import { blastFurnace, chimney, gasHolder } from './siteLandmarks';
 import { lampPools } from './sitePaving';
+import { firesOf, smokeOf } from './siteKitInland';
 import { drawBelts } from './sitePitMesh';
 import { Skin, shade } from './siteSkin';
 import type { LightAt, V } from './siteSkin';
@@ -32,6 +33,7 @@ import type { SiteGood } from './siteYard';
 import type { Stage } from './stage';
 import { WorksMesh, worksSample } from './siteWorksMesh';
 import { knock } from './knock';
+import { FAR_GOODS, floodOf } from './worksHarborGoods';
 
 /** Side of a patch (m), and how far its fine part is drawn. */
 const PATCH = 120;
@@ -129,6 +131,15 @@ class Drawer {
         const q = toLocal(b, p.x, p.z);
         if (Math.abs(q.x) < b.w / 2 && Math.abs(q.z) < b.d / 2) b.fires = [[q.x, 3, q.z + p.d / 2 + 1.5, 1.6], [q.x, 3, q.z - p.d / 2 - 1.5, 1.6], [q.x, p.h + 1.5, q.z, 1.2]];
       }
+    // (So do the pits and runners of a foundry.)
+    for (const g of s.goods ?? [])
+      for (const [x, y, z, k] of firesOf(g.k, g.d)) {
+        const w = toWorldAt(g, x, z);
+        for (const b of s.buildings) {
+          const q = toLocal(b, w.x, w.z);
+          if (Math.abs(q.x) < b.w / 2 && Math.abs(q.z) < b.d / 2) (b.fires ??= []).push([q.x, y, q.z, k]);
+        }
+      }
     this.mesh = new WorksMesh(s.works, s.buildings, env, { knock, from: { x: stage.xs[s.a], z: stage.zs[s.a] }, land: (x, z) => stage.groundAt(x, z) });
   }
 
@@ -149,7 +160,7 @@ class Drawer {
       else jobs.set(p, [f]);
     };
     for (const p of s.props) job(p.x, p.z, () => this.prop(p, smoke));
-    for (const g of s.goods ?? []) job(g.x, g.z, () => this.good(g));
+    for (const g of s.goods ?? []) job(g.x, g.z, () => (this.good(g), smoke.push(...smokeOf(g))));
     for (const p of this.patches.values()) {
       const list = jobs.get(p) ?? [];
       for (let i = 0; i < list.length; i += 14) mesh.later('goods', p.x, p.z, () => list.slice(i, i + 14).forEach((f) => f()), 1);
@@ -448,7 +459,7 @@ class Drawer {
     const f: Draw | undefined = GOODS[g.k];
     if (!f) return;
     // What stands low is only drawn from near.
-    const low = g.h < 2.8 && g.k !== 'wagon';
+    const low = g.h < 2.8 && g.k !== 'wagon' && !FAR_GOODS.has(g.k);
     const [sk, dec] = low ? [p.fine, p.fdec] : [p.sk, p.dec];
     this.at = g.y + 0.5;
     this.lit(g.x, g.z, sk, dec);
@@ -459,6 +470,11 @@ class Drawer {
     sk.light = dec.light = null;
     sk.at();
     dec.at();
+    // (Floodlights of cranes and check-ins.)
+    for (const [u, v, size, k] of floodOf(g)) {
+      const q = toWorldAt(g, u, v);
+      this.pool(q.x, g.y + 0.075, q.z, size, (this.env.wet ? 1.9 : 0.8) * k);
+    }
     if (g.k === 'mast') {
       const q = toWorldAt(g, 0, 3.4);
       // (Wet ground swallows light, pale dry concrete throws it back.)

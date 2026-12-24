@@ -69,7 +69,8 @@ for (const biome of text('land', '') ? [text('land', '')] : Object.keys(SITE_KIN
         // (Of a building the finest level only; no light, no smoke.)
         if (halls.has(o)) {
           const best = o.children.filter((c) => c.type === 'Group');
-          visit(best[best.length - 1]);
+          // (A ferry's deck and a passage of containers are drawn as goods.)
+          if (best.length) visit(best[best.length - 1]);
           return;
         }
         const mesh = o as THREE.Mesh;
@@ -111,6 +112,8 @@ for (const biome of text('land', '') ? [text('land', '')] : Object.keys(SITE_KIN
         for (let x = Math.min(...xs) + 0.7; x < Math.max(...xs); x += 2.7)
           for (let z = Math.min(...zs) + 0.7; z < Math.max(...zs); z += 2.7) {
             if (!insideOf(a.poly, x, z, -0.5)) continue;
+            // (A ferry's car deck is drawn with the ship: siteKitHarbor.ts.)
+            if (a.inside >= 0 && s.buildings.some((b) => b.id === a.inside && b.type === 'ferry')) continue;
             spots++;
             const y = areaY(a, x, z);
             // (Where the wheels run on another floor just over this one, that one counts.)

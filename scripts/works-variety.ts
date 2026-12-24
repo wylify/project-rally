@@ -101,7 +101,12 @@ stat('pace (km/h)', (o) => o.pace, 15);
 {
   const big = all.filter((o) => o.len > 800);
   const top = big.map((o) => Math.max(...wayTime(o.w.way, () => 0.85).v.slice(LEAD + 30, -LEAD - 30)) * 3.6);
-  report('fast somewhere', top.filter((v) => v > 105).length < big.length * 0.75 ? ['too few'] : [], `works over 800 m reach ${spread(top)} km/h; ${top.filter((v) => v > 105).length} of ${big.length} over 105`);
+  console.log(`     over 105 km/h, works over 800 m: ${[...new Set(big.map((o) => o.w.k.kind))].map((k) => `${k} ${big.filter((o, i) => o.w.k.kind === k && top[i] > 105).length} of ${big.filter((o) => o.w.k.kind === k).length}`).join(', ')}`);
+  for (const land of Object.keys(SITE_KINDS)) {
+    const own = big.map((o, i) => [o, top[i]] as const).filter(([o]) => o.stage.startsWith(land));
+    console.log(`     ${land}: ${own.filter(([, v]) => v > 105).length} of ${own.length} over 105; slower: ${own.filter(([, v]) => v <= 105).map(([o, v]) => `${o.w.k.kind} ${o.len} m ${v.toFixed(0)}`).join(', ')}`);
+  }
+  report('fast somewhere', top.filter((v) => v > 105).length < big.length * 0.75 ? [`too few: ${top.filter((v) => v > 105).length} of ${big.length}`] : [], `works over 800 m reach ${spread(top)} km/h; ${top.filter((v) => v > 105).length} of ${big.length} over 105`);
 }
 stat('under a roof (%)', (o) => o.indoors * 100, 40);
 const count = <T extends string>(v: T[]) => Object.entries(v.reduce((a, x) => ({ ...a, [x]: (a[x] ?? 0) + 1 }), {} as Record<string, number>)).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ');

@@ -10,7 +10,7 @@
 import { stream } from './noise';
 import { close } from './worksClose';
 import type { Closed } from './worksClose';
-import { KINDS } from './worksKinds';
+import { kindFor } from './worksInland';
 import { Lay, odds, overlap, pick } from './worksLay';
 import type { Call, Pad, WorksKind } from './worksLay';
 import { layPit, styleFor, wayWith } from './worksPitLay';
@@ -20,6 +20,8 @@ import type { Way } from './worksRoute';
 import { SPACES, fill } from './worksSpaces';
 import type { SiteRect } from './sites';
 import type { SiteKind } from './siteTypes';
+import { planHarbor } from './worksHarborPlan';
+import type { HarborPlace } from './worksHarborWater';
 
 /** Road outside the gates that still belongs to the works (m). */
 export const LEAD = 22;
@@ -38,6 +40,10 @@ export interface WorksBrief {
   others?: readonly (readonly string[])[];
   /** On hilly ground: many terraces, streets climbing from one to the next. */
   hills?: boolean;
+  /** At the water: metres from the way in to the shore (worksHarbor.ts). */
+  shore?: number;
+  /** With the inland landscape's own spaces (worksInland.ts). */
+  inland?: boolean;
 }
 
 /** How much of two works is the same spaces, 0 to 1. */
@@ -64,6 +70,8 @@ export interface Layout {
   score: number;
   /** A quarry's pit. */
   pit?: LaidPit;
+  /** The water of a works by the sea. */
+  harbor?: HarborPlace;
 }
 
 export interface Works extends Layout {
@@ -123,7 +131,7 @@ function wayIn(L: Lay, k: WorksKind): number {
     const [deep, half] = [20 + r() * 6, 17];
     L.claim(-half, 0, half, deep, -0.6, 40);
     L.pad(-half, 0, half, deep, kind);
-    const what = k.digs ? 'heap' : pick(['tank', 'chimney', 'house', 'tank'], r());
+    const what = k.digs ? 'heap' : pick(k.posts ?? ['tank', 'chimney', 'house', 'tank'], r());
     for (const s of [-1, 1]) fill(L, s * 6, 3, s * (half - 0.6), deep - 3, what);
     L.to(0, 1, 14, { hw: 4.2 }).to(0, deep - 1);
     L.exit(0, deep);
@@ -187,10 +195,10 @@ function quarry(k: WorksKind, seed: number, len: number, mirror: 1 | -1, q: numb
   const L = new Lay(r, k);
   let done = begin(L, k);
   /** One of the kind's own spaces, if one fits. */
-  const extra = () => {
+  const extra = (only?: string) => {
     const list = Object.entries(k.spaces);
     for (let t = 0; t < 6; t++) {
-      const name = odds(list, r());
+      const name = only ?? odds(list, r());
       const undo = L.mark_();
       const cur = { ...L.cur };
       L.s = (r() < 0.5 ? mirror : -mirror) as 1 | -1;
@@ -204,14 +212,16 @@ function quarry(k: WorksKind, seed: number, len: number, mirror: 1 | -1, q: numb
       L.cur = cur;
     }
   };
-  if (len > 760 && r() < 0.6) extra();
+  const haul = k.haul && len > 820;
+  if (haul) extra('haulRoad');
+  else if (len > 760 && r() < 0.6) extra();
   const late = len > 960 && r() < 0.5;
   const pitLen = Math.max(380, len - done - 40 - (late ? 70 : 0));
   const style = styleFor(pitLen, q);
   // (Up one hillside there is only so much way.)
   const pit = layPit(L, Math.floor(r() * 2 ** 30), style === 'hillside' ? Math.min(pitLen, 620 + r() * 330) : pitLen, r, style);
   if (!pit) return null;
-  if (late) extra();
+  if (late) extra(haul && !L.used.includes('haulRoad') ? 'haulRoad' : undefined);
   if (!freeOut(L) || !wayOut(L, k)) return null;
   const way = wayWith(L, pit);
   const { moves } = pit.plan;
@@ -262,7 +272,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
     // One flat-out stretch to a large works, two to a huge one.
     if (q.fast) {
       const had = L.used.filter((u) => SPACES[u]?.fast).length;
-      if (len < 660 || had >= (len > 1500 ? 2 : 1) || (had && left > len * 0.45)) return 0;
+      if (len < (k.marks ? 520 : 660) || had >= (len > 1500 ? 2 : 1) || (had && left > len * 0.45)) return 0;
       w *= had ? 2 : (4 + (done / len) * 6) * (hills ? 5 : 1);
     }
     // Nothing that takes far more way than is left.
@@ -396,12 +406,12 @@ const made = new Map<string, Works | null>();
 /** The works of a brief. The same brief always gives the same works; null where none was found (hardly ever). */
 export function planWorks(b: WorksBrief): Works | null {
   const others = b.others ?? [];
-  const key = `${b.kind} ${b.seed} ${Math.round(b.len)} ${b.mirror ? 1 : 0}${b.hills ? 'h' : ''} ${others.map((o) => o.join(' ')).join('|')}`;
+  const key = `${b.kind} ${b.seed} ${Math.round(b.len)} ${b.mirror ? 1 : 0}${b.hills ? 'h' : ''}${b.inland ? 'i' : ''}${b.shore ? `s${b.shore}` : ''} ${others.map((o) => o.join(' ')).join('|')}`;
   if (made.has(key)) return made.get(key)!;
-  const k = KINDS[b.kind];
+  const k = kindFor(b.kind, b.inland);
   if (!k) throw new Error(`No works of kind ${b.kind} yet`);
   const r = stream(b.seed, 0x77a1);
-  let levels = odds<Levels>(LEVELS[b.kind] ?? [['flat', 1]], r());
+  let levels = odds<Levels>(k.levels ?? LEVELS[b.kind] ?? [['flat', 1]], r());
   if (b.len < 420 && (levels === 'up' || levels === 'high') && r() < 0.6) levels = 'flat';
   if (levels === 'high' && b.len < 560) levels = 'up';
   const known = new Set(others.flat());
@@ -411,7 +421,10 @@ export function planWorks(b: WorksBrief): Works | null {
   const luck = b.len < 700 ? 3.4 : b.hills ? 1.4 : 0.8;
   // (Tries go on while the best one has too much of another works on the stage.)
   const sort = r();
-  if (k.digs)
+  const atSea = planHarbor(k, b, known, { begin, freeOut, wayOut });
+  if (atSea) best = atSea;
+  else if (atSea === null) best = null;
+  else if (k.digs)
     for (let i = 0; i < 40 && found < 2; i++) {
       // (Which kind it is, is settled first: else the easiest one to lay out would win. After many tries any will do.)
       const l = quarry(k, Math.floor(r() * 2 ** 31), b.len, b.mirror ? -1 : 1, i < 8 ? sort : 0);
@@ -431,7 +444,7 @@ export function planWorks(b: WorksBrief): Works | null {
   if (best) {
     const { L, way, pit } = best;
     let closed: Closed | null = null;
-    const core = [...L.pads.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.hw, hd: q.hd })), ...L.buildings.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.w / 2, hd: q.d / 2 })), ...(pit?.strips ?? [])];
+    const core = [...L.pads.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.hw, hd: q.hd })), ...L.buildings.map((q) => ({ x: q.x, z: q.z, rot: q.rot, hw: q.w / 2, hd: q.d / 2 })), ...(pit?.strips ?? []), ...(best.harbor ? [...best.harbor.wets, ...best.harbor.docks] : [])];
     out = {
       ...best,
       brief: b,

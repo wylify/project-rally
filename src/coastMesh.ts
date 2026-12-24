@@ -26,7 +26,7 @@ export function surfMaterial(opacity: number): THREE.ShaderMaterial {
  * Foam where the ground meets the sea, for z in [z0, z1]: a strip on the
  * waterline and a thinner breaking wave a little way out.
  */
-export function surfGeometry(coast: Coast, heightAt: (x: number, z: number) => number, z0: number, z1: number): THREE.BufferGeometry | null {
+export function surfGeometry(coast: Coast, heightAt: (x: number, z: number) => number, z0: number, z1: number, skip?: (x: number, z: number) => boolean): THREE.BufferGeometry | null {
   const STEP = 4;
   const edge: number[] = [];
   for (let z = z0; z <= z1 + 0.01; z += STEP) {
@@ -51,6 +51,8 @@ export function surfGeometry(coast: Coast, heightAt: (x: number, z: number) => n
     pos.push(a0, y, za, b0, y, zb, a1, y, za, b0, y, zb, b1, y, zb, a1, y, za);
   };
   for (let k = 0; k < edge.length - 1; k++) {
+    // (Not in a harbor's own water.)
+    if (skip?.(edge[k], z0 + k * STEP)) continue;
     band(k, -0.8, 2.2, SEA_LEVEL + 0.07);
     if (fbm((z0 + k * STEP) / 40, 6.6, 43, 2) > -0.05) band(k, 6, 7.3, SEA_LEVEL + 0.06);
   }
@@ -103,7 +105,7 @@ export function lighthouse(): { body: THREE.BufferGeometry; lamp: THREE.BufferGe
 }
 
 /** Boats at anchor or under sail off the shore between z0 and z1. */
-export function fleet(root: THREE.Object3D, coast: Coast, seed: number, z0: number, z1: number): void {
+export function fleet(root: THREE.Object3D, coast: Coast, seed: number, z0: number, z1: number, skip?: (x: number, z: number) => boolean): void {
   const rng = mulberry32(seed);
   const mat = retroMaterial({ side: THREE.DoubleSide });
   for (let z = z0 + rng() * 200; z < z1; z += 160 + rng() * 380) {
@@ -111,6 +113,7 @@ export function fleet(root: THREE.Object3D, coast: Coast, seed: number, z0: numb
     mesh.position.set(coast.shoreX(z) + coast.side * (35 + rng() * 160), SEA_LEVEL, z);
     mesh.rotation.y = rng() * Math.PI * 2;
     mesh.scale.setScalar(0.85 + rng() * 0.6);
+    if (skip?.(mesh.position.x, z)) continue;
     root.add(mesh);
   }
 }

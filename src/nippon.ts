@@ -25,7 +25,9 @@ import { GB } from './structures';
 import * as T from './textures';
 import { layoutPlot, toWorld } from './townKit';
 import { townSteps } from './townKitMesh';
-import { lanes, streetHouses } from './nipponLanes';
+import { streetHouses } from './nipponEnds';
+import { lanes } from './nipponLanes';
+import { atMouth, axisOf, onAxis, onStreet, WALK as STREET_WALK } from './sideStreets';
 import type { LaneHost } from './nipponLanes';
 import { paletteFor } from './structures';
 import type { TownHooks } from './townKitMesh';
@@ -309,17 +311,15 @@ class Scene {
   }
 
   /** WP-towns: alleys and back lanes round the plots, houses down the side streets (nipponLanes.ts). */
-  private townLanes(): void {
+  private *townLanes(): Generator<void, void, void> {
     const b = this.b;
     const host: LaneHost = {
       kit: { gb: this.gb, win: this.win, metal: this.gb, b, fam: 'japan', pal: paletteFor(b), night: this.night, road: this.road, ground: (x, z) => this.road.heightAt(x, z), halfNear: 4, rng: this.r },
       road: this.road,
-      covers: (x, z, m) => !!this.fabricIndex?.covers(x, z, m),
-      solidBox: (cx, cz, rot, hw, hd, y1) => this.solidBox(cx, cz, rot, hw, hd, y1),
-      solid: (x, z, r, h) => this.solid(x, z, r, h),
     };
-    lanes(host, this.ctx.fabric.plots);
-    streetHouses(host, this.ctx.fabric.streets);
+    yield* lanes(host, this.ctx.fabric.plots);
+    yield;
+    yield* streetHouses(host.kit, this.ctx.fabric.streets);
   }
 
   private solid(x: number, z: number, r: number, h: number): void {
@@ -422,7 +422,7 @@ class Scene {
     yield;
     this.fabricDressing();
     yield;
-    this.townLanes();
+    yield* this.townLanes();
     yield;
     yield* this.finish(a, e);
   }
@@ -670,6 +670,7 @@ class Scene {
       e: this.ctx.e,
       k: this.ctx.k,
       plots: this.ctx.fabric.plots,
+      streets: this.ctx.fabric.streets,
       gb: this.gb,
       win: this.win,
       group: this.group,
@@ -705,12 +706,8 @@ class Scene {
     if (road.distanceToRoad(x, z) < this.half(near < 0 ? i : near) + 1.2 || !this.level(x, z, i, 0.6)) return false;
     if (road.waterLevel !== null && road.heightAt(x, z) < road.waterLevel + 0.5) return false;
     for (const s of this.ctx.fabric.streets) {
-      const dx = s.x1 - s.x0;
-      const dz = s.z1 - s.z0;
-      const len = Math.hypot(dx, dz) || 1;
-      const along = ((x - s.x0) * dx + (z - s.z0) * dz) / len;
-      const off = Math.abs((x - s.x0) * dz - (z - s.z0) * dx) / len;
-      if (along > -4 && along < len && off < s.half + 0.4) return false;
+      if (!s.mouth || Math.hypot(s.x0 - x, s.z0 - z) > 120) continue;
+      if (onStreet(s, road, x, z, 0.2) || s.homes?.some((h) => Math.hypot(h.x - x, h.z - z) < Math.min(h.w, h.d) / 2 + 0.5)) return false;
     }
     for (const p of this.ctx.fabric.plots) {
       const c = Math.cos(p.rot);
@@ -741,11 +738,14 @@ class Scene {
     };
     for (const s of this.ctx.fabric.streets) {
       if (s.i < a || s.i >= e || crowded(s.i)) continue;
-      const len = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
-      const dx = (s.x1 - s.x0) / len;
-      const dz = (s.z1 - s.z0) / len;
-      // A corner of the mouth, clear of both roads.
-      const spot = [0, 1.5, 3, -1.5].flatMap((d) => [1, -1].map((n) => ({ x: s.x0 + dx * d - dz * n * (s.half + 0.9), z: s.z0 + dz * d + dx * n * (s.half + 0.9) }))).find((q) => this.mirrorFits(q.x, q.z, s.i));
+      if (!s.mouth) continue;
+      // Behind the pavement of one of its corners.
+      const m = s.mouth;
+      const q0 = axisOf(s);
+      const spot = [0, 1.5, 3, 4.5, 6].flatMap((d) => [1, -1].flatMap((n) => [2.2, 3, 4, 5.5].map((w) => ({ ...onAxis(q0, m.full - d, n * (s.half + w)), n })))).find((q) => {
+        const f = atMouth(road, s.i, q0, m, q.x, q.z).f;
+        return f > STREET_WALK + 0.25 && f < STREET_WALK + 1.6 && this.mirrorFits(q.x, q.z, s.i);
+      });
       if (spot) put(spot.x, spot.z, s.i, true);
     }
     for (let i = a + 6; i < e - 6; i += 6) {
@@ -877,16 +877,17 @@ class Scene {
     const lit = material('nippon-lit', () => retroMaterial({ side: THREE.DoubleSide, atlas }));
     const win = material(this.night ? 'nippon-win-night' : 'nippon-win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: this.night ? 1.6 : 1.9 }));
     const meshes = new Map<GB, THREE.Mesh>();
-    const add = (g: GB, m: THREE.Material) => {
-      const geometry = g.geometry();
+    const add = function* (g: GB, m: THREE.Material): Generator<void, void, void> {
+      const geometry = yield* g.geometrySteps();
       if (!geometry) return;
       const mesh = new THREE.Mesh(geometry, m);
       meshes.set(g, mesh);
       group.add(mesh);
     };
-    add(this.gb, lit);
+    yield* add(this.gb, lit);
     yield;
-    add(this.win, win);
+    yield* add(this.win, win);
+    yield;
     this.loose.register(group, meshes, (x, z) => this.road.heightAt(x, z));
     yield;
     // Trees: one instanced draw for the stretch, however many kinds. LOW plants every other one, but all the garden's.

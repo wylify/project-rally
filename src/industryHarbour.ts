@@ -41,6 +41,8 @@ export function harbour(k: Kit, fx: Fx, ctx: StretchCtx, road: SetRoad, owners: 
     const gap = (coast.shoreX(z) - road.xs[i]) * coast.side;
     if (gap < 16 || gap > 260 || density(i) < 0.2) continue;
     const cell = Math.floor(z / CELL);
+    // (A harbor works has a quay of its own.)
+    if ([0, 0.5, 1].some((t) => road.harborAt?.(coast.shoreX((cell + t) * CELL), (cell + t) * CELL, 45))) continue;
     if (seen.has(cell)) continue;
     const owner = owners.get(cell);
     if (owner !== undefined && owner !== ctx.k) continue;

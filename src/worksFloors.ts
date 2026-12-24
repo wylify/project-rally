@@ -156,6 +156,7 @@ const OWN: Record<FloorKind, Surface> = {
   grating: S('steel grating', 0.9, 0.014, 0.14, 0.8, 0.018),
   cobbles: S('cobbles', 0.9, 0.016, 0.16, 0.8, 0.02),
   tarmac: S('tarmac', 1.02, 0.012, 0.14, 0.78, 0.008),
+  grass: S('grass', 0.62, 0.045, 0.2, 0.86, 0.04),
 };
 
 /** Floors that let the wheels dig in and throw dust. */

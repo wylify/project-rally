@@ -101,6 +101,33 @@ export interface WorksKind {
   fence: ('panels' | 'brick' | 'sheet' | 'mesh')[];
   /** Digs into the land: big steps in level are meant. */
   digs?: boolean;
+  // ---- the inland kinds' own (worksInland.ts); left out: as ever
+  /** Odds for how many floors it uses. */
+  levels?: ['flat' | 'up' | 'under' | 'high', number][];
+  /** What stands either side of the way in, what leans on its walls, what has to be driven round in its halls. */
+  posts?: string[];
+  lean?: [string, number][];
+  stands?: string[];
+  /** Machines at work in its halls. */
+  work?: SiteMachine['kind'][];
+  /** Which names it may bear over its gate (siteArt.ts). */
+  names?: number[];
+  /** Colour laid over its open ground, 1 as it is. */
+  wash?: [number, number, number];
+  /** A quarry with a haul road to go flat out on. */
+  haul?: boolean;
+  /** Big things seen from afar, first ones first. */
+  marks?: Mark[];
+}
+
+/** A big thing beside the works that tells from afar what it is: goods or a filling, how much ground it takes, how high. */
+export interface Mark {
+  k: string;
+  w: [number, number];
+  d: [number, number];
+  h: [number, number];
+  floor?: FloorKind;
+  odds?: number;
 }
 
 export type Rng = () => number;
@@ -111,7 +138,7 @@ export function odds<T>(list: readonly (readonly [T, number])[], q: number): T {
   return list[list.length - 1][0];
 }
 
-const LISTS = ['pts', 'pads', 'claims', 'floors', 'buildings', 'props', 'goods', 'markers', 'steps', 'loose', 'machines', 'spirals', 'calls', 'ties', 'digs', 'used', 'jumps', 'drops'] as const;
+const LISTS = ['pts', 'pads', 'claims', 'floors', 'buildings', 'props', 'goods', 'markers', 'steps', 'loose', 'machines', 'spirals', 'calls', 'ties', 'digs', 'used', 'jumps', 'drops', 'wets', 'docks'] as const;
 
 export class Lay {
   pts: (WayPt & { p: number })[] = [];
@@ -136,6 +163,11 @@ export class Lay {
   jumps: number[] = [];
   /** Where a car comes down: kept clear. */
   drops: SiteRect[] = [];
+  /** Water of a harbor's own, and docks pumped dry (worksHarbor.ts). */
+  wets: SiteRect[] = [];
+  docks: SiteRect[] = [];
+  /** The whole front: its middle on the quay's edge. */
+  quay: SiteRect | null = null;
   terraces = 1;
   /** How one comes in (worksPlan.ts `wayIn`). */
   gates = 'yard';
@@ -173,11 +205,17 @@ export class Lay {
     return this.used.length - 1;
   }
 
+  /** Sine and cosine of the heading last asked for: asked thousands of times for the same one. */
+  private turned = NaN;
+  private sin = 0;
+  private cos = 1;
+
   /** (u right, v ahead) of the space's way in, in the works' frame. */
   at(u: number, v: number): { x: number; z: number } {
     const { x, z, h } = this.cur;
     u *= this.s;
-    const [s, c] = [Math.sin(h), Math.cos(h)];
+    if (h !== this.turned) (this.turned = h), (this.sin = Math.sin(h)), (this.cos = Math.cos(h));
+    const { sin: s, cos: c } = this;
     return { x: x - c * u + s * v, z: z + s * u + c * v };
   }
 
@@ -374,7 +412,7 @@ export class Lay {
 }
 
 /** Markers that stop a car. */
-export const HARD = new Set<SiteMarker['kind']>(['concrete', 'rail', 'tires', 'berm']);
+export const HARD = new Set<SiteMarker['kind']>(['concrete', 'rail', 'tires', 'berm', 'chain', 'kerb']);
 
 /** A slope eased in and out, as [share of the way, share of the height]. */
 export const EASE: [number, number][] = [[0, 0], [0.1, 0.035], [0.22, 0.14], [0.78, 0.86], [0.9, 0.965], [1, 1]];

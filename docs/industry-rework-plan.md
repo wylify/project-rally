@@ -2,7 +2,10 @@
 
 Rust Yards (`ironworks`) and Docklands (`docks`) get factories that are **generated**, each one different, instead of one
 steelworks repeated. v1 (faults, building kit, first steelworks) is done and on dev in 0.28.0-alpha15; it is kept at the
-end. Nothing of 0.28 ships before this is done. **Status (2026-12-23): F1, G1, K1, J1 on dev in 0.28.0-alpha17. T1 and V1 merged into `industry/works` and checked together, not on dev yet. Next: H1 and I2 side by side, then E1.**
+end. Nothing of 0.28 ships before this is done. **Status (2026-12-24): F1, G1, K1, J1 on dev in 0.28.0-alpha17. T1 and V1 on dev in 0.28.0-alpha18. H1, I2 and V2 merged and checked together in `industry/works`, not on dev yet; E1 is next.**
+Left open by them: a car thrown hard at the dry dock's ramp side can end on its side (2 of about 290), a pillar passes the
+camera in reverse at Rust Yards 32676, a few long harbor works have alike routes, endless may still place people at the foot
+of a cliff, and the land behind the harbor is mostly bare grass.
 
 ## What the user found in alpha15, with causes
 
