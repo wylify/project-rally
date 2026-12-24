@@ -668,6 +668,9 @@ const ROOM_EASE = 7;
 /** How far past the length asked for the last hand-made site may carry a stage (m). */
 const SITE_LATE = 330;
 
+/** Spectators further below the road than this (m) are taken away. */
+const LOST_BELOW = 8;
+
 export class Stage implements Track {
   readonly biome: Biome;
   readonly spec: TrackSpec;
@@ -881,6 +884,7 @@ export class Stage implements Track {
     this.placeMud();
     this.notes.sort((a, c) => a.index - c.index);
     this.wearRoad();
+    this.callUpLost();
   }
 
   /** The part of the road up on a deck, in a layer of its own over the ground (route stages). */
@@ -1719,6 +1723,9 @@ export class Stage implements Track {
     return !!this.yards && this.yards.rails.length > 0 && onRails(this.yards.rails, x, z, 1);
   }
 
+  /** Spectators to take away again, by place (see `callUpLost`). */
+  private lost = new Set<string>();
+
   /** A group of spectators behind a tape line, on one side of index `i`. */
   private crowd(i: number, side: number, count: number, rng: () => number, hw = ROAD_HALF): void {
     const n = this.length;
@@ -1758,7 +1765,21 @@ export class Stage implements Track {
       const rot = Math.atan2(this.xs[j] - x, this.zs[j] - z) + (rng() - 0.5) * 0.8;
       this.props.push({ kind: 'spectator', x, z, rot, seed: Math.floor(rng() * 1e6) });
       this.addObstacle({ x, z, r: 0.3, kind: 'person', scale: 1 });
+      const near = this.nearestIndex(x, z);
+      if (this.heightAt(x, z) < this.ys[near < 0 ? j : near] - LOST_BELOW) this.lost.add(`${x},${z}`);
     }
+  }
+
+  /**
+   * Takes away the spectators at the foot of a cliff, out of sight of the road. Only once all else stands:
+   * trees and rocks are scattered round them, and would all land elsewhere.
+   */
+  private callUpLost(): void {
+    if (!this.lost.size) return;
+    const gone = (o: Obstacle) => o.kind === 'person' && this.lost.has(`${o.x},${o.z}`);
+    this.props = this.props.filter((p) => p.kind !== 'spectator' || !this.lost.has(`${p.x},${p.z}`));
+    this.obstacles = this.obstacles.filter((o) => !gone(o));
+    for (const [k, list] of this.obsGrid) if (list.some(gone)) this.obsGrid.set(k, list.filter((o) => !gone(o)));
   }
 
   /** Fit ground by `rule`, seen from sample j and from whichever stretch of road is nearest. */
