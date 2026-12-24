@@ -6,7 +6,7 @@ import { toWorldAt } from './sites';
 import type { Works } from './worksPlan';
 import type { FloorKind } from './siteTypes';
 
-const FLOOR: Record<FloorKind, string> = { slab: '#b9b7b0', polished: '#d3d6d6', broken: '#a39c90', gravel: '#c2b28f', cinder: '#857c78', dirt: '#a98d68', sand: '#dcc68f', coal: '#5e5b5b', plate: '#8fa3ae', grating: '#9fb0b4', cobbles: '#a89484', tarmac: '#8c8f94' };
+const FLOOR: Record<FloorKind, string> = { slab: '#b9b7b0', polished: '#d3d6d6', broken: '#a39c90', gravel: '#c2b28f', cinder: '#857c78', dirt: '#a98d68', sand: '#dcc68f', coal: '#5e5b5b', plate: '#8fa3ae', grating: '#9fb0b4', cobbles: '#a89484', tarmac: '#8c8f94', grass: '#8fae6a' };
 const LOOK: Record<string, string> = { brick: '#a4553f', steel: '#5f7886', concrete: '#8a8a86', modern: '#e8ecee', ruin: '#7d6350' };
 
 /** The works as an SVG group `size` units wide and high, with its name and numbers under it. */

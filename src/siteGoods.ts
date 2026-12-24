@@ -4,6 +4,7 @@
 // Small stores (coils, drums, crates, weeds...) are the buildings' own (siteInside.ts).
 
 import { DRAW, HOT, heap } from './siteInside';
+import { INLAND_GOODS } from './siteKitInland';
 import type { Draw } from './siteInside';
 import { HARBOR_GOODS } from './siteKitHarbor';
 import { gantry, gasHolder, silos } from './siteLandmarks';
@@ -415,6 +416,6 @@ const OWN: Record<string, Draw> = {
 };
 
 /** How each good is drawn. */
-export const GOODS: Record<string, Draw> = { ...DRAW, ...OWN, ...HARBOR_GOODS };
+export const GOODS: Record<string, Draw> = { ...DRAW, ...OWN, ...HARBOR_GOODS, ...INLAND_GOODS };
 /** The outdoor stock of slabs, for the road side's own piles. */
 export { slabs as slabStack };

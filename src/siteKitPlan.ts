@@ -767,7 +767,7 @@ function insideItems(p: SitePlan, r: Rng): void {
   // Lamps under the trusses, in rows, over whatever is below.
   if (b.look !== 'ruin') {
     const rows = Math.max(1, Math.round(p.P / 11));
-    for (let i = 0; i + 1 < p.ts.length; i += p.ts.length > 9 ? 2 : 1)
+    for (let i = 0; i + 1 < p.ts.length; i += (p.ts.length > 9 ? 2 : 1) + (b.dim ? 2 : 0))
       for (let q = 0; q < rows; q++) {
         const s = -p.P / 2 + (p.P * (q + 0.5)) / rows;
         const y = Math.min(b.h - 0.9, 9.5);

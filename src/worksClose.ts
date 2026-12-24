@@ -17,6 +17,8 @@ import { lift, padY, terraceHeights } from './worksGround';
 import type { Parts } from './worksGround';
 import { odds, pick } from './worksLay';
 import type { Lay, Pad, WorksKind } from './worksLay';
+import { setMarks } from './worksInland';
+import { circlesOf, partsOf } from './worksInlandShapes';
 import { dressPit } from './worksPitLay';
 import type { LaidPit } from './worksPitLay';
 import { wayTime } from './worksRoute';
@@ -139,6 +141,8 @@ function clearWay(L: Lay, way: Way, on: number[], H: number[]): void {
     if (g.k === 'gantry') return [-1, 1].every((u) => free({ ...g, ...toWorldAt(g, (u * g.w) / 2, 0), w: 1.2 }, 0, 0.2));
     const own = harborSolids(g);
     if (own) return own.every((q) => free({ ...g, ...toWorldAt(g, q.u, q.v), w: q.hw * 2, d: q.hd * 2 }, 0, 0.1));
+    const parts = partsOf(g);
+    if (parts) return parts.every((q) => free({ ...toWorldAt(g, q.x, q.z), rot: g.rot + (q.rot ?? 0), w: q.hw * 2, d: q.hd * 2, h: q.y1, y: g.y, p: g.p }, q.round ? 1 : 0, 0.1));
     return free(g, roundness(g.k));
   });
   L.props = L.props.filter((q) => q.kind === 'pipe' || q.kind === 'bridge' || free(q, roundness(q.kind)));
@@ -349,6 +353,8 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
 
   // ---- side buildings and yards against the free sides
   const free = sides(L, near, H, ports).filter((s) => s.what === 'none' && s.t1 - s.t0 > 9 && L.pads[s.p].a === L.pads[s.p].b);
+  // (What a kind is known by from afar stands first.)
+  if (k.marks) setMarks(L, k, free, (s, t) => { const m = along(s, t, 0); frame(m.x, m.z, s.h, s.p); }, r);
   for (const s of free) {
     if (r() > 0.35 + k.dense * 0.65) continue;
     let at = s.t0;
@@ -385,7 +391,7 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
   }
 
   // ---- goods along the walls, out of the way
-  const taken: { x: number; z: number; r: number }[] = [...L.props, ...L.goods].map((q) => ({ x: q.x, z: q.z, r: Math.hypot(q.w, q.d) / 2 }));
+  const taken: { x: number; z: number; r: number }[] = [...L.props.map((q) => ({ x: q.x, z: q.z, r: Math.hypot(q.w, q.d) / 2 })), ...L.goods.flatMap(circlesOf)];
   for (let i = 0; i < L.pads.length; i++) {
     const p = L.pads[i];
     if (p.closed || p.a !== p.b || p.space >= own) continue;
@@ -408,7 +414,7 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
       if (L.drops.some((e) => Math.hypot(e.x - drop.x, e.z - drop.z) < e.hd + R)) continue;
       taken.push({ ...m, r: R });
       if (r() < 0.2) L.things(pick(['pallets', 'barrels', 'boxes', 'crates', 'sacks'] as const, r()), 0, 0, 2 + Math.floor(r() * 4));
-      else if (!stock(L, odds([['crates', 2], ['pallets', 2], ['drums', 1], ['spools', 1], ['pipes', 1], ['coils', k.kind === 'steelworks' ? 3 : 0], ['slabpile', k.kind === 'steelworks' ? 3 : 0]] as [string, number][], r()), -w / 2, -d / 2, w / 2, d / 2, 2)) L.things('boxes', 0, 0, 3);
+      else if (!stock(L, odds(k.lean ?? [['crates', 2], ['pallets', 2], ['drums', 1], ['spools', 1], ['pipes', 1], ['coils', k.kind === 'steelworks' ? 3 : 0], ['slabpile', k.kind === 'steelworks' ? 3 : 0]] as [string, number][], r()), -w / 2, -d / 2, w / 2, d / 2, 2)) L.things('boxes', 0, 0, 3);
     }
   }
 
@@ -623,7 +629,7 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
       const q = L.at(u, v);
       const y = padY(L.pads[b.p], H, b.x, b.z);
       if (near.gap(q.x, q.z, y, 4.6).d < 2.6 || [...L.goods, ...L.props, ...L.machines, ...L.loose].some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 2.4 + ('w' in o ? Math.hypot(o.w, o.d) / 2 : 1))) continue;
-      L.machine(k.kind === 'steelworks' || k.kind === 'drydock' ? pick(['sparks', 'pour', 'press', 'sparks'] as const, r()) : pick(['press', 'fan', 'steam', 'sparks'] as const, r()), u, v, 2, 2, 3);
+      L.machine(k.work ? pick(k.work, r()) : k.kind === 'steelworks' || k.kind === 'drydock' ? pick(['sparks', 'pour', 'press', 'sparks'] as const, r()) : pick(['press', 'fan', 'steam', 'sparks'] as const, r()), u, v, 2, 2, 3);
       i++;
     }
   }
@@ -666,7 +672,11 @@ function takenIn(L: Lay, now: ReturnType<typeof lift>): void {
       const p = toLocal(b, x, z);
       if (Math.abs(p.x) < b.w / 2 + hw && Math.abs(p.z) < b.d / 2 + hd && y1 > b.y - (b.basement ?? 0) - 0.5 && y0 < b.y + b.h) taken.push({ x: p.x, z: p.z, rot: rot - b.rot, hw, hd, y0: y0 - b.y, y1: y1 - b.y });
     };
-    for (const g of now.goods) put(g.x, g.z, g.rot, g.w / 2, g.d / 2, g.y, g.y + g.h);
+    for (const g of now.goods) {
+      const parts = partsOf(g);
+      if (!parts) put(g.x, g.z, g.rot, g.w / 2, g.d / 2, g.y, g.y + g.h);
+      else for (const q of parts) { const c = toWorldAt(g, q.x, q.z); put(c.x, c.z, g.rot + (q.rot ?? 0), q.hw, q.hd, g.y + q.y0, g.y + q.y1); }
+    }
     for (const g of now.props) put(g.x, g.z, g.rot, g.w / 2, g.d / 2, g.y, g.y + g.h);
     for (const g of now.machines) if (g.kind !== 'crane') put(g.x, g.z, g.rot, Math.max(1.3, g.w / 2), Math.max(1.2, g.d / 2), g.y, g.y + g.h);
     for (const g of now.loose) put(g.x, g.z, g.rot, 0.7 * g.n, 0.9, g.y, g.y + 1.2);

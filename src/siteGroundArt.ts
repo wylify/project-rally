@@ -10,7 +10,7 @@ import type { FloorKind } from './siteTypes';
 export const FLOOR_KINDS: FloorKind[] = ['slab', 'polished', 'broken', 'gravel', 'cinder', 'dirt', 'sand', 'coal', 'plate', 'grating', 'cobbles', 'tarmac'];
 /** Layers past the floor kinds: boards of old mills, white tiles of a fish hall, snow, grass. */
 export const MORE = { WOOD: 12, TILES: 13, SNOW: 14, GRASS: 15 } as const;
-export const layerOf = (k: FloorKind): number => FLOOR_KINDS.indexOf(k);
+export const layerOf = (k: FloorKind): number => (k === 'grass' ? MORE.GRASS : FLOOR_KINDS.indexOf(k));
 const LAYERS = 16;
 /** Metres one repeat of each layer covers. */
 export const FLOOR_SIZE = [5, 6, 5, 3.4, 3.6, 4.4, 5, 3.4, 4, 2.4, 3, 6, 3, 2.4, 5, 3.6];

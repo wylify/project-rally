@@ -282,6 +282,7 @@ export class WorksMesh {
     const g = new Ground();
     // (Ground named as inside something that draws no floors lies here like any other.)
     const open = w.areas.some((a) => a.inside >= 0 && !this.floors(a.inside)) ? { ...w, areas: w.areas.map((a) => (a.inside >= 0 && !this.floors(a.inside) ? { ...a, inside: -1 } : a)) } : w;
+    g.wash = w.style.wash ?? null;
     drawAreas(g, open, w.style.seed, { only, lightAt: this.under });
     for (const m of g.meshes(this.env)) (m.renderOrder ? p.near : p.far).add(m);
     p.triangles += g.triangles;

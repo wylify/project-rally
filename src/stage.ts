@@ -50,7 +50,7 @@ import { cameraClear, planKit } from './cityKit';
 import type { CityPlan } from './cityBlocks';
 import { Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
 import type { DeckLayer } from './expressway';
-import { OPEN, SITE_KINDS, boundsOf, fromSite, layOn, outside, overAt, placeSite, planSite, scheduleSites, settleSite, shiftSite, siteAt, toLocal, toWorldAt } from './sites';
+import { OPEN, SITE_KINDS, spareKind, boundsOf, fromSite, layOn, outside, overAt, placeSite, planSite, scheduleSites, settleSite, shiftSite, siteAt, toLocal, toWorldAt } from './sites';
 import type { SiteOptions, SitePlan, SiteRect, SiteSchedule } from './sites';
 import { postColliders, siteColliders } from './siteSolids';
 import { spansOf } from './worksSpans';
@@ -1033,13 +1033,15 @@ export class Stage implements Track {
   /** A rock face behind some of the works, where no road is in its way. */
   private raiseCliff(s: SitePlan): void {
     const r = stream(s.seed, 0x4e14);
-    if (s.pit || s.harbor || !s.soft || (this.schedule?.hilly ?? 0) < 0.22 || r() > (s.hills ? 0.62 : 0.4)) return;
+    // (Inland there is rock behind most of them, and close; but for those that lie on the flat.)
+    const near = this.biome.id === 'ironworks' && s.kind !== 'railyard' && s.kind !== 'modern';
+    if (s.pit || s.harbor || !s.soft || (this.schedule?.hilly ?? 0) < 0.22 || r() > (near ? 0.92 : s.hills ? 0.62 : 0.4)) return;
     const c = s.claim;
     let best: Cliff | null = null;
     let most = 0;
     for (let t = 0; t < 12; t++) {
       const a = r() * Math.PI * 2;
-      const [ux, uz, h, half, gap] = [Math.sin(a), Math.cos(a), 15 + r() * 17, 85 + r() * 80, 12 + r() * 14];
+      const [ux, uz, h, half, gap] = [Math.sin(a), Math.cos(a), 15 + r() * 17, 85 + r() * 80, near ? 6 + r() * 9 : 12 + r() * 14];
       // How far the works reaches that way, in lanes across it.
       const D = 10;
       const n = Math.ceil(half / D);
@@ -2236,7 +2238,7 @@ export class Stage implements Track {
       const { o } = plan!.sites[nextSite];
       let { kind } = plan!.sites[nextSite];
       // (One between them found no room: two of a kind would follow each other.)
-      if (!spec.works && this.sites.at(-1)?.kind === kind) kind = SITE_KINDS[this.biome.id].map(([k]) => k).find((k) => k !== kind && k !== 'quarry' && k !== plan!.sites[nextSite + 1]?.kind) ?? kind;
+      if (!spec.works && this.sites.at(-1)?.kind === kind) kind = spareKind(this.biome.id, o.seed, (k) => k === kind || k === plan!.sites[nextSite + 1]?.kind) ?? kind;
       // (At the water only where there is a shore, and the road brought alongside it.)
       if (HARBOR.has(kind)) {
         if (coast && onShore() && !reversed) return layAtShore(kind, o);

@@ -20,6 +20,7 @@ import { addSkins, drawSite, envOf } from './siteKit';
 import type { SiteEnv, SiteMesh } from './siteKit';
 import { blastFurnace, chimney, gasHolder } from './siteLandmarks';
 import { lampPools } from './sitePaving';
+import { firesOf, smokeOf } from './siteKitInland';
 import { drawBelts } from './sitePitMesh';
 import { Skin, shade } from './siteSkin';
 import type { LightAt, V } from './siteSkin';
@@ -130,6 +131,15 @@ class Drawer {
         const q = toLocal(b, p.x, p.z);
         if (Math.abs(q.x) < b.w / 2 && Math.abs(q.z) < b.d / 2) b.fires = [[q.x, 3, q.z + p.d / 2 + 1.5, 1.6], [q.x, 3, q.z - p.d / 2 - 1.5, 1.6], [q.x, p.h + 1.5, q.z, 1.2]];
       }
+    // (So do the pits and runners of a foundry.)
+    for (const g of s.goods ?? [])
+      for (const [x, y, z, k] of firesOf(g.k, g.d)) {
+        const w = toWorldAt(g, x, z);
+        for (const b of s.buildings) {
+          const q = toLocal(b, w.x, w.z);
+          if (Math.abs(q.x) < b.w / 2 && Math.abs(q.z) < b.d / 2) (b.fires ??= []).push([q.x, y, q.z, k]);
+        }
+      }
     this.mesh = new WorksMesh(s.works, s.buildings, env, { knock, from: { x: stage.xs[s.a], z: stage.zs[s.a] }, land: (x, z) => stage.groundAt(x, z) });
   }
 
@@ -150,7 +160,7 @@ class Drawer {
       else jobs.set(p, [f]);
     };
     for (const p of s.props) job(p.x, p.z, () => this.prop(p, smoke));
-    for (const g of s.goods ?? []) job(g.x, g.z, () => this.good(g));
+    for (const g of s.goods ?? []) job(g.x, g.z, () => (this.good(g), smoke.push(...smokeOf(g))));
     for (const p of this.patches.values()) {
       const list = jobs.get(p) ?? [];
       for (let i = 0; i < list.length; i += 14) mesh.later('goods', p.x, p.z, () => list.slice(i, i + 14).forEach((f) => f()), 1);

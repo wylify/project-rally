@@ -165,6 +165,7 @@ export function dress(s: Style, b: SiteBuilding, r: Rng): void {
       break;
     default:
   }
+  if (b.dim) [s.glass, s.lights] = ['none', 'high'];
 }
 
 // ------------------------------------------------------------------ what is set up inside
