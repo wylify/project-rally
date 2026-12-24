@@ -41,12 +41,12 @@ export const HARBOR_KINDS: Partial<Record<SiteKind, WorksKind>> = {
   // Old stores of brick, cobbles, hoists, boats: tight.
   brickquay: {
     kind: 'brickquay', name: 'OLD QUAY',
-    spaces: { storeLane: 4, throughStore: 5, throughGap: 2.4, waterfront: 5, canalBridge: 2.4, archway: 1.6, columnHall: 1.2, mezzanine: 1.8, dockHall: 1.2, pierRun: 3.4, basinRound: 4, quayRun: 4 },
-    hall: { looks: [['brick', 1]], roofs: [['gable', 5], ['flat', 1]], h: [12, 17], floor: [['cobbles', 2], ['slab', 2], ['broken', 1]], care: [0.5, 0.9], working: 0.5, types: [['quaystore', 1]] },
+    spaces: { storeLane: 4, throughStore: 5, throughGap: 2.4, waterfront: 5, canalBridge: 2.4, archway: 1.6, columnHall: 1.2, mezzanine: 1.8, dockHall: 0.9, pierRun: 3.4, basinRound: 4, quayRun: 4 },
+    hall: { looks: [['brick', 1]], roofs: [['gable', 5], ['flat', 1]], h: [12, 17], floor: [['cobbles', 2], ['slab', 2], ['broken', 1]], care: [0.5, 0.9], working: 0.5, types: [['quaystore', 4], ['warehouse', 1]] },
     yard: [['cobbles', 1]],
     fill: [['house', 6], ['crates', 2], ['drums', 2], ['pallets', 1.4]],
     strew: [['crates', 4], ['drums', 3], ['spools', 2], ['pallets', 2], ['car', 0.8]],
-    hard: ['concrete', 'tires'], soft: ['cones', 'tape'],
+    hard: ['concrete', 'tires', 'rail'], soft: ['cones', 'tape', 'plastic'],
     size: 0.86, width: 0.9, dense: 1, indoors: 0.4, fence: ['brick'],
   },
   // On board, over the car deck, off again.

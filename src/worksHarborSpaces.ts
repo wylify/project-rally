@@ -369,7 +369,7 @@ function through(F: Front, store: boolean): boolean {
   if (b) L.on = b.p;
   L.to(0, 3, 14, { hw: 3.7 });
   // (Wide at the doors: the camera comes round the corner after the car.)
-  L.to(0, a, r, { hw: store ? 4 : 3.4 });
+  L.to(0, a, r, { hw: store ? 5.3 : 3.4 });
   if (store) L.call('hall', 'THROUGH STORE', 12, deep);
   // Over its raised floor: a ramp up inside the door, one down before the next.
   const H = store && deep > 21 && L.r() < 0.75 ? L.n(0.95, 1.25) : 0;
@@ -399,7 +399,7 @@ function through(F: Front, store: boolean): boolean {
   } else if (store) {
     for (const s of [-1, 1]) if (lane > 8) for (let u = p + 5; u < q - 4; u += L.n(5, 8)) L.good(pick(['crates', 'drums', 'pallets', 'spools'], L.r()), u, a + s * (lane - 1.6), 2.6, 1.5, 1.6);
   }
-  L.to(to, a, r, { up: 0, hw: store ? 4 : 3.4 });
+  L.to(to, a, r, { up: 0, hw: store ? 5.3 : 3.4 });
   L.to(to, V - 2, 14, { hw: 3.7 });
   // Stores beside the gap, the street's far side, and whatever is left of street and strip shut off.
   const gap = store ? lane : 5;

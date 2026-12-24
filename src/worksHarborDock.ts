@@ -69,7 +69,7 @@ function dryDock(F: Front): boolean {
     L.wall([[foot, wall], [u1, wall]], [0, 0], [-H, -H]);
     for (let i = 0; i + 1 < E.length; i++) L.wall([[u0 + run * E[i][0], inner], [u0 + run * E[i + 1][0], inner]], [-H * E[i][1], -H * E[i + 1][1]], [-H, -H]);
     const s = inner > wall ? -1 : 1;
-    L.line('rail', E.map(([t]) => [u0 + run * t, inner + s * 0.22] as [number, number]), E.map(([, k]) => -H * k));
+    L.line('concrete', E.map(([t]) => [u0 + run * t, inner + s * 0.22] as [number, number]), E.map(([, k]) => -H * k));
     // The rim: nobody drives in from the side.
     L.line('rail', [[u0 - 0.6, wall + (wall === v0 ? -0.25 : 0.25)], [u1 + 0.3, wall + (wall === v0 ? -0.25 : 0.25)]]);
   }
