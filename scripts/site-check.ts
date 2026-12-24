@@ -208,10 +208,13 @@ if (PART === 'ground') {
             if (!p || p.inside >= 0) continue;
             // deno-lint-ignore no-explicit-any
             const cut = Math.abs(st.ys[i] - s.parts.up[i - s.a] - (st as any).softLand(st.xs[i], st.zs[i]));
+            // (A harbor's pier stands in the water: how deep that is there does not count.)
+            // deno-lint-ignore no-explicit-any
+            if (s.harbor && (st as any).softLand(st.xs[i], st.zs[i]) < 0) continue;
             worst = Math.max(worst, cut);
             if (cut > 6.5) dug.add(`${at(i)} ${cut.toFixed(1)} m`);
           }
-        if (st.coast) for (const r of s.rects) if (st.coast.inland(r.x, r.z) < 6) water.add(`${seed} ${s.kind} at the sea`);
+        if (st.coast && !s.harbor) for (const r of s.rects) if (st.coast.inland(r.x, r.z) < 6) water.add(`${seed} ${s.kind} at the sea`);
       }
       if (ms[ms.length - 1] > MOST_MS) {
         if (num('busy', 0)) console.log(`SLOW ${biome} ${seed}`);
@@ -242,7 +245,7 @@ if (PART === 'ground') {
 // ---------------------------------------------------------------- hits, ways past, laps
 const f = new THREE.Vector3();
 const stagesOf = (land: string, n: number): Stage[] =>
-  land === 'trial' ? [known('trial-steelworks')]
+  land === 'trial' ? [known('trial-steelworks'), known('trial-docks')]
   : land === 'ready' ? TRACKS.filter((t) => t.biome === 'ironworks' || t.biome === 'docks').slice(FROM, FROM + 3).map((t) => known(t.id))
   : ONLY >= 0 ? [make(land, ONLY)]
   : Array.from({ length: n }, (_, q) => make(land, seedAt(q * 2 + (land === 'docks' ? 1 : 0))));

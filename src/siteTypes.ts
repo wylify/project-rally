@@ -15,7 +15,7 @@ export type SiteRoof = 'gable' | 'monitor' | 'saw' | 'flat';
 /** What a building is for: gives it its silhouette and what stands in it (siteTypeSpecs.ts). `look` still says what its walls are made of. */
 export type BuildingType =
   | 'steelworks' | 'foundry' | 'turbine' | 'boiler' | 'kiln' | 'silos' | 'mill' | 'glass' | 'sawmill' | 'warehouse' | 'crusher'
-  | 'brickworks' | 'scrap' | 'modern' | 'ruin' | 'quaystore' | 'fishhall' | 'grain' | 'boatshed';
+  | 'brickworks' | 'scrap' | 'modern' | 'ruin' | 'quaystore' | 'fishhall' | 'grain' | 'boatshed' | 'ferry' | 'boxhall';
 
 /** An opening in a wall. `side`: 0 front (+z), 1 right (+x), 2 back, 3 left; `at`: along that wall from its middle,
  *  toward the building's +x on sides 0 and 2, toward its +z on sides 1 and 3. */
@@ -90,6 +90,8 @@ export interface SiteBuilding {
   plain?: boolean;
   /** A floor below the ground floor, this far down (m). Openings in the ground floor are `holes` at y 0. */
   basement?: number;
+  /** Dark inside: no glass in its roof, a strip of windows under the eaves at most. */
+  dim?: boolean;
   /** Openings in a deck, an upper storey's floor or the ground floor at height `y`: the car may drop through where `drop`. */
   holes?: { x: number; z: number; w: number; d: number; y: number; drop: boolean }[];
   /** Winding ramps: middle, radius of the centre line, half width, heights, where they start (rad, 0 = +z) and how far they turn (+ left). */
@@ -121,7 +123,7 @@ export interface SiteSpiral {
 // All in world metres once a site is set down, in its own frame before.
 
 export type FloorKind =
-  | 'slab' | 'polished' | 'broken' | 'gravel' | 'cinder' | 'dirt' | 'sand' | 'coal' | 'plate' | 'grating' | 'cobbles' | 'tarmac';
+  | 'slab' | 'polished' | 'broken' | 'gravel' | 'cinder' | 'dirt' | 'sand' | 'coal' | 'plate' | 'grating' | 'cobbles' | 'tarmac' | 'grass';
 
 /** A piece of ground of one kind, level or evenly sloping: height at (x, z) is y + gx (x - x0) + gz (z - z0), (x0, z0) its first corner. */
 export interface SiteArea {
@@ -149,11 +151,13 @@ export interface SiteStep {
   kind: 'wall' | 'bank' | 'rock';
   /** The side the ground lies lower on, +1 to the right going from its first point; left out: found out from the floors. */
   low?: 1 | -1;
+  /** The edge of a quay, its foot in the water: fenders and ladders, no railing. */
+  quay?: true;
 }
 
 /** What closes off or lines the way. `solid`: stops the car; the others tear or fly. */
 export interface SiteMarker {
-  kind: 'tape' | 'cones' | 'plastic' | 'concrete' | 'rail' | 'tires' | 'board' | 'berm';
+  kind: 'tape' | 'cones' | 'plastic' | 'concrete' | 'rail' | 'tires' | 'board' | 'berm' | 'chain' | 'kerb';
   pts: [number, number, number][];
   solid: boolean;
 }
@@ -193,7 +197,7 @@ export interface SiteWorks {
   /** The driven line, for faint wear: x, y, z and how strongly (0-1). */
   wear: [number, number, number, number][];
   /** Which kinds of marker, colours and age this works uses; the colour of a quarry's stone. */
-  style: { markers: SiteMarker['kind'][]; care: number; seed: number; stone?: number };
+  style: { markers: SiteMarker['kind'][]; care: number; seed: number; stone?: number; wash?: [number, number, number] };
   /** Winding ramps, heights absolute: the same as on their building, with what they are made of. (G1) */
   spirals?: (SiteSpiral & { kind: FloorKind; inside: number })[];
 }

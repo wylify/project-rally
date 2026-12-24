@@ -3,6 +3,7 @@
 // A new kind: one entry here, and its odds in `WORKS_ODDS` (worksPlan.ts).
 
 import type { SiteKind } from './siteTypes';
+import { HARBOR_KINDS } from './worksHarborKinds';
 import type { WorksKind } from './worksLay';
 
 export const KINDS: Partial<Record<SiteKind, WorksKind>> = {
@@ -61,4 +62,5 @@ export const KINDS: Partial<Record<SiteKind, WorksKind>> = {
     hard: ['tires', 'rail'], soft: ['board', 'tape'],
     size: 1.1, width: 1.12, dense: 0.25, indoors: 0.1, fence: ['mesh', 'sheet'], digs: true,
   },
+  ...HARBOR_KINDS,
 };

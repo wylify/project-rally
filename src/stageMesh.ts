@@ -1995,10 +1995,10 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   if (coast) {
     const surfMat = surfMaterial(0.72);
     for (let z = stage.oz; z < stage.oz + H - 4; z += 240) {
-      const geo = surfGeometry(coast, (x, zz) => stage.groundAt(x, zz), z, Math.min(z + 240, stage.oz + H - 4));
+      const geo = surfGeometry(coast, (x, zz) => stage.groundAt(x, zz), z, Math.min(z + 240, stage.oz + H - 4), (x, zz) => stage.harborAt(x, zz, 4));
       if (geo) root.add(new THREE.Mesh(geo, surfMat));
     }
-    fleet(root, coast, b.seed + 91, stage.oz, stage.oz + H);
+    fleet(root, coast, b.seed + 91, stage.oz, stage.oz + H, (x, zz) => stage.harborAt(x, zz, 20));
     const mat = retroMaterial({ side: THREE.DoubleSide });
     for (const p of stage.props) {
       if (p.kind !== 'umbrella') continue;

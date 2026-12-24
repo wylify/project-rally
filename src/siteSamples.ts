@@ -4,6 +4,7 @@
 import { stream } from './noise';
 import { rectOf } from './siteLevels';
 import { TYPE_SHAPES } from './siteTypeSpecs';
+import type { KitType } from './siteTypeSpecs';
 import { without } from './sunPatches';
 import type { BuildingLook, BuildingType, FloorKind, SiteArea, SiteBuilding, SiteDoor, SiteLane, SiteLoose, SiteMachine, SiteMarker, SiteRoof, SiteStep, SiteWorks } from './siteTypes';
 
@@ -97,7 +98,7 @@ export function randomSites(n: number, seed = 5): SiteBuilding[] {
 const KINDS: FloorKind[] = ['slab', 'polished', 'broken', 'cobbles', 'plate', 'dirt'];
 
 /** A building of a type with a way through it on the ground floor, its size and floors from its own seed. */
-export function typed(id: number, type: BuildingType, seed: number, o: Partial<SiteBuilding> = {}): SiteBuilding {
+export function typed(id: number, type: KitType, seed: number, o: Partial<SiteBuilding> = {}): SiteBuilding {
   const s = TYPE_SHAPES[type];
   const r = stream(seed, 0x6a17);
   const mid = ([a, b]: [number, number]) => a + (b - a) * (0.1 + r() * 0.8);
@@ -120,7 +121,7 @@ export function typed(id: number, type: BuildingType, seed: number, o: Partial<S
 }
 
 /** Every type, `n` of each. */
-export const typeSamples = (n = 2, seed = 40): SiteBuilding[] => (Object.keys(TYPE_SHAPES) as BuildingType[]).flatMap((t, i) => Array.from({ length: n }, (_, k) => typed(i * n + k, t, seed + i * 97 + k * 1013)));
+export const typeSamples = (n = 2, seed = 40): SiteBuilding[] => (Object.keys(TYPE_SHAPES) as KitType[]).flatMap((t, i) => Array.from({ length: n }, (_, k) => typed(i * n + k, t, seed + i * 97 + k * 1013)));
 
 /** Three floors and a basement: down a ramp, round through the basement, up a winding ramp to the first floor, and through a hole back to the ground. */
 export function deepHall(id = 0, type: BuildingType = 'mill', look: BuildingLook = 'brick', roof: SiteRoof = 'saw', o: Partial<SiteBuilding> = {}): SiteBuilding {
@@ -154,7 +155,7 @@ export function deepHall(id = 0, type: BuildingType = 'mill', look: BuildingLook
 /** Buildings with floors at random: every type, some with basements, holes, galleries and winding ramps. */
 export function randomWorks(n: number, seed = 5): SiteBuilding[] {
   const r = stream(seed, 0x33b1);
-  const types = Object.keys(TYPE_SHAPES) as BuildingType[];
+  const types = Object.keys(TYPE_SHAPES) as KitType[];
   return Array.from({ length: n }, (_, i): SiteBuilding => {
     const o: Partial<SiteBuilding> = { rot: r() * 6.28, x: (r() - 0.5) * 900, z: (r() - 0.5) * 900, y: r() * 30 };
     const s = Math.floor(r() * 1e9);

@@ -30,6 +30,7 @@ import type { LightAt, V } from './siteSkin';
 import { drawSpans, tunnelLight } from './siteSpans';
 import type { SiteBuilding, SiteWorks } from './siteTypes';
 import { inTunnel, spansOf } from './worksSpans';
+import { isShell, shellMesh } from './siteKitHarborShell';
 import type { Spans } from './worksSpans';
 
 /** Side of a patch (m), how far its near part shows, and its plain part. */
@@ -204,7 +205,7 @@ export class WorksMesh {
   private hall(b: SiteBuilding): SiteMesh {
     const had = this.made.get(b.id);
     if (had) return had;
-    const m = new SiteMesh(b, this.env, this.works.areas);
+    const m = isShell(b) ? shellMesh(b, this.env) : new SiteMesh(b, this.env, this.works.areas);
     this.made.set(b.id, m);
     this.halls.push(m);
     this.smoke.push(...m.smoke);
@@ -272,7 +273,8 @@ export class WorksMesh {
   /** Whether the building with this id draws its own floors. */
   private floors(id: number): boolean {
     const b = this.byId.get(id);
-    return !!b && isWorks(b);
+    // (Under a passage of containers lies the yard's own paving.)
+    return !!b && b.type !== 'boxhall' && isWorks(b);
   }
 
   private ground(p: Patch, only: (x: number, z: number) => boolean): void {
@@ -280,6 +282,7 @@ export class WorksMesh {
     const g = new Ground();
     // (Ground named as inside something that draws no floors lies here like any other.)
     const open = w.areas.some((a) => a.inside >= 0 && !this.floors(a.inside)) ? { ...w, areas: w.areas.map((a) => (a.inside >= 0 && !this.floors(a.inside) ? { ...a, inside: -1 } : a)) } : w;
+    g.wash = w.style.wash ?? null;
     drawAreas(g, open, w.style.seed, { only, lightAt: this.under });
     for (const m of g.meshes(this.env)) (m.renderOrder ? p.near : p.far).add(m);
     p.triangles += g.triangles;

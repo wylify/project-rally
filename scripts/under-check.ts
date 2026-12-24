@@ -35,7 +35,25 @@ else for (const biome of lands) for (let q = 0; q < num('seeds', 12); q++) stage
 
 const bad = new Map<string, string[]>();
 const add = (k: string, s: string) => void (bad.get(k) ?? bad.set(k, []).get(k)!).push(s);
-let below = 0, walls = 0, points = 0, cars = 0, wedged = 0, thrown = 0, slow = 0, astray = 0, aside = 0;
+let below = 0, walls = 0, points = 0, cars = 0, wedged = 0, thrown = 0, backed = 0, slow = 0, astray = 0, aside = 0;
+
+/** Whether two moves of two seconds each (back or forward, any way the wheel) take a stopped car 6 m away. */
+function getsOut(car: Vehicle, st: ReturnType<typeof make>): boolean {
+  const [p, q] = [car.p.clone(), car.q.clone()];
+  const moves = [-1, 0, 1].flatMap((steer) => [-1, 1].map((go) => ({ steer, go })));
+  for (const first of moves)
+    for (const then of moves) {
+      car.p.copy(p);
+      car.q.copy(q);
+      car.v.set(0, 0, 0);
+      for (let k = 0; k < 480; k++) {
+        const { steer, go } = k < 240 ? first : then;
+        car.step(DT, { steer, throttle: go > 0 ? 1 : 0, brake: go < 0 ? 1 : 0, handbrake: 0 }, st as never);
+        if (car.p.distanceTo(p) > 6) return true;
+      }
+    }
+  return false;
+}
 
 for (const build of stages) {
   const st = build();
@@ -77,6 +95,10 @@ for (const build of stages) {
           if (q < d && st.ys[i] < Math.max(...e.top) - 0.5 && st.ys[i] > foot - 1.5) [d, near] = [q, i];
         }
         if (near < 0) continue;
+        // (The flank of the ramp the way itself is on: it faces the dock beside, not the way over it.)
+        let own = a;
+        for (let i = a - 12; i <= b + 12; i++) if (Math.hypot(st.xs[i] - mx, st.zs[i] - mz) < Math.hypot(st.xs[own] - mx, st.zs[own] - mz)) own = i;
+        if (s.harbor && Math.abs(st.ys[own] - (e.top[0] + e.top[1]) / 2) < 0.6) continue;
         walls++;
         const side = Math.sign((st.xs[near] - mx) * e.n[0] + (st.zs[near] - mz) * e.n[1]);
         if (e.low && e.low !== side) add('wall faces away from the way', at(near));
@@ -147,6 +169,7 @@ for (const build of stages) {
               else if ((end - i) * way > 0 && Math.hypot(st.xs[i] - car.p.x, st.zs[i] - car.p.z) > 7) aside++; // (between the pillars and shelves of a basement, off the way)
               // (Thrown off a quarry's bench onto its roof or side: the game puts it back after 4 s, main.ts autoReset.)
               else if ((end - i) * way > 0 && s.pit && car.up.y < 0.3) thrown++;
+              else if ((end - i) * way > 0 && car.up.y > 0.7 && getsOut(car, st)) backed++; // (nose against a pillar: backing off with the wheel turned frees it)
               else if ((end - i) * way > 0) {
                 wedged++;
                 const o = toLocal({ x: st.xs[i], z: st.zs[i], rot: Math.atan2(st.dxs[i], st.dzs[i]) }, car.p.x, car.p.z);
@@ -156,7 +179,7 @@ for (const build of stages) {
     }
   }
 }
-console.log(`${stages.length} stages, ${below} stretches below ground, ${walls} walls, ${points} points of floor, ${cars} cars (${slow} times one had to back out, ${astray} lost their way, ${aside} stopped well off it, ${wedged} wedged or on their side, ${thrown} on their roof in a quarry)`);
+console.log(`${stages.length} stages, ${below} stretches below ground, ${walls} walls, ${points} points of floor, ${cars} cars (${slow} times one had to back out, ${astray} lost their way, ${aside} stopped well off it, ${backed} against a pillar but free in two moves, ${wedged} wedged or on their side, ${thrown} on their roof in a quarry)`);
 for (const [k, l] of bad) console.log(`FAIL ${k}: ${l.length}\n   ${l.filter((_, i) => i % Math.max(1, Math.floor(l.length / 8)) === 0).slice(0, 8).join('\n   ')}`);
 if (!bad.size) console.log('no faults');
 Deno.exit(bad.size ? 1 : 0);

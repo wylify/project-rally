@@ -34,7 +34,9 @@ export interface TypeShape {
   floors: [number, number];
 }
 
-export const TYPE_SHAPES: Record<BuildingType, TypeShape> = {
+/** (What only looks like a building to the car has no shape here: siteKitHarborShell.ts.) */
+export type KitType = Exclude<BuildingType, 'ferry' | 'boxhall'>;
+export const TYPE_SHAPES: Record<KitType, TypeShape> = {
   steelworks: { looks: ['steel', 'brick'], roofs: ['monitor'], w: [24, 34], d: [50, 90], h: [12, 17], floors: [1, 1] },
   foundry: { looks: ['brick'], roofs: ['gable', 'monitor', 'saw'], w: [18, 28], d: [34, 60], h: [8, 11], floors: [1, 2] },
   turbine: { looks: ['brick', 'concrete'], roofs: ['flat', 'gable'], w: [20, 28], d: [40, 70], h: [13, 18], floors: [1, 2] },
@@ -163,6 +165,7 @@ export function dress(s: Style, b: SiteBuilding, r: Rng): void {
       break;
     default:
   }
+  if (b.dim) [s.glass, s.lights] = ['none', 'high'];
 }
 
 // ------------------------------------------------------------------ what is set up inside
@@ -177,7 +180,7 @@ const OFFICE: Kind = ['office', 4.4, 3, 2.9, 0.5];
 const TANK: Kind = ['htank', 4.6, 2, 2.4, 1];
 const PUMP: Kind = ['pump', 2.8, 1.4, 1.6, 1];
 
-const MAIN: Record<BuildingType, Program> = {
+const MAIN: Record<KitType, Program> = {
   steelworks: { rows: [['mill', 5, 2.4, 2.8, 2, 0.4], ['billets', 5.4, 2.2, 1.3, 1.4], ['ladle', 3, 3, 3.6, 0.5, 2.6], ['coils', 4.6, 2, 2, 1, 0.5]], wall: [['furnace', 5.2, 3.4, 5, 2, 1.2], CAB, PIPES, ['plates', 3.6, 2, 1, 1]], odd: [['ladle', 3, 3, 3.6, 1], ['coils', 4.6, 2, 2, 1], DRUMS], aisle: 3 },
   foundry: { rows: [['mould', 2, 1.5, 0.9, 3, 0.5], ['mould', 2, 1.5, 0.9, 2, 0.9], ['sandheap', 5, 3, 1.8, 0.5, 1]], wall: [['cupola', 3.4, 3, 0, 1.4, 2], BENCH, ['shelf', 4, 1, 2.6, 1], ['ladle', 3, 3, 3.6, 0.8]], odd: [['ladle', 3, 3, 3.6, 1], ['mould', 2, 1.5, 0.9, 2]], aisle: 1.6 },
   turbine: { rows: [['turbine', 12, 4.2, 4.2, 3, 4], ['turbine', 9, 3.6, 3.6, 1, 3]], wall: [['cabinet', 3, 0.8, 2.2, 3, 0.05], TANK, PUMP, BENCH], odd: [OFFICE], aisle: 5, sparse: 0.03 },
@@ -200,7 +203,7 @@ const MAIN: Record<BuildingType, Program> = {
 };
 
 /** Floors over the machines: lighter work and stores. */
-const UPPER: Partial<Record<BuildingType, Program>> = {
+const UPPER: Partial<Record<KitType, Program>> = {
   mill: { rows: [['spinner', 9, 1.3, 1.7, 3, 0.8], ['loom', 2.4, 1.7, 1.6, 1.6, 0.6], ['rolls', 3, 1.4, 1.5, 0.8, 0.6]], wall: MAIN.mill.wall, odd: MAIN.mill.odd, aisle: 1.5, over: 'lineshaft' },
   quaystore: MAIN.quaystore,
   warehouse: { rows: [['bales', 2.8, 2, 2, 1, 0.4], ['pallets', 3.2, 1.4, 1.6, 3, 0.3]], wall: [OFFICE, PALLETS, CAB], odd: [PALLETS], aisle: 2.4, over: 'tray' },
@@ -215,8 +218,8 @@ const STORE: Program = { rows: [['pallets', 3.2, 1.4, 1.6, 1, 0.5], CRATES, ['sh
 const BASE: Program = { rows: [['htank', 4.6, 2, 2.4, 2, 1.4], ['pump', 2.8, 1.4, 1.6, 2, 1.2]], wall: [PUMP, ['cabinet', 3, 0.8, 2.2, 1], PIPES, DRUMS], odd: [DRUMS, CRATES], aisle: 3.4, sparse: 0.25, over: 'overpipe', flat: ['puddle'] };
 
 /** The types that stand for a look where a building names none. */
-const OF_LOOK: Record<BuildingLook, BuildingType> = { steel: 'steelworks', brick: 'foundry', concrete: 'kiln', modern: 'modern', ruin: 'ruin' };
-export const typeOf = (b: SiteBuilding): BuildingType => b.type ?? OF_LOOK[b.look];
+const OF_LOOK: Record<BuildingLook, KitType> = { steel: 'steelworks', brick: 'foundry', concrete: 'kiln', modern: 'modern', ruin: 'ruin' };
+export const typeOf = (b: SiteBuilding): KitType => (b.type && b.type !== 'ferry' && b.type !== 'boxhall' ? b.type : OF_LOOK[b.look]);
 
 export function programFor(b: SiteBuilding, where: 'base' | 'main' | 'upper' | 'top'): Program {
   const t = typeOf(b);

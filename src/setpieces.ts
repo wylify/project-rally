@@ -25,6 +25,8 @@ import type { Track } from './stage';
 
 /** A road as a set-piece module sees it: the Track, and what Stage and EndlessTrack add. */
 export type SetRoad = Track & {
+  /** Within a harbor works or its water? */
+  harborAt?(x: number, z: number, pad?: number): boolean;
   halfAt?(i: number): number;
   biomeAt?(i: number): Biome;
   /** Stage: the whole stage's fullness. */
