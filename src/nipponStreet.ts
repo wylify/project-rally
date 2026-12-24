@@ -88,15 +88,16 @@ export function* drawStreet(h: StreetHost): Generator<void, void, void> {
   let any = false;
   for (let i = h.a; i < h.e; i += 4) if (OLD.has(h.districtKind(i) ?? '') && h.density(i) >= 0.55) any = true;
   if (!any && !creekRuns(h.sh).some((run) => run.pts.some((q) => q.i >= h.a && q.i < h.e))) return;
-  paving(h);
+  yield* paving(h);
   yield;
   pavement(h);
   yield;
   lanternStrings(h, r);
   yield;
-  creeks(h);
+  yield* creeks(h);
   yield;
-  onsenStreet(h);
+  yield* onsenStreet(h);
+  yield;
   const guests = new Guests();
   strollers(h, guests);
   guests.finish(h.group, h.road as unknown as PeopleWorld);
@@ -111,7 +112,7 @@ const SETTS = 0x5e5a54;
 const KERB_LINE = 0.35;
 const BAND = 0.6;
 
-function paving(h: StreetHost): void {
+function* paving(h: StreetHost): Generator<void, void, void> {
   const { road } = h;
   // Draped as the road's own ribbon is, a little over it: one sheet of flagstones (the stone texture, laid
   // by the map: no seams, no tiling per slab), a granite line along both edges, and a straight band of
@@ -147,6 +148,7 @@ function paving(h: StreetHost): void {
   const last = road.xs.length - 1;
   for (let i = Math.ceil(h.a / 2) * 2; i < h.e && i + 2 <= last; i += 2) {
     if (!pavedAt(h.sh, i)) continue;
+    if (i % 16 === 0) yield;
     g.level = road.ys[i] + 0.5;
     const s0 = pavedAt(h.sh, i - 2) ? i : i + BAND;
     const s1 = pavedAt(h.sh, i + 2) ? i + 2 : i + 2 - BAND;
@@ -156,6 +158,7 @@ function paving(h: StreetHost): void {
     if (s1 < i + 2) row(s1, i + 2, SETTS);
   }
   if (!g.idx.length) return;
+  yield;
   const geo = g.geometry(['color', 'uv', 'aCell']);
   const wet = wetStone(h);
   const key = `pave-${Math.round(wet * 10)}`;
@@ -294,14 +297,14 @@ function frame(run: CreekRun, k: number): Fr {
 const at = (f: Fr, lat: number, y: number, along = 0): V3 => [f.x + f.nx * lat + f.ux * along, y, f.z + f.nz * lat + f.uz * along];
 
 /** The creek runs with a point in this stretch. */
-function creeks(h: StreetHost): void {
+function* creeks(h: StreetHost): Generator<void, void, void> {
   for (const run of creekRuns(h.sh)) {
     if (!run.pts.some((q) => q.i >= h.a && q.i < h.e)) continue;
-    creekRun(h, run);
+    yield* creekRun(h, run);
   }
 }
 
-function creekRun(h: StreetHost, run: CreekRun): void {
+function* creekRun(h: StreetHost, run: CreekRun): Generator<void, void, void> {
   const { gb, road } = h;
   const P = run.pts;
   if (P.length < 2) return;
@@ -318,6 +321,7 @@ function creekRun(h: StreetHost, run: CreekRun): void {
   const lit = evening(h.b) >= 0.3;
   for (let k = 0; k + 1 < P.length; k++) {
     if (!owned(k)) continue;
+    if (k % 8 === 7) yield;
     const a = frame(run, k);
     const b = frame(run, k + 1);
     const look = lookAt(h, P[k].i) ?? 'grand';
@@ -748,12 +752,13 @@ function pipes(h: StreetHost, a: Fr, b: Fr, s: number, k: number): void {
 const SNOW_FADE = 160;
 
 /** Light from the doors on wet stone; in winter the heaps the plough left, and mist off the warm road. */
-function onsenStreet(h: StreetHost): void {
+function* onsenStreet(h: StreetHost): Generator<void, void, void> {
   const { road } = h;
   const snow = deepSnow(h.b);
   const lit = evening(h.b) >= 0.3;
   for (const p of h.plots) {
     if (p.row !== 0 || p.district !== 'onsenstreet' || p.w < 3) continue;
+    yield;
     const c = Math.cos(p.rot);
     const s = Math.sin(p.rot);
     const W = (lx: number, lz: number): [number, number] => [p.x + lx * c + lz * s, p.z - lx * s + lz * c];
@@ -789,10 +794,13 @@ function onsenStreet(h: StreetHost): void {
     }
     return 0;
   };
+  yield;
   cornerBanks(h, near);
+  yield;
   for (let i = Math.ceil(h.a / 5) * 5; i < h.e; i += 5) {
     const t = near(i);
     if (t <= 0) continue;
+    if (i % 25 === 0) yield;
     if (t >= 1 && i % 15 === 0) {
       const s = h32(i * 13);
       const off = (s - 0.5) * 1.6 * h.half(i);

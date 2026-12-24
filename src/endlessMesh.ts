@@ -790,7 +790,11 @@ export class EndlessView {
     if (fine)
       for (let j = 0; j < TILE; j++) {
         for (let i = 0; i < TILE; i++) {
-          const c = tr.fineGround!.cell(Math.round(t.x0 / CELL) + i, Math.round(t.z0 / CELL) + j);
+          // (One cell alone may take some milliseconds.)
+          const it = tr.fineGround!.cellSteps(Math.round(t.x0 / CELL) + i, Math.round(t.z0 / CELL) + j);
+          let r = it.next();
+          for (; !r.done; r = it.next()) yield t.version;
+          const c = r.value;
           if (!c) continue;
           own![j * TILE + i] = 1;
           steps[Math.floor(j / BLOCK) * blocks + Math.floor(i / BLOCK)] = 1;

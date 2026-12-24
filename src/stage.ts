@@ -23,7 +23,7 @@ import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { byStreets, hitsStreet, planKerbs, planMouthKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
-import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND, type GroundRule } from './roadside';
+import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND, type GroundRule, LOST_BELOW } from './roadside';
 import { kitColliders } from './townKit';
 import type { Fabric, Plot } from './fabric';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
@@ -672,9 +672,6 @@ const SITE_ROOM = 13;
 const ROOM_EASE = 7;
 /** How far past the length asked for the last hand-made site may carry a stage (m). */
 const SITE_LATE = 330;
-
-/** Spectators further below the road than this (m) are taken away. */
-const LOST_BELOW = 8;
 
 export class Stage implements Track {
   readonly biome: Biome;

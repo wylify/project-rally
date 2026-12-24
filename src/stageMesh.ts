@@ -66,6 +66,8 @@ interface TerrainChunk {
 const MUST_BUILD = 320;
 /** Ground is streamed at least this far out (m), so chunks have time to be built before they are needed. */
 const MIN_STREAM = 480;
+/** Built this much before it is shown (m; less than any slack below): the fine ground of a stone street takes a phone seconds. */
+const AHEAD = 100;
 
 /**
  * The detailed stage ground, streamed: chunks are built as the car comes
@@ -74,6 +76,8 @@ const MIN_STREAM = 480;
  */
 export class TerrainStream {
   private live = new Map<number, THREE.Group>();
+  /** Built, and not in reach yet. */
+  private waiting = new Set<number>();
   /** The chunk being built, a few steps each frame. */
   private job: { k: number; steps: Generator<void, THREE.Group, void> } | null = null;
 
@@ -127,6 +131,7 @@ export class TerrainStream {
       this.root.remove(g);
       g.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
       this.live.delete(k);
+      this.waiting.delete(k);
     }
     if (this.job && d2(this.chunks[this.job.k]) >= drop2) this.job = null;
     // Right around the car (after a restart or a reset far along) nothing may wait.
@@ -138,11 +143,18 @@ export class TerrainStream {
         this.job = null;
       }
     }
+    for (const k of this.waiting) {
+      if (d2(this.chunks[k]) >= r2) continue;
+      this.waiting.delete(k);
+      this.root.add(this.live.get(k)!);
+    }
+    // (Not before the start: nothing more to wait for there.)
+    const from2 = ms === Infinity ? r2 : (this.radius + AHEAD) ** 2;
     const start = performance.now();
     for (;;) {
       if (!this.job) {
         let best = -1;
-        let bd = r2;
+        let bd = from2;
         for (let k = 0; k < this.chunks.length; k++) {
           if (this.live.has(k)) continue;
           const d = d2(this.chunks[k]);
@@ -156,12 +168,13 @@ export class TerrainStream {
       }
       const step = this.job.steps.next();
       if (step.done) {
-        this.add(this.job.k, step.value);
+        this.add(this.job.k, step.value, d2(this.chunks[this.job.k]) < r2);
         this.job = null;
       }
       // More time for one that is getting close.
-      const urgent = this.job && d2(this.chunks[this.job.k]) < (MUST_BUILD + 80) ** 2;
-      if (performance.now() - start >= (urgent ? ms * 3 : ms)) return;
+      const near = this.job ? d2(this.chunks[this.job.k]) : Infinity;
+      const more = near < (MUST_BUILD + 40) ** 2 ? 7 : near < (MUST_BUILD + 110) ** 2 ? 4 : near < r2 ? 2 : 1;
+      if (performance.now() - start >= ms * more) return;
     }
   }
 
@@ -172,9 +185,10 @@ export class TerrainStream {
     this.add(k, step.value);
   }
 
-  private add(k: number, g: THREE.Group): void {
+  private add(k: number, g: THREE.Group, show = true): void {
     this.live.set(k, g);
-    this.root.add(g);
+    if (show) this.root.add(g);
+    else this.waiting.add(k);
   }
 
   /** Chunks built now / chunks with ground in them. */
@@ -1092,21 +1106,23 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   };
   /** The cells of block (bi, bj) drawn finer, if any (worked out once: neighbouring chunks ask too). */
   const fineBlocks = new Map<number, (FineCell | CutCell | null)[] | null>();
-  const fineOf = (bi: number, bj: number): (FineCell | CutCell | null)[] | null => {
+  const fineOf = (bi: number, bj: number): (FineCell | CutCell | null)[] | null => fineBlocks.get(bj * bnx + bi) ?? null;
+  /** Works the block out for `fineOf`, a cell a step: one alone may take some milliseconds. */
+  const makeFine = function* (bi: number, bj: number): Generator<void, void, void> {
     // (Or cut open over what a works has dug.)
     const F = stage.fineGround ?? stage.worksCut;
-    if (!F) return null;
     const key = bj * bnx + bi;
-    let l = fineBlocks.get(key);
-    if (l === undefined) {
-      l = [];
-      const gi = Math.round(stage.ox / CELL) + bi * BLOCK;
-      const gj = Math.round(stage.oz / CELL) + bj * BLOCK;
-      for (let j = 0; j < BLOCK; j++) for (let i = 0; i < BLOCK; i++) l.push(bi * BLOCK + i < nx - 1 && bj * BLOCK + j < nz - 1 ? F.cell(gi + i, gj + j) : null);
-      if (!l.some((c) => c)) l = null;
-      fineBlocks.set(key, l);
-    }
-    return l;
+    if (!F || fineBlocks.has(key)) return;
+    const l: (FineCell | CutCell | null)[] = [];
+    const gi = Math.round(stage.ox / CELL) + bi * BLOCK;
+    const gj = Math.round(stage.oz / CELL) + bj * BLOCK;
+    for (let j = 0; j < BLOCK; j++)
+      for (let i = 0; i < BLOCK; i++) {
+        if (bi * BLOCK + i >= nx - 1 || bj * BLOCK + j >= nz - 1) l.push(null);
+        else l.push('cellSteps' in F ? yield* F.cellSteps(gi + i, gj + j) : F.cell(gi + i, gj + j));
+        yield;
+      }
+    fineBlocks.set(key, l.some((c) => c) ? l : null);
   };
   const buildChunk = function* (ci: number, cj: number): Generator<void, THREE.Group, void> {
     const out = new THREE.Group();
@@ -1149,6 +1165,10 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const bi = i / BLOCK;
         const bj = j / BLOCK;
         if (!drawn(bi, bj)) continue;
+        // (What `stepAt` asks below, in its order: a cell's pieces are laid as it is worked out.)
+        if (fine)
+          for (const [ai, aj] of [[bi, bj], [bi - 1, bj], [bi + 1, bj], [bi, bj - 1], [bi, bj + 1]])
+            if (ai >= 0 && aj >= 0 && ai < bnx && aj < bnz && (aj * bnx + ai === bj * bnx + bi || (steps[aj * bnx + ai] < 0 && drawn(ai, aj) && !onEdge(ai, aj)))) yield* makeFine(ai, aj);
         const own = fine && fineOf(bi, bj);
         if (own)
           own.forEach((c, k) => {

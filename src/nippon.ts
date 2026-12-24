@@ -317,7 +317,7 @@ class Scene {
       kit: { gb: this.gb, win: this.win, metal: this.gb, b, fam: 'japan', pal: paletteFor(b), night: this.night, road: this.road, ground: (x, z) => this.road.heightAt(x, z), halfNear: 4, rng: this.r },
       road: this.road,
     };
-    lanes(host, this.ctx.fabric.plots);
+    yield* lanes(host, this.ctx.fabric.plots);
     yield;
     yield* streetHouses(host.kit, this.ctx.fabric.streets);
   }
@@ -877,16 +877,17 @@ class Scene {
     const lit = material('nippon-lit', () => retroMaterial({ side: THREE.DoubleSide, atlas }));
     const win = material(this.night ? 'nippon-win-night' : 'nippon-win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: this.night ? 1.6 : 1.9 }));
     const meshes = new Map<GB, THREE.Mesh>();
-    const add = (g: GB, m: THREE.Material) => {
-      const geometry = g.geometry();
+    const add = function* (g: GB, m: THREE.Material): Generator<void, void, void> {
+      const geometry = yield* g.geometrySteps();
       if (!geometry) return;
       const mesh = new THREE.Mesh(geometry, m);
       meshes.set(g, mesh);
       group.add(mesh);
     };
-    add(this.gb, lit);
+    yield* add(this.gb, lit);
     yield;
-    add(this.win, win);
+    yield* add(this.win, win);
+    yield;
     this.loose.register(group, meshes, (x, z) => this.road.heightAt(x, z));
     yield;
     // Trees: one instanced draw for the stretch, however many kinds. LOW plants every other one, but all the garden's.
