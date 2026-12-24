@@ -198,7 +198,10 @@ for (const spec of specs) {
     };
     for (let i = 0; i < tar.idx.length; i += 3) put([0, 1, 2].flatMap((e) => tar.pos.slice(tar.idx[i + e] * 3, tar.idx[i + e] * 3 + 3)));
     // (Flagstones are laid with the road paint.)
-    if (stone || m.head.kind === 'shrine' || m.head.kind === 'plaza' || m.head.kind === 'mon') trisOf(k.paint!).forEach(put);
+    if (stone || m.head.kind === 'shrine' || m.head.kind === 'plaza' || m.head.kind === 'mon') {
+      trisOf(k.paint!).forEach(put);
+      if (k.flags) trisOf(k.flags).forEach(put);
+    }
     const own = new Map(cells);
     cells.clear();
     trisOf(k.gb).forEach(put);

@@ -32,6 +32,7 @@ import * as T from './textures';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
 import type { Built, SetRoad, StretchCtx } from './setpieces';
+import { deepSnow } from './onsenHouses';
 import { GB, paletteFor } from './structures';
 import { frontage } from './townFront';
 import {
@@ -86,6 +87,10 @@ export interface Kit {
   gates?: GateBox[];
   /** Town-layout-2: paint on the tarmac (drawn over it). */
   paint?: GB;
+  /** Flagstones of Japan's side streets and their ends: as wet as the stone street they leave. */
+  flags?: GB;
+  /** The street being drawn leaves an onsen street in winter (streetMesh.ts). */
+  wetStone?: boolean;
   /** Town-layout-4: what the street being drawn is made of: the road's own surface at its mouth where
    *  the road changes surface (`roadKindAt`), else (null) the landscape's road. */
   surface?: RoadKind | null;
@@ -1165,6 +1170,11 @@ export function* townSteps(ctx: StretchCtx, roadIn: SetRoad, hooks: Partial<Town
   }
   yield;
   if (k.paint) yield* add(k.paint, material('paint', () => onGround(retroMaterial({ side: THREE.DoubleSide, atlas }), 4)));
+  if (k.flags) {
+    const wet = Math.max(b.wet ?? 0, deepSnow(b) ? 0.75 : 0);
+    // (The road's own stone, nipponStreet.ts.)
+    yield* add(k.flags, material(`flags-${Math.round(wet * 10)}`, () => onGround(retroMaterial({ side: THREE.DoubleSide, atlas, reflect: Math.max(0.04, wet * 0.5), spec: 0.15 + wet * 1.2, gloss: 40 }), 4)));
+  }
   yield* add(k.win, material(k.night ? 'win-night' : 'win-day', () => retroMaterial({ unlit: true, side: THREE.DoubleSide, atlas, texGain: k.night ? 1.6 : 1.9 })));
   yield* add(k.metal, material('metal', () => retroMaterial({ side: THREE.DoubleSide, reflect: 0.25, spec: 0.7, gloss: 30, atlas })));
   yield;

@@ -8,7 +8,9 @@ import type { Street } from './fabric';
 import { kerbPoint, type KerbRun } from './kerbRuns';
 import { knockable } from './looseProps';
 import { streetLines } from './roadLines';
+import { deepSnow } from './onsenHouses';
 import { alongAxis, atMouth, axisOf, levelAt, mouthLevel, onAxis, onTail, WALK } from './sideStreets';
+import { GB } from './structures';
 import { KERB } from './townKit';
 import { closure, mul, tarmacTri, type Kit, type V3 } from './townKitMesh';
 
@@ -67,11 +69,11 @@ const GRANITE = 0.6;
 
 /** Flagstones lying on the ground, laid by the map as the street's are (with the road paint: over the verge). */
 function flag(k: Kit, p: [TV2, TV2, TV2], hex: number): void {
-  const gb = k.paint ?? k.gb;
+  const gb = (k.flags ??= new GB());
   gb.at(0, 0, 0, 0);
   gb.surf = SURF.STONE;
   const [a, b, c] = p.map((q): V3 => [q.x, k.road.heightAt(q.x, q.z) + 0.05, q.z]);
-  gb.paveTri(a, b, c, hex);
+  gb.paveTri(a, b, c, k.wetStone ? mul(hex, 0.52) : hex);
 }
 type TV2 = { x: number; z: number };
 
@@ -80,7 +82,13 @@ export function* sideStreet(k: Kit, s: Street): Generator<void, void, void> {
   const jp = k.fam === 'japan';
   // (Off a stone street the mouth and the first metres are the same stone, to a band of granite across.)
   const stone = jp && !!(road as { pavedAt?(i: number): boolean }).pavedAt?.(s.i);
-  const PAVING = stone ? STONE_WALK : jp ? WALK_JP : INDUSTRY_PAVING;
+  // (As the street it leaves: dark where a hot spring keeps it wet in winter, its walks trodden grey.)
+  // (At the edge of an onsen street: as most of the road along its mouth.)
+  const warm = (road as { warmAt?(i: number): boolean }).warmAt?.bind(road);
+  let dark = 0;
+  if (stone && warm) for (let i = Math.ceil(s.mouth!.a); i <= s.mouth!.e; i++) dark += warm(i) ? 1 : -1;
+  k.wetStone = dark > 0;
+  const PAVING = stone ? (deepSnow(k.b) ? mul(STONE_WALK, 0.7) : STONE_WALK) : jp ? WALK_JP : INDUSTRY_PAVING;
   const KERBSTONE = stone ? 0x6e6a64 : jp ? mul(WALK_JP, 1.15) : INDUSTRY_KERB;
   const paveSurf = stone ? SURF.STONE : SURF.CONCRETE;
   const m = s.mouth!;
