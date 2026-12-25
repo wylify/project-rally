@@ -83,6 +83,32 @@ follows: with a `readPixels` after every frame there is none over 25 ms.
 L2, S5 and P1 ran side by side with C1; then merge, check, one dev version on the user's word; E1 after it. E1's six
 new stages use the longer works.
 
+## The user on alpha20 (2026-12-25), and round 4
+
+Liked: yards long and interesting enough, indoor camera, look of Docklands, smooth on the phone, also inside buildings.
+
+| Finding | Cause | Package |
+| --- | --- | --- |
+| Piles of earth and rock are very simple and angular, do not fit the graphics | `heap` (`siteInside.ts`) and `ridge` (`siteKitInland.ts`): a cone of 9-15 flat faces, each shaded on its own | N1 |
+| Dark small objects in the air (Docklands) | Pigeons and gulls startled by the car (`era2Life.ts`): from below their unlit side is nearly black, a few pixels with no bird shape | N1 |
+| Pale squares round marker posts and headlights by day (in the user's pictures) | The glow of the final picture takes 8 single samples (`bright` in `retro.ts`), which shows as copies of anything small and white | N1 |
+| Docklands 674115 had no cargo ship | My mistake: S5's list was made before L2's lengths were merged; the seed is a brick works now. Cargo ships now: Docklands 507, 9609. **Seeds given to the user must come from the merged version** | - |
+| Large ferry: hull too blocky and simple from outside; track and look aboard should be more interesting, more arcade and jumps welcome within reason | `worksHarborLiner.ts`, `siteKitHarborLiner.ts` | S6 |
+| Light and weather should show better on the car | Body paint has no reflection at all, only mud shows | V4 |
+
+Decided with the user (2026-12-25):
+
+- **Ferry: sensible stunts.** Two or three jumps a ship: off a ramp over parked cars on the open deck, over the open cargo lift, off the ship on to the
+  quay from a raised ramp. Wide landings, always a safe line, speeds a rally car survives. No leap over open water, no banked bow.
+- **Car paint: satin, glossy when wet.** A soft reflection of sky, horizon and sun when dry, clearer on glass and chrome; rain makes all of it shine, dust
+  and mud dull it. Liveries stay readable, retro look stays.
+- **Car effects, visual only:** rain and water (drops, streaks, soaked lower body, drying, dripping on indoors); dust in the color of the ground, washed
+  off by rain and splashes, mud too; lights passing over the body (street, neon, hall, tunnel, furnace) and shade under roofs and trees. **Not** snow and frost.
+- **Six new ready-made stages: mixed, 2.5 to 7 km.** Two short with one big works each, three medium, one long finale with several works.
+
+Packages: N1 (done in the main session), S6 (harbor session, with the dry dock's stuck cars and the alike terminals), V4 (car look), E1 (now, with the two
+hairline floor faults). They run side by side; E1 lays out its harbor stages last, on S6's merged ships.
+
 ## The generator
 
 Works in this order, all from the seed, on its own random stream:
