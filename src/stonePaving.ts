@@ -9,6 +9,8 @@ import { alley, backLane, drapeQuad, paved } from './lanePieces';
 import { capPieces, creekNear, creekRuns, creekWalkY, walkPieces, type StreamHost } from './nipponStream';
 import { hasFront, frontY, setbackAt, toLocal } from './townKit';
 import { forecourtColumns, forecourtPieces, raiseFront, reach } from './townFront';
+import { onNose } from './creekNose';
+import { type Joint, jointColumns, jointsOf } from './townJoints';
 
 const CELL = 2.5;
 /** How far the ground stays under the paving (m). */
@@ -66,6 +68,7 @@ export function pavingAt(road: PavedRoad, x: number, z: number, fronts = true, p
   if (road.creekHost) {
     const w = creekWalkY(road.creekHost, x, z);
     if (!Number.isNaN(w) && out > 0.3) y = Math.min(y, w - 0.02);
+    else if (Number.isNaN(w) && creekNear(road.creekHost, x, z) && onNose(road, road.creekHost, x, z)) y = Math.min(y, road.heightAt(x, z) + 0.03);
   }
   if (out > 0 && out < PAVEMENT + EDGE) y = Math.min(y, roadLevel(road, i, x, z) + PAVEMENT_UP);
   return y === Infinity ? NaN : y;
@@ -142,7 +145,7 @@ export class FineGround {
   private wets = new Field();
   /** The lowest of those pieces over each half-step point, and the plots and creek ends whose pieces are in. */
   private fronts = new Field();
-  private laid = new Set<number | Plot>();
+  private laid = new Set<number | Plot | Joint>();
   /** The plots whose pads may lie over the cell in hand. */
   private pads: Plot[] = [];
 
@@ -192,6 +195,14 @@ export class FineGround {
         }
       }
     const near = this.road.fabricIndex.plotsNear(x, z, 13);
+    for (const p of near) for (const j of jointsOf(p)) {
+      if (this.laid.has(j)) continue;
+      this.laid.add(j);
+      const cols = jointColumns(j, this.road);
+      if (this.industry(p)) raiseFront(cols, (gx, gz) => this.road.heightAt(gx, gz) - 0.02);
+      forecourtPieces(cols, quad);
+      yield;
+    }
     for (const p of near) {
       if (this.laid.has(p)) continue;
       this.laid.add(p);
@@ -338,13 +349,13 @@ export class FineGround {
     return o;
   }
 
-  /** May this cell reach under a plot's forecourt? */
+  /** May this cell reach under a plot's forecourt, or the first metres of the lane beside it? */
   private underFront(x: number, z: number): boolean {
     return this.road.fabricIndex.plotsNear(x, z, 16).some((p) => {
       if (!hasFront(p)) return false;
       const { lx, lz } = toLocal(p, x, z);
       // (Its paving runs on past its ends, at most half way to a neighbour 16 m off.)
-      return Math.abs(lx) < p.w / 2 + 10 && lz > p.d / 2 - 2.1 && lz < p.d / 2 + setbackAt(p, this.road, lx) + 2.1;
+      return Math.abs(lx) < p.w / 2 + 10 && lz > p.d / 2 - (Math.abs(lx) > p.w / 2 - 1 ? 7 : 2.1) && lz < p.d / 2 + setbackAt(p, this.road, lx) + 3.8;
     });
   }
 

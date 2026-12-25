@@ -11,6 +11,7 @@
 
 import { SURF } from './atlas';
 import type { FabricRoad, Plot } from './fabric';
+import { edgeBefore, jointColumns, jointsOf } from './townJoints';
 import type { GB } from './structures';
 import type { PlotLayout } from './townKit';
 import { accessOf, boxesMeet, flightBox, frontY, hasFront, setbackAt, toLocal, toWorld, townLog } from './townKit';
@@ -54,11 +55,16 @@ export function* frontage(k: Kit, plots: Plot[], lays: Map<number, PlotLayout>):
     const lay = lays.get(p.id);
     if (lay) for (const a of accessOf(p, lay)) access(k, p, a.lx, a.w, a.kind);
     yield;
+    for (const j of jointsOf(p)) if (j.a === p) {
+      joint(k, jointColumns(j, k.road));
+      yield;
+    }
   }
 }
 
-/** Columns of points across a forecourt, each from the kerb to the plot's front, and `set`, the depth there. */
-type Columns = { set: number; pts: V3[] }[];
+/** Columns of points across a forecourt, each from the kerb to the plot's front, and `set`, the depth there.
+ *  `edge`: S7: where it is carried on to the road's edge, if it stops short of it. */
+type Columns = { set: number; pts: V3[]; edge?: V3 | null }[];
 
 export function forecourtColumns(p: Plot, road: FabricRoad, x0: number, x1: number): Columns {
   const n = Math.max(1, Math.ceil((x1 - x0) / 2));
@@ -76,7 +82,7 @@ export function forecourtColumns(p: Plot, road: FabricRoad, x0: number, x1: numb
       const q = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + set * (1 - u));
       pts.push([q.x, frontY(p, road, q.x, q.z), q.z]);
     }
-    cols.push({ set, pts });
+    cols.push({ set, pts, edge: set > 0.25 ? edgeBefore(p, road, lx, set) : null });
   }
   return cols;
 }
@@ -87,6 +93,22 @@ export function forecourtPieces(cols: Columns, each: (a: V3, b: V3, c: V3, d: V3
     const A = cols[c];
     const B = cols[c + 1];
     if (A.set < 0.25 || B.set < 0.25) continue;
+    // (A strip on to the road's edge, a finger's breadth of it left out.)
+    let strip = false;
+    if (A.edge || B.edge) {
+      const [a, b] = [A.edge ?? A.pts[0], B.edge ?? B.pts[0]];
+      if (Math.max(Math.hypot(a[0] - A.pts[0][0], a[2] - A.pts[0][2]), Math.hypot(b[0] - B.pts[0][0], b[2] - B.pts[0][2])) > 0.08) {
+        strip = true;
+        // (The kerb goes with it, out to the road.)
+        const in_ = (e: V3, p: V3): V3 => {
+          const t = Math.min(0.5, 0.3 / Math.max(0.01, Math.hypot(e[0] - p[0], e[2] - p[2])));
+          return [e[0] + (p[0] - e[0]) * t, e[1] + (p[1] - e[1]) * t, e[2] + (p[2] - e[2]) * t];
+        };
+        const [m, n] = [in_(a, A.pts[0]), in_(b, B.pts[0])];
+        each(a, b, n, m, true, c);
+        each(m, n, B.pts[0], A.pts[0], false, c);
+      }
+    }
     const m = Math.min(A.pts.length, B.pts.length);
     // (Columns of the same plot have the same number of rows unless the setback changes a lot; pair them by row.)
     for (let j = 0; j < m - 1; j++) {
@@ -94,7 +116,7 @@ export function forecourtPieces(cols: Columns, each: (a: V3, b: V3, c: V3, d: V3
       const a1 = A.pts[Math.round(((j + 1) * (A.pts.length - 1)) / (m - 1))];
       const b0 = B.pts[Math.round((j * (B.pts.length - 1)) / (m - 1))];
       const b1 = B.pts[Math.round(((j + 1) * (B.pts.length - 1)) / (m - 1))];
-      each(a0, b0, b1, a1, j === 0, c);
+      each(a0, b0, b1, a1, j === 0 && !strip, c);
     }
   }
 }
@@ -110,6 +132,27 @@ export function raiseFront(cols: Columns, ground: (x: number, z: number) => numb
       }
     if (up > 0) for (const p of [a, b, c, d]) p[1] += Math.min(up, 0.3);
   });
+}
+
+/** S7: the paving between two neighbours, down to the road before it and up to the lane behind it. */
+function joint(k: Kit, cols: Columns): void {
+  if (!cols.length) return;
+  const { gb, road } = k;
+  const jp = k.fam === 'japan';
+  const paving = jp ? 0x9a968c : 0x8e8c88;
+  const kerb = mul(paving, 1.16);
+  gb.at(0, 0, 0, 0);
+  gb.surf = SURF.CONCRETE;
+  if (!jp) raiseFront(cols, (x, z) => road.heightAt(x, z) - 0.02);
+  forecourtPieces(cols, (a, b, c, d, first) => gb.quadW(a, b, c, d, first ? kerb : paving));
+  const down = (p: V3, d: number): V3 => [p[0], road.heightAt(p[0], p[2]) + d, p[2]];
+  for (let c = 0; c + 1 < cols.length; c++) {
+    if (cols[c].set < 0.25 || cols[c + 1].set < 0.25) continue;
+    const [a, b] = [cols[c].pts[0], cols[c + 1].pts[0]];
+    gb.quadW(down(a, -0.05), down(b, -0.05), b, a, mul(kerb, 0.9), 0.85);
+    const [e, f] = [cols[c].pts.at(-1)!, cols[c + 1].pts.at(-1)!];
+    if (jp) gb.quadW(e, f, down(f, 0.1), down(e, 0.1), mul(paving, 0.85), 0.85);
+  }
 }
 
 function forecourt(k: Kit, p: Plot, x0: number, x1: number): void {
