@@ -161,6 +161,8 @@ export interface TrackSpec {
   /** Industrial lands: about this share (0..1) of the stage runs through hand-made sites (sites.ts).
    *  Unset or 0: none, the road as the planner lays it. */
   sites?: number;
+  /** Mostly works of these kinds (the builder's choice); the share is then kept to as well. */
+  worksWish?: { kinds?: SiteKind[] };
   /** These works, in this order, instead of ones picked by the seed. */
   works?: SiteKind[];
   /** Fixed conditions (championships); otherwise the menu decides. */
@@ -1432,7 +1434,7 @@ export class Stage implements Track {
       }
       const sets = floorSets(floors, CELL, (x, z) => {
         const i = this.nearestIndex(x, z);
-        return (i >= 0 && this.distanceToRoad(x, z) < this.hw[i] + FLOOR_KEEP) || byShed(this.yards, this, x, z);
+        return (i >= 0 && this.distanceToRoad(x, z) < this.hw[i] + FLOOR_KEEP) || byShed(this.yards, this, x, z) || this.sites.some((q) => q.land !== undefined && q.land !== null && q.land.under(x, z) < Infinity);
       });
       const oi = Math.round(this.ox / CELL);
       const oj = Math.round(this.oz / CELL);
@@ -2076,7 +2078,7 @@ export class Stage implements Track {
       return true;
     };
     // Hand-made sites (sites.ts): each set down whole when its turn comes, wherever there is room.
-    if (spec.sites) this.schedule ??= scheduleSites(spec.seed, this.biome.id, spec.length, spec.sites, spec.works);
+    if (spec.sites) this.schedule ??= scheduleSites(spec.seed, this.biome.id, spec.length, spec.sites, spec.works, spec.worksWish);
     const plan = this.schedule && { sites: this.schedule.sites.slice(), gaps: this.schedule.gaps.slice() };
     let nextSite = 0;
     let siteDue = plan?.sites.length ? 80 + plan.gaps[0] : Infinity;

@@ -27,6 +27,11 @@ export function release() {
   for (const f of queue.splice(0)) raf(f);
 }
 
+let gpu = false;
+const pixel = new Uint8Array(4);
+/** Count what the graphics card takes with the frames from now on? */
+export const withGpu = (on) => (gpu = on);
+
 /** One frame of `dt` seconds; what it took (ms) and drew. */
 export function step(dt = 1 / 60) {
   const list = queue.splice(0);
@@ -34,6 +39,11 @@ export function step(dt = 1 / 60) {
   clock += dt * 1000;
   const t = performance.now();
   for (const f of list) f(clock);
+  // (Waits for the graphics card too: what a frame really takes.)
+  if (gpu) {
+    const gl = g.renderer.getContext();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+  }
   return { ms: performance.now() - t, tris: g.renderer.info.render.triangles, calls: g.renderer.info.render.calls };
 }
 
@@ -54,12 +64,38 @@ export async function load(biome, seed, time, weather, season) {
   return { took: Math.round(took), sites: st.sites.map((s) => `${s.kind} ${s.a}-${s.b} ${s.variant}`), length: st.finishIndex - st.startIndex, start: st.startIndex, finish: st.finishIndex };
 }
 
+/** An endless run: landscape, season, seed, km, km between changes of landscape. */
+export async function endless(biome, season = 'summer', seed = 1234, km = 16, biomeKm = 0) {
+  await hold();
+  const t = performance.now();
+  g.endlessRun(biome, season, seed, km, biomeKm);
+  speeds = null;
+  return { took: Math.round(performance.now() - t), sites: g.stage.sites.map((s) => `${s.kind} ${s.a}-${s.b}`), finish: g.stage.finishIndex };
+}
+
 let speeds = null;
+let endlessGrip = 0;
+const curved = (st, i) => {
+  if (st.curvature) return st.curvature(i, 5);
+  const [a, b] = [Math.max(0, i - 5), Math.min(st.xs.length - 1, i + 5)];
+  return Math.abs(Math.asin(Math.max(-1, Math.min(1, st.dxs[a] * st.dzs[b] - st.dzs[a] * st.dxs[b])))) / (b - a);
+};
+const bend = (st, i, grip) => Math.min(48, Math.sqrt((grip * 9.81 * (st.siteOf(i) ? 0.8 : 0.7)) / Math.max(1e-4, curved(st, i))));
+/** (An endless road is not all there: only what lies just ahead is looked at.) */
+function speedAt(i) {
+  if (speeds) return speeds[Math.min(speeds.length - 1, i)];
+  const st = g.stage;
+  let v = 48;
+  for (let d = 0; d < 230; d += 3) if (i + d < st.final - 6) v = Math.min(v, Math.sqrt(bend(st, i + d, endlessGrip) ** 2 + 2 * 5 * Math.min(1, endlessGrip) * d));
+  return v;
+}
 function plan(grip) {
   const st = g.stage;
+  endlessGrip = grip;
+  if (g.endless) return void (speeds = null);
   const n = st.length;
   const v = (speeds = new Float64Array(n));
-  for (let i = 0; i < n; i++) v[i] = Math.min(48, Math.sqrt((grip * 9.81 * (st.siteOf(i) ? 0.8 : 0.7)) / Math.max(1e-4, st.curvature(i, 5))));
+  for (let i = 0; i < n; i++) v[i] = bend(st, i, grip);
   for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * 5 * Math.min(1, grip)));
 }
 /** What a careful driver does now. */
@@ -70,7 +106,7 @@ function pilot() {
   const q = car.q;
   let e = Math.atan2(st.xs[ahead] - car.p.x, st.zs[ahead] - car.p.z) - Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y));
   e = Math.atan2(Math.sin(e), Math.cos(e));
-  const over = car.speed - speeds[Math.min(n - 1, i + 3)];
+  const over = car.speed - speedAt(i + 3);
   return { steer: Math.max(-1, Math.min(1, -e * 2.6)), throttle: over < 0 ? Math.min(1, -over * 0.5 + 0.15) : 0, brake: over > 1 ? Math.min(1, over * 0.25) : 0, handbrake: 0 };
 }
 
@@ -88,7 +124,7 @@ function late() {
 }
 
 /** Drives on to sample `to` (left out: the finish). `each`: called every frame. */
-export async function drive({ to = Infinity, grip = 0.75, dt = 1 / 60, each } = {}) {
+export async function drive({ to = Infinity, grip = 0.75, dt = 1 / 60, limit = 420, each } = {}) {
   const st = g.stage;
   plan(grip);
   const own = g.input.update.bind(g.input);
@@ -97,7 +133,7 @@ export async function drive({ to = Infinity, grip = 0.75, dt = 1 / 60, each } = 
   const all = [];
   let most = 0, mostAt = 0, calls = 0, hits = [], still = 0, resets = [], frames = 0, last = -9, tardy = [], known = 0, top = g.progress, moved = g.raceTime, made = g.renderer.info.programs.length;
   const from = g.progress;
-  while (g.progress < Math.min(to, st.finishIndex) && frames < 60 * 420) {
+  while (g.progress < Math.min(to, st.finishIndex) && frames < 60 * limit) {
     const f = step(dt);
     frames++;
     if (g.state === 'running') {

@@ -204,8 +204,8 @@ export class RoadWalls {
   constructor(
     private road: Pick<Centreline, 'xs' | 'zs' | 'dxs' | 'dzs'>,
     /** Metres from the centre line to the wall's face, on side -1 (left) and +1 (right, see `sideOf`). */
-    readonly left: Float32Array,
-    readonly right: Float32Array,
+    public left: Float32Array,
+    public right: Float32Array,
     /** The road is closed off across at these samples. */
     readonly from: number,
     readonly to: number,

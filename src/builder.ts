@@ -13,6 +13,8 @@
 import { BIOMES, ERA } from './biomes';
 import type { PaceShape, Season } from './biomes';
 import type { RoadKind } from './features';
+import { SITE_KINDS } from './sites';
+import type { SiteKind } from './siteTypes';
 import { clamp, mulberry32, stream } from './noise';
 import { SEASONS, SEASON_LABEL } from './seasons';
 import type { TrackSpec } from './stage';
@@ -41,6 +43,9 @@ export interface Param {
   apply: (s: TrackSpec, v: number) => void;
   /** What the built stage has, for AUTO rows ("AUTO · 3.4 KM"). */
   show: (s: TrackSpec) => string;
+  /** The landscapes it is for (left out: all), and of its values those one landscape has. */
+  lands?: readonly string[];
+  has?: (land: string, v: number) => boolean;
 }
 
 /** A build: param code letter → chosen value. Missing = AUTO. */
@@ -65,6 +70,29 @@ const ONSEN_CODE = 'H';
 const ONSEN_SALT = 0x3f84d5b5;
 /** The landscapes that can have one. */
 const ONSEN_LANDS = ['sakura', 'touge'];
+
+/** How much of the road runs through works, and which kinds go together under one name. */
+const WORKS_CODE = 'N';
+const KINDS_CODE = 'T';
+const WORKS_SALT = 0x2b7c91e3;
+const WORKS_SHARE: Record<number, number> = { 1: 0.5, 2: 0.72, 3: 0.92 };
+const WORKS_KINDS: { v: number; label: string; kinds: SiteKind[] }[] = [
+  { v: 1, label: 'QUARRIES', kinds: ['quarry'] },
+  { v: 2, label: 'HEAVY INDUSTRY', kinds: ['steelworks', 'foundry', 'power', 'cement'] },
+  { v: 3, label: 'FACTORIES & MILLS', kinds: ['brickworks', 'mill', 'sawmill', 'modern'] },
+  { v: 4, label: 'YARDS & RUINS', kinds: ['warehouse', 'scrapyard', 'railyard', 'ruin'] },
+  { v: 5, label: 'CONTAINER TERMINALS', kinds: ['terminal'] },
+  { v: 6, label: 'DRY DOCKS', kinds: ['drydock'] },
+  { v: 7, label: 'FERRIES', kinds: ['ship'] },
+  { v: 8, label: 'OLD BRICK QUAYS', kinds: ['brickquay'] },
+];
+const WORKS_LANDS = Object.keys(SITE_KINDS);
+/** (Inland the land's own four groups, by the sea what stands on a quay, and the inland ones built there too.) */
+const kindsThere = (land: string, v: number): SiteKind[] => {
+  const kinds = WORKS_KINDS.find((o) => o.v === v)?.kinds ?? [];
+  return kinds.filter((k) => SITE_KINDS[land]?.some(([q]) => q === k));
+};
+const groupThere = (land: string, v: number): boolean => kindsThere(land, v).length > 0 && (land !== 'docks' || v > 4);
 
 export const PARAMS: Param[] = [
   // ---- where
@@ -242,7 +270,41 @@ export const PARAMS: Param[] = [
     apply: () => {}, // the seed is rolled with it (see buildSpec)
     show: (s) => yesNo(s.pace === 'onsen'),
   },
+  // ---- industry
+  {
+    code: WORKS_CODE, label: 'WORKS', group: 'INDUSTRY', hint: 'how much of the road runs through quarries, factories and docks (industrial landscapes)',
+    options: [{ v: 1, label: 'ABOUT HALF THE ROAD' }, { v: 2, label: 'MOST OF THE ROAD' }, { v: 3, label: 'NEARLY ALL THE ROAD' }],
+    apply: (s, v) => {
+      if (!SITE_KINDS[s.biome]) return;
+      s.sites = WORKS_SHARE[v];
+      s.worksWish ??= {};
+    },
+    show: (s) => (s.sites ? ['ABOUT HALF', 'MOST', 'NEARLY ALL'][levelOf(s.sites, [0.62, 0.84])] : 'NONE'),
+    lands: WORKS_LANDS,
+  },
+  {
+    code: KINDS_CODE, label: 'KIND OF WORKS', group: 'INDUSTRY', hint: 'mostly this kind, wherever there is room for it (industrial landscapes)',
+    options: WORKS_KINDS.map(({ v, label }) => ({ v, label })),
+    apply: (s, v) => {
+      if (!groupThere(s.biome, v)) return;
+      s.sites ??= WORKS_SHARE[2];
+      s.worksWish = { kinds: kindsThere(s.biome, v) };
+    },
+    show: () => 'MIXED',
+    lands: WORKS_LANDS,
+    has: groupThere,
+  },
 ];
+
+/** The choices about works, for an endless road (endlessWorks.ts); its landscapes may change, so all kinds asked for count. */
+export function worksWishOf(b: Build): { share?: number; kinds?: SiteKind[] } | undefined {
+  const [n, t] = [b[WORKS_CODE], b[KINDS_CODE]];
+  if (n === undefined && t === undefined) return undefined;
+  return { ...(n === undefined ? {} : { share: WORKS_SHARE[n] }), ...(t === undefined ? {} : { kinds: WORKS_KINDS.find((o) => o.v === t)!.kinds }) };
+}
+
+/** The same choices as a code ("N2T1"), and back. */
+export const worksCode = (b: Build): string => [WORKS_CODE, KINDS_CODE].filter((c) => b[c] !== undefined).map((c) => `${c}${b[c]}`).join('');
 
 const byCode = new Map(PARAMS.map((p) => [p.code, p]));
 /** The order choices are written in a code (and applied in). */
@@ -381,6 +443,14 @@ export function randomBuild(seed: number): Build {
     // (Its own roll: the other choices of a surprise stay as they were.)
     if (p.code === ONSEN_CODE) {
       if (out.B !== undefined && ONSEN_LANDS.includes(BIOMES[out.B].id) && stream(seed, ONSEN_SALT)() < 0.3) out[ONSEN_CODE] = 1;
+      continue;
+    }
+    if (p.code === WORKS_CODE || p.code === KINDS_CODE) {
+      const land = out.B === undefined ? '' : BIOMES[out.B].id;
+      if (!SITE_KINDS[land]) continue;
+      const q = stream(seed, WORKS_SALT + (p.code === KINDS_CODE ? 1 : 0));
+      const l = p.options.filter((o) => !p.has || p.has(land, o.v));
+      if (q() < 0.35) out[p.code] = l[Math.floor(q() * l.length)].v;
       continue;
     }
     if (r() < (p.code === 'L' ? 0.6 : 0.3)) out[p.code] = p.options[Math.floor(r() * p.options.length)].v;

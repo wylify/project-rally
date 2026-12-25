@@ -120,7 +120,8 @@ for (const biome of text('land', '') ? [text('land', '')] : Object.keys(SITE_KIN
             const top = s.floors!.at(x, z, y + 0.1);
             const h = heights(x, z);
             if (!h.some((e) => Math.abs(e - top - ROAD_LIFT) < 0.1)) none.push(`${a.kind} ${a.id} in ${a.inside} level ${a.level ?? 0} at ${x.toFixed(0)}, ${z.toFixed(0)}: ${h.length ? (h.reduce((p, e) => (Math.abs(e - top) < Math.abs(p - top) ? e : p)) - top).toFixed(2) : 'nothing'}`);
-            if (h.some((e) => e > top + ROAD_LIFT + 0.1 && e < top + 1.6) && s.works.wear.some((w) => Math.abs(w[1] - top) < 0.5 && Math.hypot(w[0] - x, w[2] - z) < 1.2)) hidden.push(`${a.kind} ${a.id} in ${a.inside} at ${x.toFixed(1)}, ${z.toFixed(1)}: ${h.map((e) => (e - top).toFixed(2)).join(' ')}`);
+            // (Not at the foot of a drop: there the way does lie under the edge it comes off.)
+            if (!s.jumps.some((j) => Math.hypot(st.xs[j] - x, st.zs[j] - z) < 4) && h.some((e) => e > top + ROAD_LIFT + 0.1 && e < top + 1.6) && s.works.wear.some((w) => Math.abs(w[1] - top) < 0.5 && Math.hypot(w[0] - x, w[2] - z) < 1.2)) hidden.push(`${a.kind} ${a.id} in ${a.inside} at ${x.toFixed(1)}, ${z.toFixed(1)}: ${h.map((e) => (e - top).toFixed(2)).join(' ')}`);
             if (st.groundAt(x, z) > y - 0.02 && (a.level ?? 0) <= 0 && landDrawn(st, x, z)) land.push(`${a.kind} ${a.id} in ${a.inside} by ${(st.groundAt(x, z) - y).toFixed(2)}`);
           }
       }

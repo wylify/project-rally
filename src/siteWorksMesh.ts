@@ -76,6 +76,8 @@ export interface WorksOptions {
   smoke?: boolean;
   /** Height of the ground beside the works. */
   land?: (x: number, z: number) => number;
+  /** What there is to build is worked out by `planned`, not at once. */
+  bits?: boolean;
 }
 
 interface Patch {
@@ -116,11 +118,16 @@ export class WorksMesh {
     const at = o.from ?? (first ? { x: first[0], z: first[2] } : { x: 0, z: 0 });
     for (const b of buildings) this.todo.push({ d: Math.hypot(b.x - at.x, b.z - at.z) - Math.max(b.w, b.d) / 2, name: `building ${b.id}`, run: () => void this.hall(b) });
     this.at = at;
-    this.plan(at);
+    if (!o.bits) for (const _ of this.plan(at));
     if (o.smoke !== false) this.todo.push({ d: 1e9, name: 'smoke', run: () => smokeFor(this.group, this.smoke) });
   }
 
   private readonly at: { x: number; z: number };
+
+  /** With `bits`: works out what there is to build, a little at a time. */
+  planned(): Generator<void, void, void> {
+    return this.plan(this.at);
+  }
 
   /** Something else to be built at (x, z) when its turn comes: what belongs to the works but not to the kit. */
   later(name: string, x: number, z: number, run: () => void, more = 0): void {
@@ -225,7 +232,7 @@ export class WorksMesh {
     return null;
   }
 
-  private plan(at: { x: number; z: number }): void {
+  private *plan(at: { x: number; z: number }): Generator<void, void, void> {
     const w = this.works;
     const key = (x: number, z: number) => Math.floor(x / PATCH) * 65536 + Math.floor(z / PATCH);
     type Cell = { x: number; z: number; solid: WorksPiece[]; loose: WorksPiece[]; tapes: TapeRun[]; machines: SiteWorks['machines'] };
@@ -242,15 +249,19 @@ export class WorksMesh {
       const [xs, zs] = [a.poly.map((p) => p[0]), a.poly.map((p) => p[1])];
       for (let i = Math.floor(Math.min(...xs) / PATCH); i <= Math.floor(Math.max(...xs) / PATCH); i++) for (let j = Math.floor(Math.min(...zs) / PATCH); j <= Math.floor(Math.max(...zs) / PATCH); j++) cell((i + 0.5) * PATCH, (j + 0.5) * PATCH);
     }
+    yield;
     for (const q of w.wear) cell(q[0], q[2]);
     for (const e of edgesOf(w)) cell((e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2);
     for (const g of this.spans.girders) cell((g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2);
     for (const p of [...this.spans.posts, ...this.spans.tunnels]) cell(p.x, p.z);
-    w.markers.forEach((m, i) => {
+    yield;
+    for (const [i, m] of w.markers.entries()) {
+      if (i % 40 === 39) yield;
       const q = markerPieces(m, w.style, i);
       for (const p of q.pieces) cell(p.x, p.z)[p.knock ? 'loose' : 'solid'].push(p);
       for (const t of q.tapes) cell((t.a[0] + t.b[0]) / 2, (t.a[2] + t.b[2]) / 2).tapes.push(t);
-    });
+    }
+    yield;
     for (const l of w.loose) for (const p of loosePieces(l)) cell(p.x, p.z).loose.push(p);
     for (const p of edgeRailings(w)) cell(p.x, p.z).loose.push(p);
     for (const m of w.machines) cell(m.x, m.z).machines.push(m);

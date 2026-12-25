@@ -534,8 +534,9 @@ export const mostOf = (kind: SiteKind): number => MOST[kind] ?? MOST_ELSE;
 /** Kinds that want room (m of way): in a shorter quarry there is one way down, across and up. */
 export const LEAST: Partial<Record<SiteKind, number>> = { quarry: 560, power: 460, cement: 560, railyard: 460, modern: 460, terminal: 560, drydock: 620, brickquay: 460, ship: 620 };
 
-/** Fills about `share` of a stage `length` m long. Its own stream: nothing else rolls it. `kinds`: these works, in this order. */
-export function scheduleSites(seed: number, biome: string, length: number, share: number, fixed?: readonly SiteKind[]): SiteSchedule {
+/** Fills about `share` of a stage `length` m long. Its own stream: nothing else rolls it. `fixed`: these works, in this order.
+ *  `wish`: chosen by the player (builder.ts): the share as it is, and mostly those kinds. */
+export function scheduleSites(seed: number, biome: string, length: number, share: number, fixed?: readonly SiteKind[], wish?: { kinds?: readonly SiteKind[] }): SiteSchedule {
   const kinds = SITE_KINDS[biome];
   // (The same number gives other works in each landscape.)
   const r = stream(seed, biome === 'docks' ? 0x2d0c5 : 0x517e5);
@@ -543,7 +544,7 @@ export function scheduleSites(seed: number, biome: string, length: number, share
   const inland = biome === 'ironworks';
   if (!kinds?.length || share <= 0) return out;
   // More of a stage in works on some, more open land on others.
-  const goal = fixed ? length * share : length * clamp(share * (0.98 + r() * 0.3), 0.6, 0.92);
+  const goal = fixed ? length * share : length * (wish ? clamp(share * (0.96 + r() * 0.08), 0.4, 0.95) : clamp(share * (0.98 + r() * 0.3), 0.6, 0.92));
   let sum = 0;
   let last = -1;
   const have: string[][] = [];
@@ -562,7 +563,7 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     if (!fixed && (left < (k ? 420 : 240) || room < 260)) break;
     // Neighbours of another kind, and of another size.
     const used = out.sites.map((s) => s.kind);
-    const kind = fixed?.[k] ?? pickOdds(kinds.map(([q, w]) => [q, q === used[k - 1] || (ONCE.has(q) && used.includes(q)) || Math.min(left * 1.15, room) < (LEAST[q] ?? 0) ? 0 : (w * (inland ? after(used[k - 1], q) : 1)) / (1 + 5 * used.filter((u) => u === q).length)] as const), r());
+    const kind = fixed?.[k] ?? (wish?.kinds ? wished(kinds, wish.kinds, used, Math.min(left * 1.15, room), r()) : null) ?? pickOdds(kinds.map(([q, w]) => [q, q === used[k - 1] || (ONCE.has(q) && used.includes(q)) || Math.min(left * 1.15, room) < (LEAST[q] ?? 0) ? 0 : (w * (inland ? after(used[k - 1], q) : 1)) / (1 + 5 * used.filter((u) => u === q).length)] as const), r());
     let size = pickOdds(SIZES.map(([lo, , w], i) => [i, i === last || lo > Math.min(left * 1.15, room) ? 0 : w] as const), r());
     if (!fixed && size < 0) size = 0;
     const [lo, hi] = SIZES[Math.max(0, size)];
@@ -602,6 +603,14 @@ export function scheduleSites(seed: number, biome: string, length: number, share
   const all = parts.reduce((a, v) => a + v, 0);
   out.gaps = parts.map((v, k) => (k === 0 ? FIRST_GAP : GAP) + (spare * v) / all);
   return out;
+}
+
+/** One of the kinds the player asked for, taking turns; null: there is not way enough for any. */
+export function wished(odds: readonly (readonly [SiteKind, number])[], want: readonly SiteKind[], used: readonly SiteKind[], room: number, q: number): SiteKind | null {
+  const l = odds.filter(([k]) => want.includes(k) && (LEAST[k] ?? 0) <= room);
+  if (!l.length) return null;
+  const least = Math.min(...l.map(([k]) => used.filter((u) => u === k).length));
+  return pickOdds(l.map(([k, w]) => [k, used.filter((u) => u === k).length > least || (l.length > 1 && k === used.at(-1)) ? 0 : w] as const), q);
 }
 
 /** Another kind for a works that found no room, or one more at the end: none that `not` rules out. */

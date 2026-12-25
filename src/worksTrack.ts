@@ -12,7 +12,8 @@ import { OPEN } from './sites';
 import type { SitePlan } from './sites';
 import type { FloorSurfaces } from './worksFloors';
 import type { Cliff } from './worksGround';
-import { spansOf } from './worksSpans';
+import { spansOf, spansSteps } from './worksSpans';
+import { sitePlan, siteSolids } from './siteKitPlan';
 
 /** Room beside the way through a works that the camera cares about (m), and over how far it narrows and widens. */
 const SITE_ROOM = 13;
@@ -86,6 +87,18 @@ export function easeRoom(side: ArrayLike<number>): number[] {
 /** All that stands on `s` (settled) and stops a car. */
 export function siteObstacles(s: SitePlan, ground: (x: number, z: number) => number): Obstacle[] {
   return [...siteColliders(s.lifted!), ...(s.pit ? beltColliders(s, ground) : []), ...postColliders(spansOf(s.works, s.buildings, ground).posts)];
+}
+
+/** The same bit by bit, for a road that is being driven: what it is worked out from is remembered. */
+export function* siteObstacleSteps(s: SitePlan, ground: (x: number, z: number) => number): Generator<void, Obstacle[], void> {
+  yield* spansSteps(s.works, s.buildings, ground);
+  for (const b of s.lifted!.buildings) {
+    sitePlan(b);
+    yield;
+    siteSolids(b);
+    yield;
+  }
+  return siteObstacles(s, ground);
 }
 
 /** The floor of a works under (x, z) for one at height `level`, and which works (its `floors.hit` tells the rest); null outside them. */

@@ -3,6 +3,7 @@
 
 import type * as THREE from 'three';
 import type { DryBox, Precip } from './precip';
+import type { SitePlan } from './sites';
 import { mudUniforms } from './retro';
 import { envOf } from './siteKit';
 import type { SiteEnv } from './siteKit';
@@ -16,18 +17,43 @@ import { HALL_ROOF, HALL_WALL } from './yards';
 /** Light on the car in the plain halls over the road (industryHall.ts), against outdoors. */
 const PLAIN_HALL = 0.6;
 
+/** The road, as this needs it. */
+export type CoveredRoad = Pick<Stage, 'biome' | 'xs' | 'zs' | 'ys' | 'dxs' | 'dzs' | 'hw' | 'nearestIndex'> & { sites?: SitePlan[]; yards?: Stage['yards'] };
+
 export class HallCover {
   private readonly boxes: DryBox[] = [];
-  private readonly env: SiteEnv;
+  private readonly own = new Map<SitePlan, DryBox[]>();
+  /** The light outdoors (an endless road's changes). */
+  env: SiteEnv;
 
-  constructor(private readonly stage: Stage, private readonly scene: SiteScene | null) {
+  constructor(private readonly stage: CoveredRoad, private readonly scene: Pick<SiteScene, 'lightAt'> | null) {
     this.env = envOf(stage.biome);
-    for (const s of stage.sites) {
+    for (const s of stage.sites ?? []) this.add(s);
+    this.halls();
+  }
+
+  /** The works there are now: new ones are added, those that are gone taken away. */
+  keep(sites: readonly SitePlan[]): void {
+    for (const s of sites) if (!this.own.has(s)) this.add(s);
+    for (const [s, boxes] of this.own) if (!sites.includes(s)) {
+      this.own.delete(s);
+      for (const b of boxes) this.boxes.splice(this.boxes.indexOf(b), 1);
+    }
+  }
+
+  private add(s: SitePlan): void {
+    const from = this.boxes.length;
+    {
       for (const b of s.buildings) if (b.lane || b.look !== 'ruin') this.boxes.push({ x: b.x, z: b.z, rot: b.rot, hw: b.w / 2 - 0.1, hd: b.d / 2 - 0.1, top: b.y + b.h });
       for (const g of s.goods ?? []) if (ROOFED.has(g.k) || g.k === 'shiptower') this.boxes.push({ x: g.x, z: g.z, rot: g.rot, hw: g.w / 2, hd: g.d / 2, top: g.y + g.h });
       // Passages under ground.
       for (const t of spansOf(s.works, s.buildings).tunnels) this.boxes.push({ x: t.x, z: t.z, rot: t.rot, hw: t.hw, hd: t.hl, top: t.y1 + 0.2 });
     }
+    this.own.set(s, this.boxes.slice(from));
+  }
+
+  private halls(): void {
+    const { stage } = this;
     // The halls of the road follow it: a box to every 16 m, over a metre into the next.
     for (const h of stage.yards?.halls ?? [])
       for (let i = h.a; i < h.b; i += 16) {

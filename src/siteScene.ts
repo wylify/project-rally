@@ -76,12 +76,12 @@ export class SiteScene {
   }
 
   /** Once a frame. `at`: where the car is. */
-  update(camera: { x: number; y: number; z: number }): void {
+  update(camera: { x: number; y: number; z: number }, ms = 3): void {
     // (One works at a time gets the few milliseconds a frame has for building.)
     let spare = true;
     for (const { mesh } of this.works) {
       const t = performance.now();
-      mesh.update(camera, spare ? 3 : 0);
+      mesh.update(camera, spare ? Math.max(0, ms) : 0);
       if (performance.now() - t > 2.5) spare = false;
     }
     for (const p of this.patches) {
@@ -126,7 +126,14 @@ export class Drawer {
   private readonly lamps: { x: number; y: number; z: number; r: number; c: [number, number, number] }[] = [];
   private readonly mesh: WorksMesh;
 
-  constructor(private readonly root: THREE.Object3D, private readonly stage: WorksHost, private readonly s: SitePlan, private readonly env: SiteEnv, private readonly out: SiteScene) {
+  /** Sets a works up bit by bit, for a road that is being driven. */
+  static *make(root: THREE.Object3D, stage: WorksHost, s: SitePlan, env: SiteEnv, out: SiteScene): Generator<void, void, void> {
+    const d = new Drawer(root, stage, s, env, out, true);
+    yield* d.mesh.planned();
+    yield* d.steps();
+  }
+
+  constructor(private readonly root: THREE.Object3D, private readonly stage: WorksHost, private readonly s: SitePlan, private readonly env: SiteEnv, private readonly out: SiteScene, bits = false) {
     for (const b of s.buildings)
       // The furnace that stands in the great hall lights it.
       for (const p of s.props) {
@@ -143,7 +150,7 @@ export class Drawer {
           if (Math.abs(q.x) < b.w / 2 && Math.abs(q.z) < b.d / 2) (b.fires ??= []).push([q.x, y, q.z, k]);
         }
       }
-    this.mesh = new WorksMesh(s.works, s.buildings, env, { knock, from: { x: stage.xs[s.a], z: stage.zs[s.a] }, land: (x, z) => stage.groundAt(x, z) });
+    this.mesh = new WorksMesh(s.works, s.buildings, env, { knock, from: { x: stage.xs[s.a], z: stage.zs[s.a] }, land: (x, z) => stage.groundAt(x, z), bits });
   }
 
   all(): void {
