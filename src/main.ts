@@ -331,19 +331,29 @@ let inBuggy = false;
 const trailTune = new TrailTuning();
 /** This run was driven with tuning overrides (trail) or another handbrake (rally) at some point: not a record. */
 let runTuned = false;
-const otherHandbrake = (): boolean => handbrakeId(settings.handbrake) !== DEFAULT_HANDBRAKE;
+/** The version in use: the one chosen in the T panel; the buggy always has the default. */
+const handbrakeInUse = (): HandbrakeId => (inBuggy ? DEFAULT_HANDBRAKE : handbrakeId(settings.handbrake));
+/** Its braking (g): the T panel's slider, which goes with the chosen version. */
+const handbrakeBrake = (): number => {
+  const id = handbrakeInUse();
+  return settings.handbrakeBrake >= 0 && id === handbrakeId(settings.handbrake) ? settings.handbrakeBrake : HANDBRAKES[id].drag;
+};
+/** Another version or another strength than the default: no record. */
+const otherHandbrake = (): boolean => handbrakeInUse() !== DEFAULT_HANDBRAKE || handbrakeBrake() !== HANDBRAKES[DEFAULT_HANDBRAKE].drag;
 /** Shows the T panel's trail or rally knobs (set up with the panel). */
 let syncTuningPanel: (() => void) | null = null;
 /** The HUD's badge: on while the bug has overrides, or for a rally run that keeps no record. */
 function updateTunedBadge(): void {
   const el = $('tuned');
-  el.classList.toggle('hidden', !(inBuggy ? trailTune.active : runTuned || otherHandbrake()));
-  el.textContent = inBuggy ? 'TUNED' : otherHandbrake() ? `HANDBRAKE: ${HANDBRAKES[handbrakeId(settings.handbrake)].name.toUpperCase()} · NO RECORD` : 'NO RECORD';
-  el.title = inBuggy ? 'Trail tuning overrides are on (T panel): runs are not saved as records' : 'Driven with another handbrake (T panel): this run is not saved as a record or ghost';
+  el.classList.toggle('hidden', !(inBuggy ? trailTune.active || otherHandbrake() : runTuned || otherHandbrake()));
+  const id = handbrakeInUse();
+  const which = id === DEFAULT_HANDBRAKE ? `${handbrakeBrake().toFixed(2)} G` : HANDBRAKES[id].name.toUpperCase();
+  el.textContent = inBuggy ? 'TUNED' : otherHandbrake() ? `HANDBRAKE: ${which} · NO RECORD` : 'NO RECORD';
+  el.title = inBuggy ? 'Tuning overrides are on (T panel): runs are not saved as records' : 'Driven with another handbrake (T panel): this run is not saved as a record or ghost';
 }
-/** Gives the rally car the handbrake chosen in the T panel (the bug has its own). */
+/** Gives the car the handbrake set in the T panel. */
 function applyHandbrake(): void {
-  if (!inBuggy) car.handbrake = HANDBRAKES[handbrakeId(settings.handbrake)];
+  car.handbrake = { ...HANDBRAKES[handbrakeInUse()], drag: handbrakeBrake() };
 }
 /** Puts the buggy (trail) or the rally car in the scene and under the physics. */
 function useVehicle(buggy: boolean): void {
@@ -361,6 +371,7 @@ function useVehicle(buggy: boolean): void {
     ({ model: carMesh, wreck } = trail.buggyKit());
     makeBuggy(car);
     trailTune.apply(car);
+    applyHandbrake();
   } else {
     ({ model: carMesh, wreck } = garageCar(carSpec));
     makeRallyCar(car, RALLY_GEOMETRY);
@@ -955,7 +966,7 @@ function startRun(): void {
   // (The buggy runs on its own all-round knobblies.)
   car.tire = endless?.trail ? 'allround' : tire;
   trailRun = endless?.trail ? new trail.TrailRun(endless.track as TrailTrack) : null;
-  runTuned = trailRun ? trailTune.active : otherHandbrake();
+  runTuned = otherHandbrake() || (!!trailRun && trailTune.active);
   updateTunedBadge();
   if (trailRun && !trailHud) {
     trailHud = new trail.TrailHud();
@@ -3482,13 +3493,30 @@ const handChoice = fB
   })
   .onChange((id: HandbrakeId) => {
     settings.handbrake = id;
-    saveSettings();
-    applyHandbrake();
-    if (!inBuggy) runTuned = state === 'countdown' ? otherHandbrake() : runTuned || otherHandbrake();
-    updateTunedBadge();
+    settings.handbrakeBrake = -1;
+    handbrakeChanged();
     toast(`HANDBRAKE: ${HANDBRAKES[id].name.toUpperCase()}${otherHandbrake() ? ' · RUNS ARE NOT SAVED AS RECORDS' : ''}`);
   });
-fB.domElement.title = 'Firmer: as before with more braking. Rally: brakes harder, cuts the engine, the swing builds while held, a short pull keeps speed. Arcade: stops and swings at once. Runs with any version but Firmer are not saved as records or ghosts.';
+fB.domElement.title = 'Braking: the pull\'s own braking going straight; it lets go as you steer or slide. Firmer: as before with more braking. Rally: brakes harder, cuts the engine, the swing builds while held, a short pull keeps speed. Arcade: stops and swings at once. Runs with any version but Firmer, or another braking value, are not saved as records or ghosts.';
+const brakeKnob = { braking: handbrakeBrake() };
+const brakeSlider = fB
+  .add(brakeKnob, 'braking', 0, 0.9, 0.01)
+  .name('braking (g)')
+  .onChange((g: number) => {
+    // (Back at the version's own number, it counts as not set.)
+    settings.handbrakeBrake = g === HANDBRAKES[handbrakeId(settings.handbrake)].drag ? -1 : g;
+    handbrakeChanged();
+  });
+/** After the T panel's handbrake knobs: the car, the record flag, the badge. */
+function handbrakeChanged(): void {
+  saveSettings();
+  applyHandbrake();
+  const tuned = otherHandbrake() || (!!trailRun && trailTune.active);
+  runTuned = state === 'countdown' ? tuned : runTuned || tuned;
+  brakeKnob.braking = handbrakeBrake();
+  brakeSlider.updateDisplay();
+  updateTunedBadge();
+}
 const fD = gui.addFolder('Oversteer assist');
 fD.add(P, 'driftAssist', 0, 1.5, 0.01).name('strength (0 = off)');
 fD.add(P, 'driftAngle', 0.1, 0.8, 0.01).name('max slide angle (rad)');
@@ -3527,7 +3555,7 @@ fR.add(retroCfg, 'grade', 0, 2, 0.05).onChange((v: number) => (pipeline.grade = 
 const actions = {
   resetDefaults: () => {
     Object.assign(P, defaultParams);
-    if (otherHandbrake()) handChoice.setValue(DEFAULT_HANDBRAKE);
+    handChoice.setValue(DEFAULT_HANDBRAKE); // (also drops the braking slider's value)
     gui.controllersRecursive().forEach((c) => c.updateDisplay());
   },
   copyValues: () => {
@@ -3536,7 +3564,7 @@ const actions = {
     console.log(s);
   },
 };
-const rallyOnly = [fH, fB, fD, fS, fE, gui.add(actions, 'resetDefaults').name('reset to defaults'), gui.add(actions, 'copyValues').name('copy values (JSON)')];
+const rallyOnly = [fH, handChoice, fD, fS, fE, gui.add(actions, 'resetDefaults').name('reset to defaults'), gui.add(actions, 'copyValues').name('copy values (JSON)')];
 
 // Trail: the bug's own knobs in place of the rally ones (src/trail/tuning.ts).
 const fT = gui.addFolder('Trail Baja Bug (tuning override)');

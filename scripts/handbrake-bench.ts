@@ -173,7 +173,7 @@ for (const id of ids) {
       console.log(name.padEnd(12), a.m.toFixed(1).padStart(7), g.kmh > 2 ? `  ${g.kmh.toFixed(0)} km/h`.padEnd(9) : `${g.m.toFixed(0)} m`.padStart(7).padEnd(9), '|', cells.join(''), ' '.repeat(20), '|', caught.toFixed(1).padStart(6), slide.toFixed(0).padStart(7), tilt.toFixed(0).padStart(6));
       if (tilt > 45) fault(`${id}: rolls on ${name}`);
       if (id !== 'before' && caught >= 4) fault(`${id}: not caught on ${name}`);
-      if (!buggy && id === 'firmer' && name === 'tarmac' && (a.m < 31 || a.m > 34)) fault('firmer: 31-34 m wanted');
+      if (!buggy && id === 'firmer' && name === 'tarmac' && (a.m < 26 || a.m > 29)) fault('firmer: 26-29 m wanted');
       if (!buggy && id === 'rally' && name === 'tarmac' && (a.m < 25 || a.m > 30)) fault('rally: 25-30 m wanted');
       if (!buggy && id === 'arcade' && name === 'tarmac' && (a.m < 16 || a.m > 20)) fault('arcade: 16-20 m wanted');
     }

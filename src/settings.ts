@@ -63,6 +63,8 @@ export interface Settings {
   driftAssist: boolean;
   /** Which handbrake the rally cars have (a HandbrakeId, T panel); any but the default keeps no records. */
   handbrake: string;
+  /** The handbrake's braking in g, set in the T panel; -1 = the version's own. */
+  handbrakeBrake: number;
   camera: string;
   graphics: 'high' | 'low' | 'ultra';
   /** Conditions for single stages (STAGES and the RALLY BUILDER). */
@@ -182,6 +184,7 @@ const defaults: Settings = {
   padForceLayout: true,
   driftAssist: true,
   handbrake: 'firmer',
+  handbrakeBrake: -1,
   camera: 'chase',
   // Phones start on the lighter setting.
   graphics: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 'low' : 'high',
