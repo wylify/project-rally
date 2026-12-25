@@ -73,7 +73,14 @@ Liked: works look nice, are fun and believable in both landscapes; Japan's side 
 | Container canyon on an ordinary street makes no sense | `canyons` in `yards.ts`. Containers belong in a terminal or shipyard only | C1 |
 | Grass still comes through some sidewalks | To be found | P1 |
 
-L2, S5 and P1 run side by side with C1; then merge, check, one dev version on the user's word; E1 after it. E1's six
+**State (2026-12-25): C1, L2, S5 and P1 are merged on `industry/works`, checked and driven by script (8 stages, no hits, resets
+or errors); not on dev yet.** Handovers `l2.md`, `s5.md`, `p1.md`; `scripts/camera-swing.ts` measures the camera. Left over, for E1's
+round: cars thrown off the dry dock's ramp get stuck beside the ship (6 in `under-check`, Docklands 32676), three pairs of long
+terminals alike in `works-variety` (needs more terminal spaces), two hairline floor faults in `works-look` (ironworks 8919, 16838).
+Long frames of `works-drive.js` in Old Town (up to 500 ms, alpha19 the same) come from drawing faster than the graphics card
+follows: with a `readPixels` after every frame there is none over 25 ms.
+
+L2, S5 and P1 ran side by side with C1; then merge, check, one dev version on the user's word; E1 after it. E1's six
 new stages use the longer works.
 
 ## The generator
