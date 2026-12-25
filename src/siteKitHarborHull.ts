@@ -104,8 +104,8 @@ export function stern(sk: Skin, B: number, aft: number, top: number, l: BowLook)
   const at = (t: number, y: number): V => {
     const a = (t * Math.PI) / 2;
     const k = Math.max(0, Math.min(1, (y + 3.4) / (top + 1.2)));
-    const p = 2 / 2.6;
-    return [B * Math.pow(Math.max(0, Math.cos(a)), p), y, -aft * (0.24 + 0.76 * Math.pow(k, 0.7)) * Math.pow(Math.sin(a), p)];
+    const p = 2 / 2.15;
+    return [B * Math.pow(Math.max(0, Math.cos(a)), p), y, -aft * (0.48 + 0.52 * Math.pow(k, 0.7)) * Math.pow(Math.sin(a), p)];
   };
   const n = 8;
   loft(sk, l.bands, at, n, () => top, -1);

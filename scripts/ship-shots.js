@@ -3,9 +3,16 @@
 export const h = await import('/scripts/harbor-shots.js');
 const ship = () => game.stage.sites.find((s) => s.kind === 'ship');
 const G = (k) => ship().goods.find((g) => g.k === k);
+/** Her two ends; the small ferry is one piece. */
+function ends() {
+  const f = G('ferry');
+  if (!f) return [G('shipstern'), G('shipbow')];
+  const at = (k) => ({ ...f, x: f.x + (Math.sin(f.rot) * k * f.d) / 2, z: f.z + (Math.cos(f.rot) * k * f.d) / 2 });
+  return [at(-1), at(1)];
+}
 /** Bow, stern and side from the water and from the quay. */
 export function outside(name) {
-  const [stern, bow] = [G('shipstern'), G('shipbow')];
+  const [stern, bow] = ends();
   const D = Math.hypot(stern.x - bow.x, stern.z - bow.z);
   // (Which side the sea is on: away from the works' middle.)
   const s = ship();
@@ -20,7 +27,7 @@ export function outside(name) {
 /** The samples of the way aboard. */
 export function span() {
   const s = ship(), st = game.stage;
-  const [stern, bow] = [G('shipstern'), G('shipbow')];
+  const [stern, bow] = ends();
   const D = Math.hypot(stern.x - bow.x, stern.z - bow.z);
   const [c, n] = [Math.cos(stern.rot), Math.sin(stern.rot)];
   let [a, b] = [1e9, -1];
