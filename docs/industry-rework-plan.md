@@ -61,6 +61,21 @@ T1 and V1 are done (`docs/industry-handover/t1.md`, `v1.md`). Left over: Docklan
 lay out, limit 3.2 (both must not add to it); junctions in Japan have a milder form of the old
 fault: V2, asked for by the user on 2026-12-23.
 
+## The user on alpha19 (2026-12-25), and round 3
+
+Liked: works look nice, are fun and believable in both landscapes; Japan's side streets; the stutter in stone streets is mostly gone.
+
+| Finding | Cause | Package |
+| --- | --- | --- |
+| Inside buildings the camera shifts to the side, also where there is room | Anywhere walled it leaves its place behind the car and goes over to the planned line (`gateK` in `camera.ts`), however wide the hall is | C1 |
+| Works should be **much longer**: fewer, longer stints in a stage | Sizes start at 300 m, harbor works end at 1300 m, the ferry at 900 m (`scheduleSites` in `sites.ts`) | L2 |
+| Ferries: more types. Today's size, and larger ones of several decks with several turns and levels aboard | One ferry, one way through (`worksHarborShip.ts`) | S5 |
+| Container canyon on an ordinary street makes no sense | `canyons` in `yards.ts`. Containers belong in a terminal or shipyard only | C1 |
+| Grass still comes through some sidewalks | To be found | P1 |
+
+L2, S5 and P1 run side by side with C1; then merge, check, one dev version on the user's word; E1 after it. E1's six
+new stages use the longer works.
+
 ## The generator
 
 Works in this order, all from the seed, on its own random stream:
