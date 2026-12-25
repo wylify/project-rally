@@ -270,7 +270,11 @@ export class FineGround {
 
   private corner(i: number, j: number): number {
     let y = this.bases.get(i, j);
-    if (y === Infinity) this.bases.set(i, j, (y = this.grid(i * CELL, j * CELL)));
+    if (y === Infinity) {
+      y = this.grid(i * CELL, j * CELL);
+      // (On an endless road the land there may only be made later.)
+      if (!Number.isNaN(y)) this.bases.set(i, j, y);
+    }
     return y;
   }
 
@@ -280,11 +284,12 @@ export class FineGround {
     const j = Math.floor(b / HALF);
     const u = a / HALF - i;
     const v = b / HALF - j;
-    const B = this.corner(i + 1, j);
-    const C = this.corner(i, j + 1);
+    // (On a line of the grid only what lies on it is asked: beyond may be no land yet.)
+    const B = u ? this.corner(i + 1, j) : 0;
+    const C = v ? this.corner(i, j + 1) : 0;
     if (u + v <= 1) {
       const A = this.corner(i, j);
-      return A + (B - A) * u + (C - A) * v;
+      return A + (u ? (B - A) * u : 0) + (v ? (C - A) * v : 0);
     }
     const D = this.corner(i + 1, j + 1);
     return D + (C - D) * (1 - u) + (B - D) * (1 - v);
@@ -326,7 +331,9 @@ export class FineGround {
           if (!(v >= c)) c = Number.isNaN(v) ? c : v;
         }
       const y = Number.isNaN(p) ? c : Number.isNaN(c) ? p : Math.min(p, c);
-      this.overs.set(a, b, (o = Number.isNaN(y) ? -Infinity : this.base(a, b) - y));
+      o = Number.isNaN(y) ? -Infinity : this.base(a, b) - y;
+      if (Number.isNaN(o)) return -Infinity;
+      this.overs.set(a, b, o);
     }
     return o;
   }

@@ -45,6 +45,8 @@ export interface SavedRoute extends SavedBase {
   levels?: string;
   /** Landscapes it may pass into (missing: the original ones). */
   era?: number;
+  /** The choices about its works ("N2T1", builder.ts). */
+  works?: string;
 }
 
 export type Saved = SavedSeed | SavedRoute;

@@ -18,6 +18,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Biome } from './biomes';
 import { CELL, CORRIDOR, EndlessTrack, PIECE, TILE, TILE_M, Tile } from './endless';
 import type { EObstacle, Piece, Species } from './endless';
+import type { LaidWorks } from './endlessWorks';
 import { SEA_LEVEL } from './coast';
 import { addArches, addFords, addTunnels, fordBlocks } from './featureMesh';
 import type { RoadLike } from './features';
@@ -31,6 +32,12 @@ import { surfaceAtlas } from './atlas';
 import { mudGeometry, mudMaterial, mudMesh } from './mudMesh';
 import type { MudPatch } from './mud';
 import type { Prop, Stage } from './stage';
+import { EndlessSites, hasWorks } from './endlessSites';
+import { groundTint, pitLook, waterSheet } from './sitePitMesh';
+import { siteDirt } from './sitePaving';
+import { addCut } from './worksCut';
+import type { CutCell } from './worksCut';
+import { ROAD_LOOK } from './features';
 import { knock } from './knock';
 import { people as aside } from './peopleAside';
 import { drawInstances, type InstanceRef } from './peopleDraw';
@@ -158,6 +165,7 @@ function lerpPal(a: Pal, b: Pal, t: number): Pal {
 class Kit {
   readonly shared = new Set<unknown>();
   terrainMat: THREE.ShaderMaterial;
+  groundTex!: THREE.Texture;
   /** The terrain material, drawn over the ground it lies on (road verges). */
   vergeMat: THREE.ShaderMaterial;
   private roadMats = new Map<string, THREE.ShaderMaterial>();
@@ -202,6 +210,7 @@ class Kit {
       terrain: { map2: s(T.dirtTexture(b.seed + 2)), map3: s(T.rockTexture(b.seed + 3)) },
       kinds: kinds ? { snow: s(T.groundTexture('snow', b.seed)), sand: s(T.groundTexture('sand', b.seed)) } : undefined,
     };
+    this.groundTex = ground.map;
     this.terrainMat = s(retroMaterial(ground));
     this.vergeMat = s(onGround(retroMaterial(ground), 1));
     for (const sp of ['pine', 'leafy', 'birch', 'cactus', 'shrub', 'palm', 'cypress', 'jungle', 'bamboo', 'sakura', 'sugi'] as Species[]) {
@@ -413,6 +422,11 @@ export class EndlessView {
   protected farVersion = 0;
   protected palCache = new Map<number, Pal>();
   protected water: THREE.Mesh | null = null;
+  /** The works along the road, drawn (endlessSites.ts). */
+  sites: EndlessSites | null = null;
+  /** Works whose dry ground below the water's level the sheet is open over. */
+  private openWater = new Map<LaidWorks, [number, number, number][]>();
+  private waterAt = [NaN, NaN];
   protected sand = new THREE.Color();
   protected wetSand = new THREE.Color();
   /** Surf and boats, in stretches of coast `SHORE_M` long. */
@@ -465,6 +479,11 @@ export class EndlessView {
       this.water.position.y = track.waterLevel;
       this.water.frustumCulled = false;
       this.root.add(this.water);
+    }
+    if (hasWorks(track)) {
+      this.sites = new EndlessSites(track, this.root);
+      // (A quarry's way: its stones are painted now, not on the road.)
+      this.kit.roadMat(0, 'gravel');
     }
   }
 
@@ -537,6 +556,12 @@ export class EndlessView {
     const key = l.n0 * 64 + (l.n0 === l.n1 ? 0 : Math.round(l.t * 32));
     if (key === this.waterMix) return;
     this.waterMix = key;
+    this.colorWater();
+  }
+
+  private colorWater(): void {
+    if (!this.water) return;
+    const l = this.lmix;
     const col = (n: number) => new THREE.Color(this.track.legBiome(n).water?.color ?? this.track.base.water?.color ?? 0x22404a);
     const c = col(l.n0);
     if (l.n0 !== l.n1) c.lerp(col(l.n1), l.t);
@@ -548,6 +573,9 @@ export class EndlessView {
 
   // ---------------------------------------------------------------- shading
   protected rockNow = new THREE.Color();
+  private bedNow = new THREE.Color();
+  private yardNow = new THREE.Color();
+  private stoneTint: THREE.Color | null = null;
   protected groundAt(p: Pal, x: number, z: number, y: number, ny: number, d: number, out: THREE.Color, hw: number): [number, number] {
     const b = this.track.base;
     const water = this.track.waterLevel;
@@ -586,6 +614,33 @@ export class EndlessView {
       const v = smoothstep(hw + 4, hw + 1, d) * (alt > 0 ? 1 + (smoothstep(0.5, 0.85, ny) - 1) * alt : 1);
       out.lerp(p.verge, v);
       dirt = Math.max(dirt, v * 0.95);
+    }
+    // Trodden dirt round the works; bare rock in beds of their own colours in a quarry (as stageMesh.ts).
+    if (this.track.works) {
+      const pit = this.track.pitAt(x, z, 0.25);
+      if (pit) {
+        const q = pitLook(pit, p.biome);
+        const face = smoothstep(0.93, 0.8, ny);
+        const bed = y / q.bed + fbm(x / 70, z / 70, b.seed + 63, 2) * 0.8 + (x * q.dip[0] + z * q.dip[1]);
+        const i = Math.floor(bed);
+        const mixed = q.beds[((i % q.beds.length) + q.beds.length) % q.beds.length];
+        out.copy(q.flat).multiplyScalar(0.94 + fbm(x / 12, z / 12, b.seed + 65, 3) * 0.2);
+        out.lerp(this.bedNow.copy(mixed).multiplyScalar(0.86 + fbm(x / 4, y / 1.4 + z / 6, b.seed + 67, 2) * 0.36), face);
+        out.lerp(q.way, smoothstep(hw + 2.5, hw + 0.3, d) * (1 - face) * 0.55);
+        const t = (this.stoneTint ??= groundTint(this.kit.groundTex));
+        out.setRGB(out.r / t.r, out.g / t.g, out.b / t.b);
+        const snow = p.kind[0] > 0.5 ? (1 - face) * smoothstep(hw + 0.5, hw + 4, d) * (0.62 + fbm(x / 15, z / 15, b.seed + 69, 2) * 0.4) : 0;
+        if (snow > 0) out.lerp(p.white, Math.min(1, snow)).multiplyScalar(1 - snow * 0.12);
+        return [face, (1 - face) * (0.95 - Math.max(0, snow) * 0.75)];
+      }
+      const k = siteDirt(this.track, x, z);
+      if (k > 0) {
+        const white = p.kind[0] > 0.5;
+        out.lerp(this.yardNow.setHex(white || p.biome.season === 'winter' ? 0xa9aba8 : 0x8a8274), k * (white ? 0.3 : 0.92)).multiplyScalar(1 + fbm(x / 11, z / 11, b.seed + 61, 2) * 0.14 * k);
+        dirt = Math.max(dirt, white ? k * 0.35 : k);
+        steep *= 1 - k;
+        if (this.track.siteOn(x, z)) return [steep, dirt];
+      }
     }
     // The service park's gravel apron.
     if (this.track.pads.length) {
@@ -740,7 +795,9 @@ export class EndlessView {
     const kinds = tr.switching ? new Float32Array(nv * 2) : null;
     const nrm = { x: 0, y: 1, z: 0 };
     const tmp = new THREE.Color();
-    for (let j = 0; j < TV; j++)
+    for (let j = 0; j < TV; j++) {
+      // (The ground of a works takes longer to look up.)
+      if (t.sited && j % 5 === 4) yield t.version;
       for (let i = 0; i < TV; i++) {
         const idx = j * TV + i;
         const x = t.x0 + i * CELL;
@@ -776,6 +833,7 @@ export class EndlessView {
           kinds[idx * 2 + 1] = p.kind[1];
         }
       }
+    }
     // Triangles only as fine as the ground needs. Tile borders always keep every
     // vertex, so neighbouring tiles meet without knowing each other's layout.
     const grid = { nx: TV, nz: TV, height: t.height, col, nor, mix, dist: t.pdist };
@@ -792,11 +850,23 @@ export class EndlessView {
       }
     for (let bj = 0; bj < blocks; bj++) for (let bi = 0; bi < blocks; bi++) steps[bj * blocks + bi] = wet[bj * blocks + bi] ? 1 : blockStep(grid, bi * BLOCK, bj * BLOCK, this.reach < 1 ? 2 : 1);
     // Under a stone street's paving and creeks: cells drawn finer (stonePaving.ts), in blocks at full detail.
-    const fine = tr.fineGround ? new FineMesh() : null;
+    // (Or cut open over what a works has dug.)
+    const cuts = t.sited ? tr.cutsNow() : [];
+    const fine = tr.fineGround || cuts.length ? new FineMesh() : null;
     const own = fine ? new Uint8Array(TILE * TILE) : null;
     if (fine)
       for (let j = 0; j < TILE; j++) {
         for (let i = 0; i < TILE; i++) {
+          let open: CutCell | null = null;
+          for (const w of cuts) open ??= w.at(t.x0 + i * CELL, t.z0 + j * CELL);
+          if (open) {
+            own![j * TILE + i] = 1;
+            steps[Math.floor(j / BLOCK) * blocks + Math.floor(i / BLOCK)] = 1;
+            const v = j * TV + i;
+            addCut(fine, open, t.x0 + i * CELL, t.z0 + j * CELL, [v, v + 1, v + TV, v + TV + 1], { height: t.height, nor, col, mix, kind: kinds });
+            continue;
+          }
+          if (!tr.fineGround) continue;
           // (One cell alone may take some milliseconds.)
           const it = tr.fineGround!.cellSteps(Math.round(t.x0 / CELL) + i, Math.round(t.z0 / CELL) + j);
           let r = it.next();
@@ -958,6 +1028,8 @@ export class EndlessView {
       // Where the road surface changes kind (a biome change), the ribbon is cut in two.
       const cut = tr.legEdgesIn(pc.a, pc.b).map((e) => e.at).find((at) => at > pc.a && at < pc.b && tr.biomeAt(at - 1).roadKind !== tr.biomeAt(at + 1).roadKind) ?? Infinity;
       const wear = { brake: 0, cut: 0 };
+      /** A quarry's way is rolled stone. */
+      const pits = !!tr.works && rows.some((i) => this.rolledAt(i));
       for (const i of rows) {
         const p = this.palAt(i);
         const rut = p.biome.roadKind === 'tarmac' ? 1 : RUT;
@@ -974,7 +1046,8 @@ export class EndlessView {
           const z = pz + sz * cols[c];
           const e = c === 0 || c === C - 1;
           const n = fbm(x / 12, z / 12, b.seed + 11, 2) * 0.5 + 0.5;
-          tmp.copy(p.road).lerp(p.road2, n);
+          if (pits && this.rolledAt(i)) tmp.setHex(ROAD_LOOK.gravel.color).lerp(this.yardNow.setHex(ROAD_LOOK.gravel.color2), n);
+          else tmp.copy(p.road).lerp(p.road2, n);
           if (e) tmp.lerp(p.edge, 0.7);
           else if (tr.iceAt(i, x, z)) tmp.lerp(iceCol, 0.5);
           // The loose edge darkens toward the verge.
@@ -1003,14 +1076,17 @@ export class EndlessView {
       // Draping is spread over several steps to keep frames even.
       const drape = new Drape(tr, 0.03, [3, 2], 0.018);
       const after = Number.isFinite(cut) ? new Drape(tr, 0.03, [3, 2], 0.018) : drape;
+      const rolled = pits ? new Drape(tr, 0.03, [3, 2], 0.018) : null;
       for (let r = 0; r < rows.length - 1; r++) {
         if (r % 16 === 0) yield;
         if (!this.drawRoadAt(rows[r]) && !this.drawRoadAt(rows[r + 1])) continue;
-        const into = rows[r] < cut ? drape : after;
+        const inPit = !!rolled && this.rolledAt(rows[r]);
+        const into = inPit ? rolled! : rows[r] < cut ? drape : after;
         this.stripAt(into, verts.slice(r * C, (r + 1) * C), verts.slice((r + 1) * C, (r + 2) * C), rows[r], 'road');
         const bm = tr.biomeAt(rows[r]);
-        if (hasLines(bm) && bm.roadKind === 'tarmac' && !tr.pavedAt?.(rows[r]) && this.drawRoadAt(rows[r]) && this.drawRoadAt(rows[r + 1])) lines.paint(into, bm, lineRow(r), lineRow(r + 1));
+        if (!inPit && hasLines(bm) && bm.roadKind === 'tarmac' && !tr.pavedAt?.(rows[r]) && this.drawRoadAt(rows[r]) && this.drawRoadAt(rows[r + 1])) lines.paint(into, bm, lineRow(r), lineRow(r + 1));
       }
+      if (rolled?.attr[0].length) group.add(new THREE.Mesh(rolled.geometry(['color', 'uv']), kit.roadMat(midPal.sheen, 'gravel')));
       if (after === drape) {
         if (drape.attr[0].length) group.add(new THREE.Mesh(drape.geometry(['color', 'uv']), kit.roadMat(midPal.sheen, mb.roadKind)));
       }
@@ -1044,7 +1120,7 @@ export class EndlessView {
         for (let i = pc.a; i < pc.b; i += 2) {
           if ((i - pc.a) % 24 === 0) yield;
           const next = section(Math.min(pc.b, i + 2), side);
-          if (!tr.tunnelIdx(i) && !alongCreek(tr, prev, next) && !tr.pavedSide(side, i, Math.min(pc.b, i + 2)) && (this.drawRoadAt(i) || this.drawRoadAt(Math.min(pc.b, i + 2)))) this.stripAt(drape, prev, next, i, 'verge');
+          if (!tr.tunnelIdx(i) && !(tr.works && (tr.siteOf(i) || tr.siteOf(i + 2))) && !alongCreek(tr, prev, next) && !tr.pavedSide(side, i, Math.min(pc.b, i + 2)) && (this.drawRoadAt(i) || this.drawRoadAt(Math.min(pc.b, i + 2)))) this.stripAt(drape, prev, next, i, 'verge');
           prev = next;
         }
       }
@@ -1065,7 +1141,7 @@ export class EndlessView {
       const list: Inst[] = [];
       for (let i = Math.ceil((pc.a - 10) / 16) * 16 + 10; i < pc.b; i += 16)
         for (const side of [-1, 1]) {
-          if (tr.tunnelIdx(i, 4)) continue;
+          if (tr.tunnelIdx(i, 4) || tr.siteOf(i, 6)) continue;
           const x = tr.xs[i] - tr.dzs[i] * side * (tr.halfAt(i) + 1.4);
           const z = tr.zs[i] + tr.dxs[i] * side * (tr.halfAt(i) + 1.4);
           if (noGrowth(tr, x, z) || tr.inMouth(x, z, 0)) continue;
@@ -1104,7 +1180,7 @@ export class EndlessView {
         const off = this.growOut(i, this.growFrom(i) + 1.2 + rng() * 9);
         const x = tr.xs[i] - tr.dzs[i] * side * off;
         const z = tr.zs[i] + tr.dxs[i] * side * off;
-        if (tr.distanceToRoad(x, z) < this.growFrom(i) + 1 || tr.tunnelIdx(i, 3)) continue;
+        if (tr.distanceToRoad(x, z) < this.growFrom(i) + 1 || tr.tunnelIdx(i, 3) || (tr.works && tr.clearSpot(x, z))) continue;
         const bright = 0.8 + rng() * 0.4;
         small.push({ x, z, y: tr.heightAt(x, z) - 0.2, rot: rng() * 6.28, s: 0.12 + rng() * 0.25, bright, tint: pebble?.clone().multiplyScalar(bright) });
       }
@@ -1120,6 +1196,7 @@ export class EndlessView {
       if (mb.species.leafy || mb.species.pine) {
         const list: Inst[] = [];
         const n = Math.round(175 * q * (mb.groundKind === 'snow' ? 0.4 : 1));
+        yield;
         for (let k = 0; k < n; k++) {
           const i = pc.a + Math.floor(rng() * (pc.b - pc.a));
           const side = rng() < 0.5 ? -1 : 1;
@@ -1138,6 +1215,7 @@ export class EndlessView {
       const plain: Inst[] = [];
       const flowery: Inst[] = [];
       for (let k = 0; k < n; k++) {
+        if (k % (tr.works ? 50 : 250) === 49) yield;
         const i = pc.a + Math.floor(rng() * (pc.b - pc.a));
         const side = rng() < 0.5 ? -1 : 1;
         const far = rng() < 0.3;
@@ -1153,6 +1231,7 @@ export class EndlessView {
         if (midPal.flowers && rng() < 0.18) flowery.push(it);
         else plain.push(it);
       }
+      yield;
       if (plain.length) instanced(group, kit.tuftGeo, kit.tuft(false, midPal.grass, mb), plain, 1e6);
       if (flowery.length) instanced(group, kit.tuftGeo, kit.tuft(true, midPal.grass, mb), flowery, 1e6);
     }
@@ -1173,8 +1252,10 @@ export class EndlessView {
         const posts = instanced(group, kit.postGeo, kit.plainMat, list, 1e6);
         list.forEach((it, i) => knock.add(group, 'chevron', it, [faces[i], posts[i]]));
       }
+      yield;
       // Warnings in towns and before side streets (warnSigns.ts).
-      addWarnings(group, { road: tr, lo: Math.max(pc.a, 60), hi: pc.b, notes: tr.notesIn(pc.a - 200, pc.b + 60), fabrics: [...tr.fabrics.values()], town: null, props, rails: pc.rails });
+      addWarnings(group, { road: tr, lo: Math.max(pc.a, 60), hi: pc.b, notes: tr.notesIn(pc.a - 200, pc.b + 60).filter((n) => !tr.siteOf(n.index, 4)), fabrics: [...tr.fabrics.values()], town: null, props, rails: pc.rails });
+      yield;
       const boards = props.filter((p) => p.kind === 'board').map((p) => at(p, 1.6));
       if (boards.length) {
         const faces = instanced(group, kit.boardGeo, kit.boardMat, boards, 1e6);
@@ -1214,6 +1295,7 @@ export class EndlessView {
       }
       knock.tapeMesh(group, pc.tapes, gy, kit.doubleMat);
     }
+    yield;
 
     // ---- set pieces and landmarks (a piece draws those that start within it)
     {
@@ -1223,6 +1305,7 @@ export class EndlessView {
       addTunnels(group, road, tr.tunnels.filter((t) => mine(t.a)));
       const arches = tr.arches.filter(mine);
       if (arches.length) addArches(group, road, arches, rockGeometry, retroMaterial({ map: T.rockTexture(b.seed + 52), texGain: 1.6 }), tr.switching ? md : b);
+      yield;
       if (pc.rails.length) {
         const gb = new GB();
         const metal = new GB();
@@ -1236,6 +1319,7 @@ export class EndlessView {
           if (geo) group.add(new THREE.Mesh(geo, mat));
         }
       }
+      yield;
       if (pc.landmarks.length) group.userData.spinners = addLandmarks(group, road, pc.landmarks);
       // The public road and service park at the start; the stop control past a finish.
       const ends = pc.index === 0 ? tr.endProps.filter((p) => p.kind !== 'stop') : [];
@@ -1243,6 +1327,7 @@ export class EndlessView {
       if (stop >= pc.a && stop < pc.b) ends.push(...tr.endProps.filter((p) => p.kind === 'stop'));
       const heights = { heightAt: (x: number, z: number) => tr.heightAt(x, z), normalAt: (x: number, z: number, o: { x: number; y: number; z: number }) => tr.normalAt(x, z, o) };
       if (ends.length || (pc.index === 0 && tr.junctions.length)) addEnds(group, { ...heights, biome: tr.biome, junctions: pc.index === 0 ? tr.junctions : [], endProps: ends, signSeed: tr.signSeed });
+      yield;
       // Aqueducts, hilltop towns and ski runs placed by this piece.
       const mineV = (v: { p: number }) => v.p === pc.index;
       const aqs = tr.aqueducts.filter(mineV);
@@ -1251,6 +1336,7 @@ export class EndlessView {
       const g: VistaGround = { ...heights, biome: md, groundAt: (x, z) => tr.heightAt(x, z), clearance: (x, z) => tr.clearance(x, z) };
       for (let k = 0; k < Math.max(1, towns.length, runs.length); k++) vistaMeshes(group, g, { aqueducts: k === 0 ? aqs : [], hilltop: towns[k] ?? null, ski: runs[k] ?? null }, true);
     }
+    yield;
 
     // ---- gantries
     const gantry = (i: number, color: number, label: string) => {
@@ -1287,9 +1373,16 @@ export class EndlessView {
   }
 
   /** Hook (trail mode): is the road ribbon (and its verge strip) drawn at
-   *  sample i? Where it is not, the ground shows through. Always, for rally. */
-  protected drawRoadAt(_i: number): boolean {
-    return true;
+   *  sample i? Where it is not, the ground shows through. For rally everywhere
+   *  but on the floors of a works. */
+  protected drawRoadAt(i: number): boolean {
+    return !this.track.works || !this.track.onWorks(i);
+  }
+
+  /** Is the way rolled stone here (down in a quarry)? */
+  private rolledAt(i: number): boolean {
+    const s = this.track.siteOf(i);
+    return !!s?.pit && i >= s.a + s.pit.from && i <= s.a + s.pit.to;
   }
 
   /** Last word on a road ribbon vertex colour (before shading): sample `i`,
@@ -1482,6 +1575,10 @@ export class EndlessView {
       this.markFarDirty(...tr.valleyMoved);
       tr.valleyMoved = null;
     }
+    if (done && tr.worksMoved) {
+      this.markFarDirty(...tr.worksMoved);
+      tr.worksMoved = null;
+    }
 
     // Far colours follow the weather and the biome: rebuild the ring when the sector or biome changes.
     tr.focus = progress;
@@ -1631,11 +1728,43 @@ export class EndlessView {
     }
 
     if (this.water) {
-      this.water.position.x = Math.round(camX / 50) * 50;
-      this.water.position.z = Math.round(camZ / 50) * 50;
+      if (tr.works) this.layWater(camX, camZ);
+      else {
+        this.water.position.x = Math.round(camX / 50) * 50;
+        this.water.position.z = Math.round(camZ / 50) * 50;
+      }
     }
     this.updateShores(camZ);
     return done;
+  }
+
+  /** The water round the camera, open where the works go below it and stay dry. */
+  private layWater(camX: number, camZ: number): void {
+    const w = this.water!;
+    const tr = this.track;
+    let changed = false;
+    for (const q of tr.works!.all) if (q.solid && !this.openWater.has(q)) {
+      this.openWater.set(q, tr.dryRowsOf(q));
+      changed ||= this.openWater.get(q)!.length > 0;
+      break;
+    }
+    for (const [q, rows] of this.openWater) if (!tr.works!.sites.includes(q.s)) {
+      this.openWater.delete(q);
+      changed ||= rows.length > 0;
+    }
+    const rows = [...this.openWater.values()].flat();
+    // (With openings it is made anew wherever it moves to: seldom, it reaches far enough.)
+    const step = rows.length ? 400 : 50;
+    const [x, z] = [Math.round(camX / step) * step, Math.round(camZ / step) * step];
+    if (!changed && (Math.abs(camX - this.waterAt[0]) < step * 0.7 && Math.abs(camZ - this.waterAt[1]) < step * 0.7)) return;
+    this.waterAt = [x, z];
+    w.position.x = x;
+    w.position.z = z;
+    if (!rows.length && !changed) return;
+    const h = tr.base.fogFar * 2 + FT_M;
+    w.geometry.dispose();
+    w.geometry = colorGeo(rows.length ? waterSheet(-h, h, -h, h, rows.map(([p, q, at]) => [p - x, q - x, at - z])) : new THREE.PlaneGeometry(h * 2, h * 2).rotateX(-Math.PI / 2), tr.base.water!.color);
+    if (tr.switching) this.colorWater();
   }
 
   /** Surf and boats for the coast near the camera. */
@@ -1655,9 +1784,9 @@ export class EndlessView {
       const k = mid + (n % 2 ? (n + 1) >> 1 : -(n >> 1));
       if (this.shores.has(k)) continue;
       const g = new THREE.Group();
-      const geo = surfGeometry(coast, (x, z) => tr.heightAt(x, z), k * SHORE_M, (k + 1) * SHORE_M);
+      const geo = surfGeometry(coast, (x, z) => tr.heightAt(x, z), k * SHORE_M, (k + 1) * SHORE_M, tr.works ? (x, z) => tr.harborAt(x, z, 4) : undefined);
       if (geo) g.add(new THREE.Mesh(geo, this.surfMat));
-      fleet(g, coast, tr.base.seed + 91 + k * 37, k * SHORE_M, (k + 1) * SHORE_M);
+      fleet(g, coast, tr.base.seed + 91 + k * 37, k * SHORE_M, (k + 1) * SHORE_M, tr.works ? (x, z) => tr.harborAt(x, z, 20) : undefined);
       this.shores.set(k, g);
       this.root.add(g);
       break;
@@ -1710,6 +1839,8 @@ export class EndlessView {
   }
 
   dispose(): void {
+    this.sites?.dispose();
+    this.track.works?.end();
     this.clearViews();
     if (this.water) {
       this.water.geometry.dispose();
@@ -1723,6 +1854,6 @@ export class EndlessView {
 
   /** Counts for the debug readout. */
   stats(): string {
-    return `tiles ${this.tileViews.size}/${this.track.tiles.size} pieces ${this.pieceViews.size} far ${this.farViews.size}`;
+    return `tiles ${this.tileViews.size}/${this.track.tiles.size} pieces ${this.pieceViews.size} far ${this.farViews.size}${this.sites ? ` ${this.sites.stats()}` : ''}`;
   }
 }

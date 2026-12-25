@@ -268,14 +268,17 @@ export function drawAreas(g: Ground, w: SiteWorks, seed: number, o: AreaOptions 
       for (let k = 0; k < n; k++) {
         const at = (t: number, off: number): P2 => [p[0] + (q[0] - p[0]) * t + out[0] * off, p[1] + (q[1] - p[1]) * t + out[1] * off];
         const m = at((k + 0.5) / n, 0);
+        // (Hardly any of it lies in the patch asked for: that first, as wide as it may turn out.)
+        const strip = (wide: number) => [at(k / n, -0.02), at((k + 1) / n, -0.02), at((k + 1) / n, wide), at(k / n, wide)].map(into);
+        if (o.only && !mine(strip(0.7 + LOOSE[layer] * 0.12)) && !mine(strip(1.1 + LOOSE[layer] * 0.16))) continue;
         const over = w.areas.find((b) => b !== a && b.poly.some((e, j) => near(e, b.poly[(j + 1) % b.poly.length], m, 0.12)));
         const drop = w.steps.some((st) => st.pts.some((e, j) => j > 0 && near(st.pts[j - 1], e, m, 0.6)));
         if (drop) continue;
         if (over && (over.inside >= 0 || Math.abs(areaY(over, m[0], m[1]) - areaY(a, m[0], m[1])) > 0.12 || LOOSE[layer] <= LOOSE[layerOf(over.kind)])) continue;
         const wide = over ? 0.7 + LOOSE[layer] * 0.12 : 1.1 + LOOSE[layer] * 0.16;
-        const strip = [at(k / n, -0.02), at((k + 1) / n, -0.02), at((k + 1) / n, wide), at(k / n, wide)].map(into);
+        const own = strip(wide);
         const e1 = over ? 0.86 : 0.94;
-        if (mine(strip)) g.floor(strip.map(([x, z], j) => [x, y(x, z) + ROAD_LIFT + (over ? 0.012 : j > 1 ? -0.03 : 0.004), z] as V), layer, tint, [0.02, 0.02, e1, e1]);
+        if (mine(own)) g.floor(own.map(([x, z], j) => [x, y(x, z) + ROAD_LIFT + (over ? 0.012 : j > 1 ? -0.03 : 0.004), z] as V), layer, tint, [0.02, 0.02, e1, e1]);
       }
     });
     // ---- what lies on it

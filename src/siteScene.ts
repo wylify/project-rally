@@ -78,12 +78,12 @@ export class SiteScene {
   }
 
   /** Once a frame. `at`: where the car is. */
-  update(camera: { x: number; y: number; z: number }): void {
+  update(camera: { x: number; y: number; z: number }, ms = 3): void {
     // (One works at a time gets the few milliseconds a frame has for building.)
     let spare = true;
     for (const { mesh } of this.works) {
       const t = performance.now();
-      mesh.update(camera, spare ? 3 : 0);
+      mesh.update(camera, spare ? Math.max(0, ms) : 0);
       if (performance.now() - t > 2.5) spare = false;
     }
     for (const p of this.patches) {
@@ -119,13 +119,23 @@ export function addSites(root: THREE.Object3D, stage: Stage): SiteScene | null {
   return out;
 }
 
+/** What the drawing of a works asks of the road it lies on. */
+export type WorksHost = Pick<Stage, 'xs' | 'ys' | 'zs' | 'groundAt' | 'sideOf'> & { walls?: Stage['walls'] };
+
 /** Draws one site. */
-class Drawer {
+export class Drawer {
   private readonly patches = new Map<number, Patch>();
   private readonly lamps: { x: number; y: number; z: number; r: number; c: [number, number, number] }[] = [];
   private readonly mesh: WorksMesh;
 
-  constructor(private readonly root: THREE.Object3D, private readonly stage: Stage, private readonly s: SitePlan, private readonly env: SiteEnv, private readonly out: SiteScene) {
+  /** Sets a works up bit by bit, for a road that is being driven. */
+  static *make(root: THREE.Object3D, stage: WorksHost, s: SitePlan, env: SiteEnv, out: SiteScene): Generator<void, void, void> {
+    const d = new Drawer(root, stage, s, env, out, true);
+    yield* d.mesh.planned();
+    yield* d.steps();
+  }
+
+  constructor(private readonly root: THREE.Object3D, private readonly stage: WorksHost, private readonly s: SitePlan, private readonly env: SiteEnv, private readonly out: SiteScene, bits = false) {
     for (const b of s.buildings)
       // The furnace that stands in the great hall lights it.
       for (const p of s.props) {
@@ -142,17 +152,23 @@ class Drawer {
           if (Math.abs(q.x) < b.w / 2 && Math.abs(q.z) < b.d / 2) (b.fires ??= []).push([q.x, y, q.z, k]);
         }
       }
-    this.mesh = new WorksMesh(s.works, s.buildings, env, { knock, from: { x: stage.xs[s.a], z: stage.zs[s.a] }, land: (x, z) => stage.groundAt(x, z) });
+    this.mesh = new WorksMesh(s.works, s.buildings, env, { knock, from: { x: stage.xs[s.a], z: stage.zs[s.a] }, land: (x, z) => stage.groundAt(x, z), bits });
   }
 
   all(): void {
+    for (const _ of this.steps());
+  }
+
+  /** The same bit by bit; the building itself is left to the mesh. */
+  *steps(): Generator<void, void, void> {
     const { s, env, mesh } = this;
     this.out.works.push({ s, mesh });
     this.root.add(mesh.group);
     // What is the site's own: made in parts too, patch by patch, each finished by its last part.
     const smoke: SmokeSource[] = mesh.smoke;
-    this.fence();
+    yield* this.fence();
     this.gates();
+    yield;
     if (s.pit) drawBelts((x, z) => this.patch(x, z).sk, s, (x, z) => this.stage.groundAt(x, z), s.style!.paint);
     const jobs = new Map<Patch, (() => void)[]>();
     const job = (x: number, z: number, f: () => void) => {
@@ -205,14 +221,16 @@ class Drawer {
   }
 
   // ------------------------------------------------------------ fence and gates
-  private fence(): void {
+  private *fence(): Generator<void, void, void> {
     const { s, env } = this;
     const st = s.style!;
     const r = stream(s.seed, 0x771);
     const wall = pick([0xa9a498, 0x9c988e, 0xb0a48e], r());
     const brick = pick([0x9a5a48, 0xa8664a, 0x8a4c40], r());
     const sheet = pick([0x8a7a68, 0x7a8a8e, 0x8a5a42, 0x6f8078], r());
+    let done = 0;
     for (const f of s.lifted!.fence) {
+      if (++done % 12 === 0) yield;
       const L = Math.hypot(f.x1 - f.x0, f.z1 - f.z0);
       const n = Math.max(1, Math.round(L / 4));
       const step = L / n;

@@ -1,8 +1,6 @@
 // The fixed era-2 stages (WP6): prints their TRACKS lines and STAGE_LEVELS rows
 // from the picked seeds, and (with `verify`) checks that the fixed stage in TRACKS
-// builds the same road, pace and districts as its seed. The six industrial ones no longer do: a seed
-// there lays its road through hand-made sites (src/sites.ts), the ready-made stages keep theirs until
-// they are made anew. They are held to the road recorded in ROADS instead.
+// builds the same road, works, pace and districts as its seed.
 //   deno run -A --unstable-sloppy-imports scripts/era2-fixed.ts [verify]
 import { Stage } from '../src/stage.ts';
 import type { TrackSpec } from '../src/stage.ts';
@@ -11,14 +9,15 @@ import { applySeason } from '../src/seasons.ts';
 import { ERA } from '../src/biomes.ts';
 import type { Season } from '../src/biomes.ts';
 
-/** [id, name, biome, season, seed] */
-export const PICKS: [string, string, string, Season, number][] = [
-  ['ironworks-sprint', 'Slag Sprint', 'ironworks', 'autumn', 1744],
-  ['ironworks-foundry', 'Foundry Crossing', 'ironworks', 'winter', 1411],
-  ['ironworks-belt', 'Rust Belt Run', 'ironworks', 'summer', 10920],
-  ['docks-dash', 'Dockyard Dash', 'docks', 'summer', 1023836],
-  ['docks-harbor', 'Harborside Crossing', 'docks', 'autumn', 1015807],
-  ['docks-quay', 'Quayside Finale', 'docks', 'spring', 1000230],
+/** [id, name, biome, season, seed, what is set by hand]. The industrial ones run through hand-made
+ *  works of chosen kinds (src/sites.ts): seeds picked with scripts/works-pick.ts and by looking at them. */
+export const PICKS: [string, string, string, Season, number, Partial<TrackSpec>?][] = [
+  ['ironworks-slag', 'Slag Sprint', 'ironworks', 'autumn', 1370, { length: 2700, sites: 0.7, works: ['steelworks'] }],
+  ['ironworks-quarry', 'Deep Quarry', 'ironworks', 'summer', 1592, { length: 4300, sites: 0.74, works: ['quarry', 'cement'] }],
+  ['ironworks-power', 'Powerhouse Night', 'ironworks', 'winter', 1333, { length: 4700, sites: 0.72, works: ['railyard', 'power', 'mill'] }],
+  ['docks-drydock', 'Dry Dock Dash', 'docks', 'spring', 1185, { length: 2700, sites: 0.66, works: ['drydock'] }],
+  ['docks-containers', 'Container Alley', 'docks', 'autumn', 1074, { length: 4300, sites: 0.68, works: ['terminal', 'brickquay'] }],
+  ['docks-ferry', 'The Last Ferry', 'docks', 'summer', 1444, { length: 6400, sites: 0.76, works: ['terminal', 'brickworks', 'drydock', 'ship'] }],
   ['touge-momiji', 'Momiji Sprint', 'touge', 'autumn', 2007966],
   ['touge-shrine', 'Shrine Gate Pass', 'touge', 'spring', 2000936],
   ['touge-snow', 'Snow Country Touge', 'touge', 'winter', 2016735],
@@ -30,26 +29,17 @@ export const PICKS: [string, string, string, Season, number][] = [
   ['touge-kohaku', 'Kohaku Valley', 'touge', 'autumn', 3042],
 ];
 
-/** What the ready-made industrial stages build (docs/industry-handover/r1.md; v1.md: belt and harbor, whose calls for the
- *  bridges overhead moved with the bridges, the roads are the same). Changed on purpose only. */
-const ROADS: Record<string, string> = {
-  'ironworks-sprint': 'ec53d96f 2962 29 compact steelworks/railyard/warehouses',
-  'ironworks-foundry': '3a0f228 4269 53 core scrapyard/steelworks/warehouses',
-  'ironworks-belt': '1d951edc 4995 60 pearls railyard/estate/warehouses/steelworks',
-  'docks-dash': '3f4323ce 3082 47 compact gasstation/containers/railyard/drydock',
-  'docks-harbor': 'bb9437fb 4159 61 core railyard/quay/warehouses',
-  'docks-quay': 'b9f72ecc 4816 54 crescendo drydock/fishmarket/quay',
-};
-
 /** Stages always driven at one time of day. */
-const HOURS: Record<string, [string, string]> = { 'sakura-yukiakari': ['night', 'clear'], 'touge-kohaku': ['sunset', 'clear'] };
+const HOURS: Record<string, [string, string]> = { 'ironworks-slag': ['golden', 'cloudy'], 'ironworks-quarry': ['noon', 'clear'], 'ironworks-power': ['night', 'clear'], 'docks-drydock': ['morning', 'fog'], 'docks-containers': ['night', 'precip'], 'docks-ferry': ['sunset', 'clear'], 'sakura-yukiakari': ['night', 'clear'], 'touge-kohaku': ['sunset', 'clear'] };
 
 const r3 = (x: number, d = 1000) => Math.round(x * d) / d;
 const round = (v: unknown, d = 1000): unknown => (typeof v === 'number' ? r3(v, d) : Array.isArray(v) ? v.map((x) => round(x, d)) : v);
-const KEYS = ['length', 'twist', 'elevation', 'climb', 'width', 'town', 'farms', 'bridges', 'jumps', 'puddles', 'ditch', 'coast', 'surfaces', 'fords', 'tunnels', 'arches', 'viaducts', 'switchbacks', 'ladder', 'aqueducts', 'hilltop', 'ski', 'summit', 'pace', 'crossings', 'reverse'] as const;
+const KEYS = ['length', 'twist', 'elevation', 'climb', 'width', 'town', 'farms', 'bridges', 'jumps', 'puddles', 'ditch', 'coast', 'surfaces', 'fords', 'tunnels', 'arches', 'viaducts', 'switchbacks', 'ladder', 'aqueducts', 'hilltop', 'ski', 'summit', 'pace', 'crossings', 'reverse', 'sites', 'works'] as const;
 
 function seeded(p: (typeof PICKS)[number]): TrackSpec {
-  return specFromSeed(p[4], { biome: p[2], season: p[3] }, ERA);
+  const s = specFromSeed(p[4], { biome: p[2], season: p[3] }, ERA);
+  // (The same climb per km on another length.)
+  return p[5] ? { ...s, ...p[5], season: p[3], climb: Math.round((s.climb * (p[5].length ?? s.length)) / s.length) } : s;
 }
 
 function line(p: (typeof PICKS)[number]): string {
@@ -82,7 +72,8 @@ function hash(st: Stage): string {
   }
   const f = st.fullness!;
   for (const d of f.districts) mix(d.from + d.to);
-  return `${h.toString(16)} ${st.xs.length} ${st.notes.length} ${f.shape} ${f.districts.map((d) => d.kind).join('/')}`;
+  for (const q of st.sites) mix(q.a + q.b + q.rects.length);
+  return `${h.toString(16)} ${st.sites.map((q) => q.kind).join('/')} ${st.xs.length} ${st.notes.length} ${f.shape} ${f.districts.map((d) => d.kind).join('/')}`;
 }
 
 if (Deno.args[0] === 'verify') {
@@ -96,10 +87,9 @@ if (Deno.args[0] === 'verify') {
     }
     const a = withLevels(seeded(p));
     const b = withLevels(t);
-    const own: string | undefined = ROADS[p[0]];
-    const sa = own !== undefined ? null : new Stage(applySeason(biomeById(a.biome), a.season), a);
+    const sa = new Stage(applySeason(biomeById(a.biome), a.season), a);
     const sb = new Stage(applySeason(biomeById(b.biome), b.season), b);
-    const ha = sa ? hash(sa) : own!;
+    const ha = hash(sa);
     const hb = hash(sb);
     const l = defaultLevels(t);
     const y = sb.yards;
@@ -108,7 +98,7 @@ if (Deno.args[0] === 'verify') {
     console.log(`${ha === hb ? 'same' : 'DIFF'} ${p[0].padEnd(18)} T${l.twist}E${l.hills} ${hb}${ha === hb ? '' : `\n     seed: ${ha}`}`);
     if (ha !== hb) bad++;
   }
-  console.log(bad ? `${bad} differ` : 'all match their seeds (industrial: their recorded roads)');
+  console.log(bad ? `${bad} differ` : 'all match their seeds');
   if (bad) Deno.exit(1);
 } else {
   for (const p of PICKS) console.log(line(p));

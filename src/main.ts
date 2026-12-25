@@ -62,6 +62,8 @@ import type { SiteScene } from './siteScene';
 import { HallCover } from './hallCover';
 import { CarLook } from './carLook';
 import { forgetLamps } from './passLights';
+import type { CoveredRoad } from './hallCover';
+import { SITE_KINDS } from './sites';
 import { Petals } from './petals';
 import { Era2Life } from './era2Life';
 import { RailClank } from './railClank';
@@ -80,7 +82,7 @@ import { applyUpdate, initServiceWorker, onUpdateReady, updateAvailable } from '
 import { exportSave, importSave, isPersisted, requestPersistence } from './save';
 import { initBackGuard, warnBeforeLeaving } from './back';
 import { isSaved, loadSaved, removeEntry, renameEntry, saveEntry } from './library';
-import { ERA_CODE, MAX_KM, PARAMS, buildSpec, choicesOf, decodeBuild, encodeBuild, findSeed, parseShareCode, randomBuild, shareCode, trimBuild, withEra } from './builder';
+import { ERA_CODE, MAX_KM, PARAMS, buildSpec, choicesOf, decodeBuild, encodeBuild, findSeed, parseShareCode, randomBuild, shareCode, trimBuild, withEra, worksCode, worksWishOf } from './builder';
 import type { Build, Param } from './builder';
 import type { Saved, SavedRoute } from './library';
 import { TIRES, TIRE_SPECS, rateTires, recommendTire } from './tires';
@@ -811,7 +813,14 @@ function endlessConfig(seed: number): EndlessConfig {
     weatherRate: WEATHER_RATE[settings.endlessWeatherRate] ?? 1,
     levels: { twist: settings.stageTwist, hills: settings.stageHills, hairpins: settings.stageHairpins },
     era: ERA,
+    ...worksChoice(worksCode(b)),
   };
+}
+
+/** The choices about works ("N2T1") as an endless run takes them. */
+function worksChoice(code: string): Pick<EndlessConfig, 'works' | 'worksCode'> {
+  const works = worksWishOf(decodeBuild(code));
+  return works ? { works, worksCode: code } : {};
 }
 
 /** Record key: per biome and length (any route counts). */
@@ -820,7 +829,7 @@ function endlessKey(cfg: EndlessConfig): string {
   const ss = b.season && b.season !== nativeSeason(biomeById(b.id)) ? `:${b.season}` : '';
   const every = biomeEvery(b, cfg.biomeKm, cfg.sectorKm, cfg.era ?? 0);
   const wr = cfg.changing && (cfg.weatherRate ?? 1) !== 1 ? `:wx${cfg.weatherRate}` : '';
-  const hs = (every ? `:biome${every}` : '') + wr + (cfg.levels ? `:r${encodeLevels(cfg.levels)}` : '');
+  const hs = (every ? `:biome${every}` : '') + wr + (cfg.levels ? `:r${encodeLevels(cfg.levels)}` : '') + (cfg.worksCode && (SITE_KINDS[b.id] || every) ? `:${cfg.worksCode}` : '');
   return cfg.lengthKm > 0 ? `endless:${b.id}:${cfg.lengthKm}${ss}${hs}` : `endless-dist:${b.id}${ss}${hs}`;
 }
 
@@ -837,6 +846,14 @@ function loadEndless(src: EndlessConfig | TrailSpec): void {
   stage = track;
   scene.add(view.root);
   view.prime(track.startIndex, track.xs[track.startIndex], track.zs[track.startIndex]);
+  if (view.sites) {
+    // (The first works, or as much of it as the cover has time for.)
+    const at = { x: track.xs[track.startIndex], y: track.ys[track.startIndex], z: track.zs[track.startIndex] };
+    const until = performance.now() + 1500;
+    while (performance.now() < until && !view.sites.update(track.startIndex, at, 60));
+    view.sites.prepare(at, 400);
+    hallCover = new HallCover({ biome: track.base, sites: [] } as unknown as CoveredRoad, view.sites);
+  }
   const b = track.dressedFor(0);
   life = new Life(track, b, cfg.seed % 100003);
   scene.add(life.root);
@@ -1785,10 +1802,20 @@ function setChoices(b: Build, label: string, newest = false): void {
   renderBuilder(label);
 }
 
-/** Takes a seed or a shared code into the builder; false if it is neither. */
-function enterCode(text: string): boolean {
+/** How many choices the player has made in the builder (MORE set pieces is how it starts). */
+const madeChoices = (b: Build): number => Object.keys(b).filter((c) => !(c === 'G' && b.G === 1)).length + [settings.stageTwist, settings.stageHills].filter(Boolean).length + (settings.stageHairpins !== 'mixed' ? 1 : 0);
+
+/** Takes a seed or a shared code into the builder; false if it is neither. `keep`: a plain seed leaves the choices made there as they are. */
+function enterCode(text: string, keep = false): boolean {
   const c = parseShareCode(text);
   if (!c) return false;
+  // (Only a number, typed among choices made here: they stay.)
+  if (keep && /^\s*\d+\s*$/.test(text) && madeChoices(choicesOf(builderChoices()))) {
+    settings.stageSeed = c.seed;
+    saveSettings();
+    toast(`Seed ${c.seed} with your choices · RESET ALL for the seed's own stage`);
+    return true;
+  }
   settings.stageSeed = c.seed;
   settings.stageBuild = encodeBuild(c.build);
   const l = c.levels ? decodeLevels(c.levels) : null;
@@ -1825,7 +1852,7 @@ function renderBuilder(sel: number | string = 0): void {
   const levels = chosenLevels(spec);
   const code = shareCode(seed, trimmed, levels);
   const bst = loadBest(spec.id);
-  const nChosen = Object.keys(choices).filter((c) => !(c === 'G' && choices.G === 1)).length + [settings.stageTwist, settings.stageHills].filter(Boolean).length + (settings.stageHairpins !== 'mixed' ? 1 : 0);
+  const nChosen = madeChoices(choices);
   const own = Object.keys(choices).length - Object.keys(forced).length;
 
   // The side: what was built.
@@ -1847,7 +1874,9 @@ function renderBuilder(sel: number | string = 0): void {
   const reopen = (label: string) => renderBuilder(label);
   const paramItem = (p: Param): MenuItem => {
     const v = choices[p.code];
-    const values: (number | undefined)[] = [undefined, ...p.options.map((o) => o.v)];
+    // (Only what this landscape has; an endless road may pass through any.)
+    const lands = settings.buildMode !== 'endless' ? [spec.biome] : choices.B !== undefined && !settings.endlessBiomeKm ? [BIOMES[choices.B].id] : (p.lands ?? []);
+    const values: (number | undefined)[] = [undefined, ...p.options.filter((o) => !p.has || o.v === v || lands.some((l) => p.has!(l, o.v))).map((o) => o.v)];
     const step = (dir: -1 | 1) => {
       const next = values[(values.indexOf(v) + dir + values.length) % values.length];
       const b = { ...choices };
@@ -1915,7 +1944,7 @@ function renderBuilder(sel: number | string = 0): void {
       if (padMode()) return toast('◀ ▶ steps through seeds · typing a code needs a keyboard');
       const v = prompt('Seed or stage code (e.g. 1234 or 1234+L65J4):', code);
       if (v === null) return;
-      if (enterCode(v)) return reopen('START');
+      if (enterCode(v, true)) return reopen('START');
       // (A TRAIL- code: the game switches to TRAIL and opens it there.)
       if (!trail.parseTrailCode(v)) return toast('Not a seed or a stage code');
       switchMenuMode('trail');
@@ -1949,7 +1978,7 @@ function renderBuilder(sel: number | string = 0): void {
     ...PARAMS.filter((p) => p.group === 'WHERE').map(paramItem),
     ...PARAMS.filter((p) => p.group === 'ROUTE').map(paramItem),
     ...levelItems('stage', reopen, (what) => `AUTO · ${own2 ? (what === 'twist' ? twistLabel(own2.twist) : hillLabel(own2.hills)) : "the seed's own"}`, 'ROAD RATING'),
-    ...PARAMS.filter((p) => p.group !== 'WHERE' && p.group !== 'ROUTE').map(paramItem),
+    ...PARAMS.filter((p) => p.group !== 'WHERE' && p.group !== 'ROUTE' && (!p.lands || p.lands.includes(spec.biome) || choices[p.code] !== undefined)).map(paramItem),
     { label: 'BACK', action: () => openMainMenu('RALLY BUILDER') },
   ];
   const idx = typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel;
@@ -2002,7 +2031,7 @@ function renderEndlessBuilder(sel: number | string, modeItem: MenuItem, paramIte
     {
       label: 'RESET ALL',
       sub: 'every setting back to its default',
-      hint: 'landscape, season, conditions, road rating and the run settings',
+      hint: 'landscape, season, conditions, road rating, works and the run settings',
       action: () => {
         settings.stageTwist = 0;
         settings.stageHills = 0;
@@ -2017,6 +2046,8 @@ function renderEndlessBuilder(sel: number | string, modeItem: MenuItem, paramIte
         const b = { ...choices };
         delete b.B;
         delete b.S;
+        delete b.N;
+        delete b.T;
         setChoices(b, 'RESET ALL');
       },
     },
@@ -2072,6 +2103,7 @@ function renderEndlessBuilder(sel: number | string, modeItem: MenuItem, paramIte
       action: () => set('SECTOR LENGTH', () => (settings.endlessSector = cycle(SECTOR_LENGTHS, settings.endlessSector)))(),
     },
     ...levelItems('stage', reopen, 'AUTO · A NEW ONE EACH ROAD', 'ROAD RATING'),
+    ...(!land || SITE_KINDS[land.id] || settings.endlessBiomeKm || worksCode(choices) ? [where('N', 'AUTO · AS THE ROAD HAS IT'), where('T', 'AUTO · MIXED')] : []).map((it) => (settings.endlessSector < 1 ? { ...it, hint: 'works need sectors of 1 km or longer' } : it)),
     { label: 'BACK', action: () => openMainMenu('RALLY BUILDER') },
   ];
   const idx = typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel;
@@ -2114,7 +2146,7 @@ function routeOf(cfg: EndlessConfig): SavedRoute {
   const b = cfg.biome;
   return {
     kind: 'endless',
-    key: `endless:${b.id}:${b.season}:${cfg.seed}:${cfg.lengthKm}:0${cfg.biomeKm ? `:b${cfg.biomeKm}` : ''}${(cfg.weatherRate ?? 1) !== 1 ? `:w${cfg.weatherRate}` : ''}${cfg.levels ? `:r${encodeLevels(cfg.levels)}` : ''}${cfg.era ? `:e${cfg.era}` : ''}`,
+    key: `endless:${b.id}:${b.season}:${cfg.seed}:${cfg.lengthKm}:0${cfg.biomeKm ? `:b${cfg.biomeKm}` : ''}${(cfg.weatherRate ?? 1) !== 1 ? `:w${cfg.weatherRate}` : ''}${cfg.levels ? `:r${encodeLevels(cfg.levels)}` : ''}${cfg.era ? `:e${cfg.era}` : ''}${cfg.worksCode ? `:${cfg.worksCode}` : ''}`,
     name: `${b.name} ${cfg.lengthKm > 0 ? `${cfg.lengthKm} km` : 'forever'}`,
     saved: new Date().toISOString(),
     seed: cfg.seed,
@@ -2129,6 +2161,7 @@ function routeOf(cfg: EndlessConfig): SavedRoute {
     weatherRate: cfg.weatherRate ?? 1,
     ...(cfg.levels ? { levels: encodeLevels(cfg.levels) } : {}),
     ...(cfg.era ? { era: cfg.era } : {}),
+    ...(cfg.worksCode ? { works: cfg.worksCode } : {}),
   };
 }
 
@@ -2146,6 +2179,7 @@ function routeConfig(r: SavedRoute): EndlessConfig {
     weatherRate: r.weatherRate ?? 1,
     levels: r.levels ? decodeLevels(r.levels) : { twist: 0, hills: 0, hairpins: 'mixed' },
     era: r.era ?? 0,
+    ...worksChoice(r.works ?? ''),
   };
 }
 
@@ -3940,6 +3974,12 @@ function frame(now: number): void {
     // (Trail: a gate still to pass stays built however far on the car goes.)
     if (trailRun) endless.view.keepFrom = trailRun.keepFrom();
     endless.view.update(progress,car.p.x, car.p.z, chase.camera.position.x, chase.camera.position.z, t0 + (behind ? 14 : state === 'running' || state === 'countdown' ? 2.5 : 6));
+    const works = endless.view.sites;
+    if (works) {
+      works.update(progress, chase.camera.position, behind ? 1.5 : state === 'running' ? 3 : 8);
+      if (state === 'countdown') works.prepare(car.p, 6);
+      hallCover?.keep(tr.sites ?? []);
+    }
     // (In the menus the backdrop has the light.)
     if (state !== 'menu') updateEndlessLook();
     updateEndlessLabel();
@@ -4395,7 +4435,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { carLook, load(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }) { loadTrack(spec, fixed); startRun(); }, sites: () => stageGroup?.userData.sites as SiteScene | null, car, input, mudFx, tireMarks, petals, audio, get era2Life() { return era2Life; }, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(i + 4); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, get ghost() { return ghostMesh; }, get splits() { return splits; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, get setPieces() { return setPieces; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
+(window as unknown as { game: unknown }).game = { carLook, load(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }) { loadTrack(spec, fixed); startRun(); }, sites: () => (endless ? endless.view.sites : (stageGroup?.userData.sites as SiteScene | null)), car, input, mudFx, tireMarks, petals, audio, get era2Life() { return era2Life; }, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(i + 4); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, get ghost() { return ghostMesh; }, get splits() { return splits; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, get setPieces() { return setPieces; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

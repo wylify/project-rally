@@ -704,7 +704,7 @@ export class PitField {
   readonly reach: number;
 
   /** `rest`: the land as it is (over the way in) where the quarry has no say; `free` 0-1: how much it has beyond its rim. */
-  constructor(readonly plan: PitPlan, way: PitWayAt, rest: (x: number, z: number) => number = () => 0, free: (x: number, z: number) => number = () => 1) {
+  constructor(readonly plan: PitPlan, private readonly way: PitWayAt, private readonly rest: (x: number, z: number) => number = () => 0, private readonly free: (x: number, z: number) => number = () => 1, later = false) {
     const p = plan;
     this.reach = Math.max(70, p.land.up * 2.8);
     let [ax, bx, az, bz] = [Infinity, -Infinity, Infinity, -Infinity];
@@ -716,8 +716,20 @@ export class PitField {
     const nx = (this.nx = Math.ceil((bx - x0) / CELL) + 1);
     const nz = (this.nz = Math.ceil((bz - z0) / CELL) + 1);
     const N = nx * nz;
-    const Y = (this.y = new Float32Array(N).fill(NaN));
-    const D = (this.dug = new Float32Array(N));
+    this.y = new Float32Array(N).fill(NaN);
+    this.dug = new Float32Array(N);
+    this.far = far;
+    this.over = over;
+    if (!later) for (const _ of this.dig());
+  }
+
+  private readonly far: number;
+  private readonly over: number;
+
+  /** The work itself, some rows of cells at a time (with `later` it is left to whoever made this). */
+  *dig(): Generator<void, void, void> {
+    const { plan: p, way, rest, free, x0, z0, nx, nz, far, over, y: Y, dug: D } = this;
+    const N = nx * nz;
     // The stretches of the way nearest each cell, up to three.
     const near = new Int32Array(N * 3).fill(-1);
     const dist = new Float32Array(N * 3).fill(Infinity);
@@ -737,8 +749,10 @@ export class PitField {
           if (d < dist[c + q]) (dist[c + q] = d), (near[c + q] = i);
         }
     }
+    yield;
     const warp = p.seed % 1000;
-    for (let j = 0; j < nz; j++)
+    for (let j = 0; j < nz; j++) {
+      if (j % 12 === 11) yield;
       for (let i = 0; i < nx; i++) {
         const c = j * nx + i;
         const [x, z] = [x0 + i * CELL, z0 + j * CELL];
@@ -793,6 +807,7 @@ export class PitField {
         Y[c] = y;
         D[c] = Math.max(smoothstep(0.2, 1.2, uncut - y), smoothstep(0.3, 1.2, y - uncut), best < Infinity ? smoothstep(4, 1, best) : 0, e < p.edges[p.rim] && uncut - y > -0.5 ? smoothstep(-0.2, 0.6, uncut - y) : 0);
       }
+    }
     this.lips();
   }
 

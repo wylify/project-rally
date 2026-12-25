@@ -4,7 +4,7 @@
 // Printed per kind of stretch and manner: how often the camera is in or behind
 // something, how far the view turns off the way, how much of it is free, how near
 // it comes to the car, and its hardest jerks (as camera-bench.ts).
-//   deno run -A --unstable-sloppy-imports scripts/camera-sides.ts [mode=chase] [stage=trial-steelworks] [show=3]
+//   deno run -A --unstable-sloppy-imports scripts/camera-sides.ts [mode=chase] [stage=ironworks-quarry] [show=3]
 
 import * as THREE from 'three';
 import { ChaseCamera, type CamMode } from '../src/camera.ts';
@@ -17,7 +17,7 @@ const MODE = text('mode', 'chase') as CamMode;
 const SHOW = Number(text('show', '2'));
 const DT = 1 / 60;
 const only = text('stage', '');
-const list = only ? [only] : ['trial-steelworks', 'trial-docks', 'ironworks#1000', 'ironworks#32676', 'docks#1000', 'docks#16838', 'docks#72271'];
+const list = only ? [only] : ['ironworks-quarry', 'docks-ferry', 'ironworks#1000', 'ironworks#32676', 'docks#1000', 'docks#16838', 'docks#72271'];
 
 function build(id: string): Stage {
   const m = id.match(/^(\w+)#(\d+)$/);

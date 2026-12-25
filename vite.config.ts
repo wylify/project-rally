@@ -52,7 +52,7 @@ function stampServiceWorker(): Plugin {
       const sw = resolve(outDir, 'sw.js');
       const src = readFileSync(sw, 'utf8');
       h.update(src); // changes to the worker itself count too
-      const extra = Object.keys(bundle).filter((n) => n.includes('worklet')).map((n) => `./${n}`);
+      const extra = Object.keys(bundle).filter((n) => /worklet|worksWorker/.test(n)).map((n) => `./${n}`);
       writeFileSync(sw, src.replace('__BUILD_ID__', h.digest('hex').slice(0, 12)).replace('__APP_VERSION__', pkg.version).replace('__EXTRA_ASSETS__', extra.join(',')).replace('__CHANNEL__', channel));
     },
   };

@@ -22,7 +22,7 @@ import { floating, points, triangles } from './kit-pieces.ts';
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
-const ids = Deno.args.length ? Deno.args : ['ironworks-foundry', 'ironworks-belt', 'docks-dash'];
+const ids = Deno.args.length ? Deno.args : ['ironworks-power', 'ironworks-quarry', 'docks-drydock'];
 let faults = 0;
 const fault = (s: string) => ++faults <= 40 && console.log('FAULT', s);
 

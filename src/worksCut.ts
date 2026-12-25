@@ -108,7 +108,7 @@ export class WorksCut {
 }
 
 /** Draws what is left of a cell at (x, z): `at` gives its corner vertices in the grid's own arrays (-, +x, +z, both). */
-export function addCut(out: FineMesh, c: CutCell, x: number, z: number, at: [number, number, number, number], g: { height: ArrayLike<number>; nor: ArrayLike<number>; col: ArrayLike<number>; mix: ArrayLike<number> }): void {
+export function addCut(out: FineMesh, c: CutCell, x: number, z: number, at: [number, number, number, number], g: { height: ArrayLike<number>; nor: ArrayLike<number>; col: ArrayLike<number>; mix: ArrayLike<number>; kind?: ArrayLike<number> | null }): void {
   const [A, B, C, D] = at;
   const mix = (arr: ArrayLike<number>, w: number, k: number, u: number, v: number): number => {
     const [a, b, e, d] = [arr[A * w + k], arr[B * w + k], arr[C * w + k], arr[D * w + k]];
@@ -121,6 +121,7 @@ export function addCut(out: FineMesh, c: CutCell, x: number, z: number, at: [num
       for (let k = 0; k < 3; k++) out.nor.push(mix(g.nor, 3, k, u, v));
       for (let k = 0; k < 3; k++) out.col.push(mix(g.col, 3, k, u, v));
       for (let k = 0; k < 2; k++) out.mix.push(mix(g.mix, 2, k, u, v));
+      if (g.kind) for (let k = 0; k < 2; k++) out.kind.push(mix(g.kind, 2, k, u, v));
     }
     // (Seen from above, as the terrain's own triangles.)
     let turn = 0;

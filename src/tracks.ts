@@ -21,6 +21,7 @@ import type { HairpinStyle, Level, Levels } from './levels';
 import { clamp, mulberry32, stream } from './noise';
 import { SEASONS, SEASON_LABEL } from './seasons';
 import { ROAD_HALF } from './stage';
+import type { SiteKind } from './siteTypes';
 import type { Stage, TrackSpec } from './stage';
 import type { TimeOfDay, Weather } from './weather';
 
@@ -83,12 +84,12 @@ export const TRACKS: TrackSpec[] = [
   base({ id: 'skyridge-summer', name: 'Above the Clouds', biome: 'skyridge', season: 'summer', seed: 40503, twist: 0.72, elevation: 1.5, climb: 210, width: [3.0, 3.6], farms: 0, puddles: 0.3, ditch: 0.3, barrier: 'wall', switchbacks: 0.5, surfaces: [[0, 'tarmac'], [0.35, 'gravel']], length: 3800 }),
   base({ id: 'cloudline-spring', name: 'Through the Veil', biome: 'cloudline', season: 'spring', seed: 27449, twist: 0.55, elevation: 1.35, climb: -140, width: [2.9, 3.6], town: 0.25, farms: 0.35, bridges: 1, jumps: 1, puddles: 0.8, ditch: 0.6, surfaces: [[0.5, 'tarmac']], length: 3500 }),
   // Era 2 (0.28 industrial, 0.29 Japan): picked from seeds by scripts/era2-pick.ts, written by scripts/era2-fixed.ts.
-  base({ id: 'ironworks-sprint', name: 'Slag Sprint', biome: 'ironworks', season: 'autumn', seed: 1744, length: 2539, twist: 0.12, elevation: 1, climb: -7, width: [2.65, 3.132], town: -1, farms: 0.031, bridges: 0, jumps: 1, puddles: 0.521, ditch: 0.573, pace: 'compact', crossings: 1 }),
-  base({ id: 'ironworks-foundry', name: 'Foundry Crossing', biome: 'ironworks', season: 'winter', seed: 1411, length: 3657, twist: 0.794, elevation: 0.241, climb: 0, width: [3.482, 3.888], town: -1, farms: 0.023, bridges: 0, jumps: 2, puddles: 0.338, ditch: 0.613, fords: 1, pace: 'core' }),
-  base({ id: 'ironworks-belt', name: 'Rust Belt Run', biome: 'ironworks', season: 'summer', seed: 10920, length: 4352, twist: 0.515, elevation: 0.582, climb: -124, width: [3.13, 3.512], town: -1, farms: 0.025, bridges: 1, jumps: 2, puddles: 0.641, ditch: 0.015, pace: 'pearls' }),
-  base({ id: 'docks-dash', name: 'Dockyard Dash', biome: 'docks', season: 'summer', seed: 1023836, length: 2617, twist: 0.568, elevation: 0.11, climb: 0, width: [3.073, 3.464], town: -1, farms: 0.014, bridges: 1, jumps: 0, puddles: 0.908, ditch: 0.302, coast: { side: 1, cliffs: 0.08 }, fords: 1, pace: 'compact' }),
-  base({ id: 'docks-harbor', name: 'Harborside Crossing', biome: 'docks', season: 'autumn', seed: 1015807, length: 3809, twist: 0.64, elevation: 0.333, climb: 43, width: [2.773, 3.002], town: -1, farms: 0.012, bridges: 0, jumps: 2, puddles: 0.436, ditch: 0.86, coast: { side: -1, cliffs: 0.08 }, pace: 'core' }),
-  base({ id: 'docks-quay', name: 'Quayside Finale', biome: 'docks', season: 'spring', seed: 1000230, length: 4130, twist: 0.329, elevation: 0.31, climb: 45, width: [2.984, 3.451], town: -1, farms: 0.018, bridges: 1, jumps: 0, puddles: 0.339, ditch: 0.221, coast: { side: 1, cliffs: 0.08 }, pace: 'crescendo' }),
+  base({ id: 'ironworks-slag', name: 'Slag Sprint', biome: 'ironworks', season: 'autumn', seed: 1370, length: 2700, twist: 0.389, elevation: 0.114, climb: 0, width: [2.737, 3.34], town: -1, farms: 0.023, bridges: 2, jumps: 0, puddles: 0.626, ditch: 0.89, pace: 'core', sites: 0.7, works: ['steelworks'], time: 'golden', weather: 'cloudy' }),
+  base({ id: 'ironworks-quarry', name: 'Deep Quarry', biome: 'ironworks', season: 'summer', seed: 1592, length: 4300, twist: 0.992, elevation: 0.344, climb: 0, width: [3.629, 3.831], town: -1, farms: 0.026, bridges: 0, jumps: 0, puddles: 0.89, ditch: 0.569, pace: 'pearls', sites: 0.74, works: ['quarry', 'cement'], time: 'noon', weather: 'clear' }),
+  base({ id: 'ironworks-power', name: 'Powerhouse Night', biome: 'ironworks', season: 'winter', seed: 1333, length: 4700, twist: 0.45, elevation: 0.432, climb: 0, width: [3.094, 3.589], town: -1, farms: 0.026, bridges: 0, jumps: 1, puddles: 0.359, ditch: 0.41, pace: 'crescendo', sites: 0.72, works: ['railyard', 'power', 'mill'], time: 'night', weather: 'clear' }),
+  base({ id: 'docks-drydock', name: 'Dry Dock Dash', biome: 'docks', season: 'spring', seed: 1185, length: 2700, twist: 0.629, elevation: 0.131, climb: 15, width: [3.411, 3.799], town: -1, farms: 0.01, bridges: 0, jumps: 1, puddles: 0.88, ditch: 0.703, coast: {side:1, cliffs:0.08}, pace: 'crescendo', sites: 0.66, works: ['drydock'], time: 'morning', weather: 'fog' }),
+  base({ id: 'docks-containers', name: 'Container Alley', biome: 'docks', season: 'autumn', seed: 1074, length: 4300, twist: 0.862, elevation: 0.061, climb: 0, width: [2.999, 3.465], town: -1, farms: 0.008, bridges: 0, jumps: 0, puddles: 0.695, ditch: 0.488, coast: {side:-1, cliffs:0.08}, pace: 'core', sites: 0.68, works: ['terminal', 'brickquay'], time: 'night', weather: 'precip' }),
+  base({ id: 'docks-ferry', name: 'The Last Ferry', biome: 'docks', season: 'summer', seed: 1444, length: 6400, twist: 0.554, elevation: 0.234, climb: 0, width: [3.571, 3.928], town: -1, farms: 0.013, bridges: 0, jumps: 2, puddles: 0.343, ditch: 0.466, coast: {side:-1, cliffs:0.08}, tunnels: 1, pace: 'outskirts', sites: 0.76, works: ['terminal', 'brickworks', 'drydock', 'ship'], time: 'sunset', weather: 'clear' }),
   base({ id: 'touge-momiji', name: 'Momiji Sprint', biome: 'touge', season: 'autumn', seed: 2007966, length: 2493, twist: 0.571, elevation: 1.254, climb: 0, width: [3.327, 3.493], town: -1, farms: 0.134, bridges: 0, jumps: 0, puddles: 0.783, ditch: 0.831, pace: 'compact' }),
   base({ id: 'touge-shrine', name: 'Shrine Gate Pass', biome: 'touge', season: 'spring', seed: 2000936, length: 3949, twist: 0.798, elevation: 1.097, climb: 0, width: [3.702, 3.994], town: -1, farms: 0.078, bridges: 0, jumps: 2, puddles: 0.873, ditch: 0.926, fords: 2, switchbacks: 0.307, ladder: true, pace: 'core' }),
   base({ id: 'touge-snow', name: 'Snow Country Touge', biome: 'touge', season: 'winter', seed: 2016735, length: 4268, twist: 0.84, elevation: 0.799, climb: 0, width: [2.744, 3.145], town: -1, farms: 0.131, bridges: 0, jumps: 1, puddles: 0.989, ditch: 0.313, switchbacks: 0.351, ladder: true, pace: 'pearls' }),
@@ -105,8 +106,6 @@ export const TRACKS: TrackSpec[] = [
 export const TRIAL_TRACKS: TrackSpec[] = [
   base({ id: 'trial-expressway', name: 'Expressway Test', biome: 'neonward', season: 'summer', seed: 3501, length: 2447, width: [4.3, 6], farms: 0, puddles: 0, ditch: 0, elevation: 0.2, route: EXPRESSWAY_TEST }),
   base({ id: 'trial-harbor', name: 'Harbor Streets Test', biome: 'harborheights', season: 'autumn', seed: 8522, length: 1050, width: [2.3, 6.2], farms: 0, puddles: 0, ditch: 0, elevation: 0.2, route: HARBOR_TEST }),
-  base({ id: 'trial-steelworks', name: 'Three Works Test', biome: 'ironworks', season: 'summer', seed: 3032, length: 4400, twist: 0.4, elevation: 0.35, width: [3.4, 3.9], town: -1, farms: 0, puddles: 0.3, ditch: 0.3, sites: 0.78, works: ['steelworks', 'brickworks', 'quarry'], pace: 'core' }),
-  base({ id: 'trial-docks', name: 'Four Quays Test', biome: 'docks', season: 'summer', seed: 3062, length: 4400, twist: 0.4, elevation: 0.3, width: [3.4, 3.9], town: -1, farms: 0, puddles: 0.3, ditch: 0.3, coast: { side: 1, cliffs: 0.08 }, sites: 0.75, works: ['terminal', 'drydock', 'brickquay', 'ship'], pace: 'core' }),
   base({ id: 'trial-ferry', name: 'Great Ferry Test', biome: 'docks', season: 'summer', seed: 3062, length: 2600, twist: 0.4, elevation: 0.3, width: [3.4, 3.9], town: -1, farms: 0, puddles: 0.3, ditch: 0.3, coast: { side: 1, cliffs: 0.08 }, sites: 0.6, works: ['ship'], pace: 'core' }),
 ];
 
@@ -148,12 +147,12 @@ export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
   'cloudforest-summer': [4, 5],
   'skyridge-summer': [5, 5, 'tight'],
   'cloudline-spring': [4, 5],
-  'ironworks-sprint': [1, 4],
-  'ironworks-foundry': [4, 2],
-  'ironworks-belt': [3, 3],
-  'docks-dash': [3, 1],
-  'docks-harbor': [4, 2],
-  'docks-quay': [2, 2],
+  'ironworks-slag': [2, 1],
+  'ironworks-quarry': [5, 2],
+  'ironworks-power': [3, 2],
+  'docks-drydock': [4, 1],
+  'docks-containers': [5, 1],
+  'docks-ferry': [3, 2],
   'touge-momiji': [3, 5],
   'touge-shrine': [4, 4],
   'touge-snow': [5, 3],
@@ -165,8 +164,6 @@ export const STAGE_LEVELS: Record<string, [Level, Level, HairpinStyle?]> = {
   'touge-kohaku': [2, 3],
   'trial-expressway': [2, 1],
   'trial-harbor': [2, 1],
-  'trial-steelworks': [2, 2],
-  'trial-docks': [2, 2],
   'trial-ferry': [2, 2],
 };
 
@@ -363,6 +360,9 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
 /** How full the road is, in a few words (era-2 stages). */
 const PACE_LABEL: Record<NonNullable<TrackSpec['pace']>, string> = { compact: 'PACKED', core: 'CITY CORE', pearls: 'STRING OF TOWNS', crescendo: 'BUILDS UP', outskirts: 'OUTSKIRTS', town: 'OLD TOWN', onsen: 'ONSEN VALLEY' };
 
+/** The works a ready-made stage runs through. */
+const WORKS_LABEL: Record<SiteKind, string> = { steelworks: 'STEELWORKS', brickworks: 'BRICKWORKS', scrapyard: 'SCRAPYARD', warehouse: 'WAREHOUSES', quarry: 'QUARRY', power: 'POWER STATION', foundry: 'FOUNDRY', cement: 'CEMENT WORKS', mill: 'COTTON MILL', sawmill: 'SAWMILL', modern: 'FACTORY', ruin: 'RUINS', railyard: 'RAIL YARD', terminal: 'CONTAINER TERMINAL', brickquay: 'BRICK QUAY', drydock: 'DRY DOCK', ship: 'FERRY', fishhall: 'FISH HALLS', silos: 'GRAIN SILOS', boatyard: 'BOATYARD' };
+
 /** One line describing a spec, e.g. "SPRING · 3.2 KM · T4 TWISTY · E3 HILLY · NARROW". */
 export function describeSpec(s: TrackSpec): string {
   const parts = [SEASON_LABEL[s.season], `${(s.length / 1000).toFixed(1)} KM`];
@@ -372,7 +372,10 @@ export function describeSpec(s: TrackSpec): string {
   if (s.coast?.until !== undefined) parts.push(s.reverse ? 'SUMMIT TO SHORE' : 'SHORE TO SUMMIT');
   else if (s.coast) parts.push(s.biome === 'docks' ? 'HARBOR' : s.coast.cliffs < 0.4 ? 'BEACH' : 'COASTAL');
   if (s.switchbacks !== undefined) parts.push(s.ladder ? 'TOUGE LADDER' : 'SWITCHBACKS');
-  if (s.pace) parts.push(PACE_LABEL[s.pace]);
+  // (Where hand-made works take most of the road, they are what it is like.)
+  if (s.works) parts.push(...s.works.map((k) => WORKS_LABEL[k]));
+  else if (s.sites) parts.push('THROUGH WORKS');
+  else if (s.pace) parts.push(PACE_LABEL[s.pace]);
   if (s.crossings) parts.push('CROSSOVER');
   if (s.surfaces) parts.push('MIXED SURFACE');
   if (s.fords) parts.push('FORDS');
@@ -453,13 +456,14 @@ export const CHAMPIONSHIPS: Championship[] = [
   {
     id: 'iron-harbor-cup',
     name: 'Iron & Harbor Cup',
-    blurb: 'five rounds from the steelworks to the quay · lowest total time wins',
+    blurb: 'six rounds through steelworks, quarries and docks to the last ferry · lowest total time wins',
     stages: [
-      { spec: 'ironworks-sprint', time: 'morning', weather: 'cloudy', title: 'SLAG' },
-      { spec: 'ironworks-foundry', time: 'night', weather: 'clear', title: 'FOUNDRY' },
-      { spec: 'ironworks-belt', time: 'noon', weather: 'clear', title: 'RUST BELT' },
-      { spec: 'docks-dash', time: 'golden', weather: 'clear', title: 'DOCKYARD' },
-      { spec: 'docks-quay', time: 'sunset', weather: 'precip', title: 'THE QUAY' },
+      { spec: 'ironworks-slag', time: 'golden', weather: 'cloudy', title: 'STEELWORKS' },
+      { spec: 'ironworks-power', time: 'night', weather: 'clear', title: 'POWER STATION' },
+      { spec: 'ironworks-quarry', time: 'noon', weather: 'clear', title: 'QUARRY' },
+      { spec: 'docks-drydock', time: 'morning', weather: 'fog', title: 'DRY DOCK' },
+      { spec: 'docks-containers', time: 'night', weather: 'precip', title: 'CONTAINERS' },
+      { spec: 'docks-ferry', time: 'sunset', weather: 'clear', title: 'THE FERRY' },
     ],
   },
   {

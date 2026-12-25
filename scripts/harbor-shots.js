@@ -1,5 +1,5 @@
 // Pictures of a harbor stage, sent to a receiver on this machine (see docs/industry-handover/h1.md):
-//   const h = await import('/scripts/harbor-shots.js'); await h.go(null, 'trial-docks', 'noon', 'clear'); h.cars(0, 12, 'name')
+//   const h = await import('/scripts/harbor-shots.js'); await h.go(null, 'docks-ferry', 'noon', 'clear'); h.cars(0, 12, 'name')
 export const d = await import('/scripts/works-drive.js');
 export const post = (n, v) => fetch('http://127.0.0.1:5264/?n=' + n, { method: 'POST', body: typeof v === 'string' ? v : JSON.stringify(v, null, 1) });
 export const go = (...q) => d.load(...q);
