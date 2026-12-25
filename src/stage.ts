@@ -2285,7 +2285,7 @@ export class Stage implements Track {
       if (near > 0 && !layLegs(inlandRun(coast!, h, near, siteTries))) return back();
       const start = xs.length;
       // The way it was planned, turned over, and (where it stays stuck) the short version.
-      const again = { ...o, seed: o.seed + (siteTries >> 2) + this.worksTry * 101, len: siteTries > 9 ? Math.max(260, Math.round(o.len * (siteTries > 22 ? 0.45 : 0.65))) : o.len };
+      const again = { ...o, seed: o.seed + (siteTries >> 2) + this.worksTry * 101, len: siteTries > (o.len > 1500 ? 5 : 9) ? Math.max(260, Math.round(o.len * (siteTries > 22 ? 0.45 : o.len > 1500 && siteTries <= 12 ? 0.8 : 0.62))) : o.len };
       const turned = { ...again, mirror: !o.mirror };
       // (By the sea the one that keeps nearer to the shore first.)
       let first = [again, turned];
@@ -2348,7 +2348,8 @@ export class Stage implements Track {
         const was: Undo = { len: xs.length, x, z, h, siteSum, notes: this.notes.length, stack: stack.slice(), tries: siteTries, end: 0 };
         const laid = layPlannedSite();
         if (laid) undo = { ...was, end: xs.length };
-        if (laid || ++siteTries > 40) {
+        // (One that is only to fill up is not worth as many tries: each lays out a works.)
+        if (laid || ++siteTries > (nextSite >= this.schedule!.sites.length ? 14 : 40)) {
           if (laid) {
             // Nothing before this may be torn up again.
             stack.length = 0;
@@ -2363,7 +2364,7 @@ export class Stage implements Track {
           if (nextSite === plan!.sites.length && nextSite < this.schedule!.sites.length + 2 && !spec.works && siteSum < spec.length * 0.52) {
             const at = SITE_KINDS[this.biome.id].map(([q]) => q).filter((q) => q !== 'quarry' && q !== this.sites.at(-1)?.kind);
             const o = this.schedule!.sites[0].o;
-            plan!.sites.push({ kind: at[(spec.seed + nextSite) % at.length], o: { ...o, seed: o.seed + 7717 * (nextSite + 1), len: clamp(lack, 320, 1200), others: [] } });
+            plan!.sites.push({ kind: at[(spec.seed + nextSite) % at.length], o: { ...o, seed: o.seed + 7717 * (nextSite + 1), len: clamp(lack, 420, 2000), others: [] } });
             plan!.gaps.splice(nextSite, 0, 110);
           }
           siteDue = nextSite < plan!.sites.length ? Math.max(xs.length + 80, 80 + siteSum + plan!.gaps.slice(0, nextSite + 1).reduce((a, g) => a + g, 0)) : Infinity;

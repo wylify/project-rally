@@ -6,6 +6,8 @@ import type { Layout, WorksBrief } from './worksPlan';
 import { FRONTS, HARBOR_SPACES } from './worksHarborSpaces';
 import { layHarbor } from './worksHarbor';
 import type { HarborTools } from './worksHarbor';
+import { HARBOR_KINDS } from './worksHarborKinds';
+import { GUESTS_HARBOR, LONG } from './worksParts';
 import { Lay } from './worksLay';
 import type { WorksKind } from './worksLay';
 import { sampleWay } from './worksRoute';
@@ -19,18 +21,25 @@ export function planHarbor(k: WorksKind, b: WorksBrief, known: ReadonlySet<strin
   const plan = FRONTS[b.kind];
   if (!plan) return undefined;
   const r = stream(b.seed, 0x5ea);
+  // (In another order each time.)
+  const guests = (GUESTS_HARBOR[b.kind] ?? []).map((q) => ({ k: HARBOR_KINDS[q]!, plan: FRONTS[q]! }));
+  if (r() < 0.5) guests.reverse();
   let best: Layout | null = null;
   let found = 0;
-  for (let i = 0; i < 40 && found < 4; i++) {
+  for (let i = 0; i < 40 && found < (b.len < LONG ? 4 : 9); i++) {
     const L = new Lay(stream(Math.floor(r() * 2 ** 31), 0x3a4b), k);
     L.s = b.mirror ? -1 : 1;
     const shore = b.shore ?? L.n(plan.W[0], plan.W[1]);
-    if (!layHarbor(L, k, plan, HARBOR_SPACES, b.len, shore, known, tools)) continue;
+    if (!layHarbor(L, k, plan, HARBOR_SPACES, b.len, shore, known, tools, guests)) continue;
     found++;
     const way = sampleWay(L.pts);
     const names = L.used.filter((u) => u !== 'gate' && u[0] !== '~');
     let score = (new Set(names).size / names.length) * 3 + Math.min(names.length, 6) * 0.4 + (L.jumps.length ? 0.6 : 0);
     score -= (Math.abs(way.xs.length - b.len) / b.len) * 5 + r() * 0.8;
+    // (A long one goes out and round and back, not down the quay from end to end.)
+    if (b.len >= LONG) score -= Math.max(0, (L.quay!.hd * 2) / way.xs.length - 0.5) * 9;
+    // (Never the same thing twice running, if there is another.)
+    if (names.some((n, i) => n === names[i + 1])) score -= 12;
     score -= names.filter((n) => known.has(n)).length * 0.5;
     if (!best || score > best.score) best = { L, way, levels: names.includes(plan.great) && plan.great !== 'aboard' ? 'under' : 'up', score, harbor: { quay: L.quay!, side: -L.s as 1 | -1, wets: L.wets, docks: L.docks } };
   }
