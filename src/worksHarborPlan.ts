@@ -6,7 +6,7 @@ import type { Layout, WorksBrief } from './worksPlan';
 import { FRONTS, HARBOR_SPACES } from './worksHarborSpaces';
 import { layHarbor } from './worksHarbor';
 import type { HarborTools } from './worksHarbor';
-import { HARBOR_KINDS } from './worksHarborKinds';
+import { HARBOR_KINDS, ONCE } from './worksHarborKinds';
 import { GUESTS_HARBOR, LONG } from './worksParts';
 import { Lay } from './worksLay';
 import type { WorksKind } from './worksLay';
@@ -18,8 +18,10 @@ export const harborDepth = (kind: SiteKind): [number, number] | null => FRONTS[k
 
 /** Undefined: no works by the water. Null: none found. */
 export function planHarbor(k: WorksKind, b: WorksBrief, known: ReadonlySet<string>, tools: HarborTools): Layout | null | undefined {
-  const plan = FRONTS[b.kind];
-  if (!plan) return undefined;
+  const front = FRONTS[b.kind];
+  if (!front) return undefined;
+  // (Which of its great ones: from the seed alone, the same for every try.)
+  const plan = front.greatOf ? { ...front, great: front.greatOf(stream(b.seed, 0x5f1), b.len) } : front;
   const r = stream(b.seed, 0x5ea);
   // (In another order each time.)
   const guests = (GUESTS_HARBOR[b.kind] ?? []).map((q) => ({ k: HARBOR_KINDS[q]!, plan: FRONTS[q]! }));
@@ -41,7 +43,7 @@ export function planHarbor(k: WorksKind, b: WorksBrief, known: ReadonlySet<strin
     // (Never the same thing twice running, if there is another.)
     if (names.some((n, i) => n === names[i + 1])) score -= 12;
     score -= names.filter((n) => known.has(n)).length * 0.5;
-    if (!best || score > best.score) best = { L, way, levels: names.includes(plan.great) && plan.great !== 'aboard' ? 'under' : 'up', score, harbor: { quay: L.quay!, side: -L.s as 1 | -1, wets: L.wets, docks: L.docks } };
+    if (!best || score > best.score) best = { L, way, levels: names.includes(plan.great) && !ONCE.has(b.kind) ? 'under' : 'up', score, harbor: { quay: L.quay!, side: -L.s as 1 | -1, wets: L.wets, docks: L.docks } };
   }
   return best;
 }

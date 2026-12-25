@@ -18,30 +18,41 @@ class Shell {
   readonly smoke: SiteMesh['smoke'] = [];
   readonly triangles: number[] = [0, 0, 0];
   gone = 0;
-  private readonly light: (p: V, n: V) => V;
+  /** One to every deck, from the lowest up: none is lit by the lamps of another. */
+  private readonly light: ((p: V, n: V) => V)[] = [];
 
   constructor(readonly b: SiteBuilding, env: SiteEnv) {
+    // (The highest of several lies in the open.)
+    const decks = b.type === 'ferry' && b.floors!.length > 1 ? b.floors!.slice(0, -1) : null;
+    if (decks) decks.forEach((f, i) => this.light.push(this.deck(b, env, f.y, b.floors![i + 1].y - 0.5, i === 0, b.w / 2 - 7)));
+    else this.light.push(this.deck(b, env, b.floors?.[0].y ?? 0, b.h - 0.5, true, b.w * 0.25));
+  }
+
+  /** The light on a deck at `y0` under lamps at height `top`, `u` m off the middle. */
+  private deck(b: SiteBuilding, env: SiteEnv, y0: number, top: number, open: boolean, u: number): (p: V, n: V) => V {
     const L: Lamp[] = [];
     const sky = skyIn(env);
-    const y0 = b.floors?.[0].y ?? 0;
     // Daylight by both ends, where it is open from side to side.
-    for (const s of [-1, 1]) {
-      const area = Math.min(b.w - 1.2, 12) * (b.h - y0 - 1) * 0.5;
+    if (open) for (const s of [-1, 1]) {
+      const area = Math.min(b.w - 1.2, 12) * (top - y0 - 0.5) * 0.5;
       L.push({ p: [0, y0 + 3, (s * b.d) / 2], d: [0, 0, -s], c: [sky[0] * area, sky[1] * area, sky[2] * area], r2: area + 3 });
     }
     if (b.type === 'ferry') {
       const n = Math.max(1, Math.round(b.d / LAMPS));
-      const k = env.night ? 0.95 : env.dull ? 0.6 : 0.55;
-      for (let i = 0; i < n; i++) for (const s of [-1, 1]) L.push({ p: [s * b.w * 0.25, b.h - 0.5, ((i + 0.5) / n - 0.5) * b.d], d: [0, -1, 0], c: [40 * k, 38 * k, 31 * k], r2: 7 });
+      const k = (env.night ? 0.95 : env.dull ? 0.6 : 0.55) * (b.floors!.length > 1 ? 1.3 : 1);
+      for (let i = 0; i < n; i++) for (const s of [-1, 1]) L.push({ p: [s * u, top, ((i + 0.5) / n - 0.5) * b.d], d: [0, -1, 0], c: [40 * k, 38 * k, 31 * k], r2: 7 });
     }
-    this.light = lightOf(env, L, b.type === 'ferry' ? 1 : 1.25);
+    return lightOf(env, L, b.type === 'ferry' ? 1 : 1.25);
   }
 
   lightAt(p: V, n: V): V {
     const { b } = this;
     const [c, s] = [Math.cos(b.rot), Math.sin(b.rot)];
     const [dx, dz] = [p[0] - b.x, p[2] - b.z];
-    return this.light([dx * c - dz * s, p[1] - b.y, dx * s + dz * c], [n[0] * c - n[2] * s, n[1], n[0] * s + n[2] * c]);
+    const y = p[1] - b.y;
+    let k = 0;
+    while (k + 1 < this.light.length && y > b.floors![k + 1].y - 0.3) k++;
+    return this.light[k]([dx * c - dz * s, p[1] - b.y, dx * s + dz * c], [n[0] * c - n[2] * s, n[1], n[0] * s + n[2] * c]);
   }
 
   distance(q: { x: number; z: number }): number {
