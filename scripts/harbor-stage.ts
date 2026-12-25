@@ -1,5 +1,5 @@
 // Docklands stages: which works they got, how long laying them out took, and whether the water lies where it should.
-//   deno run -A --unstable-sloppy-imports scripts/harbor-stage.ts [n=8] [from=0] [seed=N] [id=trial-docks]
+//   deno run -A --unstable-sloppy-imports scripts/harbor-stage.ts [n=8] [from=0] [seed=N] [id=docks-ferry]
 import { applySeason } from '../src/seasons.ts';
 import { HARBOR } from '../src/worksHarborKinds.ts';
 import { toWorldAt } from '../src/sites.ts';

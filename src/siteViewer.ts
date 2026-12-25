@@ -50,7 +50,7 @@ if (set === 'works') {
     whole = { works: q, buildings: q.buildings };
   } else whole = sampleWorks();
 }
-/** A real stage (`?set=stage&id=trial-steelworks`), looked at along its road with `sites.way`. */
+/** A real stage (`?set=stage&id=ironworks-slag`), looked at along its road with `sites.way`. */
 let real: Stage | null = null;
 let pieces: Industry | null = null;
 let lastAt = -1e9;
@@ -85,7 +85,7 @@ function build(): void {
   works = null;
   for (const s of sites) s.dispose();
   scene = new THREE.Scene();
-  const spec = set === 'stage' ? withLevels(specById(params.get('id') ?? 'trial-steelworks')!) : null;
+  const spec = set === 'stage' ? withLevels(specById(params.get('id') ?? 'ironworks-slag')!) : null;
   const raw = applySeason(BIOMES.find((b) => b.id === (spec?.biome ?? params.get('biome') ?? 'ironworks'))!, state.season);
   const b = applyConditions(raw, conditionsFor(raw, state.time, state.weather));
   const u = retroUniforms;

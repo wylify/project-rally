@@ -245,7 +245,7 @@ if (PART === 'ground') {
 // ---------------------------------------------------------------- hits, ways past, laps
 const f = new THREE.Vector3();
 const stagesOf = (land: string, n: number): Stage[] =>
-  land === 'trial' ? [known('trial-steelworks'), known('trial-docks'), known('trial-ferry')]
+  land === 'trial' ? [known('trial-ferry')]
   : land === 'ready' ? TRACKS.filter((t) => t.biome === 'ironworks' || t.biome === 'docks').slice(FROM, FROM + 3).map((t) => known(t.id))
   : ONLY >= 0 ? [make(land, ONLY)]
   : Array.from({ length: n }, (_, q) => make(land, seedAt(q * 2 + (land === 'docks' ? 1 : 0))));

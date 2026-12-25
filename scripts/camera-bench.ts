@@ -20,7 +20,7 @@ const TRACE = Number(arg('trace', '-1'));
 const WIDE = arg('line', 'mid') === 'wide';
 const DT = 1 / 60;
 const NEW: [string, number][] = [['ironworks', 1234], ['ironworks', 8919], ['docks', 1000], ['docks', 48514]];
-const READY = ['trial-steelworks', 'trial-docks', 'ironworks-foundry', 'docks-harbor', 'touge-shrine', 'touge-snow', 'sakura-lanes', 'touge-kohaku', 'coast-sea', 'alpine-ultra', 'trial-harbor'];
+const READY = ['ironworks-quarry', 'ironworks-power', 'docks-containers', 'docks-ferry', 'touge-shrine', 'touge-snow', 'sakura-lanes', 'touge-kohaku', 'coast-sea', 'alpine-ultra', 'trial-harbor'];
 const only = arg('stage', '');
 
 interface Spot { kind: string; a: number; b: number; h: number }

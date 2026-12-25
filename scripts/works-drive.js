@@ -1,7 +1,7 @@
 // Drives the industrial stages by script in the running game, faster than real time, and measures it.
 // In the browser's console on the dev server:
 //   const d = await import('/scripts/works-drive.js');
-//   await d.load('ironworks', 1000, 'noon', 'clear');      // or d.load(null, 'trial-steelworks')
+//   await d.load('ironworks', 1000, 'noon', 'clear');      // or d.load(null, 'ironworks-quarry')
 //   await d.drive();                                        // start to finish: frames, triangles, hits, splits
 //   await d.shots([[600, 'a'], [900, 'b']], post);          // pictures from the driving camera at road samples
 const g = window.game;
@@ -54,7 +54,7 @@ console.error = (...a) => (errors.push(a.map(String).join(' ').slice(0, 300)), o
 
 export async function load(biome, seed, time, weather, season) {
   await hold();
-  const spec = biome ? T.withLevels(T.specFromSeed(seed, season ? { biome, season } : { biome })) : T.withLevels([...T.TRACKS, ...T.TRIAL_TRACKS].find((t) => t.id === seed));
+  const spec = biome?.biome ? T.withLevels(biome) : biome ? T.withLevels(T.specFromSeed(seed, season ? { biome, season } : { biome })) : T.withLevels([...T.TRACKS, ...T.TRIAL_TRACKS].find((t) => t.id === seed));
   if (season) spec.season = season;
   const t = performance.now();
   g.load(spec, time ? { time, weather: weather ?? 'clear' } : undefined);

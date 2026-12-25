@@ -391,7 +391,12 @@ export class EndlessTrack implements Track {
     if (!this.fineGround)
       this.fineGround = new FineGround(
         this,
-        (px, pz) => this.stoneMesh(px, pz, this.sample('height', px, pz)),
+        (px, pz) => {
+          // (On the border of the last tile there is, that one's.)
+          let h = this.sample('height', px, pz);
+          for (const [a, b] of [[1e-4, 0], [0, 1e-4], [1e-4, 1e-4]]) if (Number.isNaN(h)) h = this.sample('height', px - a, pz - b);
+          return this.stoneMesh(px, pz, h);
+        },
         (x, z) => (this.creekHost && creekNear(sh, x, z) ? creekHeightAt(sh, x, z) : NaN),
         (p) => {
           for (const fab of this.fabrics.values()) if (fab.plots.includes(p)) return fab.plots;

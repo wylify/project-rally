@@ -568,7 +568,8 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     if (!fixed && size < 0) size = 0;
     const [lo, hi] = SIZES[Math.max(0, size)];
     let len = fixed ? left * (0.75 + r() * 0.5) : lo + r() * (hi - lo);
-    if (fixed && HARBOR.has(kind)) len = clamp(len, 640, 1300);
+    // (A dry dock that is the whole of a stage has more to show.)
+    if (fixed && HARBOR.has(kind)) len = clamp(len, 640, kind === 'drydock' && fixed.length === 1 ? 1750 : 1300);
     // (One that is nearly all of the stage; the last one fills what is left, never a scrap of it.)
     if (whole && !k) len = Math.min(left, WHOLE[1]);
     if (!fixed && left - len < REST) len = clamp(left, 260, room);
