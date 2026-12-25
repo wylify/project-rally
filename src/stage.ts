@@ -2344,7 +2344,8 @@ export class Stage implements Track {
         const was: Undo = { len: xs.length, x, z, h, siteSum, notes: this.notes.length, stack: stack.slice(), tries: siteTries, end: 0 };
         const laid = layPlannedSite();
         if (laid) undo = { ...was, end: xs.length };
-        if (laid || ++siteTries > 40) {
+        // (One that is only to fill up is not worth as many tries: each lays out a works.)
+        if (laid || ++siteTries > (nextSite >= this.schedule!.sites.length ? 14 : 40)) {
           if (laid) {
             // Nothing before this may be torn up again.
             stack.length = 0;
