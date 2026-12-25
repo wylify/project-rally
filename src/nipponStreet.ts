@@ -39,7 +39,9 @@ import { settings } from './settings';
 import { GB } from './structures';
 import { hasFront, setbackAt, toLocal } from './townKit';
 import { reach } from './townFront';
-import { PAVEMENT, PAVEMENT_UP } from './stonePaving';
+import { PAVEMENT, PAVEMENT_UP, type PavedRoad } from './stonePaving';
+import { noseAt } from './creekNose';
+import { onJoint } from './townJoints';
 
 const STREET_SALT = 0x3ad1e6f7;
 
@@ -172,9 +174,10 @@ function* paving(h: StreetHost): Generator<void, void, void> {
 }
 
 /** Is p on the forecourt of a front plot (between its front and the road, or the creek's walk)? */
-function fronted(h: StreetHost, p: V3): boolean {
+function fronted(h: StreetHost, p: V3, joints = true): boolean {
   return h.plots.some((q) => {
     if (!hasFront(q) || (q.x - p[0]) ** 2 + (q.z - p[2]) ** 2 > 900) return false;
+    if (joints && onJoint(q, h.road, p[0], p[2])) return true;
     const { lx, lz } = toLocal(q, p[0], p[2]);
     return Math.abs(lx) < q.w / 2 && Math.abs(lz) < q.d / 2 + 3;
   });
@@ -190,7 +193,8 @@ function* pavement(h: StreetHost): Generator<void, void, void> {
     if (creekCovers(h.sh, x, z, 0.2)) return true;
     // (V2: the mouths of side streets have a pavement of their own, round their corners.)
     if (h.streets.some((s) => s.mouth && s.mouth.hand === side && i > s.mouth.a - 0.5 && i < s.mouth.e + 0.5)) return true;
-    return fronted(h, [x, 0, z]);
+    // (Joints of forecourts run on under it, S7: they do not count here.)
+    return fronted(h, [x, 0, z], false);
   };
   const snow = deepSnow(h.b);
   const V = (i: number, side: number, out: number): V3 => {
@@ -477,7 +481,8 @@ function* creekRun(h: StreetHost, run: CreekRun): Generator<void, void, void> {
       };
       walkPieces(road, run, k, s as 1 | -1, (p, q0, r, t) => gb.paveW(p, q0, r, t, WALK));
       // Its outer edge: a line of stones a little proud, down into the ground, so grass meets it cleanly.
-      if (s !== roadLat) edging(gb, at(a, s * (fa - 0.2), wy(a, s * (fa - 0.2))), at(b, s * (fb - 0.2), wy(b, s * (fb - 0.2))), at(a, s * fa, wy(a, s * fa)), at(b, s * fb, wy(b, s * fb)));
+      // (S7: none where it runs into another creek's walk, or the road's pavement.)
+      if (s !== roadLat && !inPaving(h, run, at(a, s * fa, 0)) && !inPaving(h, run, at(b, s * fb, 0))) edging(gb, at(a, s * (fa - 0.2), wy(a, s * (fa - 0.2))), at(b, s * (fb - 0.2), wy(b, s * (fb - 0.2))), at(a, s * fa, wy(a, s * fa)), at(b, s * fb, wy(b, s * fb)));
       // Behind the far walk a strip of verge (the ground there may be drawn lowered), a stone edge before it.
       // (Not before a house: its forecourt meets the walk, and grass laid over that shows through.)
       if (run.side !== 0 && s !== roadLat && !(fronted(h, at(a, s * (fa + 0.5), 0)) && fronted(h, at(b, s * (fb + 0.5), 0)))) {
@@ -599,6 +604,13 @@ const mul = (hex: number, k: number) => {
   return (r << 16) | (g << 8) | b;
 };
 
+/** Is p, on the edge of a run's paving, inside other paving: another run's, a forecourt, the pavement along the road? */
+function inPaving(h: StreetHost, run: CreekRun, p: V3): boolean {
+  if (creekCovers(h.sh, p[0], p[2], 0, run) || fronted(h, p)) return true;
+  const i = h.road.nearestIndex(p[0], p[2]);
+  return i >= 0 && h.road.distanceToRoad(p[0], p[2]) < h.half(i) + (pavedAt(h.sh, i) ? PAVEMENT : 0);
+}
+
 /** A line of edging stones along a walk's outer edge: i0-i1 its inner line, o0-o1 its outer. */
 function edging(gb: GB, i0: V3, i1: V3, o0: V3, o1: V3): void {
   const up = (p: V3, d: number): V3 => [p[0], p[1] + d, p[2]];
@@ -662,7 +674,7 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
     for (const v of run.side === 0 ? [-right, left] : [run.side > 0 ? left : -right]) {
       if (kind === 'road' && steps[j] > 1.5) continue;
       const w = v - Math.sign(v) * 0.2;
-      edging(gb, cap(w, steps[j]), cap(w, steps[j + 1]), cap(v, steps[j]), cap(v, steps[j + 1]));
+      if (!inPaving(h, run, cap(v, steps[j])) && !inPaving(h, run, cap(v, steps[j + 1]))) edging(gb, cap(w, steps[j]), cap(w, steps[j + 1]), cap(v, steps[j]), cap(v, steps[j + 1]));
     }
     // The verge goes on behind it on the far side.
     if (run.side !== 0 && !fronted(h, cap(((run.side > 0 ? left : -right) + run.side * 0.5), (steps[j] + steps[j + 1]) / 2))) {
@@ -671,6 +683,20 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
       const v1 = v0 + run.side * S_VERGE;
       gb.paveW(cap(v0, steps[j], -0.02), cap(v1, steps[j], -0.02), cap(v1, steps[j + 1], -0.02), cap(v0, steps[j + 1], -0.02), h.b.groundColor2);
     }
+  }
+  // S7: across its end too, and the slits and tips beside it paved to a round nose.
+  if (kind !== 'road') {
+    const n = Math.ceil((left + right) / 1.3);
+    for (let j = 0; j < n; j++) {
+      const [l0, l1] = [j, j + 1].map((c) => -right + ((left + right) * c) / n);
+      if (!inPaving(h, run, cap(l0, S_CAP)) && !inPaving(h, run, cap(l1, S_CAP))) edging(gb, cap(l0, S_CAP - 0.2), cap(l1, S_CAP - 0.2), cap(l0, S_CAP), cap(l1, S_CAP));
+    }
+  }
+  const nose = noseAt(road as unknown as PavedRoad, run, dir);
+  if (nose) {
+    gb.surf = SURF.STONE;
+    for (const { p, edging: rim } of nose.pieces) gb.paveTri(p[0], p[1], p[2], rim ? GRANITE : WALK);
+    for (const [p, q] of nose.rim) fq(p, q, [q[0], q[1] - 0.4, q[2]], [p[0], p[1] - 0.4, p[2]], GRANITE, 0.85);
   }
   if (kind === 'culvert' || kind === 'road') {
     // The culvert's mouth: a dark arch over the water.

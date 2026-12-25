@@ -624,13 +624,13 @@ export function creekWater(h: StreamHost, x: number, z: number): { y: number; de
   return y < surf ? { y: surf, depth: surf - y } : null;
 }
 
-/** Is (x, z) on a creek's ground: the sunken part, its kerbs, walks and caps, grown by `margin`? */
-export function creekCovers(h: StreamHost, x: number, z: number, margin = 0): boolean {
+/** Is (x, z) on a creek's ground: the sunken part, its kerbs, walks and caps, grown by `margin`? (`not`: but for this run.) */
+export function creekCovers(h: StreamHost, x: number, z: number, margin = 0, not?: CreekRun): boolean {
   const c = cacheOf(h.road);
   if (!c.all.length) return false;
   let hit = false;
   near(c, x, z, (s, t, lat) => {
-    if (hit) return;
+    if (hit || s.run === not) return;
     const lo = s.first ? -S_CAP - margin : -0.3;
     const hi = s.last ? s.len + S_CAP + margin : s.len + 0.3;
     if (t < lo || t > hi) return;
@@ -681,8 +681,9 @@ export function walkPieces(road: StreamHost['road'], run: CreekRun, k: number, s
   for (let c = 0; c < n; c++) each(at(k, fa, c + 1), at(k + 1, fb, c + 1), at(k + 1, fb, c), at(k, fa, c));
 }
 
-/** The rows of the paved cap beyond a run's end (m out from its face; past `S_CAP` it goes on over the ground, not at a road). */
-export const CAP_ROWS = [0, 0.4, 1.4, 2.7, S_CAP, S_CAP + 1, S_CAP + 2, S_CAP + S_CAP_VERGE];
+/** The rows of the paved cap beyond a run's end (m out from its face).
+ *  (S7: it went on three metres over the open ground, which came through it: a ragged end. The ground itself is drawn fine now.) */
+export const CAP_ROWS = [0, 0.4, 1.4, 2.7, S_CAP];
 
 /** A point of that cap: `lat` across the flow, `along` out from the face (nipponStreet.ts draws it from these). */
 export function capPoint(road: StreamHost['road'], run: CreekRun, k: number, dir: -1 | 1, lat: number, along: number, up = 0): [number, number, number] {

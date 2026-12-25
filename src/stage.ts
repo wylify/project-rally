@@ -1523,7 +1523,7 @@ export class Stage implements Track {
           const p = this.sideOf(clamp(i, 0, this.length - 1), side, this.hw[i] + 0.7);
           return this.noKerb(i, side) || !!this.pavedAt?.(i) || (onsenSt && creekCovers(sh, p.x, p.z, 0.4));
         });
-      if (this.biome.family === 'japan') planFronts(this.fabric, this);
+      if (this.biome.family === 'japan') planFronts(this.fabric, this, (i, side) => this.noKerb(i, side));
       const floors = townFloors(this.fabric, this, this.biome.family);
       // (The stream's banks first: they win over the forecourts.)
       if (onsenSt) {

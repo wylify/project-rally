@@ -396,7 +396,11 @@ export class EndlessTrack implements Track {
         const [x, z] = [this.xs[i] - this.dzs[i] * o, this.zs[i] + this.dxs[i] * o];
         return i < a || i > e || this.yardBlocks(x, z) || this.clearSpot(x, z, false) || pavedAt(sh, i) || (onsenSt && creekCovers(sh, x, z, 0.4));
       });
-    if (b.family === 'japan') planFronts(f, this);
+    if (b.family === 'japan')
+      planFronts(f, this, (i, side) => {
+        const o = side * (this.halfAt(i) + 0.7);
+        return this.yardBlocks(this.xs[i] - this.dzs[i] * o, this.zs[i] + this.dxs[i] * o);
+      });
     const floors = townFloors(f, this, b.family);
     const dug = creekRuns(sh).slice(before);
     if (dug.length) {

@@ -10,6 +10,7 @@ import { besideRoad, onStreet, streetBoxes, WALK } from './sideStreets';
 import { hasFront, setbackAt, toLocal, toWorld, KERB } from './townKit';
 import type { Floor } from './townGround';
 import { reach } from './townFront';
+import { onJoint, planJoints } from './townJoints';
 
 export interface KerbRun {
   side: 1 | -1;
@@ -35,6 +36,7 @@ export function planKerbs(f: Fabric, road: FabricRoad, stop: (i: number, side: n
   const mouths = f.streets.filter((s) => s.mouth && !s.run?.drop);
   f.kerbs = [];
   for (const p of fronts) p.reach = [ends(p, fronts, mouths, road, -1), ends(p, fronts, mouths, road, 1)];
+  planJoints(f, road, stop);
   for (const side of [1, -1] as const) {
     const at: { a: number; b: number }[] = [];
     for (const p of fronts) {
@@ -79,12 +81,20 @@ function frontSpan(p: Plot, road: FabricRoad, [l, r]: [number, number]): [number
 }
 
 /** P1: Japan's fronts along the road: the verge, a band of grass drawn over the ground, lay over their paving too. */
-export function planFronts(f: Fabric, road: FabricRoad): void {
+export function planFronts(f: Fabric, road: FabricRoad, stop: (i: number, side: number) => boolean): void {
   const fronts = f.plots.filter(hasFront);
+  // (S7: here, where all of them are known: they are drawn in stretches, and across the end of one a slit was left.)
+  for (const p of fronts) p.reach ??= reach(p, fronts);
+  const joints = planJoints(f, road, stop);
   f.fronts = fronts.filter((p) => setbackAt(p, road, 0) >= 0.25).map((p) => {
     const [a, b] = frontSpan(p, road, p.reach ?? reach(p, fronts));
     return { side: p.side as 1 | -1, a, b };
   });
+  // (Between two neighbours joined: from the end of one's paving to the next one's.)
+  for (const { a, b } of joints) {
+    const [p, q] = [a, b].map((o) => frontSpan(o, road, o.reach!));
+    if (q[0] > p[1]) f.fronts.push({ side: a.side as 1 | -1, a: p[1] - 0.1, b: q[0] + 0.1 });
+  }
 }
 
 /** V2: Japan, whose towns pave their own fronts: only from the corners of a mouth to the next front, or running out. */
@@ -202,6 +212,7 @@ export function pavedTown(f: Fabric, road: FabricRoad, plots: Plot[], x: number,
     if (lx < -p.w / 2 - l - past || lx > p.w / 2 + r + past || lz < p.d / 2 - 0.1) continue;
     if (lz < p.d / 2 + setbackAt(p, road, lx) + 0.1 + past) return true;
   }
+  for (const p of plots) if (onJoint(p, road, x, z, past)) return true;
   for (const s of f.streets) if (s.mouth && Math.hypot(s.x0 - x, s.z0 - z) < 130 && onStreet(s, road, x, z, 0.1 + past)) return true;
   const a = road.distanceToRoad(x, z) - road.halfAt(i);
   if (a < WALK + 0.1 + past && f.kerbs) {
