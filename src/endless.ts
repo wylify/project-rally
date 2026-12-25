@@ -1471,7 +1471,8 @@ export class EndlessTrack implements Track {
     if (next) cutPiece(piece, next.at - startLen);
     // Nothing left to tear up: accept anything that does not run right across the road.
     const check = this.fails < 120;
-    const hard = this.fails < 400;
+    // (With works about it is torn back first, above, before it may run over itself.)
+    const hard = this.fails < (this.works ? 900 : 400);
     const bad = (idx: number) => (check ? this.blocked(this.gx, this.gz, idx) : hard && this.onRoad(this.gx, this.gz, idx)) || (!check && this.fails < 900 && !!this.works && this.works.covers(this.gx, this.gz, idx));
     let ok = true;
     for (let s = 0; s < piece.curv.length && ok; s++) {

@@ -260,6 +260,12 @@ export class EndlessWorks {
       const run = shoreRun(coast!, d.kind, pose.x, pose.z, pose.h, len * 0.62, stream(d.seed, 0x54e + d.tries)());
       if (!run) return this.fail(d, start);
       [legs, shore] = [run.legs, run.shore];
+      // (Not at the foot of a mountain: the road would have to drop to the quay like a slide.)
+      const way = run.legs.reduce((q, l) => q + l.len, 0);
+      for (const j of [30, 150, 270, 390, 510]) {
+        const i = this.road.xs.length - j;
+        if (i > 0 && this.road.land(this.road.xs[i], this.road.zs[i]) > 28 + 0.08 * (j + way)) return this.fail(d, start);
+      }
     } else if (coast) {
       const near = INLAND - coast.inland(pose.x, pose.z);
       if (near > 0) legs = inlandRun(coast, pose.h, near, d.tries);

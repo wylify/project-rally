@@ -21,6 +21,7 @@ import type { HairpinStyle, Level, Levels } from './levels';
 import { clamp, mulberry32, stream } from './noise';
 import { SEASONS, SEASON_LABEL } from './seasons';
 import { ROAD_HALF } from './stage';
+import type { SiteKind } from './siteTypes';
 import type { Stage, TrackSpec } from './stage';
 import type { TimeOfDay, Weather } from './weather';
 
@@ -360,7 +361,7 @@ export function specFromSeed(seed: number, force: { biome?: string; season?: Sea
 const PACE_LABEL: Record<NonNullable<TrackSpec['pace']>, string> = { compact: 'PACKED', core: 'CITY CORE', pearls: 'STRING OF TOWNS', crescendo: 'BUILDS UP', outskirts: 'OUTSKIRTS', town: 'OLD TOWN', onsen: 'ONSEN VALLEY' };
 
 /** The works a ready-made stage runs through. */
-const WORKS_LABEL: Record<SiteKind, string> = { steelworks: 'STEELWORKS', brickworks: 'BRICKWORKS', scrapyard: 'SCRAPYARD', warehouse: 'WAREHOUSES', quarry: 'QUARRY', power: 'POWER STATION', foundry: 'FOUNDRY', cement: 'CEMENT WORKS', mill: 'COTTON MILL', sawmill: 'SAWMILL', modern: 'FACTORY', ruin: 'RUINS', railyard: 'RAIL YARD', terminal: 'CONTAINER TERMINAL', brickquay: 'BRICK QUAY', drydock: 'DRY DOCK', ship: 'FERRY' };
+const WORKS_LABEL: Record<SiteKind, string> = { steelworks: 'STEELWORKS', brickworks: 'BRICKWORKS', scrapyard: 'SCRAPYARD', warehouse: 'WAREHOUSES', quarry: 'QUARRY', power: 'POWER STATION', foundry: 'FOUNDRY', cement: 'CEMENT WORKS', mill: 'COTTON MILL', sawmill: 'SAWMILL', modern: 'FACTORY', ruin: 'RUINS', railyard: 'RAIL YARD', terminal: 'CONTAINER TERMINAL', brickquay: 'BRICK QUAY', drydock: 'DRY DOCK', ship: 'FERRY', fishhall: 'FISH HALLS', silos: 'GRAIN SILOS', boatyard: 'BOATYARD' };
 
 /** One line describing a spec, e.g. "SPRING · 3.2 KM · T4 TWISTY · E3 HILLY · NARROW". */
 export function describeSpec(s: TrackSpec): string {
