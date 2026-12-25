@@ -4124,6 +4124,7 @@ function frame(now: number): void {
     retroUniforms.uCloudOn.value = 0;
     if (!backdrop.active) document.body.classList.add('scenic');
     syncParkedCar();
+    carLook.idle(dt);
     menuFocus(dt);
     const g = GFX[settings.graphics];
     backdrop.update(dt, { mode: garage.open ? 'garage' : 'home', live: menuSceneLive(), focusX: focus.x, focusY: focus.y, quality: g.density, reach: g.fog, stickX: menuStick().x, stickY: menuStick().y });

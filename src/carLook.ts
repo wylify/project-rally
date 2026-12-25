@@ -12,7 +12,7 @@ import { clamp, smoothstep } from './noise';
 import { evening } from './onsenGlow';
 import { dropLamps, lampsNear } from './passLights';
 import type { PassLamp } from './passLights';
-import { retroUniforms, streetGlow } from './retro';
+import { mudUniforms, retroUniforms, streetGlow } from './retro';
 import type { Obstacle, Track } from './stage';
 
 interface Car {
@@ -65,6 +65,8 @@ export class CarLook {
   private sun = 1;
   private signs = 0;
   private readonly box = Array.from({ length: 6 }, () => new THREE.Vector3());
+  /** On its way to `box`: eased twice, so that no door or lamp makes it start with a jerk. */
+  private readonly mid = Array.from({ length: 6 }, () => new THREE.Vector3());
   private readonly want = Array.from({ length: 6 }, () => new THREE.Vector3());
   private readonly near: PassLamp[] = [];
   private readonly best: { l: PassLamp; s: number }[] = [];
@@ -85,7 +87,7 @@ export class CarLook {
   /** A fresh start: washed and dry (at the first look round it is as wet as the weather makes it). */
   reset(): void {
     this.film = this.drops = this.soak = this.dust = this.lean = 0;
-    this.fresh = true;
+    this.outdoors();
     this.drips.clear();
     this.write();
   }
@@ -96,14 +98,29 @@ export class CarLook {
     this.film = this.drops = rain;
     this.soak = rain * 0.4;
     this.dust = this.lean = 0;
-    this.open = this.sun = 1;
-    this.signs = 0;
-    for (const v of this.box) v.set(0, 0, 0);
+    this.outdoors();
     this.ground(b);
     carUniforms.uCarInv.value.identity();
+    // (Clean, and standing on this ground, not on that of the last run.)
+    mudUniforms.uMud.value = 0;
+    mudUniforms.uMudY.value.set(0, 1, 0, -0.55);
+    this.write();
+  }
+
+  /** In the menus: rain on the parked car goes on running. */
+  idle(dt: number): void {
+    const run = carUniforms.uCarRun.value;
+    run.x = (run.x + dt * 0.16) % 620;
+    run.z = (run.z + dt) % 3600;
+  }
+
+  /** Under the open sky, by no lamp, until the next look round. */
+  private outdoors(): void {
+    this.open = this.sun = 1;
+    this.signs = 0;
+    for (const v of [...this.box, ...this.mid]) v.set(0, 0, 0);
     for (const c of carUniforms.uLampCol.value) c.set(0, 0, 0);
     this.fresh = true;
-    this.write();
   }
 
   private ground(b: Biome): void {
@@ -115,7 +132,7 @@ export class CarLook {
     const { car, p, q, look } = s;
     carUniforms.uCarInv.value.copy(inv.compose(p, q, one).invert());
     const k = this.fresh ? 1 : 1 - Math.exp(-dt * 7);
-    const roof = this.light(s, k);
+    const roof = this.light(s, k, this.fresh ? 1 : 1 - Math.exp(-dt * 10));
     this.weather(dt, s, roof, mud);
     this.ground(look);
     // Drips from the sills while there is water to lose.
@@ -150,7 +167,7 @@ export class CarLook {
 
   // ------------------------------------------------------------------ light
   /** Sky, sun and lamps at the car; true under a roof. */
-  private light(s: CarScene, k: number): boolean {
+  private light(s: CarScene, k: number, k2: number): boolean {
     const { p, stage, hall } = s;
     const y = p.y + 0.5;
     const inside: Indoors | null = hall?.indoors(p.x, y, p.z) ?? null;
@@ -206,7 +223,7 @@ export class CarLook {
     this.signs += (signs - this.signs) * k;
     this.open += (sky - this.open) * k;
     this.sun += (sun - this.sun) * k;
-    this.box.forEach((v, i) => v.lerp(want[i], k));
+    this.box.forEach((v, i) => v.lerp(this.mid[i].lerp(want[i], k2), k2));
     this.mirror(all, p, y);
     return !!inside || bored || plain || under || !!hall?.roofed(p.x, y, p.z);
   }
@@ -245,14 +262,15 @@ export class CarLook {
     const strong = s.look.shadow ?? 1;
     if (s.look.night || strong < 0.1) return 1;
     let v = 1;
-    // Where the sun's ray to the car passes at the height of the crowns.
-    const f = Math.min(7, 4.5 / Math.max(0.25, sun.y));
-    const [x, z] = [s.p.x + sun.x * f, s.p.z + sun.z * f];
-    for (const o of s.stage.obstaclesNear(x, z, this.obs)) {
-      if (o.kind !== 'tree' || o.sp === 'shrub' || o.sp === 'cactus') continue;
-      const r = (o.sp === 'jungle' ? 6.5 : o.sp === 'sakura' ? 5 : 3.2) * o.scale;
-      const d = Math.hypot(o.x - x, o.z - z) / r;
-      if (d < 1) v *= 1 - 0.7 * (1 - d * d);
+    // Where the sun's ray to the car passes through the lower and the upper half of the crowns.
+    for (const h of [3, 6]) {
+      const f = Math.min(14, h / Math.max(0.2, sun.y));
+      const [x, z] = [s.p.x + sun.x * f, s.p.z + sun.z * f];
+      for (const o of s.stage.obstaclesNear(x, z, this.obs)) {
+        if (o.kind !== 'tree' || o.sp === 'shrub' || o.sp === 'cactus') continue;
+        const r = (o.sp === 'jungle' ? 7 : o.sp === 'sakura' ? 5.5 : 3.8) * o.scale;
+        v *= 1 - 0.6 * (1 - smoothstep(0.45, 1.15, Math.hypot(o.x - x, o.z - z) / r));
+      }
     }
     return 1 - (1 - Math.max(0.25, v)) * Math.min(1, strong);
   }
@@ -304,8 +322,8 @@ export class CarLook {
       if (this.drops < 0.3) this.drops += (0.3 - this.drops) * k;
     }
     this.soak = wetRoad > this.soak ? to(this.soak, Math.min(1, wetRoad), 6) : to(this.soak, Math.min(1, wetRoad), 45 / wind ** 0.5);
-    // Full after some two minutes of loose road at speed; dust does not stick on a car that is wet all over.
-    this.dust = Math.min(1, this.dust + dt * gain * 0.0045 * (1 - this.dust * 0.6) * (1 - 0.8 * this.film));
+    // Well covered after a minute or two of loose road at speed; dust does not stick on a car that is wet all over.
+    this.dust = Math.min(1, this.dust + dt * gain * 0.0085 * (1 - this.dust * 0.6) * (1 - 0.8 * this.film));
     const wash = fall * 0.05 + splash * 0.35 + puddle * 0.12;
     if (wash > 0) {
       this.dust *= Math.exp(-dt * wash);

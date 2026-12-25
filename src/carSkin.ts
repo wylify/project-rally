@@ -255,9 +255,9 @@ export const carShine = /* glsl */ `
             float d2 = dot(Lm, Lm);
             float m = max(dot(R, Lm * inversesqrt(d2)), 0.0);
             #if CARK == 1
-              float hot = pow(m, 60.0) * 0.8;
+              float hot = pow(m, 60.0) * 1.5;
             #else
-              float hot = mix(pow(m, 14.0) * 0.26, pow(m, 70.0) * 0.95 + pow(m, 12.0) * 0.14, wet);
+              float hot = mix(pow(m, 14.0) * 0.42, pow(m, 60.0) * 1.7 + pow(m, 12.0) * 0.26, wet);
             #endif
             c += uLampCol[i] * (hot * shine * uReflect / (d2 + uLampAt[i].w));
           }
