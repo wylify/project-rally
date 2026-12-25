@@ -3,11 +3,12 @@
 // Each reaches from the front's landward edge (u = -F.I) to the quay (u = F.W)
 // and is `V` m long; the way comes in at (0, 0) and leaves straight on.
 
-import { inland } from './worksHarbor';
+import { inland, offWay } from './worksHarbor';
 import type { Box, Front, HarborPlan, HarborSpace } from './worksHarbor';
 import { BASIN_SPACES } from './worksHarborBasin';
 import { DOCK_SPACES, drydockFront } from './worksHarborDock';
 import { SHIP_SPACES, shipFront } from './worksHarborShip';
+import { STACK_SPACES } from './worksHarborStacks';
 import { odds, pick } from './worksLay';
 import type { Lay } from './worksLay';
 import { fill } from './worksSpaces';
@@ -42,7 +43,7 @@ export function shut(F: Front, v: number): void {
   F.L.line('concrete', [[F.W - F.apron, v], [F.W - 0.5, v]]);
 }
 
-const quayEdge = (F: Front): 'chain' | 'kerb' | 'concrete' => odds([['chain', 3], ['kerb', 3], ['concrete', 1]] as ['chain' | 'kerb' | 'concrete', number][], F.L.r());
+export const quayEdge = (F: Front): 'chain' | 'kerb' | 'concrete' => odds([['chain', 3], ['kerb', 3], ['concrete', 1]] as ['chain' | 'kerb' | 'concrete', number][], F.L.r());
 
 /** Which way a thing is turned for its +x to lie over the water. */
 export const seaward = (L: Lay): number => (L.s === 1 ? Math.PI : 0);
@@ -103,12 +104,15 @@ function boxLanes(F: Front): boolean {
 }
 
 /** What stands about on an apron the way does not use. */
-function apronThings(F: Front, v0: number, v1: number): void {
+export function apronThings(F: Front, v0: number, v1: number): void {
   const { L } = F;
   for (let v = v0 + L.n(10, 24); v < v1 - 12; v += L.n(24, 46)) {
     const k = pick(['truck', 'boxtruck', 'straddle', 'boxtruck', 'reach'], L.r());
     const [w, h, d] = k === 'straddle' ? [5, 11.5, 9.4] : k === 'reach' ? [3.4, 4.2, 9] : k === 'truck' ? [2.6, 3.5, 9.4] : [2.6, 3.9, 13];
-    L.good(k, F.W - F.apron + L.n(3.5, 5), v, w, h, d, L.r() < 0.5 ? 0 : Math.PI);
+    const [u, rot] = [F.W - F.apron + L.n(3.5, 5), L.r() < 0.5 ? 0 : Math.PI];
+    // (On a narrow quay the way itself may run there.)
+    const p = L.at(u, v);
+    if (offWay(L, p.x, p.z) > w / 2 + 6) L.good(k, u, v, w, h, d, rot);
   }
 }
 
@@ -501,6 +505,7 @@ const onStreet = (name: string): HarborSpace => {
 
 // ---------------------------------------------------------------- all of them
 export const HARBOR_SPACES: Record<string, HarborSpace> = {
+  ...STACK_SPACES,
   boxLanes: { len: 130, W: 52, I: 22, put: boxLanes },
   craneApron: { len: 270, W: 54, I: 20, put: craneApron },
   boxGate: { len: 76, put: boxGate },

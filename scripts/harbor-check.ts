@@ -32,7 +32,8 @@ for (const kind of (KIND ? [KIND] : ['terminal', 'drydock', 'brickquay', 'ship']
       let best: [number, number, number] = [99, -1, 0];
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const i of cells.get((Math.floor(x / 8) + a) * 65536 + Math.floor(z / 8) + b) ?? []) {
         const dy = y - s.parts.up[i];
-        if (dy < 0.5 || dy > 3.4) continue;
+        // (Where a car leaps over the lift its way goes down on to it: the deck beside is a step up.)
+        if (dy < (s.jumps.some((j) => i >= j - 2 && i <= j + 16) ? 0.8 : 0.5) || dy > 3.4) continue;
         const d = Math.hypot(s.xs[i] - x, s.zs[i] - z) - s.hw[i];
         if (d < best[0]) best = [d, i, dy];
       }
@@ -61,7 +62,7 @@ for (const kind of (KIND ? [KIND] : ['terminal', 'drydock', 'brickquay', 'ship']
         }
       }
       // (A ramp is driven on: a few metres ahead of any spot of it, it is higher.)
-      if (worst[0] < -0.3 && g.k !== 'shipramp') add('drawn in the way', `${kind} ${q} ${g.k} ${(-worst[0]).toFixed(1)} m in at ${worst[1]}, ${worst[2].toFixed(1)} up`);
+      if (worst[0] < -0.3 && !['shipramp', 'shiprise', 'shipleap', 'kicker', 'offramp'].includes(g.k)) add('drawn in the way', `${kind} ${q} ${g.k} ${(-worst[0]).toFixed(1)} m in at ${worst[1]}, ${worst[2].toFixed(1)} up`);
       // What is drawn between knee and roof has something solid about it, unless nobody gets there.
       if (g.solid && harborSolids(g)?.length === 0) add('nothing solid', `${kind} ${g.k}`);
     }

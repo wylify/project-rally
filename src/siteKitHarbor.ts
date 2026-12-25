@@ -6,6 +6,8 @@
 import { letterRect, markRect } from './siteArt';
 import { boothsOf } from './worksHarborGoods';
 import type { Draw } from './siteInside';
+import { boat, outline, quarter, radar, stack, storey } from './siteKitHarborHull';
+import type { Band } from './siteKitHarborHull';
 import { LAMPS } from './siteKitHarborShell';
 import { shade } from './siteSkin';
 import type { Skin, V } from './siteSkin';
@@ -751,6 +753,17 @@ export const HARBOR_GOODS: Record<string, Draw> = {
     for (const [z, s, high] of [[z0, -1, true], [z1, 1, roofed >= L - 1]] as const) {
       sk.set(ST.STEEL, 0x7a3228).poly([[-B, -4.6, z], [B, -4.6, z], [B, -2.3, z], [-B, -2.3, z]], [0, 0, s]);
       sk.set(ST.STEEL, hex).poly([[-B, -2.3, z], [B, -2.3, z], [B, deck - 0.05, z], [-B, deck - 0.05, z]], [0, 0, s]);
+      // Shoulders either side of the way in, rounded off toward it (low where the bridge down from the open deck passes over them).
+      const lid = high ? 7 : 5.9;
+      const coat: Band[] = [[-4.6, -2.3, ST.STEEL, 0x7a3228], [-2.3, deck + 0.3, ST.STEEL, hex], [deck + 0.3, 3.1, ST.PANEL, white], [3.1, 3.7, ST.STEEL, hex], [3.7, 7, ST.PANEL, white]];
+      for (const q of [-1, 1]) {
+        const e = z + s * 4.4;
+        const rim = quarter(sk, coat, q * B, z, q * 4.8, e, lid);
+        sk.set(ST.STEEL, 0x4f7a5c).poly([...rim, [q * 4.8, lid, z]], [0, 1, 0]);
+        sk.set(ST.STEEL, 0x8a9294).poly([[q * 4.8, -2.3, z], [q * 4.8, -2.3, e], [q * 4.8, lid, e], [q * 4.8, lid, z]], [-q, 0, 0]);
+        if (!high) sk.set(ST.PANEL, white).poly([[q * 4.8, deck, z], [q * B, deck, z], [q * B, lid, z], [q * 4.8, lid, z]], [0, 0, -s]);
+        if (high) rail(sk, rim.map((p): V => [p[0] * 0.98, p[1], p[2] - s * 0.15]), white);
+      }
       if (!high) continue;
       const w = 4.7;
       for (const q of [-1, 1]) for (const f of [-1, 1]) sk.set(ST.PANEL, white).poly([[q * w, deck, z + f * 0.12], [q * B, deck, z + f * 0.12], [q * B, 7, z + f * 0.12], [q * w, 7, z + f * 0.12]], [0, 0, f]);
@@ -765,20 +778,23 @@ export const HARBOR_GOODS: Record<string, Draw> = {
     sk.set(ST.STEEL, 0x4f7a5c).poly([[-B, top, a], [B, top, a], [B, top, b], [-B, top, b]], [0, 1, 0]);
     const m = (a + b) / 2;
     const long = Math.max(16, roofed - 22);
-    house(sk, 0, top, m, B * 1.5, long, 2, env.night, white);
-    for (const z of roofed > 80 ? [m - long * 0.36, m + long * 0.36] : [m]) house(sk, 0, top + 5.4, z, B * 1.9, 7, 1, env.night, white);
-    for (const x of [-B * 0.45, B * 0.45]) {
-      sk.at(i.x, i.y, i.z, i.rot);
-      funnel(sk, x, top + 5.4, m + (roofed > 80 ? 0 : -8), 6.4, hex);
+    // (Double-ended: round at both ends, a bridge over either if she is long.)
+    const cabin = (z: number, w: number, d: number, round: number): [number, number][] => {
+      const half = outline(w, z, z + d / 2, round).filter((p) => p[1] > z + round * 0.1 || p[1] > z + 1);
+      return [...half, ...half.map(([x, y]): [number, number] => [-x, 2 * z - y])];
+    };
+    storey(sk, cabin(m, B * 1.56, long, 3), top, 2.7, { wall: white, stripe: hex, night: env.night, rail: true, jut: 0.8 });
+    storey(sk, cabin(m, B * 1.4, long - 5, 3), top + 2.7, 2.7, { wall: white, night: env.night, rail: true, jut: 0.4 });
+    for (const z of roofed > 80 ? [m - long * 0.32, m + long * 0.32] : [m]) {
+      storey(sk, cabin(z, B * 1.3, 7.4, 2), top + 5.4, 2.7, { wall: white, night: env.night, ribbon: true, glass: [0.95, 2.05], jut: 0.7 });
+      for (const s of [-1, 1]) box(sk, ST.PANEL, white, s * B * 0.82, top + 6, z, B * 0.4, 1.1, 2.2, 0);
     }
-    box(sk, ST.STEEL, white, 0, top + 11.5, m + 4, 0.5, 7, 0.5, 8);
+    for (const x of [-B * 0.42, B * 0.42]) stack(sk, x, top + 5.4, m + (roofed > 80 ? 0 : -8.4), 2.6, 3.6, 5.6, hex, white);
+    radar(sk, top + 8.2, m + (roofed > 80 ? long * 0.32 : 0) + 1, 5, white, B * 0.4);
     for (const s of [-1, 1]) {
       rail(sk, [[s * (B - 0.2), top, a + 1], [s * (B - 0.2), top, b - 1]]);
       for (let z = m - long * 0.3; z <= m + long * 0.31; z += Math.max(9, long * 0.3)) {
-        // A lifeboat on its davits.
-        sk.set(ST.PANEL, 0xe07028).tube([s * (B - 0.9), top + 3.4, z - 2.6], [s * (B - 0.9), top + 3.4, z + 2.6], 0.95, 0.95, 8, 3);
-        sk.set(ST.STEEL, white);
-        for (const q of [-2, 2]) sk.beam([s * (B - 2.4), top, z + q], [s * (B - 0.9), top + 4.8, z + q], 0.24);
+        boat(sk, s * (B - 0.9), top + 2, z, s, white);
       }
     }
   },

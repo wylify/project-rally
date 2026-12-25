@@ -14,7 +14,7 @@ const SHEET = arg('sheet', '');
 let faults = 0;
 const report = (name: string, bad: string[], note: string) => {
   faults += bad.length ? 1 : 0;
-  console.log(`${bad.length ? 'FAIL' : 'ok  '} ${name.padEnd(26)} ${bad.length ? `${bad.length} bad · ${bad.slice(0, 5).join(' | ')}` : note}`);
+  console.log(`${bad.length ? 'FAIL' : 'ok  '} ${name.padEnd(26)} ${bad.length ? `${bad.length} bad · ${bad.slice(0, 12).join(' | ')}` : note}`);
 };
 
 interface One { w: Works; stage: string; spaces: string[]; through: number; pace: number; indoors: number; len: number; wide: number }
