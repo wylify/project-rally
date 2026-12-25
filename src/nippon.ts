@@ -673,6 +673,7 @@ class Scene {
       streets: this.ctx.fabric.streets,
       gb: this.gb,
       win: this.win,
+      loose: this.loose,
       group: this.group,
       night: this.night,
       sh: { road, ...full, stage: !(road as unknown as { biomeAt?: unknown }).biomeAt },

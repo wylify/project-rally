@@ -22,7 +22,7 @@ import { surfaceAtlas, SURF, SURF_SIZE } from './atlas';
 import type { Biome } from './biomes';
 import type { FabricRoad, Plot, Street } from './fabric';
 import { Drape, onGround, ROAD_LIFT, type DV, type HeightSource } from './ground';
-import { stream } from './noise';
+import { smoothstep, stream, valueNoise } from './noise';
 import { chochin, willow } from './nipponOldMesh';
 import { lanternsAt } from './nipponOld';
 import { bridgeDeck, creekBridges, creekReach, walkOut, walkPieces, capPieces, capPoint, CAP_ROWS, creekCovers, creekRuns, inChannel, h32, pavedAt, S_BRIDGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
@@ -32,6 +32,7 @@ import { atMouth, axisOf, onAxis, onStreet, WALK as BESIDE } from './sideStreets
 import { deepSnow, type Snow, snowCap, snowOf, snowRoll } from './onsenHouses';
 import { crowd, Guests } from './onsenPeople';
 import type { PeopleWorld } from './peopleAside';
+import type { LooseList } from './looseProps';
 import { kerbLight, lampPost, WALK_LEN, walkThing, type WalkThing } from './onsenProps';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
@@ -55,6 +56,8 @@ export interface StreetHost {
   streets: Street[];
   gb: GB;
   win: GB;
+  /** What the car can knock over. */
+  loose: LooseList;
   group: THREE.Group;
   night: boolean;
   sh: StreamHost;
@@ -733,11 +736,10 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
 function lamp(h: StreetHost, x: number, y: number, z: number, rot: number, twin: boolean): void {
   h.gb.at(x, y, z, rot);
   h.win.at(x, y, z, rot);
-  lampPost(h, 0, 0, 0, twin);
+  h.loose.mark('gaslamp', x, y, z, rot, [h.gb, h.win], () => lampPost(h, 0, 0, 0, twin));
   h.gb.at(0, 0, 0, 0);
   h.win.at(0, 0, 0, 0);
   wetGlow(h, x, z, 0.3, 0xffc070, 0.42);
-  h.solid(x, z, 0.18, 3.6);
   h.claim(x, z, 0.6);
 }
 
@@ -852,7 +854,8 @@ function* onsenStreet(h: StreetHost): Generator<void, void, void> {
       const x = road.xs[i] - road.dzs[i] * side * off;
       const z = road.zs[i] + road.dxs[i] * side * off;
       if (!h.free(x, z, i, 1.0) || pavedAt(h.sh, i) || inStreets(h, x, z, 2.2)) continue;
-      heap(h, x, z, Math.atan2(road.dzs[i] * side, -road.dxs[i] * side) + Math.PI / 2, 5.6, 0.75, (0.2 + 0.7 * t) * (0.75 + 0.5 * h32(i * 19 + side)));
+      // (Along the road, its foot, local +z, toward it.)
+      heap(h, x, z, Math.atan2(-road.dzs[i] * side, road.dxs[i] * side) + Math.PI, 6.6, 0.75, (0.2 + 0.7 * t) * (0.75 + 0.5 * h32(i * 19 + side)));
     }
   }
 }
@@ -965,36 +968,50 @@ function cornerBanks(h: StreetHost, near: (i: number) => number): void {
   }
 }
 
-/** A heap of ploughed snow, `len` along local x at yaw `rot`, `half` wide each way, `top` high: soft, lumpy, no collider. */
+/**
+ * A heap of ploughed snow, `len` along local x at yaw `rot`, `half` wide each way, `top` high: loads pushed up one
+ * beside the other, clods in its flanks, its ends running out round. No collider.
+ */
 function heap(h: StreetHost, x: number, z: number, rot: number, len: number, half: number, top: number): void {
   const { gb, road } = h;
   const c = Math.cos(rot);
   const s = Math.sin(rot);
-  const n = Math.max(2, Math.round(len / 1.1));
-  const P = (lx: number, lz: number, up: number): V3 => {
-    const wx = x + lx * c + lz * s;
-    const wz = z - lx * s + lz * c;
-    return [wx, road.heightAt(wx, wz) + up, wz];
-  };
   const S: Snow = snowOf(h.b)!;
-  gb.surf = SURF.SNOW;
-  const seed = Math.round(x * 3) + Math.round(z * 5);
-  const row = (j: number): V3[] => {
-    const e = j === 0 || j === n ? 0 : 1;
-    const lx = (j / n - 0.5) * len;
-    const t = top * (e ? 0.72 + 0.5 * h32(seed + j * 17) : 0.02);
-    const w = half * (e ? 0.92 + 0.16 * h32(seed + j * 31) : 0.45);
-    const m = (h32(seed + j * 7) - 0.5) * 0.3 * half;
-    // Steep at the foot, round on top.
-    return [P(lx, w, -0.05), P(lx, w * 0.8, t * 0.55), P(lx, w * 0.35 + m, t * 0.95), P(lx, -w * 0.3 + m, t), P(lx, -w * 0.8, t * 0.6), P(lx, -w, -0.05)];
-  };
-  let prev = row(0);
-  for (let j = 1; j <= n; j++) {
-    const next = row(j);
-    // (Its foot toward the street catches the lamps.)
-    for (let q = 0; q < 5; q++) gb.quadW(prev[q], next[q], next[q + 1], prev[q + 1], q === 0 ? S.lamp : q === 4 ? S.edge : S.top, q === 0 ? S.kl * 0.8 : q === 4 ? S.ke : q === 2 ? S.k : S.k * 0.93);
-    prev = next;
+  const n = Math.max(5, Math.round(len / (rich() ? 0.5 : 0.95)));
+  const across = rich() ? [1, 0.86, 0.62, 0.32, 0, -0.34, -0.66, -0.88, -1] : [1, 0.74, 0.3, -0.3, -0.76, -1];
+  const seed = (Math.round(x * 3) * 31 + Math.round(z * 5)) & 0xffff;
+  // (Even noise about 0, by place: neighbouring heaps that touch swell alike.)
+  const N = (a: number, b: number, q: number) => valueNoise(a, b, seed + q) * 0.5;
+  const end = Math.min(len / 2, half * 1.5);
+  const hue = (hex: number, k: number): V3 => [((hex >> 16) & 255) * k / 255, ((hex >> 8) & 255) * k / 255, (hex & 255) * k / 255];
+  const [cTop, cEdge, cLamp] = [hue(S.top, S.k), hue(S.edge, S.ke), hue(S.lamp, S.kl)];
+  const P: V3[][] = [];
+  const C: V3[][] = [];
+  for (let j = 0; j <= n; j++) {
+    const u = (j / n - 0.5) * len;
+    const q = Math.min(1, (len / 2 - Math.abs(u)) / end);
+    const e = Math.sqrt(Math.max(0, 1 - (1 - q) * (1 - q)));
+    const load = 0.84 + 0.5 * N(u / 1.5 + 9, 3, 1) + 0.1 * Math.sin(u * 2.6 + seed);
+    const lean = N(u / 1.9 + 9, 7, 2) * 0.5;
+    P.push([]);
+    C.push([]);
+    for (const a of across) {
+      const v = (a * (0.14 + 0.86 * e) + lean * (1 - a * a) * e) * half * (0.93 + 0.14 * N(u / 0.9 + 9, a * 2, 3));
+      // Steep at the foot, round on top.
+      const clod = N(u / 0.55 + 9, a * 3 + 9, 4);
+      const t = Math.abs(a) === 1 || j === 0 || j === n ? 0 : top * e * Math.pow(1 - Math.abs(a) ** 2.3, 0.62) * (load + clod * 0.3);
+      const wx = x + u * c + v * s;
+      const wz = z - u * s + v * c;
+      P[j].push([wx, road.heightAt(wx, wz) + (t || -0.05), wz]);
+      // White on top, blue low down and in its hollows; toward the street a breath of the lamps' warmth.
+      const low = 1 - smoothstep(0, 0.75, t / Math.max(0.01, top));
+      const warm = a > 0 ? 0.2 * low : 0;
+      const k = 1 + clod * 0.22 - low * 0.08;
+      C[j].push([0, 1, 2].map((i) => ((cTop[i] * (1 - low) + cEdge[i] * low) * (1 - warm) + cLamp[i] * warm) * k) as V3);
+    }
   }
+  gb.surf = SURF.SNOW;
+  gb.softW(P, C);
 }
 
 /**

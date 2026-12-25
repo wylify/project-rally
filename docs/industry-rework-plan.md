@@ -111,6 +111,20 @@ Decided with the user (2026-12-25):
 Packages: N1, S6 (harbor session, with the dry dock's stuck cars and the alike terminals), V4 (car look), E1 (now, with the two
 hairline floor faults). They run side by side; E1 lays out its harbor stages last, on S6's merged ships.
 
+**More from the user, same day (N2):**
+
+| Finding | State |
+| --- | --- |
+| Glow round marker posts should not be there | Done with N1 |
+| Hitting an electric pole costs too much speed | Done: at most 20 % (was 48 %), half of that at the car's corner (`loss` in `knock.ts`), smaller dent |
+| Lamp posts in onsen towns do not fall | Done: `gaslamp` in `looseProps.ts`; no collider any more |
+| Entrance columns in mid air | Done: porch posts stand on stones that reach 1.7 m into the ground (`karahafu` in `onsenHouses.ts`, bath house in `nipponHouses.ts`) |
+| Snow piles low poly and ugly | Done: `heap` in `nipponStreet.ts`, soft shading (`GB.softW`); banks by the open road lay across the verge, now along it. `n2-snow-banks.jpg` |
+| Roads do not join well at some sharp corners | S7, with the street session: ground through the paving in hairpin noses and sharp mouths |
+| Handbrake default | The user's own commit 4f73780 (Firmer, 0.35 g, slider) merged in |
+
+V4 (car look) is merged on `industry/works`.
+
 ## The generator
 
 Works in this order, all from the seed, on its own random stream:

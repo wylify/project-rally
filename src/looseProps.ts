@@ -14,8 +14,10 @@ import type { PropPart } from './townKit';
 import { LOOSE_PROPS, toWorld } from './townKit';
 import type { Kit } from './townKitMesh';
 
-// mass sets the speed lost (share = 1.3 m / (car + m), at most half), fling how far it is thrown.
-registerKnockKind('utilityPole', { r: 0.22, h: 8.4, mass: 700, fling: 0.12, dent: 0.75, topple: true });
+// mass sets the speed lost (share = 1.3 m / (car + m), at most half) unless `loss` does, fling how far it is thrown.
+// (A pole snaps at its foot: it costs a good part of the speed, not half of it.)
+registerKnockKind('utilityPole', { r: 0.22, h: 8.4, mass: 700, fling: 0.12, dent: 0.55, topple: true, loss: 0.2 });
+registerKnockKind('gaslamp', { r: 0.14, h: 3.7, mass: 80, fling: 0.4, dent: 0.35 });
 registerKnockKind('vending', { r: 0.5, h: 1.84, mass: 400, fling: 0.18, dent: 0.55 });
 registerKnockKind('postbox', { r: 0.25, h: 1.4, mass: 110, fling: 0.35 });
 registerKnockKind('mailbox', { r: 0.15, h: 1.35, mass: 12, fling: 0.9 });

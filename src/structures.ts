@@ -33,6 +33,8 @@ export class GB {
   /** Faces laid while set are reflective: headlights pick them out (retro.ts). */
   glow = false;
   private c = new THREE.Color();
+  /** Runs of corners with normals of their own (`softW`): from which number in `pos`, and the normals. */
+  private own: [number, number[]][] = [];
   // Current local→world transform (yaw + offset).
   private ox = 0;
   private oy = 0;
@@ -90,6 +92,41 @@ export class GB {
       this.uv.push((p[0] * tx + p[2] * tz) * inv, (p[0] * bx + p[1] * by + p[2] * bz) * inv);
       this.cell.push(this.glow ? this.surf + 16 : this.surf);
     }
+  }
+
+  /**
+   * A bent sheet over a grid of world points (rows of equally many, facing up), its shading blended from face to
+   * face, each point with a colour [r, g, b] of its own.
+   */
+  softW(P: V3[][], C: V3[][]): void {
+    const [R, L] = [P.length - 1, P[0].length - 1];
+    const N: V3[][] = P.map((row) => row.map((): V3 => [0, 0, 0]));
+    let up = 0;
+    for (let j = 0; j < R; j++)
+      for (let i = 0; i < L; i++) {
+        const [a, b, c, d] = [P[j][i], P[j][i + 1], P[j + 1][i + 1], P[j + 1][i]];
+        const [ux, uy, uz, vx, vy, vz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2], d[0] - b[0], d[1] - b[1], d[2] - b[2]];
+        const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+        up += n[1];
+        for (const q of [N[j][i], N[j][i + 1], N[j + 1][i + 1], N[j + 1][i]]) (q[0] += n[0]), (q[1] += n[1]), (q[2] += n[2]);
+      }
+    const f = up < 0 ? -1 : 1;
+    const nor: number[] = [];
+    const from = this.pos.length;
+    const inv = 1 / SURF_SIZE[this.surf];
+    const put = (j: number, i: number) => {
+      const [p, n, c] = [P[j][i], N[j][i], C[j][i]];
+      const l = f / (Math.hypot(n[0], n[1], n[2]) || 1);
+      this.pos.push(p[0], p[1], p[2]);
+      this.col.push(c[0], c[1], c[2]);
+      this.uv.push(p[0] * inv, (p[2] + p[1] * 0.4) * inv);
+      this.cell.push(this.glow ? this.surf + 16 : this.surf);
+      nor.push(n[0] * l, n[1] * l, n[2] * l);
+    };
+    for (let j = 0; j < R; j++)
+      for (let i = 0; i < L; i++)
+        for (const [b, a] of f > 0 ? [[0, 0], [0, 1], [1, 1], [0, 0], [1, 1], [1, 0]] : [[0, 0], [1, 1], [0, 1], [0, 0], [1, 0], [1, 1]]) put(j + b, i + a);
+    this.own.push([from, nor]);
   }
 
   tri(a: V3, b: V3, c: V3, hex: number, k = 1): void {
@@ -293,6 +330,7 @@ export class GB {
       }
       yield;
     }
+    for (const [at, n] of this.own) nor.set(n, at);
     g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     g.computeBoundingSphere();
     return g;
