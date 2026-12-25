@@ -327,7 +327,8 @@ function roofsOf(s: SitePlan): SiteRoofOver[] {
       let top = s.rise[i];
       let e = i;
       while (e < h.b && Math.abs(s.rise[e + 1] - s.rise[i]) < 1.2) top = Math.max(top, s.rise[++e]);
-      out.push({ a: i, b: e, h: (s.rise[i] < -1.5 && b.basement ? 0 : b.h) - 0.6 - top, walled: true });
+      // (A ship's decks count as floors below; its ramps come up under the open sky.)
+      out.push({ a: i, b: e, h: b.type === 'ferry' && b.floors!.length > 1 ? 12 : (s.rise[i] < -1.5 && b.basement ? 0 : b.h) - 0.6 - top, walled: true });
       i = e + 1;
     }
     for (const i of [h.a, h.b]) {
@@ -548,7 +549,7 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     // (The last one fills what is left, never a scrap of it.)
     if (!fixed && left - len < 240) len = clamp(left, 260, Math.min(hi * 1.15, room));
     len = Math.max(HARBOR.has(kind) && !fixed ? Math.min(len, 1300) : len, LEAST[kind] ?? 0);
-    if (ONCE.has(kind)) len = Math.min(len, 900);
+    if (ONCE.has(kind)) len = Math.min(len, 1500);
     // (A quarry is large wherever there is way enough for it: small ones are for a change.)
     if (kind === 'quarry' && Math.min(left, room) > 1050 && (r() < 0.78 || fixed)) len = clamp(len, 1050 + r() * 500, Math.min(left * 1.1, room, 2500));
     last = size;
@@ -625,7 +626,8 @@ export function overAt(s: SitePlan, x: number, z: number, level: number): number
     break;
   }
   for (const b of s.buildings) {
-    if (!b.lane || b.y + b.h < from) continue;
+    // (A ship's decks are floors, and its open one is its roof.)
+    if (!b.lane || b.y + b.h < from || (b.type === 'ferry' && b.floors!.length > 1)) continue;
     const p = toLocal(b, x, z);
     if (Math.abs(p.x) < b.w / 2 && Math.abs(p.z) < b.d / 2) top = Math.min(top, b.y + b.h - 0.6);
   }

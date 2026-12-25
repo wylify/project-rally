@@ -13,7 +13,7 @@
 
 import { overlap, odds, pick } from './worksLay';
 import type { Lay, WorksKind } from './worksLay';
-import { QUAY } from './worksHarborKinds';
+import { ONCE, QUAY } from './worksHarborKinds';
 import type { SiteRect } from './sites';
 import type { FloorKind, SiteMarker } from './siteTypes';
 import { SPACES } from './worksSpaces';
@@ -234,6 +234,8 @@ export interface Front {
 /** What a kind of harbor is made of: its great space, how many of them, and the others with their odds. */
 export interface HarborPlan {
   great: string;
+  /** Where it has several: which one, for a works about `len` m long. */
+  greatOf?(r: () => number, len: number): string;
   /** Metres from the way in to the water, and on to the landward edge. */
   W: [number, number];
   I: [number, number];
@@ -265,7 +267,7 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
   const first = L.used.length;
   // (Where among the others its great one comes; two of them in a very long one.)
   const want = len * 0.92 - 40;
-  const greats = [done + (want - done) * (len > 1500 ? L.n(0.12, 0.25) : L.n(0, 0.65)), ...(len > 1500 && plan.great !== 'aboard' ? [done + (want - done) * L.n(0.6, 0.75)] : [])];
+  const greats = [done + (want - done) * (len > 1500 ? L.n(0.12, 0.25) : L.n(0, 0.65)), ...(len > 1500 && !ONCE.has(k.kind) ? [done + (want - done) * L.n(0.6, 0.75)] : [])];
   let fails = 0;
   const way = (from: number): number => {
     let s = 0;
@@ -282,7 +284,7 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
     const plain = !L.used.some((n) => TURNS.has(n));
     const list = Object.entries(k.spaces).filter(([n]) => {
       const q = spaces[n];
-      return q && n !== last && (q.W ?? 0) <= F.W && (q.I ?? 0) <= F.I && (greats.length ? q.len < want - done - 40 : q.len < want - done + 90);
+      return q && n !== last && (q.W ?? 0) <= F.W && (q.I ?? 0) <= F.I && (greats.length ? q.len < want - done - (spaces[plan.great].len > 500 ? spaces[plan.great].len - 60 : 40) : q.len < want - done + 90);
     }).map(([n, w]) => [n, (w * (rush && FAST.has(n) ? 16 : 1) * (plain && TURNS.has(n) ? 3 : 1)) / (1 + 3.4 * L.used.filter((u) => u === n).length) / (known.has(n) ? 3 : 1)] as [string, number]);
     if (!great && !list.length) {
       if (greats.length) return null;

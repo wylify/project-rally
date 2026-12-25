@@ -217,7 +217,8 @@ export class WorksMesh {
   lightAt(x: number, y: number, z: number): LightAt {
     if (this.under && this.spans.tunnels.some((t) => inTunnel(t, x, y, z, 0.3))) return this.under;
     const b = roofed({ x, z }, this.buildings);
-    if (b && y < b.y + b.h + 0.5) {
+    // (The open deck of a ship lies on its roof.)
+    if (b && y < b.y + b.h + (b.type === 'ferry' && b.floors!.length > 1 ? 0 : 0.5)) {
       const h = this.hall(b);
       return (p, n) => h.lightAt(p, n);
     }

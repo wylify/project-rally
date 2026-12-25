@@ -10,6 +10,15 @@ export interface SolidPart {
   y0: number;
   y1: number;
 }
+// Large ships (worksHarborLiner.ts, siteKitHarborLiner.ts).
+/** Height of the lowest car deck over the quay (m). */
+export const LOW = 1.45;
+/** Half the casing between the two lanes; from a lane's middle to the ship's side. */
+export const CASE = 4.4;
+export const LANE = 7;
+/** Room under a ship's upper works where the way goes through beneath them. */
+export const UNDER = 5.7;
+
 type Sized = { k: string; w: number; h: number; d: number };
 
 /** Legs at the four corners of w by d, tied along z near the ground: two long feet. */
@@ -35,12 +44,14 @@ const PARTS: Record<string, (g: Sized) => SolidPart[]> = {
     { u: 0, v: -5, hw: g.w / 2, hd: g.d / 2 - 5, y0: 0, y1: g.h },
     { u: 0, v: g.d / 2 - 6, hw: g.w * 0.36, hd: 4, y0: 0, y1: g.h },
   ],
+  // The upper works of a ship: on its sides and its casing, the way through beneath.
+  shiptower: (g) => [-1, 0, 1].map((q) => ({ u: q * (g.w / 2 - 0.5), v: 0, hw: q ? 0.5 : CASE, hd: g.d / 2, y0: 0, y1: UNDER + g.h })),
 };
 
 export const harborSolids = (g: Sized): SolidPart[] | null => PARTS[g.k]?.(g) ?? null;
 
 /** Lying low, but seen from afar all the same. */
-export const FAR_GOODS = new Set(['boxes', 'barge', 'craneway', 'dockgate', 'ferry', 'ferryin', 'dinghy']);
+export const FAR_GOODS = new Set(['boxes', 'barge', 'craneway', 'dockgate', 'ferry', 'ferryin', 'dinghy', 'shipdeck', 'shiphead', 'shipramp', 'shiptop', 'holddeck', 'cargotop', 'shipside', 'shipname', 'shipdoor', 'shipstern', 'shipbow', 'hatch']);
 
 /** Pools of light under it at night: u, v, how wide (m), how bright. */
 export function floodOf(g: Sized): [number, number, number, number][] {

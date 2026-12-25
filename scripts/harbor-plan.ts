@@ -34,7 +34,7 @@ for (let q = 0; q < N; q++) {
   for (const b of s.buildings) out += rect({ ...b, hw: b.w / 2, hd: b.d / 2 }, b.lane ? '#d88a5044' : '#8a4a38', 'stroke="#422" stroke-width=".4"');
   for (const g of s.goods ?? []) {
     const parts = harborSolids(g);
-    const col = g.k === 'boxes' ? '#3a7a9a' : g.k === 'cargo' || g.k === 'ferry' ? '#33445588' : g.k === 'hull' ? '#aa4433' : g.solid ? '#667733' : '#88888844';
+    const col = g.k === 'boxes' ? '#3a7a9a' : g.k === 'cargo' || g.k === 'ferry' || (g.k.startsWith('ship') && g.k !== 'shiptower' && g.k !== 'shipcrane') || g.k === 'holddeck' || g.k === 'cargotop' ? '#33445588' : g.k === 'hull' ? '#aa4433' : g.solid ? '#667733' : '#88888844';
     if (parts) for (const r of parts) { const [n, e] = [Math.sin(g.rot), Math.cos(g.rot)]; out += rect({ x: g.x + r.u * e + r.v * n, z: g.z - r.u * n + r.v * e, rot: g.rot, hw: r.hw, hd: r.hd }, col); }
     else out += rect({ ...g, hw: g.w / 2, hd: g.d / 2 }, col);
     if (g.k === 'boxes') out += `<text x="${X(g.x)}" y="${Y(g.z)}" font-size="4" fill="#fff">${Math.round(g.h / 2.6)}</text>`;

@@ -5,6 +5,7 @@
 import type { Front, HarborPlan, HarborSpace } from './worksHarbor';
 import { odds, pick } from './worksLay';
 import { afloat, line3, offing, seaward, wOf } from './worksHarborSpaces';
+import { LINER_SPACES, shipFor } from './worksHarborLiner';
 import { fill } from './worksSpaces';
 
 /** Height of the car deck, and of the open deck, over the quay (m). */
@@ -165,7 +166,7 @@ function aboard(F: Front): boolean {
 }
 
 /** Cars and lorries in rows, a terminal building, islands of lamps: what waits before a ferry. */
-function carsOn(F: Front, u0: number, v0: number, u1: number, v1: number): void {
+export function carsOn(F: Front, u0: number, v0: number, u1: number, v1: number): void {
   const { L } = F;
   if (u1 - u0 < 5 || v1 - v0 < 6) return;
   if (v1 - v0 > 46) {
@@ -233,10 +234,12 @@ export const SHIP_SPACES: Record<string, HarborSpace> = {
   aboard: { len: 330, W: 40, I: 14, put: aboard },
   checkin: { len: 56, W: 26, I: 9, put: checkin },
   carLanes: { len: 92, W: 30, I: 14, put: carLanes },
+  ...LINER_SPACES,
 };
 
 export const shipFront: HarborPlan = {
   great: 'aboard',
+  greatOf: shipFor,
   W: [46, 66],
   I: [30, 46],
   store: carsOn,
