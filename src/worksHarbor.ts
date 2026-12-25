@@ -257,7 +257,7 @@ export interface HarborTools {
 /** Spaces to go flat out in. */
 const FAST = new Set(['quayRun', 'boxCanyon']);
 /** Spaces that take the way far off its line. */
-const TURNS = new Set(['pierRun', 'basinRound', 'boxLanes', 'plateYard']);
+const TURNS = new Set(['pierRun', 'basinRound', 'boxLanes', 'boxBack', 'boxTrain', 'boxSlant', 'plateYard']);
 
 /** One try at a harbor works; null: stuck. `shore`: metres from the road to the shoreline there. */
 export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record<string, HarborSpace>, len: number, shore: number, known: ReadonlySet<string>, t: HarborTools, guests: { k: WorksKind; plan: HarborPlan }[] = []): Lay | null {
@@ -269,7 +269,7 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
   const first = L.used.length;
   // (Where among the others its great one comes; two of them in a very long one.)
   const want = len * 0.92 - 40;
-  const greats = [done + (want - done) * (len > 1500 ? L.n(0.12, 0.25) : L.n(0, 0.65)), ...(len > 1500 && !ONCE.has(k.kind) ? [done + (want - done) * L.n(0.6, 0.75)] : [])];
+  const greats = [done + (want - done) * (len > 1500 ? L.n(0, 0.36) : L.n(0, 0.7)), ...(len > 1500 && !ONCE.has(k.kind) ? [done + (want - done) * L.n(0.5, 0.86)] : [])];
   // A long one has quarters: its own, a guest's, its own again, each paved its own way.
   const long = len >= LONG;
   const turns = harborTurns(len, r);
@@ -343,6 +343,16 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
     plan.dress(F, V);
   });
   if (!t.freeOut(L) || !t.wayOut(L, k)) return null;
+  // No buffer stands where the way crosses the end of a crane's rail.
+  for (const g of L.goods) if (g.k === 'craneway' && g.h > 0.115) {
+    const [x, z] = [g.x - (Math.sin(g.rot) * g.d) / 2, g.z - (Math.cos(g.rot) * g.d) / 2];
+    if (L.pts.some((b, i) => {
+      const a = L.pts[Math.max(0, i - 1)];
+      const [p, q] = [b.x - a.x, b.z - a.z];
+      const t = Math.max(0, Math.min(1, ((x - a.x) * p + (z - a.z) * q) / (p * p + q * q || 1)));
+      return Math.hypot(x - a.x - p * t, z - a.z - q * t) < 8.5;
+    })) g.h = 0.11;
+  }
   return L;
 }
 
