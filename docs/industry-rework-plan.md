@@ -2,7 +2,7 @@
 
 Rust Yards (`ironworks`) and Docklands (`docks`) get factories that are **generated**, each one different, instead of one
 steelworks repeated. v1 (faults, building kit, first steelworks) is done and on dev in 0.28.0-alpha15; it is kept at the
-end. Nothing of 0.28 ships before this is done. **Status (2026-12-24): F1, G1, K1, J1 on dev in 0.28.0-alpha17. T1 and V1 on dev in 0.28.0-alpha18. H1, I2, V2 and V3 (smoother ground building in onsen towns) on dev in 0.28.0-alpha19; E1 is next.**
+end. Nothing of 0.28 ships before this is done. **Status (2026-12-24): F1, G1, K1, J1 on dev in 0.28.0-alpha17. T1 and V1 on dev in 0.28.0-alpha18. H1, I2, V2 and V3 (smoother ground building in onsen towns) on dev in 0.28.0-alpha19, round 3 in 0.28.0-alpha20; E1 is next.**
 Left open by them: a car thrown hard at the dry dock's ramp side can end on its side (2 of about 290), a pillar passes the
 camera in reverse at Rust Yards 32676, a few long harbor works have alike routes, endless may still place people at the foot
 of a cliff, and the land behind the harbor is mostly bare grass.
@@ -74,7 +74,7 @@ Liked: works look nice, are fun and believable in both landscapes; Japan's side 
 | Grass still comes through some sidewalks | To be found | P1 |
 
 **State (2026-12-25): C1, L2, S5 and P1 are merged on `industry/works`, checked and driven by script (8 stages, no hits, resets
-or errors); not on dev yet.** Handovers `l2.md`, `s5.md`, `p1.md`; `scripts/camera-swing.ts` measures the camera. Left over, for E1's
+or errors); on dev in 0.28.0-alpha20.** Handovers `l2.md`, `s5.md`, `p1.md`; `scripts/camera-swing.ts` measures the camera. Left over, for E1's
 round: cars thrown off the dry dock's ramp get stuck beside the ship (6 in `under-check`, Docklands 32676), three pairs of long
 terminals alike in `works-variety` (needs more terminal spaces), two hairline floor faults in `works-look` (ironworks 8919, 16838).
 Long frames of `works-drive.js` in Old Town (up to 500 ms, alpha19 the same) come from drawing faster than the graphics card
