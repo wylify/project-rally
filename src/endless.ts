@@ -26,7 +26,7 @@ import { RoadValley, VALLEY_HILLS, VALLEY_LOOK, VALLEY_STEP } from './valley';
 import { ENDLESS_BLOCK, densityAt, denseHook, districtAt, endlessFullness, valleyShare } from './districts';
 import { FabricIndex, layFabric } from './fabric';
 import { railJoins } from './railTrim';
-import { byStreets, inStreet, pavedSide, pavedTown, planKerbs, planMouthKerbs } from './kerbRuns';
+import { byStreets, inStreet, pavedSide, pavedTown, planFronts, planKerbs, planMouthKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, gridKey, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND, LOST_BELOW } from './roadside';
 import { emptyYards, gateCalls, gutterDip, inShell, markGutters, markSpills, onSpill, oilSurface, onRails, pickStructures, planYards, railBump, roofOver, shapeYards, yardClear, yardColliders, yardHalf, yardNotes, yardsEmpty, type YardPlan } from './yards';
@@ -47,7 +47,7 @@ import type { MudLand, MudRoad, MudSpots } from './mud';
 import type { Aqueduct, EndProp, Junction, Pad, SkiRun } from './stage';
 import type { Hilltop } from './vistaMesh';
 import { isOld } from './nipponOld';
-import { FineGround } from './stonePaving';
+import { FineGround, pavingAt } from './stonePaving';
 import { levelStone, stoneGround, stoneMeshY, stoneWeights, stoneWidths } from './stoneStreet';
 import { easeFromStart, easeToGantry, forestEdgeAt, roadHalfAt, scatterRoadside } from './scenery';
 import type { Obstacle, PaceNote, Prop, Rail, SurfaceSample, Track } from './stage';
@@ -319,7 +319,7 @@ export class EndlessTrack implements Track {
   /** Is the road's side paved all along here (kerbRuns.ts)? No verge is drawn there. */
   pavedSide(side: number, a: number, b: number): boolean {
     const f = this.fabrics.get(Math.floor(a / FABRIC_STRETCH));
-    return !!f?.kerbs && pavedSide(f, side, a, b);
+    return !!(f?.kerbs || f?.fronts) && pavedSide(f, side, a, b);
   }
 
   /** On a side street or its mouth (nothing of the rally's stands there but its closure). */
@@ -329,12 +329,11 @@ export class EndlessTrack implements Track {
     return inStreet(f, this, x, z, margin);
   }
 
-  /** Paved ground of an industrial town (nothing grows there). */
+  /** Paved ground of a town (nothing grows there). */
   pavedAtPoint(x: number, z: number): boolean {
     const i = this.nearestIndex(x, z);
     const f = i < 0 ? undefined : this.fabrics.get(Math.floor(i / FABRIC_STRETCH));
-    // (V2: Japan: its side streets only.)
-    return !!f?.kerbs && pavedTown(f, this, this.biomeAt(i).family === 'industrial' ? this.fabricIndex.plotsNear(x, z, 9) : [], x, z);
+    return !!f && pavedTown(f, this, this.fabricIndex.plotsNear(x, z, 16), x, z, this.biomeAt(i).family === 'japan' ? 0.35 : 0) || (!!this.pavedAt && !Number.isNaN(pavingAt(this, x, z)));
   }
 
   private layFabricStretch(k: number): void {
@@ -365,8 +364,7 @@ export class EndlessTrack implements Track {
       setback: onsenSt ? (i, side) => streamSetback(sh, i, side) : undefined,
       creek: onsenSt ? (x, z) => creekCovers(sh, x, z, 0.4) : undefined,
     });
-    if (b.family === 'japan' && !this.pavedAt) {
-      this.meshY = (x, z, y) => this.stoneMesh(x, z, y);
+    if (!this.fineGround)
       this.fineGround = new FineGround(
         this,
         (px, pz) => this.stoneMesh(px, pz, this.sample('height', px, pz)),
@@ -375,7 +373,10 @@ export class EndlessTrack implements Track {
           for (const fab of this.fabrics.values()) if (fab.plots.includes(p)) return fab.plots;
           return [];
         },
+        (p) => this.biomeAt(p.i).family === 'industrial',
       );
+    if (b.family === 'japan' && !this.pavedAt) {
+      this.meshY = (x, z, y) => this.stoneMesh(x, z, y);
       this.pavedAt = (i) => pavedAt(sh, i);
       // An onsen street in winter is warmed and swept: wet and cold, but never icy.
       this.warmAt = (i) => this.biomeAt(i).groundKind === 'snow' && sh.districtAt(i)?.kind === 'onsenstreet' && pavedAt(sh, i);
@@ -395,6 +396,7 @@ export class EndlessTrack implements Track {
         const [x, z] = [this.xs[i] - this.dzs[i] * o, this.zs[i] + this.dxs[i] * o];
         return i < a || i > e || this.yardBlocks(x, z) || this.clearSpot(x, z, false) || pavedAt(sh, i) || (onsenSt && creekCovers(sh, x, z, 0.4));
       });
+    if (b.family === 'japan') planFronts(f, this);
     const floors = townFloors(f, this, b.family);
     const dug = creekRuns(sh).slice(before);
     if (dug.length) {

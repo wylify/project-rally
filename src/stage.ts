@@ -21,7 +21,7 @@ import { sealed, CREEK_CLEAR, FORD_WATER, HILL_TAIL, SURF_WATER, TUNNEL_CUT, TUN
 import type { CoveredSpan, Ford, HillGround, Landmark, DeckKind, RoadKind, Span, SurfaceChange, Switchbacks, TunnelHill } from './features';
 import { densityAt, denseHook, districtAt, stageFullness } from './districts';
 import { FabricIndex, layFabric } from './fabric';
-import { byStreets, hitsStreet, planKerbs, planMouthKerbs } from './kerbRuns';
+import { byStreets, hitsStreet, planFronts, planKerbs, planMouthKerbs } from './kerbRuns';
 import { byShed, clearPoles, floorSets, planStreets, townFloors, townKeeps, FLOOR_KEEP } from './townGround';
 import { CROWD_GROUND, crowdStand, evenGround, inObstacleBox, SIGN_GROUND, TAPE_GROUND, type GroundRule, LOST_BELOW } from './roadside';
 import { kitColliders } from './townKit';
@@ -1523,6 +1523,7 @@ export class Stage implements Track {
           const p = this.sideOf(clamp(i, 0, this.length - 1), side, this.hw[i] + 0.7);
           return this.noKerb(i, side) || !!this.pavedAt?.(i) || (onsenSt && creekCovers(sh, p.x, p.z, 0.4));
         });
+      if (this.biome.family === 'japan') planFronts(this.fabric, this);
       const floors = townFloors(this.fabric, this, this.biome.family);
       // (The stream's banks first: they win over the forecourts.)
       if (onsenSt) {
@@ -2627,8 +2628,9 @@ export class Stage implements Track {
   fineGround: FineGround | null = null;
 
   private layFine(): void {
-    if (!this.stone) return;
-    this.meshY = (x, z, y) => this.stoneMesh(x, z, y);
+    // (P1: under the forecourts of every town, not only along the stone streets.)
+    if (!this.stone && !this.fabric) return;
+    if (this.stone) this.meshY = (x, z, y) => this.stoneMesh(x, z, y);
     this.fineGround = new FineGround(
       this,
       (px, pz) => {
@@ -2644,6 +2646,7 @@ export class Stage implements Track {
         const k = (q: Plot) => Math.max(low, Math.min(top, Math.floor(q.i / 250)));
         return this.fabric?.plots.filter((q) => k(q) === k(p)) ?? [];
       },
+      () => this.biome.family === 'industrial',
     );
   }
 
