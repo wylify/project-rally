@@ -3,7 +3,8 @@
 // is drawn in its own frame, foot at 0, w along x and d along z, front +z.
 // Small stores (coils, drums, crates, weeds...) are the buildings' own (siteInside.ts).
 
-import { DRAW, HOT, heap } from './siteInside';
+import { DRAW, HOT } from './siteInside';
+import { heap } from './siteMounds';
 import { INLAND_GOODS } from './siteKitInland';
 import type { Draw } from './siteInside';
 import { HARBOR_GOODS } from './siteKitHarbor';

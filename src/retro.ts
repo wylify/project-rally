@@ -1117,10 +1117,12 @@ export class RetroPipeline {
           vec3 c = texture2D(tDiffuse, uv).rgb;
           if (uGlow > 0.0) {
             // Cheap glow: bright areas bleed into neighbours (sun, snow, lamps).
-            vec2 o = 2.5 / uRes;
-            vec3 g = bright(uv + vec2(o.x, 0.0)) + bright(uv - vec2(o.x, 0.0)) +
-                     bright(uv + vec2(0.0, o.y)) + bright(uv - vec2(0.0, o.y)) +
-                     (bright(uv + o * 2.0) + bright(uv - o * 2.0) + bright(uv + vec2(o.x, -o.y) * 2.0) + bright(uv + vec2(-o.x, o.y) * 2.0)) * 0.6;
+            // (Samples side by side and weaker outward: with gaps between them anything small shows as copies.)
+            vec2 o = 1.0 / uRes;
+            vec3 g = (bright(uv + vec2(o.x, 0.0)) + bright(uv - vec2(o.x, 0.0)) + bright(uv + vec2(0.0, o.y)) + bright(uv - vec2(0.0, o.y))) * 0.6 +
+                     (bright(uv + o) + bright(uv - o) + bright(uv + vec2(o.x, -o.y)) + bright(uv + vec2(-o.x, o.y))) * 0.45 +
+                     (bright(uv + vec2(o.x * 2.0, 0.0)) + bright(uv - vec2(o.x * 2.0, 0.0)) + bright(uv + vec2(0.0, o.y * 2.0)) + bright(uv - vec2(0.0, o.y * 2.0))) * 0.3 +
+                     (bright(uv + o * vec2(3.0, 1.0)) + bright(uv + o * vec2(-1.0, 3.0)) + bright(uv + o * vec2(-3.0, -1.0)) + bright(uv + o * vec2(1.0, -3.0))) * 0.25;
             c += g * uGlow;
           }
           // Split toning: shadows take the colour of the sky light, bright
