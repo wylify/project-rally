@@ -38,6 +38,8 @@ export function planHarbor(k: WorksKind, b: WorksBrief, known: ReadonlySet<strin
     score -= (Math.abs(way.xs.length - b.len) / b.len) * 5 + r() * 0.8;
     // (A long one goes out and round and back, not down the quay from end to end.)
     if (b.len >= LONG) score -= Math.max(0, (L.quay!.hd * 2) / way.xs.length - 0.5) * 9;
+    // (Never the same thing twice running, if there is another.)
+    if (names.some((n, i) => n === names[i + 1])) score -= 12;
     score -= names.filter((n) => known.has(n)).length * 0.5;
     if (!best || score > best.score) best = { L, way, levels: names.includes(plan.great) && plan.great !== 'aboard' ? 'under' : 'up', score, harbor: { quay: L.quay!, side: -L.s as 1 | -1, wets: L.wets, docks: L.docks } };
   }
