@@ -13,7 +13,8 @@
 
 import { overlap, odds, pick } from './worksLay';
 import type { Lay, WorksKind } from './worksLay';
-import { QUAY } from './worksHarborKinds';
+import { ONCE, QUAY } from './worksHarborKinds';
+import { LONG, facet, harborTurns } from './worksParts';
 import type { SiteRect } from './sites';
 import type { FloorKind, SiteMarker } from './siteTypes';
 import { SPACES } from './worksSpaces';
@@ -56,7 +57,8 @@ export class Front {
   readonly gauge: number;
   /** On the old quay: is the way on the street between the stores, or on the waterfront? */
   street = true;
-  readonly kind: FloorKind;
+  /** What the ground is paved with here. */
+  kind: FloorKind;
 
   constructor(readonly L: Lay, public W: number, public I: number) {
     this.c0 = { ...L.cur };
@@ -234,6 +236,8 @@ export interface Front {
 /** What a kind of harbor is made of: its great space, how many of them, and the others with their odds. */
 export interface HarborPlan {
   great: string;
+  /** Where it has several: which one, for a works about `len` m long. */
+  greatOf?(r: () => number, len: number): string;
   /** Metres from the way in to the water, and on to the landward edge. */
   W: [number, number];
   I: [number, number];
@@ -256,7 +260,7 @@ const FAST = new Set(['quayRun', 'boxCanyon']);
 const TURNS = new Set(['pierRun', 'basinRound', 'boxLanes', 'plateYard']);
 
 /** One try at a harbor works; null: stuck. `shore`: metres from the road to the shoreline there. */
-export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record<string, HarborSpace>, len: number, shore: number, known: ReadonlySet<string>, t: HarborTools): Lay | null {
+export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record<string, HarborSpace>, len: number, shore: number, known: ReadonlySet<string>, t: HarborTools, guests: { k: WorksKind; plan: HarborPlan }[] = []): Lay | null {
   let done = t.begin(L, k);
   const { r } = L;
   const W = Math.max(plan.W[0], Math.min(plan.W[1], shore));
@@ -265,7 +269,18 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
   const first = L.used.length;
   // (Where among the others its great one comes; two of them in a very long one.)
   const want = len * 0.92 - 40;
-  const greats = [done + (want - done) * (len > 1500 ? L.n(0.12, 0.25) : L.n(0, 0.65)), ...(len > 1500 && plan.great !== 'aboard' ? [done + (want - done) * L.n(0.6, 0.75)] : [])];
+  const greats = [done + (want - done) * (len > 1500 ? L.n(0.12, 0.25) : L.n(0, 0.65)), ...(len > 1500 && !ONCE.has(k.kind) ? [done + (want - done) * L.n(0.6, 0.75)] : [])];
+  // A long one has quarters: its own, a guest's, its own again, each paved its own way.
+  const long = len >= LONG;
+  const turns = harborTurns(len, r);
+  const quarters = turns.map((at, i) => ({ at, who: i % 2 ? undefined : guests[(i >> 1) % Math.max(1, guests.length)] }));
+  let faced = k;
+  const enter = (who: { k: WorksKind; plan: HarborPlan } | undefined): void => {
+    faced = facet(who?.k ?? k, faced === k ? null : faced, r);
+    L.k = faced;
+    F.kind = faced.yard[0][0];
+    F.store = (...a) => (who?.plan ?? plan).store(F, ...a);
+  };
   let fails = 0;
   const way = (from: number): number => {
     let s = 0;
@@ -274,16 +289,17 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
   };
   while (done < want || greats.length) {
     if (fails > 24) return null;
+    while (quarters.length && done >= quarters[0].at) enter(quarters.shift()!.who);
     const last = L.used[L.used.length - 1];
     const great = greats.length > 0 && (done >= greats[0] || want - done < spaces[plan.great].len + 60);
     // (A long one is fast somewhere, but for the old quay.)
-    const rush = len > 760 && k.kind !== 'brickquay' && !L.used.some((n) => FAST.has(n));
+    const rush = len > 760 && (long || k.kind !== 'brickquay') && !(long ? L.used.slice(-9) : L.used).some((n) => FAST.has(n));
     // (And every one leaves the straight line along the water somewhere.)
-    const plain = !L.used.some((n) => TURNS.has(n));
-    const list = Object.entries(k.spaces).filter(([n]) => {
+    const plain = !(long ? L.used.slice(-2) : L.used).some((n) => TURNS.has(n));
+    const list = Object.entries(L.k.spaces).filter(([n]) => {
       const q = spaces[n];
-      return q && n !== last && (q.W ?? 0) <= F.W && (q.I ?? 0) <= F.I && (greats.length ? q.len < want - done - 40 : q.len < want - done + 90);
-    }).map(([n, w]) => [n, (w * (rush && FAST.has(n) ? 16 : 1) * (plain && TURNS.has(n) ? 3 : 1)) / (1 + 3.4 * L.used.filter((u) => u === n).length) / (known.has(n) ? 3 : 1)] as [string, number]);
+      return q && n !== last && !(long && L.used.slice(-3).includes(n)) && (q.W ?? 0) <= F.W && (q.I ?? 0) <= F.I && (greats.length ? q.len < want - done - (spaces[plan.great].len > 500 ? spaces[plan.great].len - 60 : 40) : q.len < want - done + 90);
+    }).map(([n, w]) => [n, (w * (rush && FAST.has(n) ? 16 : 1) * (plain && TURNS.has(n) ? (long ? 14 : 3) : 1)) / (1 + (long && TURNS.has(n) ? 1 : 3.4) * L.used.filter((u) => u === n).length) / (known.has(n) ? 3 : 1)] as [string, number]);
     if (!great && !list.length) {
       if (greats.length) return null;
       break;
@@ -309,6 +325,10 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
     }
     if (great) greats.shift();
     done += way(before);
+  }
+  if (L.k !== k) {
+    L.k = k;
+    F.store = (...a) => plan.store(F, ...a);
   }
   // Off the quay again: the road goes on some way inland.
   if (plan.home && !plan.home(F)) return null;

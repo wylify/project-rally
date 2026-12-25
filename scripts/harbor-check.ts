@@ -1,10 +1,11 @@
 // The harbor's large goods as they are drawn (src/siteKitHarbor.ts), on works of their own:
 // nothing of them hangs into the way or into the camera behind the car, nothing drawn at car height
 // lets the car through, nothing solid is invisible; triangles of each.
-//   deno run -A --unstable-sloppy-imports scripts/harbor-check.ts [n=10] [from=0] [kind=terminal]
+//   deno run -A --unstable-sloppy-imports scripts/harbor-check.ts [n=10] [from=0] [len=600] [kind=terminal]
 import './headless-dom.ts';
 import { envOf } from '../src/siteKit.ts';
 import { HARBOR_GOODS } from '../src/siteKitHarbor.ts';
+import { LINER_GOODS } from '../src/siteKitHarborLiner.ts';
 import { harborSolids } from '../src/worksHarborGoods.ts';
 import { Skin } from '../src/siteSkin.ts';
 import { planSite } from '../src/sites.ts';
@@ -12,7 +13,7 @@ import { BIOMES } from '../src/biomes.ts';
 import { stream } from '../src/noise.ts';
 import type { SiteKind } from '../src/siteTypes.ts';
 const text = (k: string, d: string) => Deno.args.find((a) => a.startsWith(k + '='))?.split('=')[1] ?? d;
-const [N, FROM, KIND] = [Number(text('n', '10')), Number(text('from', '0')), text('kind', '')];
+const [N, FROM, KIND, LONG] = [Number(text('n', '10')), Number(text('from', '0')), text('kind', ''), Number(text('len', '600'))];
 // deno-lint-ignore no-explicit-any
 const env = envOf(BIOMES.find((b: any) => b.id === 'docks')! as any);
 const tris: Record<string, [number, number, number]> = {};
@@ -21,7 +22,7 @@ const add = (k: string, s: string) => (bad[k] ??= []).push(s);
 let works = 0;
 for (const kind of (KIND ? [KIND] : ['terminal', 'drydock', 'brickquay', 'ship']) as SiteKind[])
   for (let q = FROM; q < FROM + N; q++) {
-    const s = planSite(kind, { seed: 31 + q * 7919, len: 600 + (q % 4) * 130, mirror: q % 2 === 1 });
+    const s = planSite(kind, { seed: 31 + q * 7919, len: LONG + (q % 4) * 130, mirror: q % 2 === 1 });
     if (!s) { add('no works', `${kind} ${q}`); continue; }
     works++;
     if (s.past.open.length) add('a way past stays open', `${kind} ${q}: ${s.past.open}`);
@@ -38,11 +39,11 @@ for (const kind of (KIND ? [KIND] : ['terminal', 'drydock', 'brickquay', 'ship']
       return best;
     };
     for (const g of s.goods ?? []) {
-      const draw = HARBOR_GOODS[g.k];
+      const draw = HARBOR_GOODS[g.k] ?? LINER_GOODS[g.k];
       if (!draw) continue;
       const [sk, dec] = [new Skin(), new Skin()];
       for (const t of [sk, dec]) t.at(g.x, g.y, g.z, g.rot);
-      if (g.k === 'ferryin' || g.k === 'boxtunnel') sk.light = () => [1, 1, 1];
+      if (g.k === 'ferryin' || g.k === 'boxtunnel' || (LINER_GOODS[g.k] && g.y < 7)) sk.light = () => [1, 1, 1];
       draw({ sk, dec, env, light: null }, g, stream(g.seed, 0x91));
       const e = (tris[g.k] ??= [0, 0, 0]);
       e[0]++, (e[1] += sk.triangles + dec.triangles), (e[2] = Math.max(e[2], sk.triangles + dec.triangles));
@@ -59,7 +60,8 @@ for (const kind of (KIND ? [KIND] : ['terminal', 'drydock', 'brickquay', 'ship']
           if (r[0] < worst[0]) worst = r;
         }
       }
-      if (worst[0] < -0.3) add('drawn in the way', `${kind} ${q} ${g.k} ${(-worst[0]).toFixed(1)} m in at ${worst[1]}, ${worst[2].toFixed(1)} up`);
+      // (A ramp is driven on: a few metres ahead of any spot of it, it is higher.)
+      if (worst[0] < -0.3 && g.k !== 'shipramp') add('drawn in the way', `${kind} ${q} ${g.k} ${(-worst[0]).toFixed(1)} m in at ${worst[1]}, ${worst[2].toFixed(1)} up`);
       // What is drawn between knee and roof has something solid about it, unless nobody gets there.
       if (g.solid && harborSolids(g)?.length === 0) add('nothing solid', `${kind} ${g.k}`);
     }

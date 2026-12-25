@@ -11,6 +11,7 @@ import { stream } from './noise';
 import { close } from './worksClose';
 import type { Closed } from './worksClose';
 import { kindFor } from './worksInland';
+import { LONG, partsFor, suits } from './worksParts';
 import { Lay, odds, overlap, pick } from './worksLay';
 import type { Call, Pad, WorksKind } from './worksLay';
 import { layPit, styleFor, wayWith } from './worksPitLay';
@@ -235,10 +236,17 @@ function quarry(k: WorksKind, seed: number, len: number, mirror: 1 | -1, q: numb
 const CLIMBS = new Set(['grade', 'terraces']);
 
 /** One try: spaces put down until the way is long enough and leads out. Null: stuck. */
-function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 1 | -1, known: ReadonlySet<string>, hills = false): Layout | null {
+function chain(k: WorksKind, seed: number, len: number, whole: Levels, mirror: 1 | -1, known: ReadonlySet<string>, hills = false, inland = false): Layout | null {
   const r = stream(seed, 0x3a4b);
   const L = new Lay(r, k);
   let done = begin(L, k);
+
+  // A long one is made of quarters (null: a short one).
+  const parts = partsFor(k, len, done, stream(seed, 0x9a27), inland, (q) => kindFor(q, inland));
+  let part = 0;
+  /** Where in `L.used` the quarter begins. */
+  let since0 = 1;
+  if (parts) L.k = parts[0].k;
 
   // The ground it is to fill: about as wide as deep, so that the way folds up and comes by itself again.
   const span = Math.sqrt(len * 52) * (0.9 + r() * 0.35);
@@ -251,7 +259,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
     return Math.max(0, Math.abs(q.x - aside) - wide / 2) + Math.max(0, q.z - deepest) + Math.max(0, LEAD + 8 - q.z);
   };
 
-  type Mark = { undo: () => void; len: number; name: string };
+  type Mark = { undo: () => void; len: number; name: string; part: number; since: number };
   const stack: Mark[] = [];
   let fails = 0;
   const count = (n: string) => L.used.reduce((s, u) => s + (u === n ? 1 : 0), 0);
@@ -268,19 +276,28 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
     const n = count(name);
     if (name === last) return 0;
     w /= (1 + n * 5) * (L.used.slice(-4).includes(name) ? 4 : 1) * (known.has(name) ? 3.5 : 1);
-    const left = len - done;
+    const now = parts?.[part];
+    // (Up and down again within its quarter.)
+    const left = now ? Math.min(len, now.to) - done : len - done;
+    const here = now ? L.used.slice(since0) : L.used;
+    if (now && !up) w *= suits(now.mood, q);
     // One flat-out stretch to a large works, two to a huge one.
     if (q.fast) {
       const had = L.used.filter((u) => SPACES[u]?.fast).length;
+      if (now) {
+        // (One to a quarter, never two in a row.)
+        if (here.some((u) => SPACES[u]?.fast) || L.used.slice(-3).some((u) => SPACES[u]?.fast) || q.len > len - done + 70) return 0;
+        return w * (had ? 1.2 : 4 + (done / len) * 6);
+      }
       if (len < (k.marks ? 520 : 660) || had >= (len > 1500 ? 2 : 1) || (had && left > len * 0.45)) return 0;
       w *= had ? 2 : (4 + (done / len) * 6) * (hills ? 5 : 1);
     }
     // Nothing that takes far more way than is left.
-    if (q.len > left + 70 && !up) return 0;
+    if (q.len > (now ? len - done : left) + 70 && !up) return 0;
     // Under a roof and in the open by turns, about as much as the kind wants.
     const inside = L.used.filter((u) => SPACES[u]?.indoors).reduce((s, u) => s + SPACES[u].len, 0);
     const share = inside / Math.max(60, done);
-    if (q.indoors) w *= share < k.indoors ? 1.7 : share > k.indoors + 0.2 ? 0.25 : 0.8;
+    if (q.indoors) w *= share < L.k.indoors ? 1.7 : share > L.k.indoors + 0.2 ? 0.25 : 0.8;
     // Up and down the hill: a climb after every space or two.
     if (hills && !up) {
       let since = 0;
@@ -291,7 +308,8 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
     const pace = SPACES[last]?.pace ?? 0.5;
     w *= 0.5 + Math.abs(q.pace - pace);
     // Levels as the brief has it.
-    const did = (l: string) => L.used.some((u) => SPACES[u]?.levels === l);
+    const did = (l: string) => here.some((u) => SPACES[u]?.levels === l);
+    const levels = now ? (now.mood !== 'levels' ? 'flat' : (['up', 'high', 'under', 'up'] as const)[(seed + part) & 3]) : whole;
     if (up) {
       if (q.levels === 'down') {
         // (Off the edge rather than down a ramp, where there is room to land.)
@@ -301,7 +319,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
       } else if (q.levels === 'up') w *= levels === 'high' && left > 200 ? 3 : 0;
       else if (left < 40) w *= 0.1;
     } else {
-      if (q.levels === 'up') w *= levels === 'flat' || levels === 'under' ? 0 : did('up') ? (len > 1100 ? 0.5 : 0) : left < 190 ? 0 : 5;
+      if (q.levels === 'up') w *= levels === 'flat' || levels === 'under' ? 0 : did('up') ? (len > 1100 ? 0.5 : 0) : left < (now ? 150 : 190) ? 0 : 5;
       if (name === 'parking' || name === 'spiralUp') w *= levels === 'high' ? 4 : 0.5;
       if (q.levels === 'under') w *= levels === 'under' ? (did('under') ? 0.6 : 5) : levels === 'flat' ? 0 : 0.35;
       if (q.levels === 'over') w *= levels === 'flat' ? 0.4 : 0.8;
@@ -309,15 +327,23 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
     return w;
   };
   for (let step = 0; step < 400; step++) {
-    if (done >= len * 0.86 && freeOut(L)) {
+    if (done >= len * (parts ? 0.93 : 0.86) && freeOut(L)) {
       const undo = L.mark_();
       if (wayOut(L, k)) {
         const way = sampleWay(L.pts);
-        return { L, way, levels, score: rate(L, way, k, len, levels) + (hills ? Math.min(1, L.used.filter((u) => CLIMBS.has(u)).length / Math.max(1, Math.round(len / 190))) * (len < 480 ? 2 : 5) : 0) };
+        L.k = k;
+        return { L, way, levels: whole, score: rate(L, way, k, len, whole) + (hills ? Math.min(1, L.used.filter((u) => CLIMBS.has(u)).length / Math.max(1, Math.round(len / 190))) * (len < 480 ? 2 : 5) : 0) };
       }
       undo();
     }
-    const list = Object.entries(hills ? { ...k.spaces, terraces: 2, grade: 1.4 } : k.spaces).map(([n, w]) => [n, weigh(n, w)] as [string, number]).filter(([, w]) => w > 0);
+    // On to the next quarter, on the ground only: up there the ways down are its own.
+    while (parts && L.cur.up <= 1 && done >= parts[part].to) {
+      part++;
+      since0 = L.used.length;
+      L.k = parts[part].k;
+    }
+    const from = L.k.spaces;
+    const list = Object.entries(hills ? { ...from, terraces: 2, grade: 1.4 } : from).map(([n, w]) => [n, weigh(n, w)] as [string, number]).filter(([, w]) => w > 0);
     let put = false;
     if (done < len * 1.25)
       for (let t = 0; t < 7 && list.length; t++) {
@@ -340,7 +366,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
         }
         if (!put) continue;
         const m = total(before);
-        stack.push({ undo, len: m, name });
+        stack.push({ undo, len: m, name, part, since: since0 });
         done += m;
         break;
       }
@@ -351,6 +377,7 @@ function chain(k: WorksKind, seed: number, len: number, levels: Levels, mirror: 
       const e = stack.pop()!;
       e.undo();
       done -= e.len;
+      if (parts) [part, since0, L.k] = [e.part, e.since, parts[e.part].k];
     }
   }
   return null;
@@ -432,8 +459,8 @@ export function planWorks(b: WorksBrief): Works | null {
       found++;
       if (!best || l.score > best.score) best = l;
     }
-  else for (let i = 0; i < 110 && (found < 10 || (found < 48 && best && others.some((o) => sharedSpaces(spacesOf(best!.L), o) > 0.33))); i++) {
-    const l = chain(k, Math.floor(r() * 2 ** 31), b.len, levels, b.mirror ? -1 : 1, known, b.hills);
+  else for (let i = 0; i < 110 && (found < (b.len < LONG ? 10 : 4) || (found < (b.len < LONG ? 48 : 10) && best && others.some((o) => sharedSpaces(spacesOf(best!.L), o) > 0.33))); i++) {
+    const l = chain(k, Math.floor(r() * 2 ** 31), b.len, levels, b.mirror ? -1 : 1, known, b.hills, b.inland);
     if (!l) continue;
     found++;
     l.score += r() * luck;

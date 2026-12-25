@@ -107,6 +107,8 @@ export interface SiteRoad {
   rise: number[];
   left: number[];
   right: number[];
+  /** The same for the camera: only what stands as high as it does. */
+  view: [number[], number[]];
   surf: RoadKind[];
 }
 
@@ -192,8 +194,8 @@ export interface SiteOptions {
 
 /** The kinds of works each landscape builds, with their odds. A new kind: worksKinds.ts, and its odds here. */
 export const SITE_KINDS: Record<string, [SiteKind, number][]> = {
-  ironworks: [['steelworks', 1], ['brickworks', 1], ['scrapyard', 1], ['warehouse', 1], ['quarry', 1.5], ['power', 1.1], ['foundry', 1], ['cement', 1.35], ['mill', 1], ['sawmill', 1], ['modern', 1.15], ['ruin', 1], ['railyard', 1.05]],
-  docks: [['terminal', 3], ['brickquay', 2.4], ['drydock', 2.2], ['ship', 1.1], ['warehouse', 1], ['scrapyard', 0.8], ['brickworks', 0.5], ['steelworks', 0.5], ['quarry', 0.4]],
+  ironworks: [['steelworks', 1], ['brickworks', 1], ['scrapyard', 1], ['warehouse', 1], ['quarry', 1.1], ['power', 1.1], ['foundry', 1], ['cement', 1.35], ['mill', 1], ['sawmill', 1], ['modern', 1.15], ['ruin', 1], ['railyard', 1.05]],
+  docks: [['terminal', 3], ['brickquay', 2.4], ['drydock', 2.2], ['ship', 2.2], ['warehouse', 1], ['scrapyard', 0.8], ['brickworks', 0.5], ['steelworks', 0.5], ['quarry', 0.4]],
 };
 
 // ---------------------------------------------------------------- a works as a site
@@ -245,6 +247,7 @@ export function planSite(kind: SiteKind, o: SiteOptions): SitePlan | null {
     rise: way.up,
     left: lim(closed.left),
     right: lim(closed.right),
+    view: [lim(closed.view[0]), lim(closed.view[1])],
     surf: way.xs.map((_, i) => (pit && i >= pit.from && i <= pit.to ? 'gravel' : 'concrete') as RoadKind),
     claim,
     buildings: closed.parts.buildings,
@@ -327,7 +330,8 @@ function roofsOf(s: SitePlan): SiteRoofOver[] {
       let top = s.rise[i];
       let e = i;
       while (e < h.b && Math.abs(s.rise[e + 1] - s.rise[i]) < 1.2) top = Math.max(top, s.rise[++e]);
-      out.push({ a: i, b: e, h: (s.rise[i] < -1.5 && b.basement ? 0 : b.h) - 0.6 - top, walled: true });
+      // (A ship's decks count as floors below; its ramps come up under the open sky.)
+      out.push({ a: i, b: e, h: b.type === 'ferry' && b.floors!.length > 1 ? 12 : (s.rise[i] < -1.5 && b.basement ? 0 : b.h) - 0.6 - top, walled: true });
       i = e + 1;
     }
     for (const i of [h.a, h.b]) {
@@ -506,8 +510,17 @@ export interface SiteSchedule {
 /** The least road before the first site, and between two (m). */
 const FIRST_GAP = 130;
 const GAP = 90;
-/** Sizes of works (m of way), with their odds. */
-const SIZES: [number, number, number][] = [[300, 450, 1.8], [430, 780, 4], [780, 1350, 4], [1350, 2100, 3], [2100, 3100, 2.2]];
+/** Sizes of works (m of way), with their odds: few and long ones, a short one for a change. */
+const SIZES: [number, number, number][] = [[420, 800, 0.7], [1000, 1500, 1.5], [1500, 2100, 4], [2100, 2700, 3.4], [2700, 3300, 1.8]];
+/** Now and then one works takes all of the stage's share, up to this (m). */
+const WHOLE: [number, number] = [0.16, 3400];
+/** Less than this (m) left over goes to the works before it, where that can carry it. */
+const REST = 900;
+
+/** The longest way a kind can carry without showing the same thing again and again (m); left out: `MOST_ELSE`. */
+const MOST: Partial<Record<SiteKind, number>> = { quarry: 2600, ruin: 2400, foundry: 2400, cement: 2500, terminal: 2400, drydock: 2400, brickquay: 1800, ship: 1500 };
+const MOST_ELSE = 3400;
+const mostOf = (kind: SiteKind): number => MOST[kind] ?? MOST_ELSE;
 
 /** Kinds that want room (m of way): in a shorter quarry there is one way down, across and up. */
 const LEAST: Partial<Record<SiteKind, number>> = { quarry: 560, power: 460, cement: 560, railyard: 460, modern: 460, terminal: 560, drydock: 620, brickquay: 460, ship: 620 };
@@ -529,6 +542,7 @@ export function scheduleSites(seed: number, biome: string, length: number, share
   const hq = stream(seed, 0x4e12);
   const hilly = (out.hilly = hq());
   const hills = () => hq() < (hilly < 0.22 ? 0 : hilly < 0.55 ? 0.55 : 0.9);
+  const whole = !fixed && r() < WHOLE[0];
   let missed = 0;
   while (out.sites.length < (fixed?.length ?? 9) && missed < (sum < length * 0.5 ? 16 : 6)) {
     const k = out.sites.length;
@@ -536,7 +550,7 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     // (Of a given list a quarry gets the largest part.)
     const parts = fixed?.slice(k).map((q) => (q === 'quarry' ? 1.7 : 1));
     const left = parts ? ((goal - sum) * parts[0]) / parts.reduce((a, v) => a + v, 0) : goal - sum;
-    if (!fixed && (left < 240 || room < 260)) break;
+    if (!fixed && (left < (k ? 420 : 240) || room < 260)) break;
     // Neighbours of another kind, and of another size.
     const used = out.sites.map((s) => s.kind);
     const kind = fixed?.[k] ?? pickOdds(kinds.map(([q, w]) => [q, q === used[k - 1] || (ONCE.has(q) && used.includes(q)) || Math.min(left * 1.15, room) < (LEAST[q] ?? 0) ? 0 : (w * (inland ? after(used[k - 1], q) : 1)) / (1 + 5 * used.filter((u) => u === q).length)] as const), r());
@@ -544,13 +558,13 @@ export function scheduleSites(seed: number, biome: string, length: number, share
     if (!fixed && size < 0) size = 0;
     const [lo, hi] = SIZES[Math.max(0, size)];
     let len = fixed ? left * (0.75 + r() * 0.5) : lo + r() * (hi - lo);
-    if (HARBOR.has(kind)) len = clamp(len, 640, 1300);
-    // (The last one fills what is left, never a scrap of it.)
-    if (!fixed && left - len < 240) len = clamp(left, 260, Math.min(hi * 1.15, room));
-    len = Math.max(HARBOR.has(kind) && !fixed ? Math.min(len, 1300) : len, LEAST[kind] ?? 0);
-    if (ONCE.has(kind)) len = Math.min(len, 900);
+    if (fixed && HARBOR.has(kind)) len = clamp(len, 640, 1300);
+    // (One that is nearly all of the stage; the last one fills what is left, never a scrap of it.)
+    if (whole && !k) len = Math.min(left, WHOLE[1]);
+    if (!fixed && left - len < REST) len = clamp(left, 260, room);
+    len = Math.max(Math.min(len, mostOf(kind)), LEAST[kind] ?? 0);
     // (A quarry is large wherever there is way enough for it: small ones are for a change.)
-    if (kind === 'quarry' && Math.min(left, room) > 1050 && (r() < 0.78 || fixed)) len = clamp(len, 1050 + r() * 500, Math.min(left * 1.1, room, 2500));
+    if (kind === 'quarry' && Math.min(left, room) > 1050 && (r() < 0.78 || fixed)) len = clamp(len, 1050 + r() * 500, Math.min(left * 1.1, room, mostOf(kind)));
     last = size;
     // (Another one where it would have too much of a works that is there already.)
     let o!: SiteOptions;
@@ -625,7 +639,8 @@ export function overAt(s: SitePlan, x: number, z: number, level: number): number
     break;
   }
   for (const b of s.buildings) {
-    if (!b.lane || b.y + b.h < from) continue;
+    // (A ship's decks are floors, and its open one is its roof.)
+    if (!b.lane || b.y + b.h < from || (b.type === 'ferry' && b.floors!.length > 1)) continue;
     const p = toLocal(b, x, z);
     if (Math.abs(p.x) < b.w / 2 && Math.abs(p.z) < b.d / 2) top = Math.min(top, b.y + b.h - 0.6);
   }

@@ -216,6 +216,8 @@ export class RoadWalls {
   clear: Float32Array | null = null;
   /** Only some stretches have sides, there only to keep the camera clear of what stands beside the way, and a car can get outside them (sites.ts). */
   sites = false;
+  /** The sides as the camera has them, left and right, where they differ (sites.ts). */
+  view: [Float32Array, Float32Array] | null = null;
 
   /** No solid sides at sample i (between the sites of an industrial stage). */
   open(i: number): boolean {
@@ -261,6 +263,13 @@ export class RoadWalls {
     return TMP;
   }
 
+  /** As `across`, with the sides the camera has. */
+  seen(i: number, x: number, z: number): typeof TMP {
+    const w = this.across(i, x, z);
+    if (this.view) [w.left, w.right] = [this.view[0][w.i], this.view[1][w.i]];
+    return w;
+  }
+
   /** Metres past sample `to`'s closure (+) or before `from`'s (-), else 0. */
   past(x: number, z: number, i: number): { over: number; dx: number; dz: number } | null {
     const r = this.road;
@@ -274,7 +283,7 @@ export class RoadWalls {
 
   /** Brings a point (the camera) back inside the walls, `gap` m from them. */
   keep(p: THREE.Vector3 | { x: number; z: number }, near: number, gap: number): void {
-    const w = this.across(near, p.x, p.z);
+    const w = this.seen(near, p.x, p.z);
     if (this.sites && (w.q > w.right + 2.5 || -w.q > w.left + 2.5)) return;
     if (this.clear) gap = Math.min(Math.max(gap, this.clear[w.i]), Math.min(w.left, w.right) * 0.5);
     const off = clamp(w.q, -(w.left - gap), w.right - gap) - w.q;

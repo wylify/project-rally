@@ -239,6 +239,8 @@ export interface Fabric {
   slots: Slot[];
   /** V1: industry: the pavement between the fronts (kerbRuns.ts). */
   kerbs?: KerbRun[];
+  /** P1: Japan: road samples along its paved fronts (no verge is drawn over them). */
+  fronts?: { side: 1 | -1; a: number; b: number }[];
 }
 
 /** What fabric needs of a road (Stage and EndlessTrack both have it). */

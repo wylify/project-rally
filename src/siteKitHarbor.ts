@@ -13,7 +13,7 @@ import { ST } from './siteTiles';
 
 type R = () => number;
 const pick = <T>(a: readonly T[], q: number): T => a[Math.min(a.length - 1, Math.floor(q * a.length))];
-const box = (sk: Skin, t: number, hex: number, x: number, y: number, z: number, w: number, h: number, d: number, skip = 8) => sk.set(t, hex).box(x, y, z, w, h, d, skip);
+export const box = (sk: Skin, t: number, hex: number, x: number, y: number, z: number, w: number, h: number, d: number, skip = 8) => sk.set(t, hex).box(x, y, z, w, h, d, skip);
 /** One of a list, the same for everything of a works that is turned the same way. */
 const ofWorks = <T>(a: readonly T[], i: { rot: number }): T => a[Math.floor(Math.abs(Math.sin(i.rot * 2) * 977)) % a.length];
 
@@ -95,7 +95,7 @@ interface Ring {
 }
 
 /** A hull through these rings, from the keel up. `full`: how blunt; `run`: metres over which the bow narrows; `aft` how wide the stern is. */
-function hull(sk: Skin, rings: Ring[], o: { run: number; full?: number; aft?: number; deck?: number; both?: boolean }): V[] {
+export function hull(sk: Skin, rings: Ring[], o: { run: number; full?: number; aft?: number; deck?: number; both?: boolean }): V[] {
   const n = 6;
   const at = (g: Ring, q: number, s: number): V => {
     // q: 0 the stern, 1..n the bow's curve.
@@ -134,7 +134,7 @@ function hull(sk: Skin, rings: Ring[], o: { run: number; full?: number; aft?: nu
 }
 
 /** A white house of cabins, a band of windows to every deck. */
-function house(sk: Skin, x: number, y: number, z: number, w: number, d: number, decks: number, night: boolean, hex = 0xe2e0d8): void {
+export function house(sk: Skin, x: number, y: number, z: number, w: number, d: number, decks: number, night: boolean, hex = 0xe2e0d8): void {
   const H = 2.7;
   for (let k = 0; k < decks; k++) {
     const e = k === decks - 1 ? 1.2 : 0;
@@ -158,14 +158,14 @@ function house(sk: Skin, x: number, y: number, z: number, w: number, d: number, 
   box(sk, ST.STEEL, 0x8a9294, x, y + decks * H + 0.05, z, w + 1.4, 0.12, d - decks * 0.4 + 0.8, 0);
 }
 
-function funnel(sk: Skin, x: number, y: number, z: number, h: number, hex: number): void {
+export function funnel(sk: Skin, x: number, y: number, z: number, h: number, hex: number): void {
   box(sk, ST.STEEL, hex, x, y + h / 2, z, 2.6, h, 3.6, 8);
   box(sk, ST.STEEL, 0xe8e4d8, x, y + h * 0.62, z, 2.66, h * 0.2, 3.66, 12);
   box(sk, ST.STEEL, 0x1c1e20, x, y + h + 0.15, z, 2.3, 0.5, 3.2);
 }
 
 /** Bars round a deck's rim. */
-function rail(sk: Skin, pts: V[], hex = 0xc8ccca): void {
+export function rail(sk: Skin, pts: V[], hex = 0xc8ccca): void {
   sk.set(ST.STEEL, hex);
   for (let i = 0; i + 1 < pts.length; i++) {
     const [a, b] = [pts[i], pts[i + 1]];

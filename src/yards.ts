@@ -82,8 +82,6 @@ export interface YardPlan {
   dykes: { a: number; b: number }[];
   /** Oil and diesel spilt on the inside of industrial corners: slippery under a wheel. */
   spills: Spill[];
-  /** Docklands: straights walled in by stacked containers. */
-  canyons: { a: number; b: number }[];
   /** Docklands: flat-out runs along the harbour (the sea on `side`), bollards where the water comes right up to the road. */
   quays: { a: number; b: number; side: 1 | -1; bollards: number[] }[];
 }
@@ -101,11 +99,11 @@ export interface Spill {
 }
 
 export function emptyYards(): YardPlan {
-  return { halls: [], pads: [], rails: [], raised: [], torii: [], sheds: [], footbridges: [], gutters: [], dykes: [], spills: [], canyons: [], quays: [] };
+  return { halls: [], pads: [], rails: [], raised: [], torii: [], sheds: [], footbridges: [], gutters: [], dykes: [], spills: [], quays: [] };
 }
 
 export function yardsEmpty(p: YardPlan): boolean {
-  return !p.halls.length && !p.pads.length && !p.rails.length && !p.raised.length && !p.torii.length && !p.sheds.length && !p.footbridges.length && !p.gutters.length && !p.dykes.length && !p.spills.length && !p.canyons.length && !p.quays.length;
+  return !p.halls.length && !p.pads.length && !p.rails.length && !p.raised.length && !p.torii.length && !p.sheds.length && !p.footbridges.length && !p.gutters.length && !p.dykes.length && !p.spills.length && !p.quays.length;
 }
 
 /** Torii: the gates' posts stand this far out from the road's edge, their beam this high (m).
@@ -316,14 +314,11 @@ export function planYards(r: YardRoad, b: Biome, full: (i: number) => Fullness |
   return plan;
 }
 
-/** Container canyons: the containers stand this far out from the road's edge, stacked this high (m). */
-export const CANYON_GAP = 1.2;
-export const CANYON_H = 5.2;
 /** Quays: bollards this far out on the water's side, every so many metres. */
 export const BOLLARD_OFF = 1.1;
 export const BOLLARD_STEP = 12;
 
-/** Docklands moments (their own stream): a container canyon, and a quay sprint ending at a square corner. */
+/** Docklands moments (their own stream): a quay sprint ending at a square corner. */
 function planDocks(plan: YardPlan, r: YardRoad, kindAt: (i: number) => DistrictKind | null, corners: PaceNote[], lo: number, hi: number, seed: number, open: (a: number, e: number) => boolean, taken: [number, number][]): void {
   const dr = stream(seed, DOCKS_SALT);
   // The longest straight from i, in district k, up to `most` m.
@@ -345,12 +340,6 @@ function planDocks(plan: YardPlan, r: YardRoad, kindAt: (i: number) => DistrictK
     }
     return out.sort((p, q) => q.score - p.score);
   };
-  for (const c of pick('containers', 60, 150, 0.04, 0.3)) {
-    if (!open(c.a - 25, c.b + 25) || !roomBeside(r, c.a, c.b, () => CANYON_GAP + 3)) continue;
-    plan.canyons.push({ a: c.a, b: c.b });
-    taken.push([c.a - 60, c.b + 60]);
-    break;
-  }
   for (const c of pick('quay', 80, 320, 0.08, 1)) {
     if (!open(c.a - 25, c.b + 25)) continue;
     // Only along the water: the sea within reach of the bollards' side all the way.
@@ -577,7 +566,6 @@ export function yardNotes(plan: YardPlan, notes: PaceNote[]): PaceNote[] {
   }
   for (const t of plan.torii) out.push({ index: t.a - 14, dir: 1, severity: 0, length: t.b - t.a, kind: 'torii' });
   for (const h of plan.sheds) out.push({ index: h.a - 14, dir: 1, severity: 0, length: h.b - h.a, kind: 'shed' });
-  for (const c of plan.canyons) out.push({ index: c.a - 20, dir: 1, severity: 0, length: c.b - c.a, kind: 'canyon' });
   for (const q of plan.quays) {
     // "QUAY, FLAT OUT", and the corner it ends at.
     const exit = notes.find((n) => !n.kind && n.index > q.b - 10 && n.index < q.b + 40);
@@ -664,7 +652,6 @@ export function roofOver(plan: YardPlan, near: number, dist: number, half: numbe
 /** Inside a hall's or a rock shed's shell, or among a torii run's posts (plots keep off)? */
 export function inShell(plan: YardPlan, near: number, dist: number, half: number): boolean {
   const on = (s: { a: number; b: number }) => near >= s.a - 2 && near <= s.b + 2;
-  if (plan.canyons.some((c) => on(c) && dist < half + CANYON_GAP + 3.2)) return true;
   if (plan.quays.some((q) => on(q) && dist < half + BOLLARD_OFF + 1)) return true;
   if (inFootbridge(plan.footbridges, near, dist, half)) return true;
   return plan.halls.some((h) => on(h) && dist < half + HALL_WALL + 1.2) || plan.sheds.some((h) => on(h) && dist < half + SHED_WALL + 2) || plan.torii.some((t) => on(t) && dist < half + TORII_POST + 2.5);
@@ -692,8 +679,6 @@ export function yardColliders(plan: YardPlan, r: { xs: ArrayLike<number>; zs: Ar
       }
   for (const t of plan.torii)
     for (let i = t.a; i <= t.b; i += TORII_STEP) if (i >= a && i < b) for (const s of [-1, 1]) out.push({ ...at(i, s, r.halfAt(i) + TORII_POST), r: 0.3, h: TORII_BEAM });
-  for (const c of plan.canyons)
-    for (let i = Math.max(a, c.a); i <= Math.min(b - 1, c.b); i++) for (const s of [-1, 1]) out.push({ ...at(i, s, r.halfAt(i) + CANYON_GAP + 0.5), r: 0.5, h: CANYON_H, tx: r.dxs[i], tz: r.dzs[i] });
   for (const q of plan.quays)
     for (const i of q.bollards) if (i >= a && i < b) out.push({ ...at(i, q.side, r.halfAt(i) + BOLLARD_OFF), r: 0.25, h: 0.8 });
   return out;

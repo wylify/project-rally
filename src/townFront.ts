@@ -65,7 +65,9 @@ export function forecourtColumns(p: Plot, road: FabricRoad, x0: number, x1: numb
   const cols: Columns = [];
   for (let c = 0; c <= n; c++) {
     const lx = x0 + ((x1 - x0) * c) / n;
-    const set = setbackAt(p, road, lx);
+    // (An endless road forgets what lies far behind: no road, no forecourt.)
+    const back = setbackAt(p, road, lx);
+    const set = back < 60 ? back : 0;
     const nu = Math.max(1, Math.ceil(set / 2));
     const pts: V3[] = [];
     // The kerb band first (0.3 m), then the rest in ~2 m cells.
@@ -97,6 +99,19 @@ export function forecourtPieces(cols: Columns, each: (a: V3, b: V3, c: V3, d: V3
   }
 }
 
+/** Industry's forecourts, raised where the ground between the corners of a piece is higher. */
+export function raiseFront(cols: Columns, ground: (x: number, z: number) => number): void {
+  forecourtPieces(cols, (a, b, c, d) => {
+    let up = 0;
+    for (const [q, r, s] of [[a, b, c], [a, c, d]])
+      for (const [u, v] of [[0.5, 0.5], [0.5, 0], [0, 0.5], [0.33, 0.33], [0.2, 0.6], [0.6, 0.2], [0.2, 0.2]]) {
+        const at = (e: number) => q[e] * (1 - u - v) + r[e] * u + s[e] * v;
+        up = Math.max(up, ground(at(0), at(2)) + 0.04 - at(1));
+      }
+    if (up > 0) for (const p of [a, b, c, d]) p[1] += Math.min(up, 0.3);
+  });
+}
+
 function forecourt(k: Kit, p: Plot, x0: number, x1: number): void {
   const { gb, road } = k;
   const jp = k.fam === 'japan';
@@ -106,16 +121,7 @@ function forecourt(k: Kit, p: Plot, x0: number, x1: number): void {
   const cols = forecourtColumns(p, road, x0, x1);
   const n = cols.length - 1;
   // (V1: raised where the ground between its corners would come up through it.)
-  if (!jp)
-    forecourtPieces(cols, (a, b, c, d) => {
-      let up = 0;
-      for (const [q, r, s] of [[a, b, c], [a, c, d]])
-        for (const [u, v] of [[0.5, 0.5], [0.5, 0], [0, 0.5], [0.33, 0.33], [0.2, 0.6], [0.6, 0.2], [0.2, 0.2]]) {
-          const at = (e: number) => q[e] * (1 - u - v) + r[e] * u + s[e] * v;
-          up = Math.max(up, G(at(0), at(2)) + 0.04 - at(1));
-        }
-      if (up > 0) for (const p of [a, b, c, d]) p[1] += Math.min(up, 0.3);
-    });
+  if (!jp) raiseFront(cols, G);
   gb.at(0, 0, 0, 0);
   gb.surf = SURF.CONCRETE;
   forecourtPieces(cols, (a, b, c, d, first) => gb.quadW(a, b, c, d, first ? kerb : paving));

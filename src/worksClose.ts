@@ -47,6 +47,8 @@ export interface Closed {
   /** Free metres either side of the middle of the way, by sample. */
   left: number[];
   right: number[];
+  /** Left and right for the camera: only what stands as high as it does. */
+  view: [number[], number[]];
 }
 
 // ---------------------------------------------------------------- the way
@@ -636,17 +638,20 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
   now = lift(parts(), H);
   takenIn(L, now);
   const solid = new Solids().add(siteColliders(now, false));
-  const free2 = (side: number) => way.xs.map((x, i) => {
+  // (`lo` to `hi`: the heights over the way at which something counts.)
+  const free2 = (side: number, lo = 0.4, hi = 2) => way.xs.map((x, i) => {
     const [ux, uz] = [-Math.cos(way.heads[i]) * side, Math.sin(way.heads[i]) * side];
     let d = 1;
-    while (d < 12 && !solid.hit(x + ux * d, way.zs[i] + uz * d, ys[i] + 0.4, ys[i] + 2, 0.05)) d += 0.25;
+    while (d < 12 && !solid.hit(x + ux * d, way.zs[i] + uz * d, ys[i] + lo, ys[i] + hi, 0.05)) d += 0.25;
     return Math.max(d, 2);
   });
   const [left, right] = [free2(-1), free2(1)];
+  // For the camera only what is as high as it is: it looks over a barrier.
+  const view: [number[], number[]] = [free2(-1, 1.5, 3), free2(1, 1.5, 3)];
   if (dug && pit)
     // In the pit the faces beside the way are its walls.
     for (let i = pit.plan.from; i <= pit.plan.to; i++)
-      for (const [s, room] of [[-1, left], [1, right]] as const) {
+      for (const [s, room] of [[-1, left], [1, right], [-1, view[0]], [1, view[1]]] as const) {
         const [ux, uz] = [-Math.cos(way.heads[i]) * s, Math.sin(way.heads[i]) * s];
         for (let d = way.hw[i] + 1.5; d < room[i]; d += 0.75) if (dug.at(way.xs[i] + ux * d, way.zs[i] + uz * d) > way.up[i] + 1.6) room[i] = d;
       }
@@ -658,7 +663,7 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
   }
   for (let i = 1; i < n; i++) way.hw[i] = Math.min(way.hw[i], way.hw[i - 1] + 0.2);
   for (let i = n - 2; i >= 0; i--) way.hw[i] = Math.min(way.hw[i], way.hw[i + 1] + 0.2);
-  return { parts: parts(), halls, shut, open, left, right, markers: [...new Set([...L.hard, ...L.soft])] };
+  return { parts: parts(), halls, shut, open, left, right, view, markers: [...new Set([...L.hard, ...L.soft])] };
 }
 
 const boundsBy = (l: readonly SiteRect[]): [number, number, number, number] => [Math.min(...l.map((q) => q.x - q.hw)), Math.max(...l.map((q) => q.x + q.hw)), Math.min(...l.map((q) => q.z - q.hd)), Math.max(...l.map((q) => q.z + q.hd))];

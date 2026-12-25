@@ -183,7 +183,8 @@ export class Lay {
   soft: SiteMarker['kind'][] = ['cones'];
   private id = 0;
 
-  constructor(readonly r: Rng, readonly k: WorksKind) {}
+  /** `k`: what it is made of just here (a long works has quarters, worksParts.ts). */
+  constructor(readonly r: Rng, public k: WorksKind) {}
 
   // ------------------------------------------------------------ taking back
   mark_(): () => void {
@@ -389,7 +390,8 @@ export class Lay {
 
   /** Goods as siteGoods.ts draws them; `rot` against the way in. */
   good(k: string, u: number, v: number, w: number, h: number, d: number, rot = 0, y = 0, solid = true): void {
-    this.goods.push({ k, ...this.at(u, v), y, rot: this.cur.h + this.s * rot, w, h, d, seed: this.seed(), solid, p: this.on });
+    const q = this.at(u, v);
+    this.goods.push({ k, x: q.x, y, z: q.z, rot: this.cur.h + this.s * rot, w, h, d, seed: this.seed(), solid, p: this.on });
   }
 
   line(kind: SiteMarker['kind'], pts: [number, number][], up: number | number[] = 0, solid = HARD.has(kind)): void {
@@ -437,13 +439,18 @@ export function tilt(f: Pick<SiteArea, 'poly' | 'y' | 'gx' | 'gz'>, q: SiteRect,
 
 /** Do two turned rectangles overlap? */
 export function overlap(a: SiteRect, b: SiteRect): boolean {
-  const [dx, dz] = [b.x - a.x, b.z - a.z];
-  if (dx * dx + dz * dz > (a.hw + a.hd + b.hw + b.hd) ** 2) return false;
-  const axes = [a.rot, a.rot + Math.PI / 2, b.rot, b.rot + Math.PI / 2];
-  for (const t of axes) {
-    const [ux, uz] = [Math.cos(t), -Math.sin(t)];
-    const reach = (o: SiteRect) => o.hw * Math.abs(Math.cos(o.rot) * ux - Math.sin(o.rot) * uz) + o.hd * Math.abs(Math.sin(o.rot) * ux + Math.cos(o.rot) * uz);
-    if (Math.abs(dx * ux + dz * uz) >= reach(a) + reach(b)) return false;
-  }
-  return true;
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const far = a.hw + a.hd + b.hw + b.hd;
+  if (dx * dx + dz * dz > far * far) return false;
+  // Seen along the sides of the one, then of the other. (Asked a million times for every stage.)
+  const [ca, sa, cb, sb] = [Math.cos(a.rot), Math.sin(a.rot), Math.cos(b.rot), Math.sin(b.rot)];
+  const c = Math.abs(ca * cb + sa * sb);
+  const n = Math.abs(sa * cb - ca * sb);
+  return (
+    Math.abs(dx * ca - dz * sa) < a.hw + b.hw * c + b.hd * n &&
+    Math.abs(dx * sa + dz * ca) < a.hd + b.hw * n + b.hd * c &&
+    Math.abs(dx * cb - dz * sb) < b.hw + a.hw * c + a.hd * n &&
+    Math.abs(dx * sb + dz * cb) < b.hd + a.hw * n + a.hd * c
+  );
 }
