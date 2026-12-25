@@ -67,6 +67,7 @@ for (let seed = Number(arg('from', '1')); seed < Number(arg('from', '1')) + Numb
     if (Number.isNaN(t.ys[i])) { fail(`no height at ${i}`); break; }
   }
   if (steep[0] > 0.16) console.log(`  steepest ${steep[0].toFixed(2)} at ${steep[1]}, ${Math.min(...t.works.all.map((w: Any) => Math.min(Math.abs(w.s.a - steep[1]), Math.abs(w.s.b - steep[1]))))} m from a works`);
+  for (let i = 0; i < t.length; i++) if (!(t.walls.left[i] > 0 && t.walls.right[i] > 0)) { fail(`no sides at ${i}`); break; }
   // The wheels meet the road's own height.
   let off = 0;
   let where = 0;

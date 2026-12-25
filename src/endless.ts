@@ -1628,6 +1628,8 @@ export class EndlessTrack implements Track {
       this.ys[i] = joined[i - w0] + (lift ? Math.max(floor - joined[i - w0], lift[i - w0] * (f0 ? smoothstep(f0 - 1, f0 + 40, i) : 1)) : 0);
     }
     this.final = f1;
+    // (Beside all of the road there is: gantries, the camera and the car ask about it.)
+    if (this.works) this.roomFor(this.xs.length + 2000);
     for (const f of shapes) if (f.at >= f0 && f.at < f1) this.addCall({ index: f.at - 40, dir: 1, severity: 0, length: 20, kind: 'crest', extra: f.call });
     this.computeBank(f0, f1);
     if (K) this.layStone(f0, f1, K.subarray(f0 - w0, f1 - w0));
