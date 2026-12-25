@@ -324,10 +324,11 @@ export const LINER_GOODS: Record<string, Draw> = {
       for (const [y0, y1, t, hex] of deck.bands) {
         // (Below the car deck it slopes forward.)
         const back = (y: number) => z + Math.max(0, LOW - 0.4 - y) * 0.45;
+        // (Under the way in it stays low: the ramp from the quay lies over it, still climbing.)
         const cutUp = (a: number, b: number) => {
           if (b - a < 0.02) return;
           for (const [x0, x1] of [[-xa, hole[0]], [hole[1], xa]]) if (x1 - x0 > 0.02) sk.set(t, hex).poly([[x0, a, back(a)], [x1, a, back(a)], [x1, b, back(b)], [x0, b, back(b)]], [0, 0, -1]);
-          for (const [m0, m1] of [[a, Math.min(b, LOW - 0.04)], [Math.max(a, dy), b]]) if (m1 - m0 > 0.02) sk.set(t, hex).poly([[hole[0], m0, back(m0)], [hole[1], m0, back(m0)], [hole[1], m1, back(m1)], [hole[0], m1, back(m1)]], [0, 0, -1]);
+          for (const [m0, m1] of [[a, Math.min(b, LOW - 0.72)], [Math.max(a, dy), b]]) if (m1 - m0 > 0.02) sk.set(t, hex).poly([[hole[0], m0, back(m0)], [hole[1], m0, back(m0)], [hole[1], m1, back(m1)], [hole[0], m1, back(m1)]], [0, 0, -1]);
         };
         cutUp(y0, Math.min(y1, LOW - 0.4)), cutUp(Math.max(y0, LOW - 0.4), y1);
       }

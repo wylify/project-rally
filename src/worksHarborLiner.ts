@@ -30,7 +30,7 @@ const GRADE = 0.13;
 const BOW = 23;
 /** How far a ramp's lip stands over the deck it leads to, and the one a car leaves the ship by over the pier. */
 const LIP = 0.36;
-const OFF = 1.4;
+const OFF = 1.55;
 /** Room to come down on the pier and to brake for the corner there (m). */
 const LAND = 46;
 /** How far below the deck the cargo lift has stopped. */
