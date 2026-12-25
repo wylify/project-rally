@@ -22,7 +22,7 @@ import type { HallLight } from './industryHall';
 import { readySurfaces, townSteps } from './townKitMesh';
 import type { Kit, TownHooks } from './townKitMesh';
 import type { FeatRoad } from './industryMesh';
-import { canyon, coneMesh, padCones, platform, quay, railCrossing, spillMesh } from './industryMesh';
+import { coneMesh, padCones, platform, quay, railCrossing, spillMesh } from './industryMesh';
 import { flicker, glowMaterial, newFx } from './industryParts';
 import type { Fx, Solid } from './industryParts';
 import { Skin } from './siteSkin';
@@ -115,7 +115,6 @@ export class Industry extends SetPieces<IndustryBuilt> {
           for (const rc of yards.rails) if (rc.i >= ctx.a && rc.i < ctx.e) railCrossing(k, rc, ctx.a, ctx.e);
           for (const y of yards.raised) if (y.b >= ctx.a && y.a <= ctx.e) platform(k, y, ctx.a, ctx.e);
           yield;
-          for (const c of yards.canyons) if (c.b >= ctx.a && c.a <= ctx.e) canyon(k, c, ctx.a, ctx.e, (x, z) => road.heightAt(x, z));
           yield;
           for (const q of yards.quays) if (q.b >= ctx.a && q.a <= ctx.e) quay(k, q, ctx.a, ctx.e, (x, z) => road.heightAt(x, z));
           yield;

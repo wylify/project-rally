@@ -3407,7 +3407,7 @@ const carState = { x: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 1, halfW: 0.9, halfL: 2.
 
 // ------------------------------------------------------------------ co-driver
 const SEV = ['', '1', '2', '3', '4', '5', '6'];
-const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS', ford: 'WATER SPLASH', tunnel: 'TUNNEL', hall: 'INTO HALL', rails: 'OVER RAILS', ramp: 'RAMP', torii: 'THROUGH TORII', shed: 'ROCK SHED', gate: 'THROUGH GATE', canyon: 'CONTAINER CANYON', quay: 'QUAY, FLAT OUT', onsen: 'ONSEN TOWN', ski: 'SKI CROSSING, CAUTION', tarmac: 'ONTO TARMAC', gravel: 'ONTO GRAVEL', sand: 'ONTO SAND', concrete: 'ONTO CONCRETE', cobbles: 'ONTO COBBLES' };
+const KIND_CALL: Record<NonNullable<PaceNote['kind']>, string> = { jump: 'JUMP! KEEP STRAIGHT', crest: 'OVER CREST', bridge: 'NARROW BRIDGE', village: 'VILLAGE, TARMAC', narrows: 'NARROWS', ford: 'WATER SPLASH', tunnel: 'TUNNEL', hall: 'INTO HALL', rails: 'OVER RAILS', ramp: 'RAMP', torii: 'THROUGH TORII', shed: 'ROCK SHED', gate: 'THROUGH GATE', quay: 'QUAY, FLAT OUT', onsen: 'ONSEN TOWN', ski: 'SKI CROSSING, CAUTION', tarmac: 'ONTO TARMAC', gravel: 'ONTO GRAVEL', sand: 'ONTO SAND', concrete: 'ONTO CONCRETE', cobbles: 'ONTO COBBLES' };
 function noteText(n: PaceNote): string {
   if (n.kind) return n.extra ?? KIND_CALL[n.kind];
   const side = n.dir < 0 ? 'LEFT' : 'RIGHT';

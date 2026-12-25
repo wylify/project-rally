@@ -2049,7 +2049,7 @@ export class EndlessTrack implements Track {
     // A shelf road's land was tilted before these: only gutters there, nothing that reshapes the road.
     if (this.shelf) {
       const onShelf = (s: { a: number; b: number }) => [s.a - 60, (s.a + s.b) >> 1, s.b + 60].some((j) => Math.abs(this.shelfAt(j)) > 0.1);
-      for (const k of ['halls', 'pads', 'raised', 'torii', 'sheds', 'dykes', 'canyons', 'quays'] as const) (plan[k] as { a: number; b: number }[]) = plan[k].filter((s) => !onShelf(s));
+      for (const k of ['halls', 'pads', 'raised', 'torii', 'sheds', 'dykes', 'quays'] as const) (plan[k] as { a: number; b: number }[]) = plan[k].filter((s) => !onShelf(s));
       plan.rails = plan.rails.filter((r) => !onShelf({ a: r.i - 20, b: r.i + 20 }));
     }
     // Japan's torii stand well apart along an endless road.
@@ -2062,7 +2062,7 @@ export class EndlessTrack implements Track {
       if (w !== base) this.widths[j] = w;
     }
     // No lean through them, eased off either side.
-    const flat = (j: number) => [...plan.halls, ...plan.pads, ...plan.raised, ...plan.torii, ...plan.sheds, ...plan.dykes, ...plan.canyons, ...plan.quays].some((s) => j > s.a - 25 && j < s.b + 25);
+    const flat = (j: number) => [...plan.halls, ...plan.pads, ...plan.raised, ...plan.torii, ...plan.sheds, ...plan.dykes, ...plan.quays].some((s) => j > s.a - 25 && j < s.b + 25);
     for (let j = lo - 40; j < hi + 40; j++) if (this.bank[j] && flat(j)) this.bank[j] = 0;
     shapeYards(plan, this.ys);
     this.featureNotes = this.featureNotes.filter((n) => !(n.kind === 'crest' && yardClear(plan, n.index + 40)));
@@ -2079,7 +2079,6 @@ export class EndlessTrack implements Track {
     this.yards.gutters.push(...plan.gutters);
     this.yards.dykes.push(...plan.dykes);
     this.yards.spills.push(...plan.spills);
-    this.yards.canyons.push(...plan.canyons);
     this.yards.quays.push(...plan.quays);
     this.spans.push(...plan.halls, ...plan.torii, ...plan.sheds);
   }

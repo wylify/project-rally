@@ -75,6 +75,14 @@ const WALL_RATE = 4;
 const MOST_ROUND = 1.35;
 /** How long it stays down (or between walls) after the reason has gone (s). */
 const HOLD = 0.8;
+/** On the works: the room it wants beside it and round the way to the car before it leaves its place
+ *  behind the car for the line of the way (m), and how fast it goes there and back (1/s). */
+const PLACE_GAP = 1;
+/** With the car this near a wall (m) it starts to follow the way, and does in full. */
+const HUG_FROM = 2.8;
+const HUG_FULL = 1.7;
+const PLACE_OUT = 6;
+const PLACE_BACK = 2.6;
 /** How far ahead it starts down: this many seconds of road, plus a bit (m). */
 const LEAD_TIME = 1.5;
 const LEAD_MIN = 16;
@@ -163,6 +171,19 @@ function boxEnters(b: NonNullable<Obstacle['box']>, x0: number, z0: number, x1: 
     hi = Math.min(hi, Math.max(t0, t1));
   }
   return lo < hi ? lo : 1;
+}
+
+/** How far along the way (0..1) from the car to a camera at (x, z), `y` high, something solid is in the view of the car. */
+function sight(list: readonly Obstacle[], cp: THREE.Vector3, x: number, z: number, y: number, margin: number): number {
+  const eye = cp.y + 0.5;
+  let t = 1;
+  for (const o of list) {
+    if ((o.y0 ?? -Infinity) > y + 0.3) continue;
+    const e = boxEnters(o.box ?? { cx: o.x, cz: o.z, ux: 1, uz: 0, hw: o.r, hd: o.r }, cp.x, cp.z, x, z, margin);
+    // (The view rises from the car to the camera: it is lowest where it gets there.)
+    if (e < t && (o.y1 ?? Infinity) > lerp(eye, y, e)) t = e;
+  }
+  return t;
 }
 
 /** The smaller of the two, rounded off where they cross. */
@@ -286,9 +307,13 @@ export class ChaseCamera {
   /** 0..1: how much the camera keeps between posts and walls (eased like the tunnel rules). */
   private gateS = new Spring();
   private gateH = new Held();
+  /** 0..1: how far from its place behind the car to the line of the way it has to go on the works. */
+  private placeS = new Spring();
+  private placeH = new Held();
   /** 0..1: how far a building behind the car pulls the camera in. */
   private tuckS = new Spring();
   private near: Obstacle[] = [];
+  private near2: Obstacle[] = [];
   /** How far it stands aside of a post in the way (m, to its right). */
   private asideS = new Spring();
   private asideLo = new Float64Array(8);
@@ -535,7 +560,8 @@ export class ChaseCamera {
         // car's offset from the centre line), not a straight line that would
         // cut through the walls on a bend.
         sCam = this.clampS(stage, sCar - dir * back);
-        const w = Math.max(k, gateK);
+        let w = Math.max(k, gateK);
+        const works = site && !!stage.walls?.sites;
         if (w > 0.0005) {
           const n0 = Math.floor(sCar);
           const n1 = Math.min(n0 + 1, stage.xs.length - 1);
@@ -549,10 +575,32 @@ export class ChaseCamera {
           const j = Math.min(i + 1, stage.xs.length - 1);
           const f = sCam - i;
           const lim = Math.max(0, lerp(stage.halfAt(i), stage.halfAt(j), f) - 0.4);
-          off = lerp(off, clamp(off, -lim, lim), gateK);
-          px = lerp(px, r.x + lerp(stage.dzs[i], stage.dzs[j], f) * off, w);
-          pz = lerp(pz, r.z - lerp(stage.dxs[i], stage.dxs[j], f) * off, w);
+          // (On the works only with the car close to a wall: else what stands there says how far it may go.)
+          let hug = 1;
+          if (works) {
+            // (Also by what it is about to pass: a door, a column.)
+            const c = stage.walls!.seen(n0, cp.x, cp.z);
+            const [q, at] = [c.q, c.i];
+            const [l, r] = stage.walls!.view ?? [stage.walls!.left, stage.walls!.right];
+            let room = Infinity;
+            for (let d = -4; d <= 6 + car.speed * 0.45; d += 2) {
+              const i = clamp(at + dir * d, 0, l.length - 1);
+              room = Math.min(room, r[i] - q, l[i] + q);
+            }
+            hug = smoothstep(HUG_FROM, HUG_FULL, room);
+          }
+          off = lerp(off, clamp(off, -lim, lim), gateK * (works && !snap ? clamp(this.placeS.x, 0, 1) : hug));
+          const [rx, rz] = [r.x + lerp(stage.dzs[i], stage.dzs[j], f) * off, r.z - lerp(stage.dxs[i], stage.dxs[j], f) * off];
           floor = lerp(floor, r.y + 0.8, w);
+          if (works) {
+            const goal = Math.max(hug, hug < 1 ? this.placeFor(stage, cp, px, pz, rx, rz, sCam, this.height + this.rise) : 0);
+            if (snap) this.placeH.snap(goal);
+            this.placeH.to(goal, dt);
+            if (snap) this.placeS.snap(this.placeH.x);
+            w = Math.max(k, gateK * clamp(this.placeS.to(this.placeH.x, dt, PLACE_OUT, PLACE_BACK), 0, 1));
+          }
+          px = lerp(px, rx, w);
+          pz = lerp(pz, rz, w);
         }
         roof = this.roofOver(stage, sCam, sCar, cp.y + 0.45);
       }
@@ -694,6 +742,27 @@ export class ChaseCamera {
         t = Math.min(t, boxEnters(o.box, cp.x, cp.z, x, z, margin));
       }
     return t;
+  }
+
+  /** How far (0..1) it has to go from its place behind the car (x, z) toward its spot on the line of the
+   *  way (rx, rz) to be clear of the walls: as little as does. */
+  private placeFor(stage: Stage, cp: THREE.Vector3, x: number, z: number, rx: number, rz: number, sCam: number, y: number): number {
+    const back = Math.hypot(x - cp.x, z - cp.z);
+    // What stands near the car, the camera and the way between them.
+    const near = this.near2;
+    near.length = 0;
+    for (const t of [0, 0.5, 1]) for (const o of stage.obstaclesNear(lerp(cp.x, x, t), lerp(cp.z, z, t), this.near)) if (!o.soft && !o.knock && !near.includes(o)) near.push(o);
+    let best = 0;
+    let least = Infinity;
+    for (let n = 0; n <= 8; n++) {
+      const [px, pz] = [lerp(x, rx, n / 8), lerp(z, rz, n / 8)];
+      const w = stage.walls!.seen(Math.round(sCam), px, pz);
+      const over = Math.max(0, w.q - w.right + PLACE_GAP, -w.q - w.left + PLACE_GAP);
+      const bad = over + (1 - sight(near, cp, px, pz, y, PLACE_GAP)) * back;
+      if (bad < least - 0.15) [least, best] = [bad, n / 8];
+      if (bad < 0.01) break;
+    }
+    return best;
   }
 
   /** Puts an orbited camera back behind the car, the short way round. */

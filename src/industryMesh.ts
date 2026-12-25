@@ -16,7 +16,7 @@ import { bar, frustum, mul, framePoint, yawOf, SAFETY, sharedMat } from './indus
 import type { Frame, V3 } from './industryParts';
 import type { Kit } from './townKitMesh';
 import { obox } from './townKitMesh';
-import { BOLLARD_OFF, CANYON_GAP, TRACK_GAP } from './yards';
+import { BOLLARD_OFF, TRACK_GAP } from './yards';
 import type { DriftPad, RailCrossing, RaisedYard, Spill } from './yards';
 
 const RAIL_SALT = 0x6c19d2a7;
@@ -242,39 +242,6 @@ export function spillMesh(group: THREE.Group, spills: Spill[], lo: number, hi: n
   group.add(new THREE.Mesh(geo, mat));
 }
 const SPILL_LOOK = 0x5b1110f2;
-
-/** A container canyon (yards.ts `canyons`): containers stacked two high, three now and then, end to end along both sides. */
-export function canyon(k: Kit, c: { a: number; b: number }, lo: number, hi: number, hAt: (x: number, z: number) => number): void {
-  const r = road(k);
-  const { gb } = k;
-  const LEN = 6.06;
-  const W = 2.44;
-  const H = 2.59;
-  const colours = [0x8a2a22, 0x2a4a7a, 0x3a6a3a, 0xb06a20, 0x7a8288, 0x6a2a5a, 0xb8a040, 0x9a4a2a];
-  gb.surf = SURF.METAL;
-  for (const s of [-1, 1]) {
-    const rr = stream(c.a * 31 + (s > 0 ? 7 : 3), CANYON_LOOK);
-    for (let i = c.a; i + LEN <= c.b + 4; i += LEN + 0.25 + rr() * 0.3) {
-      const tall = rr() < 0.2 ? 3 : 2;
-      const cols = Array.from({ length: tall }, () => colours[Math.floor(rr() * colours.length)]);
-      const shift = (rr() - 0.5) * 0.3;
-      // Drawn by the stretch holding its middle.
-      const m = Math.round(i + LEN / 2);
-      if (m < lo || m >= hi) continue;
-      const off = r.halfAt(m) + CANYON_GAP + W / 2 + shift;
-      const x = r.xs[m] - r.dzs[m] * s * off;
-      const z = r.zs[m] + r.dxs[m] * s * off;
-      gb.at(x, hAt(x, z) - 0.05, z, Math.atan2(r.dxs[m], r.dzs[m]));
-      for (let u = 0; u < tall; u++) {
-        gb.box(0, H * u + H / 2, 0, W, H - 0.04, LEN, cols[u], mul(cols[u], 0.8));
-        // Ribs on the face to the road, and the door bars at one end.
-        for (let q = -2.6; q <= 2.6; q += 0.65) gb.box(-s * (W / 2 + 0.02), H * u + H / 2, q, 0.04, H - 0.2, 0.12, mul(cols[u], 0.78));
-        for (const bx of [-0.35, 0.35]) gb.box(bx, H * u + H / 2, LEN / 2 + 0.03, 0.06, H - 0.3, 0.05, 0x3a3c40);
-      }
-    }
-  }
-}
-const CANYON_LOOK = 0x6c0a1e55;
 
 /** A quay sprint (yards.ts `quays`): a yellow line along the edge on the harbour side, iron bollards where the water comes right up. */
 export function quay(k: Kit, q: { a: number; b: number; side: 1 | -1; bollards: number[] }, lo: number, hi: number, hAt: (x: number, z: number) => number): void {

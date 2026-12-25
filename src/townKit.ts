@@ -419,7 +419,7 @@ function roomFor(x: number, z: number, yaw: number, hw: number, hd: number, f: F
   const uz = -Math.sin(yaw);
   const vx = Math.sin(yaw);
   const vz = Math.cos(yaw);
-  // Corners off the road, out of the halls, sheds, canyons and quays of the road (yards.ts).
+  // Corners off the road, out of the halls, sheds and quays of the road (yards.ts).
   const yards = (road as { yards?: YardPlan | null }).yards;
   for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
     const cx = x + ux * a * hw + vx * b * hd;

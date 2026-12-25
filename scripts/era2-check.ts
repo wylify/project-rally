@@ -106,8 +106,8 @@ for (const b of era2) {
           for (let i = a; i < b; i++) g = Math.max(g, Math.abs(st.ys[i + 1] - st.ys[i]));
           return g;
         };
-        console.log(`             yards: halls ${y.halls.map((h) => `${h.b - h.a}m`).join(',') || 0} pads ${y.pads.map((p) => p.half.toFixed(1)).join(',') || 0} rails ${y.rails.map((r) => r.tracks).join(',') || 0} raised ${y.raised.map((r) => `${r.h.toFixed(1)}m/${r.ramp}`).join(',') || 0} spills ${y.spills.length} gates ${st.notes.filter((n) => n.kind === 'gate').length} canyon ${y.canyons.map((c) => `${c.b - c.a}m`).join(',') || 0} quay ${y.quays.map((q) => `${q.b - q.a}m`).join(',') || 0} · calls ${st.notes.filter((n) => n.kind === 'hall' || n.kind === 'rails' || n.kind === 'ramp' || n.kind === 'canyon' || n.kind === 'quay').map((n) => n.extra ?? n.kind).join(' | ')}`);
-        // Canyon walls and bollards stand clear of the road.
+        console.log(`             yards: halls ${y.halls.map((h) => `${h.b - h.a}m`).join(',') || 0} pads ${y.pads.map((p) => p.half.toFixed(1)).join(',') || 0} rails ${y.rails.map((r) => r.tracks).join(',') || 0} raised ${y.raised.map((r) => `${r.h.toFixed(1)}m/${r.ramp}`).join(',') || 0} spills ${y.spills.length} gates ${st.notes.filter((n) => n.kind === 'gate').length} quay ${y.quays.map((q) => `${q.b - q.a}m`).join(',') || 0} · calls ${st.notes.filter((n) => n.kind === 'hall' || n.kind === 'rails' || n.kind === 'ramp' || n.kind === 'quay').map((n) => n.extra ?? n.kind).join(' | ')}`);
+        // Bollards stand clear of the road.
         for (const c of yardColliders({ ...y, halls: [], sheds: [], torii: [] }, st, st.startIndex, st.finishIndex)) {
           const i = st.nearestIndex(c.x, c.z);
           if (st.distanceToRoad(c.x, c.z) - c.r < st.halfAt(i) + 0.3) throw new Error(`docks collider at ${i} on the road`);
@@ -176,7 +176,7 @@ for (const b of era2) {
     console.log(`               plots the finished road crosses: ${crossed}`);
     console.log(`               fabric: ${t.fabrics.size} stretches, ${ep.length} plots, ${[...t.fabrics.values()].reduce((a, f) => a + f.links.length, 0)} links`);
     const ty = t.yards;
-    console.log(`               yards: halls ${ty.halls.length} pads ${ty.pads.length} rails ${ty.rails.length} raised ${ty.raised.length} torii ${ty.torii.length} sheds ${ty.sheds.length} gutters ${ty.gutters.length} dykes ${ty.dykes.length} footbridges ${ty.footbridges.length} spills ${ty.spills.length} canyons ${ty.canyons.length} quays ${ty.quays.length} gates ${t.notesIn(0, t.length).filter((n) => n.kind === 'gate').length}`);
+    console.log(`               yards: halls ${ty.halls.length} pads ${ty.pads.length} rails ${ty.rails.length} raised ${ty.raised.length} torii ${ty.torii.length} sheds ${ty.sheds.length} gutters ${ty.gutters.length} dykes ${ty.dykes.length} footbridges ${ty.footbridges.length} spills ${ty.spills.length} quays ${ty.quays.length} gates ${t.notesIn(0, t.length).filter((n) => n.kind === 'gate').length}`);
     if (b.family === 'japan') japanStructures(ty, t, ep, 'endless ');
     for (const h of ty.halls) {
       for (let i = h.a; i <= h.b; i += 3) if (!(t.ceilingAt(t.xs[i], t.zs[i]) < 1e5)) throw new Error(`endless hall ${h.a}: no roof at ${i}`);

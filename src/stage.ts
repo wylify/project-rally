@@ -420,7 +420,7 @@ export interface PaceNote {
   severity: number; // 1 (hairpin) .. 6 (flat-out kink); 0 for non-corner calls
   length: number;
   /** Non-corner calls: jump, crest, bridge, village, narrows. */
-  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | 'hall' | 'rails' | 'ramp' | 'torii' | 'shed' | 'gate' | 'canyon' | 'quay' | 'onsen' | RoadKind;
+  kind?: 'jump' | 'crest' | 'bridge' | 'village' | 'narrows' | 'ford' | 'tunnel' | 'ski' | 'hall' | 'rails' | 'ramp' | 'torii' | 'shed' | 'gate' | 'quay' | 'onsen' | RoadKind;
   /** Extra call after a corner, e.g. "DON'T CUT". */
   extra?: string;
   /** A corner that tightens: the severity it starts at ("4 TIGHTENS 2"). */
@@ -1212,14 +1212,17 @@ export class Stage implements Track {
     const n = this.length;
     const left = new Float32Array(n).fill(OPEN);
     const right = new Float32Array(n).fill(OPEN);
+    const view: [Float32Array, Float32Array] = [left.slice(), right.slice()];
     for (const s of this.sites)
       for (let i = s.a; i <= s.b; i++) {
         this.ys[i] = s.y + s.rise[i - s.a];
         left[i] = s.left[i - s.a];
         right[i] = s.right[i - s.a];
+        view[0][i] = s.view[0][i - s.a];
+        view[1][i] = s.view[1][i - s.a];
       }
     // (The camera's room narrows and widens gently: by the narrowest spot near by, then evened out over as far.)
-    for (const s of this.sites) for (const side of [left, right]) {
+    for (const s of this.sites) for (const side of [left, right, ...view]) {
       const own = side.slice(s.a, s.b + 1).map((v) => Math.min(v, SITE_ROOM));
       const least = own.map((_, i) => Math.min(...own.subarray(Math.max(0, i - ROOM_EASE), i + ROOM_EASE + 1)));
       for (let i = s.a; i <= s.b; i++) {
@@ -1236,6 +1239,7 @@ export class Stage implements Track {
     this.bank = new Float32Array(n);
     this.walls = new RoadWalls(this, left, right, -1000, n + 1000);
     this.walls.sites = true;
+    this.walls.view = view;
     this.notes = this.notes.filter((q) => !(this.siteOf(q.index, 30) && (q.kind === 'crest' || q.kind === 'jump')) || this.sites.some((s) => s.notes.includes(q)));
     this.jumpAt = this.jumpAt.filter((j) => !this.siteOf(j, 50));
     for (const s of this.sites) for (const h of s.halls) this.spans.push({ a: h.a, b: h.b, kind: 'hall' });
@@ -1440,7 +1444,7 @@ export class Stage implements Track {
     for (const p of plan.pads) this.taken.push([p.a - 20, p.b + 20]);
     for (const r of plan.rails) this.taken.push([r.i - 40, r.i + 40]);
     for (const y of plan.raised) this.taken.push([y.a - 30, y.b + 30]);
-    for (const s of [...plan.torii, ...plan.sheds, ...plan.dykes, ...plan.canyons, ...plan.quays]) this.taken.push([s.a - 40, s.b + 40]);
+    for (const s of [...plan.torii, ...plan.sheds, ...plan.dykes, ...plan.quays]) this.taken.push([s.a - 40, s.b + 40]);
   }
 
   /** The yards' heights in the road; no crest or jump left on them. */
@@ -1455,7 +1459,7 @@ export class Stage implements Track {
     const y = this.yards;
     if (!y) return false;
     const on = (s: { a: number; b: number }) => i >= s.a - pad && i <= s.b + pad;
-    return y.halls.some(on) || y.pads.some(on) || y.torii.some(on) || y.sheds.some(on) || y.dykes.some(on) || y.canyons.some(on) || y.quays.some(on) || y.rails.some((r) => Math.abs(r.i - i) <= 12 + pad);
+    return y.halls.some(on) || y.pads.some(on) || y.torii.some(on) || y.sheds.some(on) || y.dykes.some(on) || y.quays.some(on) || y.rails.some((r) => Math.abs(r.i - i) <= 12 + pad);
   }
 
   /** Japan: rock sheds where a hill stands over the road, footbridges in the towns (yards.ts). */

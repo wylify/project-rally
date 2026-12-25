@@ -107,6 +107,8 @@ export interface SiteRoad {
   rise: number[];
   left: number[];
   right: number[];
+  /** The same for the camera: only what stands as high as it does. */
+  view: [number[], number[]];
   surf: RoadKind[];
 }
 
@@ -245,6 +247,7 @@ export function planSite(kind: SiteKind, o: SiteOptions): SitePlan | null {
     rise: way.up,
     left: lim(closed.left),
     right: lim(closed.right),
+    view: [lim(closed.view[0]), lim(closed.view[1])],
     surf: way.xs.map((_, i) => (pit && i >= pit.from && i <= pit.to ? 'gravel' : 'concrete') as RoadKind),
     claim,
     buildings: closed.parts.buildings,
