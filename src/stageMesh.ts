@@ -3,7 +3,7 @@
 // alpha-cut tree cards, grass and flowers that sway, rocks, rally dressing
 // (chevrons, bales, spectators behind tape), gantries and the sky dome.
 
-import { FineMesh, type FineCell } from './stonePaving';
+import { FineMesh, pavingAt, type FineCell } from './stonePaving';
 import { addCut, type CutCell } from './worksCut';
 import { hasLines, RoadLines, type LineRow } from './roadLines';
 import { addVistas } from './vistaMesh';
@@ -35,7 +35,7 @@ import type { DV } from './ground';
 import { SEA_LEVEL } from './coast';
 import { fleet, lighthouse, parasol, surfGeometry, surfMaterial } from './coastMesh';
 import { DECK_LOOK, ROAD_LOOK, landmarkClear, sealed } from './features';
-import { inStreet, pavedSide, pavedTown } from './kerbRuns';
+import { inStreet, pavedBoxes, pavedSide, pavedTown } from './kerbRuns';
 import { addStacks, blockGeometry, tireGeometry } from './cornerStacks';
 import { addArches, addFords, addTunnels, fordBlocks } from './featureMesh';
 import { addLandmarks } from './landmarkMesh';
@@ -1110,20 +1110,26 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   /** Works the block out for `fineOf`, a cell a step: one alone may take some milliseconds. */
   const makeFine = function* (bi: number, bj: number): Generator<void, void, void> {
     // (Or cut open over what a works has dug.)
-    const F = stage.fineGround ?? stage.worksCut;
+    const [F, W] = [stage.fineGround, stage.worksCut];
     const key = bj * bnx + bi;
-    if (!F || fineBlocks.has(key)) return;
+    if ((!F && !W) || fineBlocks.has(key)) return;
     const l: (FineCell | CutCell | null)[] = [];
     const gi = Math.round(stage.ox / CELL) + bi * BLOCK;
     const gj = Math.round(stage.oz / CELL) + bj * BLOCK;
     for (let j = 0; j < BLOCK; j++)
       for (let i = 0; i < BLOCK; i++) {
         if (bi * BLOCK + i >= nx - 1 || bj * BLOCK + j >= nz - 1) l.push(null);
-        else l.push('cellSteps' in F ? yield* F.cellSteps(gi + i, gj + j) : F.cell(gi + i, gj + j));
+        else l.push(W?.cell(gi + i, gj + j) ?? (F ? yield* F.cellSteps(gi + i, gj + j) : null));
         yield;
       }
     fineBlocks.set(key, l.some((c) => c) ? l : null);
   };
+  // (Blocks under a town's paving: at full detail, however far from the road. Merged cells came up through it.)
+  const under = stage.fabric ? pavedBoxes(stage.fabric, stage) : [];
+  const underPaving = under.length ? new Uint8Array(bnx * bnz) : null;
+  for (const q of under)
+    for (let j = Math.max(0, Math.floor((q.z0 - stage.oz) / CELL / BLOCK)); j <= Math.min(bnz - 1, Math.floor((q.z1 - stage.oz) / CELL / BLOCK)); j++)
+      for (let i = Math.max(0, Math.floor((q.x0 - stage.ox) / CELL / BLOCK)); i <= Math.min(bnx - 1, Math.floor((q.x1 - stage.ox) / CELL / BLOCK)); i++) underPaving![j * bnx + i] = 1;
   const buildChunk = function* (ci: number, cj: number): Generator<void, THREE.Group, void> {
     const out = new THREE.Group();
     // The chunk plus a block all round, so the neighbours' steps are known too.
@@ -1155,7 +1161,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const stepAt = (bi: number, bj: number): number => {
       if (bi < 0 || bj < 0 || bi >= bnx || bj >= bnz) return 1;
       const k = bj * bnx + bi;
-      if (steps[k] < 0) steps[k] = !drawn(bi, bj) || onEdge(bi, bj) || fineOf(bi, bj) ? 1 : blockStep(grid, bi * BLOCK - wi0, bj * BLOCK - wj0, loose);
+      if (steps[k] < 0) steps[k] = !drawn(bi, bj) || onEdge(bi, bj) || fineOf(bi, bj) || underPaving?.[k] ? 1 : blockStep(grid, bi * BLOCK - wi0, bj * BLOCK - wj0, loose);
       return steps[k];
     };
     const full: number[] = [];
@@ -1630,7 +1636,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
           const next = vergeRow(r + 1, side);
           const i = r * step;
           drape.level = stage.ys[i] + 0.5;
-          if (!stage.city && !stage.siteOf(i) && !stage.siteOf(i + step) && !onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next) && !(stage.fabric?.kerbs && pavedSide(stage.fabric, side, i, i + step))) strip(drape, prev, next);
+          if (!stage.city && !stage.siteOf(i) && !stage.siteOf(i + step) && !onBridge(i) && !onBridge(i + step) && !inTown(i) && !stage.tunnelIdx(i) && !alongCreek(stage, prev, next) && !((stage.fabric?.kerbs || stage.fabric?.fronts) && pavedSide(stage.fabric, side, i, i + step))) strip(drape, prev, next);
           prev = next;
         }
         if (drape.idx.length) root.add(new THREE.Mesh(drape.geometry(['color', 'aMix']), vergeMat));
@@ -1646,6 +1652,11 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
       return { brake: stage.brake[i], cut: stage.cut[i], hw: stage.hw[i] };
     }, wearRutMaterial(b.roadKind === 'snow'), b.seed);
   }
+
+  // (V1: nothing grows on the pavements and side streets of the industrial towns.)
+  // (P1: nor in Japan: on its fronts, side streets and stone streets, half a tuft's width past their edges.)
+  const jp = b.family === 'japan';
+  const bare = (b.family === 'industrial' || b.family === 'japan') && stage.fabric ? (x: number, z: number) => pavedTown(stage.fabric!, stage, stage.fabricIndex.plotsNear(x, z, 16), x, z, jp ? 0.35 : 0) || (jp && !!stage.pavedAt && !Number.isNaN(pavingAt(stage, x, z))) : null;
 
   // ---------------------------------------------------------------- trees & bushes
   {
@@ -1690,7 +1701,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const off = stage.halfAt(i) + 3 + Math.pow(rng(), 1.3) * 40;
         const x = stage.xs[i] - stage.dzs[i] * side * off + (rng() - 0.5) * 3;
         const z = stage.zs[i] + stage.dxs[i] * side * off + (rng() - 0.5) * 3;
-        if (stage.clearance(x, z) < 2.5 || !dry(x, z) || stage.fieldAt(x, z) || stage.inTown(x, z, 20) || sandAt(x, z) > 0.3 || clearSpot(x, z)) continue;
+        if (stage.clearance(x, z) < 2.5 || !dry(x, z) || stage.fieldAt(x, z) || stage.inTown(x, z, 20) || sandAt(x, z) > 0.3 || clearSpot(x, z) || bare?.(x, z)) continue;
         list.push({ x, z, y: stage.heightAt(x, z) - 0.1, rot: rng() * 6.28, s: 0.6 + rng() * 0.7, bright: 0.75 + rng() * 0.35 });
       }
       // Hedgerows along some field edges.
@@ -1716,9 +1727,6 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
     const n = Math.round(18000 * quality * b.grass);
     const plain: Inst[] = [];
     const flowery: Inst[] = [];
-    // (V1: nothing grows on the pavements and side streets of the industrial towns.)
-    // (V2: in Japan on its side streets and the pavements at their corners.)
-    const bare = (b.family === 'industrial' || b.family === 'japan') && stage.fabric ? (x: number, z: number) => pavedTown(stage.fabric!, stage, b.family === 'industrial' ? stage.fabricIndex.plotsNear(x, z, 9) : [], x, z) : null;
     for (let k = 0; k < n; k++) {
       const i = Math.floor(rng() * stage.length);
       const side = rng() < 0.5 ? -1 : 1;

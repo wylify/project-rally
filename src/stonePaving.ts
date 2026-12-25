@@ -8,7 +8,7 @@ import type { FabricIndex, FabricRoad, Plot } from './fabric';
 import { alley, backLane, drapeQuad, paved } from './lanePieces';
 import { capPieces, creekNear, creekRuns, creekWalkY, walkPieces, type StreamHost } from './nipponStream';
 import { hasFront, frontY, setbackAt, toLocal } from './townKit';
-import { forecourtColumns, forecourtPieces, reach } from './townFront';
+import { forecourtColumns, forecourtPieces, raiseFront, reach } from './townFront';
 
 const CELL = 2.5;
 /** How far the ground stays under the paving (m). */
@@ -147,8 +147,8 @@ export class FineGround {
   private pads: Plot[] = [];
 
   /** `grid`: a grid point's height as drawn (NaN: none there). `creek`: the creeks' level (NaN: none there).
-   *  `drawnWith`: the plots drawn in one go with this one (lanes run between these). */
-  constructor(private road: PavedRoad, private grid: (x: number, z: number) => number, private creek: (x: number, z: number) => number, private drawnWith: (p: Plot) => Plot[]) {}
+   *  `drawnWith`: the plots drawn in one go with this one (lanes run between these). `industry`: a plot of an industrial town. */
+  constructor(private road: PavedRoad, private grid: (x: number, z: number) => number, private creek: (x: number, z: number) => number, private drawnWith: (p: Plot) => Plot[], private industry: (p: Plot) => boolean = () => false) {}
 
   /** More has been laid: look again. */
   forget(): void {
@@ -198,9 +198,12 @@ export class FineGround {
       const with_ = this.drawnWith(p);
       if (hasFront(p)) {
         const [l, r] = p.reach ?? reach(p, with_.filter(hasFront));
-        forecourtPieces(forecourtColumns(p, this.road, -p.w / 2 - l, p.w / 2 + r), quad);
+        const cols = forecourtColumns(p, this.road, -p.w / 2 - l, p.w / 2 + r);
+        if (this.industry(p)) raiseFront(cols, (gx, gz) => this.road.heightAt(gx, gz));
+        forecourtPieces(cols, quad);
         yield;
       }
+      if (this.industry(p)) continue;
       if (!paved(p)) continue;
       const ground = (gx: number, gz: number) => this.road.heightAt(gx, gz);
       // (Its neighbours either way along the row, among those its lanes are drawn with.)
@@ -328,6 +331,16 @@ export class FineGround {
     return o;
   }
 
+  /** May this cell reach under a plot's forecourt? */
+  private underFront(x: number, z: number): boolean {
+    return this.road.fabricIndex.plotsNear(x, z, 16).some((p) => {
+      if (!hasFront(p)) return false;
+      const { lx, lz } = toLocal(p, x, z);
+      // (Its paving runs on past its ends, at most half way to a neighbour 16 m off.)
+      return Math.abs(lx) < p.w / 2 + 10 && lz > p.d / 2 - 2.1 && lz < p.d / 2 + setbackAt(p, this.road, lx) + 2.1;
+    });
+  }
+
   /** How cell (i, j) of the grid is drawn, or null: as its four corners stand. */
   cell(i: number, j: number): FineCell | null {
     const it = this.cellSteps(i, j);
@@ -344,7 +357,9 @@ export class FineGround {
     const ni = this.road.nearestIndex(mx, mz);
     // (A hairpin's creek lies further from the road.)
     const creek = !!this.road.creekHost && creekNear(this.road.creekHost, mx, mz);
-    if (!creek && (ni < 0 || !byStone(this.road, ni) || this.road.distanceToRoad(mx, mz) > this.road.halfAt(ni) + 20)) return null;
+    const stone = creek || (ni >= 0 && byStone(this.road, ni) && this.road.distanceToRoad(mx, mz) <= this.road.halfAt(ni) + 20);
+    // (Elsewhere in town: only under the fronts, which are laid flat from corner to corner over ground that is not.)
+    if (!stone && !this.underFront(mx, mz)) return null;
     if (this.overs.size > 300000) this.forget();
     yield* this.lay(mx, mz);
     this.pads = this.road.fabricIndex.plotsNear(mx, mz, 4).filter(hasFront);

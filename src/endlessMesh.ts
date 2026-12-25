@@ -44,6 +44,7 @@ import type { CardInst, Inst } from './stageMesh';
 import { retroMaterial } from './retro';
 import { fbm, mulberry32, smoothstep } from './noise';
 import * as T from './textures';
+import { pavedBoxes } from './kerbRuns';
 import { alongCreek, noGrowth } from './nipponStream';
 import { japanSnow, mapleCards, sakuraCards, setTreeRoad, snowBamboo, snowBushes, sugiCards } from './nipponTrees';
 import { BLOCK, Drape, RUT, blockStep, blockTriangles, onGround, strip, vergeSection } from './ground';
@@ -783,6 +784,12 @@ export class EndlessView {
     // Ground under and beside the fords' water keeps every vertex.
     const wet = new Uint8Array(blocks * blocks);
     if (tr.fords.length) fordBlocks(tr.fords, t.x0, t.z0, BLOCK * CELL, blocks, blocks, (bi, bj) => (wet[bj * blocks + bi] = 1));
+    // And under a town's paving (merged cells came up through it).
+    for (const f of tr.fabrics.values())
+      for (const q of pavedBoxes(f, tr)) {
+        const [i0, i1, j0, j1] = [q.x0 - t.x0, q.x1 - t.x0, q.z0 - t.z0, q.z1 - t.z0].map((v) => Math.floor(v / CELL / BLOCK));
+        for (let j = Math.max(0, j0); j <= Math.min(blocks - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(blocks - 1, i1); i++) wet[j * blocks + i] = 1;
+      }
     for (let bj = 0; bj < blocks; bj++) for (let bi = 0; bi < blocks; bi++) steps[bj * blocks + bi] = wet[bj * blocks + bi] ? 1 : blockStep(grid, bi * BLOCK, bj * BLOCK, this.reach < 1 ? 2 : 1);
     // Under a stone street's paving and creeks: cells drawn finer (stonePaving.ts), in blocks at full detail.
     const fine = tr.fineGround ? new FineMesh() : null;

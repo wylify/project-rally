@@ -36,7 +36,8 @@ import { kerbLight, lampPost, WALK_LEN, walkThing, type WalkThing } from './onse
 import { retroMaterial } from './retro';
 import { settings } from './settings';
 import { GB } from './structures';
-import { hasFront, toLocal } from './townKit';
+import { hasFront, setbackAt, toLocal } from './townKit';
+import { reach } from './townFront';
 import { PAVEMENT, PAVEMENT_UP } from './stonePaving';
 
 const STREET_SALT = 0x3ad1e6f7;
@@ -90,7 +91,7 @@ export function* drawStreet(h: StreetHost): Generator<void, void, void> {
   if (!any && !creekRuns(h.sh).some((run) => run.pts.some((q) => q.i >= h.a && q.i < h.e))) return;
   yield* paving(h);
   yield;
-  pavement(h);
+  yield* pavement(h);
   yield;
   lanternStrings(h, r);
   yield;
@@ -177,7 +178,7 @@ function fronted(h: StreetHost, p: V3): boolean {
 }
 
 /** A strip of pavement with a stone edge along both sides of the stone, wherever nothing else meets the road there. */
-function pavement(h: StreetHost): void {
+function* pavement(h: StreetHost): Generator<void, void, void> {
   const { road, gb } = h;
   const met = (i: number, side: number): boolean => {
     const off = h.half(i) + 0.8;
@@ -195,11 +196,49 @@ function pavement(h: StreetHost): void {
     const z = road.zs[i] + road.dxs[i] * side * off;
     return [x, road.ys[i] + PAVEMENT_UP, z];
   };
+  const fronts = h.plots.filter(hasFront);
+  const ends = new Map(fronts.map((p) => [p, p.reach ?? reach(p, fronts)]));
+  /** Is any of the metre of pavement from sample j, `o0` to `o1` out, left bare (and none of it on a plot that lies lower)? */
+  const gap = (j: number, side: number, o0: number, o1: number): boolean => {
+    let bare = false;
+    const near = fronts.filter((p) => p.side === side && Math.abs(p.i - j) < p.w / 2 + 20);
+    for (const f of [0.1, 0.5, 0.9])
+      for (const u of [0.15, 0.85]) {
+        const [a, b] = [V(j, side, o0 + (o1 - o0) * u), V(j + 1, side, o0 + (o1 - o0) * u)];
+        const [x, z] = [a[0] + (b[0] - a[0]) * f, a[2] + (b[2] - a[2]) * f];
+        let on = creekCovers(h.sh, x, z, -0.35) || h.streets.some((s) => s.mouth && Math.hypot(s.x0 - x, s.z0 - z) < 60 && onStreet(s, road, x, z, -0.2));
+        for (const p of near) {
+          if (on) break;
+          const { lx, lz } = toLocal(p, x, z);
+          const [l, r] = ends.get(p)!;
+          if (Math.abs(lx) < p.w / 2 && Math.abs(lz) < p.d / 2 && p.y < a[1]) return false;
+          on = lx > 0.2 - p.w / 2 - l && lx < p.w / 2 + r - 0.2 && Math.abs(lz) < p.d / 2 + setbackAt(p, road, lx) - 0.1;
+        }
+        bare ||= !on;
+      }
+    return bare;
+  };
+  // (A little lower than what it runs on under.)
+  const low = (i: number, side: number, out: number): V3 => {
+    const p = V(i, side, out);
+    return [p[0], p[1] - 0.03, p[2]];
+  };
   gb.at(0, 0, 0, 0);
   for (const side of [-1, 1]) {
     for (let i = Math.ceil(h.a / 2) * 2; i < h.e && i + 2 < road.xs.length; i += 2) {
-      if (!pavedAt(h.sh, i) || (met(i, side) && met(i + 2, side))) continue;
+      if (!pavedAt(h.sh, i)) continue;
       const cols = [0, 0.3, 1, PAVEMENT];
+      // (P1: forecourts and creek walks on either hand may still leave a gap between them, as where the road bends away: that is paved too.)
+      if (met(i, side) && met(i + 2, side)) {
+        if (i % 8 === 0) yield;
+        // (Others may have built in between.)
+        gb.at(0, 0, 0, 0);
+        gb.surf = SURF.STONE;
+        for (let c = 0; c < 3; c++)
+          for (const j of [i, i + 1])
+            if (gap(j, side, cols[c], cols[c + 1])) gb.paveW(low(j, side, cols[c]), low(j + 1, side, cols[c]), low(j + 1, side, cols[c + 1]), low(j, side, cols[c + 1]), c === 0 ? KERB : snow ? mul(WALK, 0.7) : WALK);
+        continue;
+      }
       gb.surf = SURF.STONE;
       for (let c = 0; c < 3; c++) gb.paveW(V(i, side, cols[c]), V(i + 2, side, cols[c]), V(i + 2, side, cols[c + 1]), V(i, side, cols[c + 1]), c === 0 ? KERB : snow ? mul(WALK, 0.7) : WALK);
       edging(gb, V(i, side, PAVEMENT - 0.2), V(i + 2, side, PAVEMENT - 0.2), V(i, side, PAVEMENT), V(i + 2, side, PAVEMENT));

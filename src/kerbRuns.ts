@@ -6,9 +6,10 @@
 
 import type { Fabric, FabricRoad, Plot } from './fabric';
 import { settleLinks } from './linkEnds';
-import { besideRoad, onStreet, WALK } from './sideStreets';
+import { besideRoad, onStreet, streetBoxes, WALK } from './sideStreets';
 import { hasFront, setbackAt, toLocal, toWorld, KERB } from './townKit';
 import type { Floor } from './townGround';
+import { reach } from './townFront';
 
 export interface KerbRun {
   side: 1 | -1;
@@ -66,6 +67,24 @@ export function planKerbs(f: Fabric, road: FabricRoad, stop: (i: number, side: n
     }
     tail(to, 1);
   }
+}
+
+/** Where a front's paving begins and stops along the road (road samples). */
+function frontSpan(p: Plot, road: FabricRoad, [l, r]: [number, number]): [number, number] {
+  const at = [-p.w / 2 - l, p.w / 2 + r].map((lx) => {
+    const q = toWorld(p.x, p.z, p.rot, lx, p.d / 2 + setbackAt(p, road, lx));
+    return besideRoad(road, p.i, p.side, q.x, q.z).i;
+  });
+  return [Math.min(at[0], at[1]), Math.max(at[0], at[1])];
+}
+
+/** P1: Japan's fronts along the road: the verge, a band of grass drawn over the ground, lay over their paving too. */
+export function planFronts(f: Fabric, road: FabricRoad): void {
+  const fronts = f.plots.filter(hasFront);
+  f.fronts = fronts.filter((p) => setbackAt(p, road, 0) >= 0.25).map((p) => {
+    const [a, b] = frontSpan(p, road, p.reach ?? reach(p, fronts));
+    return { side: p.side as 1 | -1, a, b };
+  });
 }
 
 /** V2: Japan, whose towns pave their own fronts: only from the corners of a mouth to the next front, or running out. */
@@ -172,22 +191,43 @@ export function kerbFloors(f: Fabric, road: FabricRoad): Floor[] {
 }
 
 /** Is (x, z) paved: a front, a side street, a kerb between them? (Nothing grows there.) */
-export function pavedTown(f: Fabric, road: FabricRoad, plots: Plot[], x: number, z: number): boolean {
+export function pavedTown(f: Fabric, road: FabricRoad, plots: Plot[], x: number, z: number, past = 0): boolean {
   const i = road.nearestIndex(x, z);
   if (i < 0) return false;
   for (const p of plots) {
     if (!hasFront(p)) continue;
     const { lx, lz } = toLocal(p, x, z);
-    if (lx < -p.w / 2 - (p.reach?.[0] ?? 0) || lx > p.w / 2 + (p.reach?.[1] ?? 0) || lz < p.d / 2 - 0.1) continue;
-    if (lz < p.d / 2 + setbackAt(p, road, lx) + 0.1) return true;
+    // (Where its ends were not planned, as in most of Japan: about half way to a neighbour, as townFront.ts.)
+    const [l, r] = p.reach ?? (past ? [2.5, 2.5] : [0, 0]);
+    if (lx < -p.w / 2 - l - past || lx > p.w / 2 + r + past || lz < p.d / 2 - 0.1) continue;
+    if (lz < p.d / 2 + setbackAt(p, road, lx) + 0.1 + past) return true;
   }
-  for (const s of f.streets) if (s.mouth && Math.hypot(s.x0 - x, s.z0 - z) < 130 && onStreet(s, road, x, z, 0.1)) return true;
+  for (const s of f.streets) if (s.mouth && Math.hypot(s.x0 - x, s.z0 - z) < 130 && onStreet(s, road, x, z, 0.1 + past)) return true;
   const a = road.distanceToRoad(x, z) - road.halfAt(i);
-  if (a < WALK + 0.1 && f.kerbs) {
+  if (a < WALK + 0.1 + past && f.kerbs) {
     const side = Math.sign((x - road.xs[i]) * -road.dzs[i] + (z - road.zs[i]) * road.dxs[i]);
     for (const k of f.kerbs) if (k.side === side && i >= k.a && i <= k.b) return true;
   }
   return false;
+}
+
+const boxesOf = new WeakMap<Fabric, { x0: number; z0: number; x1: number; z1: number }[]>();
+/** Boxes round everything paved beside the road: the ground under it is drawn at full detail. */
+export function pavedBoxes(f: Fabric, road: FabricRoad): { x0: number; z0: number; x1: number; z1: number }[] {
+  let l = boxesOf.get(f);
+  if (l) return l;
+  l = [];
+  const add = (pts: { x: number; z: number }[]) => l!.push({ x0: Math.min(...pts.map((p) => p.x)), z0: Math.min(...pts.map((p) => p.z)), x1: Math.max(...pts.map((p) => p.x)), z1: Math.max(...pts.map((p) => p.z)) });
+  for (const p of f.plots) {
+    if (!hasFront(p)) continue;
+    const w = p.w / 2 + 2.5;
+    if (!(Math.max(setbackAt(p, road, -w), setbackAt(p, road, w)) < 60)) continue;
+    add([-w, w].flatMap((lx) => [p.d / 2, p.d / 2 + setbackAt(p, road, lx)].map((lz) => toWorld(p.x, p.z, p.rot, lx, lz))));
+  }
+  // (Not the houses along a side street, which come last.)
+  for (const s of f.streets) if (s.mouth && !s.run?.drop) for (const q of streetBoxes(s).slice(0, -(s.homes?.length ?? 0) || undefined)) add([-1, 1].flatMap((a) => [-1, 1].map((b) => toWorld(q.x, q.z, q.rot, a * q.hw, b * q.hd))));
+  boxesOf.set(f, l);
+  return l;
 }
 
 /** In a planned side street or its mouth, within `margin` of it? */
@@ -227,11 +267,14 @@ export function hitsStreet(f: Fabric | null | undefined, road: FabricRoad, x: nu
 
 /** Is the road's side paved all along from sample a to b? (No verge is drawn there: it is drawn before what lies on it.) */
 export function pavedSide(f: Fabric, side: number, a: number, b: number): boolean {
+  // (Japan: not even over a front's last metre.)
+  if (f.fronts?.some((k) => k.side === side && k.a < b - 0.3 && k.b > a + 0.3)) return true;
   let at = a;
   // (Kerbs and mouths follow one another: walk along them.)
   for (let n = 0; n < 4 && at < b; n++) {
     const from = at;
     for (const k of f.kerbs ?? []) if (k.side === side && k.a <= at + 0.5 && k.b > at) at = k.b;
+    for (const k of f.fronts ?? []) if (k.side === side && k.a <= at + 0.5 && k.b > at) at = k.b;
     for (const s of f.streets) if (s.mouth && s.mouth.hand === side && s.mouth.a <= at + 0.5 && s.mouth.e > at) at = s.mouth.e;
     if (at === from) return false;
   }
