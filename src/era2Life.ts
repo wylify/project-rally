@@ -230,7 +230,7 @@ export class Era2Life {
 
   private flock(x: number, y: number, z: number, dx: number, dz: number, hall: boolean, kind: 0 | 1, n: number, rng: () => number): Flock {
     const birds: Bird[] = [];
-    const tints = kind ? [0xf2f2f4, 0xe6e8ec] : [0x8d909a, 0x6e707a, 0xa6a6ae, 0x7a7d86];
+    const tints = kind ? [0xf2f2f4, 0xe6e8ec] : [0xb2b5be, 0x989aa4, 0xc4c4ca, 0xa2a5ae];
     for (let j = 0; j < n; j++) {
       const bx = x + (rng() - 0.5) * 2.6;
       const bz = z + (rng() - 0.5) * 2.6;

@@ -106,7 +106,9 @@ Decided with the user (2026-12-25):
   off by rain and splashes, mud too; lights passing over the body (street, neon, hall, tunnel, furnace) and shade under roofs and trees. **Not** snow and frost.
 - **Six new ready-made stages: mixed, 2.5 to 7 km.** Two short with one big works each, three medium, one long finale with several works.
 
-Packages: N1 (done in the main session), S6 (harbor session, with the dry dock's stuck cars and the alike terminals), V4 (car look), E1 (now, with the two
+**N1 is done** (2026-12-25, `src/siteMounds.ts`, `Skin.blanket`, `era2Life.ts`, `bright` in `retro.ts`; pictures `industry-handover/n1-rock-and-piles.jpg`): checks without new faults.
+
+Packages: N1, S6 (harbor session, with the dry dock's stuck cars and the alike terminals), V4 (car look), E1 (now, with the two
 hairline floor faults). They run side by side; E1 lays out its harbor stages last, on S6's merged ships.
 
 ## The generator

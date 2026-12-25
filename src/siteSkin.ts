@@ -154,7 +154,7 @@ export class Skin {
       this.hex = hexes[j][i];
       this.vert(p, [n[0] * f, n[1] * f, n[2] * f], p[0] / z, (map === 'xz' ? p[2] + p[1] * 0.35 : p[1] - p[2] * 0.5) / z, 1);
     };
-    const quad = (a: number, b: number, c: number, e: number) => (f > 0 ? this.idx.push(a, c, b, b, c, e) : this.idx.push(a, b, c, b, e, c));
+    const quad = (a: number, b: number, c: number, e: number) => (f > 0 ? this.idx.push(a, b, c, b, e, c) : this.idx.push(a, c, b, b, c, e));
     const o = this.pos.length / 3;
     if (soft) {
       for (let j = 0; j <= R; j++) for (let i = 0; i <= C; i++) point(j, i, null);

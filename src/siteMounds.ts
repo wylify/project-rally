@@ -2,12 +2,14 @@
 // grids with blended shading and colours that change from point to point,
 // instead of a few flat faces each with a shade of its own.
 
-import { smoothstep, valueNoise } from './noise';
+import { smoothstep, valueNoise as signed } from './noise';
 import { ST } from './siteTiles';
 import { shade } from './siteSkin';
 import type { Skin, V } from './siteSkin';
 
 const TAU = Math.PI * 2;
+/** Even noise from 0 to 1. */
+const valueNoise = (x: number, y: number, seed: number): number => signed(x, y, seed) * 0.5 + 0.5;
 /** Blend of two colours. */
 function blend(a: number, b: number, t: number): number {
   const f = (s: number) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t);
