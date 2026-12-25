@@ -10,10 +10,15 @@
 //
 // The ship is one building of type 'ferry' with its decks as floors; what one
 // sees of it are goods (siteKitHarborLiner.ts), piece by piece.
+//
+// Every ship has two or three jumps (docs/industry-handover/s6.md), all of them such
+// that a slow car rolls through: over what is parked on the open deck, planks lashed
+// across it; over the cargo lift, stopped just below the deck; off the last ramp's lip
+// on to the open deck; off the ship's own ramp on to the pier.
 
 import type { Front, HarborSpace } from './worksHarbor';
-import { pick } from './worksLay';
-import { CASE, LANE, LOW, UNDER } from './worksHarborGoods';
+import { EASE, pick, tilt } from './worksLay';
+import { CASE, KICK, LANE, LEAP, LOW, ROOFS, UNDER } from './worksHarborGoods';
 import { carsOn } from './worksHarborShip';
 import { line3 } from './worksHarborSpaces';
 
@@ -22,22 +27,38 @@ const SKY = 10;
 /** Slope of the ramps. */
 const GRADE = 0.13;
 /** How far the bow reaches out beyond the decks. */
-const BOW = 16;
+const BOW = 23;
+/** How far a ramp's lip stands over the deck it leads to, and the one a car leaves the ship by over the pier. */
+const LIP = 0.36;
+const OFF = 1.55;
+/** Room to come down on the pier and to brake for the corner there (m). */
+const LAND = 46;
+/** How far below the deck the cargo lift has stopped. */
+const PIT = 0.7;
 
-interface Pt { u: number; w: number; r: number; hw: number; y: number; call?: ['ramp' | 'hall' | 'narrows', string, number, number]; back?: ['ramp' | 'hall' | 'narrows', string, number, number] }
+type Say = ['ramp' | 'hall' | 'narrows', string, number, number];
+/** A point of the way, `w` from the ship's low door on. `lip`: a jump begins here for whoever comes from the low end (1) or from the high one (-1). */
+interface Pt { u: number; w: number; r: number; hw: number; y: number; call?: Say; back?: Say; lip?: string }
+
+/** A stretch of the open deck taken by something to leap over: from w0 to w1, the lip at `lip`, clear of all else from c0 to c1. */
+interface Leap { k: 'cars' | 'lift'; w0: number; w1: number; c0: number; c1: number; len: number }
 
 function liner(F: Front, decks: 2 | 3): boolean {
   const { L } = F;
   const W = F.W;
   const cargo = decks === 2 && L.r() < 0.55;
   const up = L.r() < 0.5;
-  const side = L.r() < 0.45;
+  // (Driven downward she has room for one jump on the open deck: the second is off the stern.)
+  const side = L.r() < 0.45 && up;
   const B = cargo ? L.n(33, 36) : L.n(34, 38);
   const S = cargo ? 6.1 : 5.6;
   const long = decks === 3 ? L.n(152, 180) : L.n(136, 160);
   const X = B / 2 - LANE;
   const wall = B / 2 - 0.9;
   const run = S / GRADE;
+  /** (Upward the last ramp ends in a lip: as steep as the others, so a little longer.) */
+  const crest = up && L.r() < 0.72;
+  const last = crest ? (S + LIP) / 0.128 : run;
   const top = LOW + S * (decks - 1);
   /** The first lane and the last is on this side of the ship (+1: out to sea). */
   const s: 1 | -1 = side || L.r() < 0.5 ? 1 : -1;
@@ -45,20 +66,29 @@ function liner(F: Front, decks: 2 | 3): boolean {
   const uc = W + off + B / 2;
   const out = uc + B / 2 + 1.5;
   const ts = side ? L.n(21, 30) : 0;
+  /** Off the ship by a lip over the pier: at the high end or at the low one. */
+  const leapOff = L.r() < 0.6 || !crest;
 
   // ---- along the front, from the ship's low end on
   const R = 13;
-  const a = side ? L.n(8, 18) + ts : L.n(20, 40);
-  const [p0, p1] = [a - 14, a + 16];
+  const offLow = leapOff && !up && !side;
+  const offHigh = leapOff && up;
+  const a = side ? L.n(8.5, 18) + ts : offLow ? L.n(18, 30) : L.n(20, 40);
   const link = 14;
-  const s0 = side ? a - ts : p1 + link;
+  // (The lip stands well over the pier, not over its edge.)
+  const lipLow = a + LAND;
+  const s0 = side ? a - ts : offLow ? lipLow + 13 : a + 16 + link;
+  const [p0, p1] = [a - 14, offLow ? s0 - 7.5 : a + 16];
   const s1 = s0 + long;
-  const down = top / GRADE;
-  const q0 = s1 + BOW + 5;
-  const e = s1 + down + 6 + R;
+  /** A level bridge over the bow, then the long ramp down. */
+  const b1 = s1 + BOW + 1.5;
+  const down = offHigh ? (top - OFF + 0.2) / GRADE : top / GRADE;
+  const q0 = b1 + 4;
+  const lipHigh = b1 + down + 8;
+  const e = offHigh ? lipHigh + LAND : b1 + down + 6 + R;
   const q1 = e + 14;
   const V = q1 + L.n(8, 14);
-  if (V > 460 || !L.claim(-F.I, 0, W, V, -20, 70) || !L.claim(W, 0, uc + B / 2 + 44, V, -20, 70)) return false;
+  if (V > 520 || !L.claim(-F.I, 0, W, V, -20, 70) || !L.claim(W, 0, uc + B / 2 + 44, V, -20, 70)) return false;
   const v = (w: number) => (up ? w : V - w);
   const rot = up ? 0 : Math.PI;
   const to = pick([0, L.n(-F.I * 0.4, 8), L.n(8, Math.max(9, W - 34)), -L.n(F.I * 0.3, F.I - 13)], L.r());
@@ -100,20 +130,76 @@ function liner(F: Front, decks: 2 | 3): boolean {
   // (Not a working hall: those get a crane under their roof.)
   const b = L.building(uc - B / 2, Math.min(v(s0), v(s1)), uc + B / 2, Math.max(v(s0), v(s1)), top - 0.12, { type: 'ferry', look: 'steel', roof: 'flat', storeys: 1, plain: true, working: false, care: 0.9, floors });
   const paint = L.seed();
+  const ch = paint % 3;
   const own = (n = 1) => { for (let i = 1; i <= n; i++) L.goods[L.goods.length - i].seed = paint; };
   /** Turning points at the two ends, and how far the casing reaches where the way goes round it. */
   const [tN, tF] = [6.6, long - 6.6];
   const [cN, cF] = [tN + 10, tF - 10];
   /** Ramp one: on the second lane, from the lowest deck up toward the low end. */
-  const [r0, r1] = [cF - 5, cF - 5 - run];
+  const [r0, r1] = [cF - 5, cF - 5 - (decks === 2 ? last : run)];
   /** Ramp two (three decks): on the first lane, up toward the high end. */
-  const g0 = L.n(cN + 6, Math.max(cN + 7, long - run - 48));
-  const g1 = g0 + run;
+  const g0 = L.n(cN + 5, Math.max(cN + 6, long - last - 92));
+  const g1 = g0 + last;
   const lane = (q: 1 | -1): [number, number] => (q > 0 ? [uc + CASE, uc + wall] : [uc - wall, uc - CASE]);
   // (Open well past the ramp's foot: the camera behind a car on its way down does not have to duck while still high on it.)
   const well: [1 | -1, number, number][] = [[-s as 1 | -1, r1, r0 + SKY], [s, g0 - SKY, g1]];
+  // ---- what there is to leap over on the open deck, and where its upper works leave room
+  const d = up ? 1 : -1;
+  /** The first lane over the open deck, and where the last ramp's lip throws a car. */
+  const [A0, A1] = [decks === 2 ? cN + 2 : g1 + 3, long - 5];
+  const crash: [number, number] | null = !crest ? null : decks === 2 ? [r1 - 27, r1 + 5] : [g1 - 5, g1 + 27];
+  /** The middle of the steel ramps: by the casing, so that a lane stays free toward the ship's side. */
+  const [k0, k1] = [CASE - 0.3, CASE + 7.3];
+  const K = (k0 + k1) / 2;
+  const leaps: Leap[] = [];
+  /** (Steeper out of a U-turn than for who comes flat out off the bridge.) */
+  const HIGH = up ? 2.05 : 1.86;
+  const gap = 6.6 + 2.2 * Math.floor(L.r() * 2);
+  const SHAPE = { cars: { on: 17, over: gap, out: 9.5, air: 26 }, lift: { on: 9, over: 11.4, out: 0, air: 17 } };
+  {
+    // In the order they are driven, each with a run up to it and room to land.
+    const order: Leap['k'][] = L.r() < 0.5 ? ['cars', 'lift'] : ['lift', 'cars'];
+    const from = d > 0 ? A0 : A1;
+    // (Out of a U-turn it takes a while to be fast; off the bridge none at all.)
+    let at = d > 0 ? (decks === 2 ? 27 : crest ? 31 : 18) : 9;
+    const room = A1 - A0 - (d > 0 ? 0 : decks === 2 ? 24 : 6);
+    const most = 3 - (crest ? 1 : 0) - (offLow || offHigh ? 1 : 0);
+    for (const k of order) {
+      const q = SHAPE[k];
+      const n = q.on + q.over + q.out;
+      if (leaps.length >= most || at + n + q.air > room) continue;
+      const spare = Math.min(8, room - at - n - q.air) * L.r();
+      const [x, y] = [from + d * (at + spare), from + d * (at + spare + n)];
+      const [c0, c1] = [x + d * (q.on - 5), y + d * 12];
+      leaps.push({ k, w0: x, w1: y, c0: Math.min(c0, c1), c1: Math.max(c0, c1), len: n });
+      at += spare + n + q.air + 4;
+    }
+  }
+  /** Where a lift opens the deck, in metres from the low end. */
+  const pitAt = (q: Leap): [number, number] => {
+    const [x, y] = [q.w0 + d * SHAPE.lift.on, q.w1];
+    return [Math.min(x, y), Math.max(x, y)];
+  };
+  /** The upper works: where such a ship has them, or as near to it as the jumps allow. */
+  const shut = [...leaps.map((q): [number, number] => [q.c0, q.c1]), ...(crash ? [crash] : [])].sort((p, q) => p[0] - q[0]);
+  const free: [number, number][] = [];
+  {
+    let from = cargo ? cN + 1 : decks === 2 ? cN + 1 : 3;
+    for (const [p, q] of [...shut, [long - 8, long] as [number, number]]) {
+      if (p - from > 15.5) free.push([from, p]);
+      from = Math.max(from, q);
+    }
+  }
+  if (!free.length || leaps.length + (crest ? 1 : 0) + (offLow || offHigh ? 1 : 0) < 2) return false;
+  const wish = cargo ? cN + 10 : [long - 24, long * 0.55, 24][ch];
+  const near = (q: [number, number]) => Math.max(q[0] - wish, wish - q[1], 0) - Math.min(12, q[1] - q[0] - 15) * 0.8;
+  const spot = free.reduce((p, q) => (near(q) < near(p) ? q : p));
+  const deep = Math.min(spot[1] - spot[0], cargo ? L.n(15, 19.5) : L.n(20, 40));
+  const mid = s0 + Math.max(spot[0] + deep / 2, Math.min(spot[1] - deep / 2, wish));
   floors.forEach((f, i) => {
     const hole = i ? well[i - 1] : null;
+    /** The lift goes through the open deck only. */
+    const pit = i === decks - 1 ? leaps.find((q) => q.k === 'lift') : undefined;
     const kind = i === decks - 1 ? 'shiptop' : 'shipdeck';
     const piece = (u0: number, t0: number, u1: number, t1: number) => {
       if (t1 - t0 < 0.1) return;
@@ -128,28 +214,48 @@ function liner(F: Front, decks: 2 | 3): boolean {
       const [m0, m1] = lane(q);
       // (Out to the hull itself: nothing shows between.)
       const [n0, n1] = q > 0 ? [m0, uc + B / 2 - 0.3] : [uc - B / 2 + 0.3, m1];
-      if (hole && hole[0] === q) (piece(n0, 0, n1, hole[1]), piece(n0, hole[2], n1, long));
-      else piece(n0, 0, n1, long);
+      const [from, to] = hole && hole[0] === q ? [hole[1], hole[2]] : [long, long];
+      const strip = (t0: number, t1: number) => {
+        if (!pit || q !== s) return piece(n0, t0, n1, t1);
+        const [z0, z1] = pitAt(pit);
+        if (z1 < t0 || z0 > t1) return piece(n0, t0, n1, t1);
+        const [m, o] = [uc + q * (k0 - 0.1), uc + q * (k1 + 0.1)];
+        piece(n0, t0, n1, z0), piece(n0, z1, n1, t1);
+        piece(n0, z0, Math.min(m, o), z1), piece(Math.max(m, o), z0, n1, z1);
+      };
+      strip(0, from), strip(to, long);
     }
   });
-  const climb = (q: 1 | -1, t0: number, t1: number, y: number) => {
+  /** Sloping floor from w0 (y0 high) to w1 in the steps of `how`. */
+  const slant = (u0: number, u1: number, w0: number, w1: number, y0: number, y1: number, how: readonly [number, number][], id: number) => {
+    for (let i = 0; i + 1 < how.length; i++) {
+      const [p, q] = [how[i], how[i + 1]];
+      const [a0, a1] = [v(w0 + (w1 - w0) * p[0]), v(w0 + (w1 - w0) * q[0])];
+      const [h0, h1] = [y0 + (y1 - y0) * p[1], y0 + (y1 - y0) * q[1]];
+      const o = L.rect(Math.min(u0, u1), Math.min(a0, a1), Math.max(u0, u1), Math.max(a0, a1));
+      tilt(L.floorAt(o, 0, 'plate', id, Math.max(1, Math.round(Math.max(y0, y1) / 5.2))), o, a0 < a1 ? h0 : h1, a0 < a1 ? h1 : h0);
+    }
+  };
+  const climb = (q: 1 | -1, t0: number, t1: number, y: number, lip = false) => {
     const [m0, m1] = lane(q);
-    ramp(m0, s0 + t0, m1, s0 + t1, y, y + S, b.id);
+    slant(m0, m1, s0 + t0, s0 + t1, y, y + S + (lip ? LIP : 0), lip ? LEAP : EASE, b.id);
     // (Its low end at -z.)
-    L.good('shipramp', (m0 + m1) / 2, v(s0 + (t0 + t1) / 2), m1 - m0, S, Math.abs(t1 - t0), t1 > t0 ? rot : rot + Math.PI, y, false);
+    L.good(lip ? 'shipleap' : y + S > top - 0.1 ? 'shiprise' : 'shipramp', (m0 + m1) / 2, v(s0 + (t0 + t1) / 2), m1 - m0, S + (lip ? LIP : 0), Math.abs(t1 - t0), t1 > t0 ? rot : rot + Math.PI, y, false);
     own();
     // The edge of the well over its foot.
     const w = s0 + t0 + (t1 > t0 ? -SKY - 0.3 : SKY + 0.3);
     line('rail', [[m0, w], [m1, w]], y + S);
   };
-  climb(-s as 1 | -1, r0, r1, LOW);
-  if (decks === 3) climb(s, g0, g1, LOW + S);
+  climb(-s as 1 | -1, r0, r1, LOW, crest && decks === 2);
+  if (decks === 3) climb(s, g0, g1, LOW + S, crest);
 
   // ---- between the lanes: casing with stairs and engines, or cargo
   const between = (t0: number, t1: number, y: number) => {
     if (!cargo) {
-      const n = Math.max(1, Math.round((t1 - t0) / 40));
-      for (let i = 0; i < n; i++) good('casing', uc, s0 + t0 + ((i + 0.5) * (t1 - t0)) / n, CASE * 2, S - 0.56, (t1 - t0) / n, y, true), own();
+      // (A lounge with its windows on the deck somewhere along it.)
+      const n = Math.max(1, Math.round((t1 - t0) / 26));
+      const seen = Math.floor(L.r() * n);
+      for (let i = 0; i < n; i++) good(i % 3 === seen % 3 ? 'lounge' : 'casing', uc, s0 + t0 + ((i + 0.5) * (t1 - t0)) / n, CASE * 2, S - 0.56, (t1 - t0) / n, y, true), own();
       return;
     }
     // Containers and crates two high, shored between posts; nobody gets through.
@@ -180,30 +286,39 @@ function liner(F: Front, decks: 2 | 3): boolean {
   for (const q of [-1, 1]) line('rail', [[uc + q * (CASE - 0.1), s0 + m0], [uc + q * (CASE - 0.1), s1 - 0.6]], top);
   if (decks === 2) line('rail', [[uc - CASE + 0.1, s0 + m0], [uc + CASE - 0.1, s0 + m0]], top);
   // Its upper works, the way through under them.
-  const deep = cargo ? L.n(15, 20) : L.n(20, 44);
-  const mid = cargo ? s0 + cN + 3 + deep / 2 : s1 - 9 - deep / 2;
-  good('shiptower', uc, mid, B, cargo ? 12 : L.r() < 0.5 ? 6 : 9, deep, top, true);
+  good('shiptower', uc, mid, B, cargo ? 12 : ch === 1 || L.r() < 0.5 ? 6 : 9, deep, top, true);
   own();
   deck(uc - B / 2, mid - deep / 2, uc + B / 2, mid + deep / 2, top + UNDER + 0.55, b.id);
-  // Down the middle, before or behind them.
-  const [f0, f1] = cargo ? [mid + deep / 2 + 3, s1 - 4] : [s0 + m0 + 1, mid - deep / 2 - 3];
-  if (cargo) {
-    const n = Math.max(2, Math.round((f1 - f0) / 34));
-    for (let i = 0; i < n; i++) {
-      const [c0, c1] = [f0 + ((f1 - f0) * i) / n, f0 + ((f1 - f0) * (i + 1)) / n];
-      good('shipcrane', uc, c0 + 2, 4, 15, 3.6, top, true, L.r() < 0.5 ? Math.PI : 0);
-      own();
-      good('hatch', uc, (c0 + c1) / 2 + 2.4, 8, 1.3, c1 - c0 - 7, top, true);
-      own();
-      if (L.r() < 0.6) L.good('boxes', uc, v((c0 + c1) / 2 + 2.4), 7.6, 2.6 * (L.r() < 0.4 ? 2 : 1), Math.min(24.75, Math.floor((c1 - c0 - 7) / 12.55) * 12.55 - 0.35), 0, top + 1.3);
+  // Down the middle, before and behind them.
+  for (const [f0, f1] of [[s0 + m0 + 1, mid - deep / 2 - 2.5], [mid + deep / 2 + 2.5, s1 - 3]]) {
+    if (f1 - f0 < 6) continue;
+    if (cargo) {
+      const n = Math.max(1, Math.round((f1 - f0) / 34));
+      for (let i = 0; i < n; i++) {
+        const [c0, c1] = [f0 + ((f1 - f0) * i) / n, f0 + ((f1 - f0) * (i + 1)) / n];
+        if (c1 - c0 < 14) {
+          good('deckhouse', uc, (c0 + c1) / 2, 6.4, 3, c1 - c0 - 1, top, true), own();
+          continue;
+        }
+        good('shipcrane', uc, c0 + 2, 4, 15, 3.6, top, true, i === n - 1 || L.r() < 0.5 ? Math.PI : 0);
+        own();
+        good('hatch', uc, (c0 + c1) / 2 + 2.4, 8, 1.3, c1 - c0 - 7, top, true);
+        own();
+        if (L.r() < 0.6) L.good('boxes', uc, v((c0 + c1) / 2 + 2.4), 7.6, 2.6 * (L.r() < 0.4 ? 2 : 1), Math.min(24.75, Math.floor((c1 - c0 - 7) / 12.55) * 12.55 - 0.35), 0, top + 1.3);
+        else good('shipcrew', uc + L.n(-2, 2), (c0 + c1) / 2 + 2.4 + L.n(-3, 3), 1.6, 1.8, 2.4 + 1.2 * Math.floor(L.r() * 2), top + 1.3);
+      }
+      continue;
     }
-  } else
-    for (let w = f0; w < f1 - 6; ) {
-      const d = Math.min(f1 - w, L.n(9, 17));
-      good('deckhouse', uc, w + d / 2, 6.4, L.n(2.6, 3.4), d - 2, top, true);
+    for (let w = f0; w < f1 - 5; ) {
+      const d = Math.min(f1 - w, L.n(9, 19));
+      good('deckhouse', uc, w + d / 2, 6.4, L.n(2.7, 3.3), d - 2, top, true);
       own();
-      w += d + L.n(1, 5);
+      const air = L.n(1, 6);
+      // (Somebody at work between two of them, behind the rails.)
+      if (air > 3.4 && w + d + air < f1) good('shipcrew', uc + L.n(-2, 2), w + d + air / 2 - 1, 1.6, 1.8, 2.4, top);
+      w += d + air;
     }
+  }
 
   // ---- what stands aboard, and the way between it
   const way: Pt[] = [];
@@ -219,19 +334,95 @@ function liner(F: Front, decks: 2 | 3): boolean {
       w += d + L.n(1, 2.4);
     }
   };
-  /** Along lane `q` from w0 to w1 (either way), now nearer to the casing, now to the hull. */
+  /**
+   * Along lane `q` from w0 to w1 (either way). By turns: weaving past what is parked by the casing and by
+   * the hull; flat out between two rows; round a lorry that has not been parked as it should.
+   */
   const drive = (q: number, w0: number, w1: number, y: number) => {
-    const n = Math.floor((Math.abs(w1 - w0) - 14) / 27);
+    const [len, to] = [Math.abs(w1 - w0), Math.sign(w1 - w0)];
+    const n = Math.floor((len - 14) / 27);
+    if (n < 1) return;
+    const how = L.r();
+    if (how < 0.3 && len > 40) {
+      const u = uc + q * (X + 0.3);
+      put(u, w0 + to * 8, y, 24, 3.4), put(u, w1 - to * 8, y, 24, 3.4);
+      row(q, Math.min(w0, w1) + 6, Math.max(w0, w1) - 6, y, false);
+      return;
+    }
     let near = L.r() < 0.5;
     for (let i = 0; i < n; i++, near = !near) {
       const w = w0 + ((w1 - w0) * (i + 0.5)) / n;
-      const d = Math.sign(w1 - w0) * 5;
-      const u = uc + q * (near ? X - 1.4 : X + 1.4);
-      put(u, w - d, y, 24, 3.4);
-      put(u, w + d, y, 24, 3.4);
+      const d = to * (how < 0.65 ? 5 : 4);
+      const u = uc + q * (near ? X - (how < 0.65 ? 1.4 : 2) : X + (how < 0.65 ? 1.4 : 1.9));
+      put(u, w - d, y, how < 0.65 ? 24 : 19, how < 0.65 ? 3.4 : 2.9);
+      put(u, w + d, y, how < 0.65 ? 24 : 19, how < 0.65 ? 3.4 : 2.9);
+      // (On the hull's side by the casing and the other way about.)
       row(q, w - 9, w + 9, y, near);
     }
   };
+  /** The open deck's first lane: from jump to jump, what is parked between them. */
+  const over = (w0: number, w1: number) => {
+    const list = [...leaps].sort((p, q) => p.w0 - q.w0);
+    let at = w0;
+    for (const q of list) {
+      const [lo, hi] = [Math.min(q.w0, q.w1), Math.max(q.w0, q.w1)];
+      drive(s, at, lo - (d > 0 ? 9 : 24), top);
+      jump(q);
+      at = hi + (d > 0 ? 24 : 9);
+    }
+    drive(s, at, w1, top);
+  };
+  /** The lip of a jump, for whoever comes the way this works is driven. */
+  const lipAt = (u: number, w: number, y: number, text: string, hw = 3) => (put(u, w, y, 14, hw).lip = text);
+  function jump(q: Leap): void {
+    const u = uc + s * K;
+    const W_ = k1 - k0;
+    const z = SHAPE[q.k];
+    const H = q.k === 'cars' ? HIGH : 0.46;
+    const at = (m: number) => s0 + q.w0 + d * m;
+    const turn = d > 0 ? 0 : Math.PI;
+    const things: (() => void)[] = [];
+    const lay = (m: number, y: number, hw = 3) => things.push(() => put(u, at(m), y, 24, hw));
+    slant(uc + s * k0, uc + s * k1, at(0), at(z.on), top, top + H, KICK, b.id);
+    good('kicker', u, at(z.on / 2), W_, H, z.on, top, false, turn);
+    lay(-3, top), lay(0, top), lay(z.on * 0.3, top + H * 0.16);
+    things.push(() => lipAt(u, at(z.on - 0.5), top + H, q.k === 'cars' ? (cargo ? 'JUMP OVER DECK CARGO' : 'JUMP OVER PARKED CARS') : 'JUMP OVER CARGO LIFT'));
+    if (q.k === 'cars') {
+      const [m0, m1] = [z.on + 0.25, z.on + z.over];
+      deckOf(at(m0 - 0.25), at(m1), top + ROOFS);
+      // (Its own rail keeps cars in the free lane off it.)
+      good(cargo ? 'overcargo' : 'overcars', u, at((m0 + m1) / 2), W_, ROOFS, m1 - m0, top, false, turn);
+      slant(uc + s * k0, uc + s * k1, at(m1), at(m1 + z.out), top + ROOFS, top, [[0, 0], [1, 1]], b.id);
+      good('offramp', u, at(m1 + z.out / 2), W_, ROOFS, z.out, top, false, turn);
+      lay(z.on + 1, top + ROOFS), lay(m1, top + ROOFS), lay(m1 + z.out, top), lay(m1 + z.out + 7, top, 3.4);
+    } else {
+      const [m0, m1] = [z.on, z.on + z.over];
+      deckOf(at(m0), at(m1 - 5.4), top - PIT);
+      slant(uc + s * k0, uc + s * k1, at(m1 - 5.4), at(m1), top - PIT, top, [[0, 0], [1, 1]], b.id);
+      good('liftwell', u, at((m0 + m1) / 2), W_, PIT, m1 - m0, top, false, turn);
+      lay(m0 + 1, top - PIT), lay(m1 - 5.4, top - PIT), lay(m1, top), lay(m1 + 7, top, 3.4);
+    }
+    for (const f of d > 0 ? things : things.reverse()) f();
+    // A rail along the open side, as far as the ramp and the planks go.
+    const edge = uc + s * (k1 - 0.12);
+    const far = q.k === 'cars' ? z.on + z.over : z.on;
+    // (Its first end turned down into the ramp, as such rails are: nobody runs on to it.)
+    const hs: [number, number][] = [[z.on * 0.3 - 2.4, -0.8], [z.on * 0.3 + 0.6, H * 0.16 + 0.05], [z.on, H], ...(q.k === 'cars' ? [[z.on + 0.1, ROOFS], [far, ROOFS]] as [number, number][] : [])];
+    line('rail', hs.map(([m]): [number, number] => [edge, at(m)]), hs.map(([, h]) => top + h));
+    // Nets either side of where a car flies: nobody goes over the rail.
+    const [n0, n1] = [at(1), at(q.len + 12.5)];
+    for (const o of [CASE - 0.12, rim]) good('safetynet', uc + s * o, (n0 + n1) / 2, 0.16, 4.2, Math.abs(n1 - n0), top, true);
+    L.drops.push(L.rect(uc + s * CASE - (s < 0 ? 12 : 0), Math.min(v(at(z.on)), v(at(q.len + 16))), uc + s * CASE + (s > 0 ? 12 : 0), Math.max(v(at(z.on)), v(at(q.len + 16)))));
+  }
+  function deckOf(w0: number, w1: number, y: number): void {
+    deck(uc + s * k0, w0, uc + s * k1, w1, y, b.id);
+  }
+  /** The end of a ramp over the pier: a wall under its lip, lights, and room to come down. */
+  function endOf(w: number, to: 1 | -1): void {
+    L.wall([[uA - half, v(w)], [uA + half, v(w)]], [OFF, OFF], [0, 0]);
+    for (const q of [-1, 1]) L.wall([[uA + q * half, v(w)], [uA + q * half, v(w + to * 5)]], [OFF, OFF - 0.1], [0, 0]);
+    L.drops.push(L.rect(uA - 7, Math.min(v(w), v(w - to * 38)), uA + 7, Math.max(v(w), v(w - to * 38))));
+  }
   put(uLow, 3, 0, 14, 4.6);
   put(uLow, a, 0, R, 4.6);
   if (side) {
@@ -249,37 +440,75 @@ function liner(F: Front, decks: 2 | 3): boolean {
     put(uA, s0 + ts, LOW, 10, 3.9);
   } else {
     put(uA, a, 0, R, 4.2);
-    ramp(uA - half, p1, uA + half, s0, 0, LOW);
-    for (const q of [-1, 1]) line3(L, uA + q * (half - 0.2), v(p1 - 0.4), v(s0 + 0.2), 0, LOW);
-    say(put(uA, p1, 0), ['ramp', cargo ? 'RAMP INTO CARGO SHIP' : 'RAMP ON TO FERRY', 24, link], undefined);
-    say(put(uA, s0, LOW), undefined, ['ramp', 'OFF SHIP', 14, link]);
+    if (offLow) {
+      // Out through the stern, up a little, and off the end of the ramp.
+      put(uA, lipLow - 1.4, 0);
+      lipAt(uA, lipLow + 0.6, OFF, 'JUMP OFF SHIP ON TO PIER', 3.7);
+      slant(uA - half, uA + half, s0, lipLow, LOW, OFF, [[0, 0], [0.4, 0], [1, 1]], -1);
+      for (const q of [-1, 1]) line('rail', [[uA + q * (half - 0.2), s0 + 0.2], [uA + q * (half - 0.2), lipLow + 1.4]], [LOW, OFF]);
+      endOf(lipLow, 1);
+      put(uA, s0, LOW);
+    } else {
+      ramp(uA - half, p1, uA + half, s0, 0, LOW);
+      for (const q of [-1, 1]) line3(L, uA + q * (half - 0.2), v(p1 - 0.4), v(s0 + 0.2), 0, LOW);
+      say(put(uA, p1, 0), ['ramp', cargo ? 'RAMP INTO CARGO SHIP' : 'RAMP ON TO FERRY', 24, link], undefined);
+      say(put(uA, s0, LOW), undefined, ['ramp', 'OFF SHIP', 14, link]);
+    }
   }
   const uB = uc - s * X;
   const text = decks === 3 ? ['UP TO SECOND DECK', 'DOWN TO LOWEST DECK'] : cargo ? ['UP OUT OF HOLD', 'DOWN INTO HOLD'] : ['UP TO OPEN DECK', 'DOWN TO CAR DECK'];
   drive(s, s0 + (side ? ts + 16 : 6), s0 + cF - 2, LOW);
-  put(uA, s0 + tF, LOW, X, 4);
-  put(uB, s0 + tF, LOW, X, 4);
+  // (Round the ends from hull to hull, as wide as she is: the faster for it.)
+  const T = X + 1.9;
+  const wideA = uc + s * T;
+  const wideB = uc - s * T;
+  put(wideA, s0 + tF, LOW, T, 3.7);
+  put(wideB, s0 + tF, LOW, T, 3.7);
   say(put(uB, s0 + r0, LOW), ['ramp', text[0], 12, run], undefined);
-  say(put(uB, s0 + r1, LOW + S), undefined, ['ramp', text[1], 14, run]);
-  put(uB, s0 + tN, LOW + S, X, 4);
-  put(uA, s0 + tN, LOW + S, X, 4);
+  if (crest && decks === 2) {
+    lipAt(uB, s0 + r1 + 0.6, top + LIP, 'JUMP ON TO OPEN DECK', 3.7);
+    put(uB, s0 + r1 - 1.4, top);
+  } else say(put(uB, s0 + r1, LOW + S), undefined, ['ramp', text[1], 14, run]);
+  put(wideB, s0 + tN, LOW + S, T, 3.7);
+  put(wideA, s0 + tN, LOW + S, T, 3.7);
   if (decks === 3) {
     if (g0 - cN > 30) drive(s, s0 + cN + 2, s0 + g0 - 4, LOW + S);
     say(put(uA, s0 + g0, LOW + S), ['ramp', 'UP TO OPEN DECK', 14, run], undefined);
-    say(put(uA, s0 + g1, top), undefined, ['ramp', 'DOWN INTO SHIP', 16, run]);
-    drive(s, s0 + g1 + 4, s1 - 14, top);
+    if (crest) {
+      lipAt(uA, s0 + g1 - 0.6, top + LIP, 'JUMP ON TO OPEN DECK', 3.7);
+      put(uA, s0 + g1 + 1.4, top);
+    } else say(put(uA, s0 + g1, top), undefined, ['ramp', 'DOWN INTO SHIP', 16, run]);
+    over(s0 + (crest ? g1 + 28 : g1 + 4), s1 - 14);
     // (On the other half of it lorries wait.)
     row(-s, s0 + 4, s1 - 60, top, true);
     row(-s, s0 + 4, s1 - 60, top, false);
-  } else drive(s, s0 + cN + 2, s1 - 14, top);
-  // Off the open deck by the long bridge, down on to the pier.
-  say(put(uA, s1, top), ['ramp', 'LONG RAMP DOWN TO QUAY', 14, down], undefined);
-  ramp(uA - half, s1, uA + half, s1 + down, top, 0);
-  for (const q of [-1, 1]) {
-    line3(L, uA + q * (half - 0.2), v(s1), v(s1 + down), top, 0);
-    L.wall([[uA + q * half, v(s1 + down * 0.72)], [uA + q * half, v(s1 + down)]], [top * 0.24, 0], [0, 0]);
+  } else over(s0 + cN + 2, s1 - 14);
+  if (crash) {
+    // Nets where that lip throws a car.
+    const q = decks === 2 ? -s : s;
+    for (const o of [CASE - 0.12, rim]) good('safetynet', uc + q * o, s0 + (crash[0] + crash[1]) / 2, 0.16, 3.6, crash[1] - crash[0] - 4, top, true);
+    L.drops.push(L.rect(uc + q * CASE - (q < 0 ? 12 : 0), Math.min(v(s0 + crash[0]), v(s0 + crash[1])), uc + q * CASE + (q > 0 ? 12 : 0), Math.max(v(s0 + crash[0]), v(s0 + crash[1]))));
   }
-  say(put(uA, s1 + down, 0), undefined, ['ramp', cargo ? 'LONG RAMP UP TO CARGO SHIP' : 'LONG RAMP UP TO FERRY', 24, down]);
+  // Off the open deck: level over the bow, then by the long ramp down on to the pier.
+  say(put(uA, s1, top), up ? ['ramp', offHigh ? 'LONG RAMP DOWN' : 'LONG RAMP DOWN TO QUAY', 10, down] : undefined, undefined);
+  deck(uA - half, s1, uA + half, b1, top, -1);
+  for (const q of [-1, 1]) line('rail', [[uA + q * (half - 0.2), s1], [uA + q * (half - 0.2), b1]], top);
+  put(uA, b1, top);
+  const foot = b1 + down;
+  const low = offHigh ? OFF - 0.2 : 0;
+  ramp(uA - half, b1, uA + half, foot, top, low);
+  for (const q of [-1, 1]) {
+    line3(L, uA + q * (half - 0.2), v(b1), v(foot), top, low);
+    if (!offHigh) L.wall([[uA + q * half, v(b1 + down * 0.72)], [uA + q * half, v(foot)]], [top * 0.24, 0], [0, 0]);
+  }
+  if (offHigh) {
+    put(uA, foot, low);
+    slant(uA - half, uA + half, foot, lipHigh, low, OFF, [[0, 0], [0.35, 0], [1, 1]], -1);
+    for (const q of [-1, 1]) line('rail', [[uA + q * (half - 0.2), foot], [uA + q * (half - 0.2), lipHigh - 1.4]], [low, OFF]);
+    endOf(lipHigh, -1);
+    lipAt(uA, lipHigh - 0.6, OFF, 'JUMP OFF SHIP ON TO PIER', 3.7);
+    put(uA, lipHigh + 1.4, 0);
+  } else say(put(uA, foot, 0), undefined, ['ramp', cargo ? 'LONG RAMP UP TO CARGO SHIP' : 'LONG RAMP UP TO FERRY', 24, down]);
   put(uA, e, 0, R, 4.2);
   put(uHigh, e, 0, R, 4.4);
   put(uHigh, V - 1, 0, 14, 4.6);
@@ -287,6 +516,10 @@ function liner(F: Front, decks: 2 | 3): boolean {
     const c = up ? q.call : q.back;
     if (c) L.call(...c);
     L.to(q.u, v(q.w), q.r, { hw: q.hw, up: q.y });
+    if (q.lip) {
+      L.calls.push({ at: L.pts.length - 1, before: 26, kind: 'jump', text: `${q.lip}, KEEP STRAIGHT`, length: 24 });
+      L.jumps.push(L.pts.length - 1);
+    }
   }
 
   // ---- its hull
@@ -300,9 +533,11 @@ function liner(F: Front, decks: 2 | 3): boolean {
     if (side && q < 0) {
       piece(0, ts - half - 0.6, 'shipside');
       piece(ts - half - 0.6, ts + half + 0.6, 'shipdoor');
-      for (let i = 0; i < n - 1; i++) piece(ts + half + 0.6 + ((long - ts - half - 0.6) * i) / (n - 1), ts + half + 0.6 + ((long - ts - half - 0.6) * (i + 1)) / (n - 1), i === (n >> 1) - 1 ? 'shipname' : 'shipside');
-    } else for (let i = 0; i < n; i++) piece((long * i) / n, (long * (i + 1)) / n, i === n >> 1 ? 'shipname' : 'shipside');
+      for (let i = 0; i < n - 1; i++) piece(ts + half + 0.6 + ((long - ts - half - 0.6) * i) / (n - 1), ts + half + 0.6 + ((long - ts - half - 0.6) * (i + 1)) / (n - 1), i === (n >> 1) - 1 ? 'shipname' : i && i < n - 3 && !cargo ? 'shipopen' : 'shipside');
+    } else for (let i = 0; i < n; i++) piece((long * i) / n, (long * (i + 1)) / n, i === n >> 1 ? 'shipname' : i && i < n - 2 && !cargo ? 'shipopen' : 'shipside');
   }
+  good('shiptrim', uc, (s0 + s1) / 2, B, top, long);
+  own();
   // (`d` tells on which side of its own frame the door is: 1 closed, 2 at +x, 3 at -x.)
   const left = (up ? -1 : 1) * L.s;
   good('shipstern', uc, s0 + 0.5, B, top, side ? 1 : s * left > 0 ? 2 : 3);
@@ -311,7 +546,7 @@ function liner(F: Front, decks: 2 | 3): boolean {
   own();
 
   // ---- the quay beside it
-  for (const w of [a + 9.5, e - 9]) line('chain', [[-F.I + 0.6, w], [W - 0.8, w]]);
+  for (const w of [(offLow ? p1 : a + 9.5), offHigh ? lipHigh - 4 : e - 9]) line('chain', [[-F.I + 0.6, w], [W - 0.8, w]]);
   line('concrete', [[-F.I + 0.6, a - 9], [uLow - 7.5, a - 9]]);
   line('concrete', [[-F.I + 0.6, e + 9], [uHigh - 7.5, e + 9]]);
   if (a > 22) line('concrete', [[uLow + 7.5, 4], [W - 0.6, 4]]);
@@ -331,12 +566,12 @@ function liner(F: Front, decks: 2 | 3): boolean {
 }
 
 export const LINER_SPACES: Record<string, HarborSpace> = {
-  linerTwo: { len: 720, W: 46, I: 14, put: (F) => liner(F, 2) },
-  linerThree: { len: 860, W: 46, I: 14, put: (F) => liner(F, 3) },
+  linerTwo: { len: 760, W: 46, I: 14, put: (F) => liner(F, 2) },
+  linerThree: { len: 900, W: 46, I: 14, put: (F) => liner(F, 3) },
 };
 
 /** Which ship a ferry port has: the large ones where there is way enough for them. */
 export const shipFor = (r: () => number, len: number): string => {
   const q = r();
-  return len < 860 || q < 0.2 ? 'aboard' : len < 1020 || q < 0.5 ? 'linerTwo' : 'linerThree';
+  return len < 880 || q < 0.18 ? 'aboard' : len < 1040 || q < 0.62 ? 'linerTwo' : 'linerThree';
 };

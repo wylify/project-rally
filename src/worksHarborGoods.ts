@@ -18,6 +18,21 @@ export const CASE = 4.4;
 export const LANE = 7;
 /** Room under a ship's upper works where the way goes through beneath them. */
 export const UNDER = 5.7;
+/** How far the stern reaches out behind the decks: with the way in through it, and closed. */
+export const AFT = 4.4;
+export const STERN = 7.8;
+/** How high the planks lie over what is leapt across. */
+export const ROOFS = 1.52;
+/** Ramps that throw a car up, as `EASE` in worksLay.ts: from one deck over the edge of the next, and one set up on a deck. */
+export const LEAP: [number, number][] = [[0, 0], [0.1, 0.035], [0.22, 0.14], [1, 1]];
+export const KICK: [number, number][] = [[0, 0], [0.3, 0.16], [1, 1]];
+/** Share of the height at `t` of the way up such a slope. */
+export function profile(how: readonly [number, number][], t: number): number {
+  let i = 0;
+  while (i < how.length - 2 && t > how[i + 1][0]) i++;
+  const [a, b] = [how[i], how[i + 1]];
+  return a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0]);
+}
 
 type Sized = { k: string; w: number; h: number; d: number };
 
@@ -45,13 +60,14 @@ const PARTS: Record<string, (g: Sized) => SolidPart[]> = {
     { u: 0, v: g.d / 2 - 6, hw: g.w * 0.36, hd: 4, y0: 0, y1: g.h },
   ],
   // The upper works of a ship: on its sides and its casing, the way through beneath.
-  shiptower: (g) => [-1, 0, 1].map((q) => ({ u: q * (g.w / 2 - 0.5), v: 0, hw: q ? 0.5 : CASE, hd: g.d / 2, y0: 0, y1: UNDER + g.h })),
+  // (No wider than the rails that run on past it: nobody catches a corner.)
+  shiptower: (g) => [-1, 0, 1].map((q) => ({ u: q * (g.w / 2 - 0.3), v: 0, hw: q ? 0.3 : CASE - 0.18, hd: g.d / 2, y0: 0, y1: UNDER + g.h })),
 };
 
 export const harborSolids = (g: Sized): SolidPart[] | null => PARTS[g.k]?.(g) ?? null;
 
 /** Lying low, but seen from afar all the same. */
-export const FAR_GOODS = new Set(['boxes', 'barge', 'craneway', 'dockgate', 'ferry', 'ferryin', 'dinghy', 'shipdeck', 'shiphead', 'shipramp', 'shiptop', 'holddeck', 'cargotop', 'shipside', 'shipname', 'shipdoor', 'shipstern', 'shipbow', 'hatch']);
+export const FAR_GOODS = new Set(['boxes', 'barge', 'craneway', 'dockgate', 'ferry', 'ferryin', 'dinghy', 'shipdeck', 'shiphead', 'shipramp', 'shiprise', 'shiptop', 'holddeck', 'cargotop', 'shipleap', 'kicker', 'liftwell', 'overcars', 'overcargo', 'offramp', 'shipside', 'shipopen', 'shiptrim', 'shipname', 'shipdoor', 'shipstern', 'shipbow', 'hatch']);
 
 /** Pools of light under it at night: u, v, how wide (m), how bright. */
 export function floodOf(g: Sized): [number, number, number, number][] {
