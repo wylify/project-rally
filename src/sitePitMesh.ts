@@ -58,17 +58,19 @@ export function pitLook(s: SitePlan, b: Biome): PitLook {
 
 /** The ponds' water. */
 export function addPits(root: THREE.Object3D, stage: Stage): void {
-  for (const s of stage.sites) {
-    if (!s.pit) continue;
-    for (const p of s.pit.ponds) {
-      const g = new THREE.CircleGeometry(p.r * 1.25, 28).rotateX(-Math.PI / 2);
-      const c = pitLook(s, stage.biome).water;
-      const n = g.getAttribute('position').count;
-      g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: n }, () => [c.r, c.g, c.b]).flat(), 3));
-      const m = new THREE.Mesh(g, retroMaterial({ water: true, gloss: stage.biome.water?.ice ? 0.15 : 0.9 }));
-      m.position.set(p.x, s.y + p.y, p.z);
-      root.add(m);
-    }
+  for (const s of stage.sites) addPonds(root, s, stage.biome);
+}
+
+/** ...of one works. */
+export function addPonds(root: THREE.Object3D, s: SitePlan, b: Biome): void {
+  for (const p of s.pit?.ponds ?? []) {
+    const g = new THREE.CircleGeometry(p.r * 1.25, 28).rotateX(-Math.PI / 2);
+    const c = pitLook(s, b).water;
+    const n = g.getAttribute('position').count;
+    g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: n }, () => [c.r, c.g, c.b]).flat(), 3));
+    const m = new THREE.Mesh(g, retroMaterial({ water: true, gloss: b.water?.ice ? 0.15 : 0.9 }));
+    m.position.set(p.x, s.y + p.y, p.z);
+    root.add(m);
   }
 }
 
