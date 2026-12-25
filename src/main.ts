@@ -60,6 +60,8 @@ import { Precip } from './precip';
 import { WayFollower } from './worksProgress';
 import type { SiteScene } from './siteScene';
 import { HallCover } from './hallCover';
+import { CarLook } from './carLook';
+import { forgetLamps } from './passLights';
 import { Petals } from './petals';
 import { Era2Life } from './era2Life';
 import { RailClank } from './railClank';
@@ -206,7 +208,12 @@ scene.add(dust.points, spray.points, smoke.points, precip.points, debris.root, p
 const mudSpray = new Dust(0x6a5038);
 const mudFx = new MudFx(mudSpray);
 let mudColor = -1;
-scene.add(mudFx.root);
+/** Rain, dust, shade and passing lamps on the car (carLook.ts). */
+const carLook = new CarLook();
+/** Endless: how much of the full rain or snow falls (it fades across the sectors). */
+let rainShare = 1;
+carLook.setGraphics(settings.graphics);
+scene.add(mudFx.root, carLook.drips.points);
 /** Tyre marks on the ground (tireMarks.ts); off on ULTRA LOW. */
 const tireMarks = new TireMarks();
 scene.add(tireMarks.mesh);
@@ -306,6 +313,7 @@ function repairCar(): void {
   spray.clear();
   // (Serviced: washed as well.)
   mudFx.reset();
+  carLook.reset();
   tireMarks.reset();
   updateDamageHud();
 }
@@ -492,6 +500,7 @@ function applyGraphics(rebuild: boolean): void {
   audio.lowRate = settings.graphics === 'ultra';
   tireMarks.enabled = settings.graphics !== 'ultra';
   petals.setQuality(settings.graphics, input.handheld);
+  carLook.setGraphics(settings.graphics);
   pipeline.verticalRes = renderHeight();
   pipeline.glow = g.glow;
   retroCfg.resolution = renderHeight();
@@ -532,12 +541,12 @@ function pickConditions(b: Biome): Conditions {
 
 /** Removes the current stage or endless run from the scene. */
 function unloadWorld(): void {
+  forgetLamps();
   knock.clear();
   life?.dispose();
   life = null;
   petals.detach();
   era2Life?.dispose();
-  hallCover?.dispose();
   hallCover = null;
   era2Life = null;
   highland?.dispose();
@@ -706,6 +715,7 @@ function updateEndlessLook(): void {
     precip.set(kind, new THREE.Color(look.fog).lerp(new THREE.Color(0xffffff), look.night ? 0.15 : 0.45));
   }
   precip.setAmount(amount);
+  rainShare = amount;
 }
 
 const smoothstep = (a: number, b: number, x: number) => {
@@ -2206,6 +2216,7 @@ function openSavedPage(s: Saved, sel: number | string = 0): void {
 /** Behind every menu: a car parked on a road somewhere, the camera circling it. */
 const backdrop = new MenuBackdrop(renderer, pipeline, (b) => {
   setLook(b);
+  carLook.parked(b);
   retroUniforms.uHead.value = 0;
   retroUniforms.uTail.value = 0;
 });
@@ -4102,7 +4113,7 @@ function frame(now: number): void {
     // No rain or snow under a tunnel roof.
     const roofed = Number.isFinite(stage.ceilingAt?.(chase.camera.position.x, chase.camera.position.z) ?? Infinity);
     const inHall = hallCover ? hallCover.dry(precip, chase.camera.position) : precip.setDry([], 0, 0, 0);
-    hallCover?.light(renderP, dt);
+    if (state !== 'paused') carLook.update(dt, { car, p: renderP, q: renderQ, stage, index: progress, look: world, rain: (endless ? precipKind : world.precip) === 'rain' ? (endless ? rainShare : 1) : 0, hall: hallCover }, mudFx);
     petals.setWeather((endless ? precipKind : world.precip) ?? null);
     petals.update(dt, chase.camera.position, progress, roofed);
     if (roofed && !inHall) {
@@ -4141,6 +4152,7 @@ function frame(now: number): void {
     retroUniforms.uCloudOn.value = 0;
     if (!backdrop.active) document.body.classList.add('scenic');
     syncParkedCar();
+    carLook.idle(dt);
     menuFocus(dt);
     const g = GFX[settings.graphics];
     backdrop.update(dt, { mode: garage.open ? 'garage' : 'home', live: menuSceneLive(), focusX: focus.x, focusY: focus.y, quality: g.density, reach: g.fog, stickX: menuStick().x, stickY: menuStick().y });
@@ -4383,7 +4395,7 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
 let debugView: number[] | null = null;
-(window as unknown as { game: unknown }).game = { load(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }) { loadTrack(spec, fixed); startRun(); }, sites: () => stageGroup?.userData.sites as SiteScene | null, car, input, mudFx, tireMarks, petals, audio, get era2Life() { return era2Life; }, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(i + 4); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, get ghost() { return ghostMesh; }, get splits() { return splits; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, get setPieces() { return setPieces; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
+(window as unknown as { game: unknown }).game = { carLook, load(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }) { loadTrack(spec, fixed); startRun(); }, sites: () => stageGroup?.userData.sites as SiteScene | null, car, input, mudFx, tireMarks, petals, audio, get era2Life() { return era2Life; }, play: (id: string, time?: TimeOfDay, weather?: Weather) => startStage(onRoads(specById(id)), time ? { time, weather: weather ?? 'clear' } : undefined), get view() { return debugView; }, get renderer() { return renderer; }, get scene() { return scene; }, set view(v: number[] | null) { debugView = v; }, warp(i: number) { progress = lastGood = i + 4; resetToRoad(i + 4); }, get raceTime() { return raceTime; }, get progress() { return progress; }, get stage() { return stage; }, get carMesh() { return carMesh; }, get ghost() { return ghostMesh; }, get splits() { return splits; }, damage, pipeline, chase, backdrop, get state() { return state; }, get endless() { return endless; }, get highland() { return highland; }, get setPieces() { return setPieces; }, trail, get trailRun() { return trailRun; }, startTrail: (spec: TrailSpec) => startTrail(spec, () => openMainMenu()), setTire(t: TireId) { tire = t; car.tire = t; }, get tire() { return tire; }, hudLayout, endlessRun(biome: string, season: Season, seed = 1234, lengthKm = 8, biomeKm = settings.endlessBiomeKm) { loadEndless({ ...endlessConfig(seed), biome: applySeason(biomeById(biome), season), lengthKm, time: 'noon', weather: 'clear', changing: false, biomeKm }); startRun(); } };
 
 // Show or hide the INSTALL APP menu item as the browser's install prompt comes and goes.
 onInstallChange(() => {

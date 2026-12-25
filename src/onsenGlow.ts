@@ -8,6 +8,7 @@
 
 import * as THREE from 'three';
 import type { Biome } from './biomes';
+import { passLamp } from './passLights';
 import { retroCommon, retroUniforms } from './retro';
 
 type V3 = [number, number, number];
@@ -165,6 +166,13 @@ export function glowMesh(b: Biome): THREE.Mesh | null {
   const ev = evening(b);
   if (!cards.length || ev < 0.3) return null;
   power.value = ev >= 1 ? 1 : ev * 0.7;
+  // The lamps these pools belong to shine on the car as well: over a pool on the ground, at one on a wall.
+  for (const q of cards) {
+    if (q.kind !== 0 && q.kind !== 2) continue;
+    const [x, y, z] = [0, 1, 2].map((k) => (q.p[0][k] + q.p[1][k] + q.p[2][k] + q.p[3][k]) / 4);
+    const wide = Math.min(6, Math.hypot(q.p[2][0] - q.p[0][0], q.p[2][1] - q.p[0][1], q.p[2][2] - q.p[0][2]) / 2.8);
+    if (wide > 0.7) passLamp(x, y + (q.kind === 2 ? 1.6 + wide * 0.55 : 0), z, q.hex, q.a * power.value * 1.7, 2 + wide * wide * 0.4);
+  }
   const n = cards.length;
   const pos = new Float32Array(n * 12);
   const col = new Float32Array(n * 12);

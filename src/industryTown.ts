@@ -20,6 +20,7 @@ import { LINK_TOP } from './linkEnds';
 import { knockable } from './looseProps';
 import { drawPlotDock, drawPlotSite, plotChimney, plotFurnace, plotSite, terraceHouse } from './industryKit';
 import type { KitPen } from './industryKit';
+import { passLamp } from './passLights';
 import { GB } from './structures';
 import { layoutPlot, linkSupports, toWorld } from './townKit';
 import type { BuildingPart, PlotLayout, PropPart } from './townKit';
@@ -615,6 +616,7 @@ function pole(k: Kit, pl: { x: number; y: number; z: number; i: number; side: 1 
   win.surf = SURF.GLASS;
   win.box(0, 6.5, 1.55, 0.55, 0.12, 0.9, 0xffa23a);
   win.box(0, 6.35, 1.55, 0.3, 0.1, 0.5, 0xffd080);
+  passLamp(pl.x + Math.sin(yaw) * 1.55, pl.y + 6.2, pl.z + Math.cos(yaw) * 1.55, 0xffa23a, 0.9, 12);
 }
 
 /** A pipe rack: bundles of lagged pipes on steel bents, with an expansion loop where they cross. */
@@ -716,7 +718,10 @@ function link(k: Kit, l: Link): void {
       const t = 0.3 + i * 0.08;
       gb.quadW([l.a.x + dx * t - dz / len * 1.1, my(t) - 0.03, l.a.z + dz * t + dx / len * 1.1], [l.a.x + dx * t + dz / len * 1.1, my(t) - 0.03, l.a.z + dz * t - dx / len * 1.1], [l.a.x + dx * (t + 0.04) + dz / len * 1.1, my(t + 0.04) - 0.03, l.a.z + dz * (t + 0.04) - dx / len * 1.1], [l.a.x + dx * (t + 0.04) - dz / len * 1.1, my(t + 0.04) - 0.03, l.a.z + dz * (t + 0.04) + dx / len * 1.1], i % 2 ? 0x22221f : SAFETY);
     }
-    if (k.night) win.box(l.a.x + dx * 0.5, my(0.5) - 0.2, l.a.z + dz * 0.5, 0.5, 0.2, 0.5, 0xffd080);
+    if (k.night) {
+      win.box(l.a.x + dx * 0.5, my(0.5) - 0.2, l.a.z + dz * 0.5, 0.5, 0.2, 0.5, 0xffd080);
+      passLamp(l.a.x + dx * 0.5, my(0.5) - 0.4, l.a.z + dz * 0.5, 0xffd080, 0.9, 12);
+    }
   }
 }
 

@@ -59,7 +59,7 @@ function plan(grip) {
   const st = g.stage;
   const n = st.length;
   const v = (speeds = new Float64Array(n));
-  for (let i = 0; i < n; i++) v[i] = Math.min(48, Math.sqrt((grip * 9.81 * (st.siteOf(i) ? 0.8 : 0.7)) / Math.max(1e-4, st.curvature(i, 5))));
+  for (let i = 0; i < n; i++) v[i] = Math.min(48, Math.sqrt((grip * 9.81 * (st.siteOf?.(i) ? 0.8 : 0.7)) / Math.max(1e-4, st.curvature(i, 5))));
   for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * 5 * Math.min(1, grip)));
 }
 /** What a careful driver does now. */

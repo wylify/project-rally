@@ -1266,12 +1266,12 @@ export class CarModel {
     // Out from under the bonnet, the vents behind the seats, or the tail's grille.
     const smokeZ = spec.engine === 'rear' ? ext.zMin + 0.3 : spec.engine === 'mid' ? -0.95 : 1.6;
     this.smokeVent.set(0, spec.engine ? section(spec, smokeZ).deck + 0.05 : 0.35, smokeZ);
-    // Matte paint: lit by sun and sky, no environment reflection, a faint broad sheen.
+    // Satin paint: a soft likeness of sky and ground on it, sharp only when wet (carSkin.ts).
     this.number = spec.number;
     this.paint = carTexture(spec, ext);
-    const mat = retroMaterial({ map: this.paint, texGain: 1, spec: 0.12, gloss: 24, mud: true });
+    const mat = retroMaterial({ map: this.paint, texGain: 1, spec: 0.12, gloss: 24, car: 'paint' });
     // Nearly opaque smoked glass: the crew are only a hint behind it.
-    const glassMat = retroMaterial({ map: glassTexture(), texGain: 1, opacity: 0.9, reflect: 0.12, spec: 0.3, gloss: 70 });
+    const glassMat = retroMaterial({ map: glassTexture(), texGain: 1, opacity: 0.9, car: 'glass' });
 
     const meshers = new Map<PartName, Mesher>();
     const glassers = new Map<PartName, Mesher>();
@@ -1326,7 +1326,7 @@ export class CarModel {
     if (low) {
       const m = new Mesher(BLANK);
       buildFlatUnderside(m, ext);
-      attach('under', m, retroMaterial({ map: flatUndersideTexture(spec, ext), texGain: 1, spec: 0.06, gloss: 16 }), 0.6);
+      attach('under', m, retroMaterial({ map: flatUndersideTexture(spec, ext), texGain: 1, spec: 0.06, gloss: 16, car: 'under' }), 0.6);
     } else buildUnderside(ctx.get('under'), spec, ext);
     const both = (outline: P2[]) => [outline, outline.map(([x, y]): P2 => [-x, y]).reverse()];
     decals(ctx.get('lensF'), ctx, spec.face.head.flatMap(both), 1, surface);
@@ -1390,7 +1390,7 @@ export class CarModel {
     // Wheels: one geometry, turned round for the right-hand side.
     const left = wheelGeometry(spec, low);
     const right = left.clone().rotateY(Math.PI);
-    const wheelMat = retroMaterial({ spec: 0.14, gloss: 30, mud: true });
+    const wheelMat = retroMaterial({ spec: 0.14, gloss: 30, car: 'metal' });
     for (let i = 0; i < 4; i++) {
       const g = new THREE.Group();
       g.add(new THREE.Mesh(i % 2 ? right : left, wheelMat));

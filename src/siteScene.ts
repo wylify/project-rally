@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import type { SmokeSource } from './industryParts';
 import { stream } from './noise';
+import { passLamp } from './passLights';
 import { PIC, letterRect } from './siteArt';
 import { GOODS, slabStack } from './siteGoods';
 import type { Draw } from './siteInside';
@@ -316,6 +317,7 @@ class Drawer {
   }
 
   private pool(x: number, y: number, z: number, r: number, k: number): void {
+    if (this.env.night || this.env.dull) passLamp(x, y + 3 + r * 0.35, z, 0xffb45a, (this.env.night ? 0.8 : 0.15) * Math.min(1, k), 6 + r);
     // (Laid on in layers: each multiplies the dark ground.)
     if (this.env.night) this.lamps.push({ x, y, z, r, c: [0.95 * k, 0.68 * k, 0.34 * k] });
     else if (this.env.dull) this.lamps.push({ x, y, z, r: r * 0.8, c: [0.1 * k, 0.075 * k, 0.045 * k] });

@@ -9,6 +9,8 @@
 
 import * as THREE from 'three';
 import { ATLAS_CELLS, ATLAS_INSET, ATLAS_SPAN } from './atlas';
+import { carCoat, carDefines, carHead, carMaterial, carShine, carUniforms, carVertex, carVertexHead } from './carSkin';
+import type { CarPart } from './carSkin';
 
 export const retroUniforms = {
   uSnapRes: { value: new THREE.Vector2(320, 240) },
@@ -155,6 +157,7 @@ const vertex = /* glsl */ `
   varying vec3 vNormal;
   varying vec3 vWorld;
   varying vec3 vUvw;
+  ${carVertexHead}
   #ifdef SITE
     // Factory halls (siteKit.ts): the light worked out for this corner when it stands indoors, x under 0 outdoors.
     attribute vec3 aLight;
@@ -190,7 +193,7 @@ const vertex = /* glsl */ `
       n = mat3(instanceMatrix) * n;
     #endif
     vec4 world = modelMatrix * local;
-    #ifdef WIND
+${carVertex}    #ifdef WIND
       #ifdef CARDS
         float h = max(position.y * aDim.y, 0.0);
         float sway = uWind * aDim.z;
@@ -451,7 +454,6 @@ const fragment = /* glsl */ `
     uniform float uMud;
     uniform vec4 uMudY; // the plane under the car: its up and height
     uniform vec3 uMudCol;
-    uniform vec3 uIndoor; // the light where it is, against that under the open sky
     varying vec3 vMudAt;
   #endif
   varying vec3 vColor;
@@ -483,8 +485,12 @@ const fragment = /* glsl */ `
   #if defined(ROAD_EDGE) || defined(TERRAIN) || defined(MUD) || defined(YARD) || defined(GROUND)
     ${roadRim}
   #endif
+  ${carHead}
   void main() {
     vec3 base = vColor;
+    #ifdef CARQ
+      float carDull = 0.0;
+    #endif
     vec2 uv = vUvw.xy / vUvw.z;
     #ifdef ROAD_EDGE
       // The road doesn't stop on a line: its loose edge is eaten away in
@@ -593,15 +599,19 @@ const fragment = /* glsl */ `
     #ifdef MUD
       // Mud thrown up from the wheels: up the sides from the bottom, the
       // higher the more there is, in blotches fixed to the body.
+      #if !defined(CARQ) || CARK != 1
       if (uMud > 0.002) {
         float blot = rnoise(vMudAt.xz * 7.0 + vMudAt.y * 4.0) * 0.6 + rnoise(vMudAt.zy * 19.0 + 3.1) * 0.4;
         float reach = 0.22 + 0.9 * uMud;
         float k = (1.0 - smoothstep(reach * 0.3, reach, dot(vWorld, uMudY.xyz) - uMudY.w + (blot - 0.5) * 0.45)) * smoothstep(0.0, 0.3, uMud);
         base = mix(base, uMudCol * (0.7 + 0.45 * blot), k * 0.92);
+        #ifdef CARQ
+          carDull = k;
+        #endif
       }
-      base *= uIndoor;
+      #endif
     #endif
-    #ifdef ROAD_EDGE
+${carCoat}    #ifdef ROAD_EDGE
       // Loose, shadowed stones along the broken edge.
       base *= 1.0 - rim * 0.18;
     #endif
@@ -669,6 +679,9 @@ const fragment = /* glsl */ `
         vec3 c = base;
       #else
         vec3 light = hemi + uSunColor * diff;
+        #ifdef CARQ
+          light = hemi * uCarOpen.y + uSunColor * (diff * uCarOpen.x) + carBox(N);
+        #endif
         #ifdef SITE
           if (vLight.x > -0.5) light = vLight;
         #endif
@@ -707,6 +720,7 @@ const fragment = /* glsl */ `
           c += base * tint * (uStreet.x * exp(-max(vWorld.y - uStreet.y, 0.0) / uStreet.z));
         #endif
       #endif
+${carShine}
       #ifdef REFLECT
         vec3 R = reflect(V, N);
         float fres = 0.06 + 0.94 * pow(1.0 - max(dot(-V, N), 0.0), 4.0);
@@ -756,6 +770,9 @@ const fragment = /* glsl */ `
     #ifndef NOFOG
       c = mix(c, fogColorFor(V), fogAmount(dist, vWorld.y));
       c = cloudOver(c, vWorld, dist);
+    #endif
+    #if defined(CARQ) && CARK == 1
+      alpha = mix(alpha, 1.0, F);
     #endif
     gl_FragColor = vec4(c, alpha);
   }
@@ -818,8 +835,9 @@ export interface RetroOptions {
   /** Dirt laid over the colour (the trail bug): geometry carries `aGrime`, the
    *  texture's alpha is how much dirt. */
   grime?: THREE.Texture;
-  /** Mud thrown up over it (the player's car): `mudUniforms`. */
-  mud?: boolean;
+  /** Part of the player's car: takes mud (`mudUniforms`), water, dust and the lights it passes (carSkin.ts). `reflect` is then
+   *  how strongly it mirrors against satin paint (1), `spec` and `gloss` the sun on it when dry. */
+  car?: CarPart;
 }
 
 /** How muddy the player's car is (shared by its materials): 0..1, the height
@@ -828,8 +846,6 @@ export const mudUniforms = {
   uMud: { value: 0 },
   uMudY: { value: new THREE.Vector4(0, 1, 0, -1e4) },
   uMudCol: { value: new THREE.Color(0x4a3a2a) },
-  /** Light on the car against that outdoors (halls are darker). */
-  uIndoor: { value: new THREE.Vector3(1, 1, 1) },
 };
 
 /** Megacity windows: how brightly they are lit (0 by day), and what share has a light on. */
@@ -844,7 +860,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.unlit) defines.UNLIT = '';
   if (opts.worldUv) defines.WORLD_UV = '';
   if (opts.fog === false) defines.NOFOG = '';
-  if (opts.reflect || opts.spec) defines.REFLECT = '';
+  if ((opts.reflect || opts.spec) && !opts.car) defines.REFLECT = '';
   if (opts.lift) defines.LIFT = '';
   if (opts.alphaTest) defines.ALPHATEST = '';
   if (opts.foliage) defines.FOLIAGE = '';
@@ -856,7 +872,10 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.roadEdge) defines.ROAD_EDGE = '';
   if (opts.cards) defines.CARDS = '';
   if (opts.grime) defines.GRIME = '';
-  if (opts.mud) defines.MUD = '';
+  if (opts.car) {
+    defines.MUD = '';
+    carDefines(defines, opts.car);
+  }
   if (opts.retro) defines.RETRO = '';
   if (opts.atlas) {
     defines.ATLAS = '';
@@ -873,7 +892,7 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
   if (opts.street) defines.STREET = '';
   if (opts.side === THREE.DoubleSide) defines.DOUBLE_SIDED = '';
   const opacity = opts.opacity ?? 1;
-  return new THREE.ShaderMaterial({
+  const m = new THREE.ShaderMaterial({
     uniforms: {
       ...retroUniforms,
       uMap: { value: opts.atlas ?? (opts.terrain ? opts.map : (opts.map ?? null)) },
@@ -884,13 +903,13 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
       uUvScale: { value: opts.uvScale ?? 1 },
       uOpacity: { value: opacity },
       uTexGain: { value: opts.texGain ?? 1.6 },
-      uReflect: { value: opts.reflect ?? 0 },
+      uReflect: { value: opts.reflect ?? (opts.car ? 1 : 0) },
       uSpec: { value: opts.spec ?? 0 },
       uGloss: { value: opts.gloss ?? 60 },
       uLift: { value: opts.lift ?? 0 },
       uWind: { value: opts.wind ?? 0 },
       ...(opts.grime ? { uGrime: { value: opts.grime } } : {}),
-      ...(opts.mud ? mudUniforms : {}),
+      ...(opts.car ? { ...mudUniforms, ...carUniforms } : {}),
       ...(opts.city ? { uCityNight: cityNight } : {}),
       ...(opts.site ? { uSiteNight: opts.site.night } : {}),
       ...(opts.ground ? { uFloors: { value: opts.ground.floors }, uGroundState: opts.ground.state } : {}),
@@ -904,6 +923,8 @@ export function retroMaterial(opts: RetroOptions = {}): THREE.ShaderMaterial {
     depthWrite: opacity >= 1,
     side: opts.side ?? THREE.FrontSide,
   });
+  if (opts.car) carMaterial(m);
+  return m;
 }
 
 /** Sky dome: gradient, sun disc and glow, and drifting procedural clouds. */
