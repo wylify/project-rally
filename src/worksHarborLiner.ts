@@ -30,7 +30,7 @@ const GRADE = 0.13;
 const BOW = 23;
 /** How far a ramp's lip stands over the deck it leads to, and the one a car leaves the ship by over the pier. */
 const LIP = 0.36;
-const OFF = 1.55;
+const OFF = 1.4;
 /** Room to come down on the pier and to brake for the corner there (m). */
 const LAND = 46;
 /** How far below the deck the cargo lift has stopped. */
@@ -365,7 +365,7 @@ function liner(F: Front, decks: 2 | 3): boolean {
     const list = [...leaps].sort((p, q) => p.w0 - q.w0);
     let at = w0;
     for (const q of list) {
-      const [lo, hi] = [Math.min(q.w0, q.w1), Math.max(q.w0, q.w1)];
+      const [lo, hi] = [s0 + Math.min(q.w0, q.w1), s0 + Math.max(q.w0, q.w1)];
       drive(s, at, lo - (d > 0 ? 9 : 24), top);
       jump(q);
       at = hi + (d > 0 ? 24 : 9);

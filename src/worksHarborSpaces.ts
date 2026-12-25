@@ -3,7 +3,7 @@
 // Each reaches from the front's landward edge (u = -F.I) to the quay (u = F.W)
 // and is `V` m long; the way comes in at (0, 0) and leaves straight on.
 
-import { inland } from './worksHarbor';
+import { inland, offWay } from './worksHarbor';
 import type { Box, Front, HarborPlan, HarborSpace } from './worksHarbor';
 import { BASIN_SPACES } from './worksHarborBasin';
 import { DOCK_SPACES, drydockFront } from './worksHarborDock';
@@ -109,7 +109,10 @@ export function apronThings(F: Front, v0: number, v1: number): void {
   for (let v = v0 + L.n(10, 24); v < v1 - 12; v += L.n(24, 46)) {
     const k = pick(['truck', 'boxtruck', 'straddle', 'boxtruck', 'reach'], L.r());
     const [w, h, d] = k === 'straddle' ? [5, 11.5, 9.4] : k === 'reach' ? [3.4, 4.2, 9] : k === 'truck' ? [2.6, 3.5, 9.4] : [2.6, 3.9, 13];
-    L.good(k, F.W - F.apron + L.n(3.5, 5), v, w, h, d, L.r() < 0.5 ? 0 : Math.PI);
+    const [u, rot] = [F.W - F.apron + L.n(3.5, 5), L.r() < 0.5 ? 0 : Math.PI];
+    // (On a narrow quay the way itself may run there.)
+    const p = L.at(u, v);
+    if (offWay(L, p.x, p.z) > w / 2 + 6) L.good(k, u, v, w, h, d, rot);
   }
 }
 

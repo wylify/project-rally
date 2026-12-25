@@ -254,6 +254,14 @@ export interface HarborTools {
   wayOut(L: Lay, k: WorksKind): boolean;
 }
 
+/** How far a spot lies from the line of the way laid so far (m). */
+export const offWay = (L: Lay, x: number, z: number): number => L.pts.reduce((least, b, i) => {
+  const a = L.pts[Math.max(0, i - 1)];
+  const [p, q] = [b.x - a.x, b.z - a.z];
+  const t = Math.max(0, Math.min(1, ((x - a.x) * p + (z - a.z) * q) / (p * p + q * q || 1)));
+  return Math.min(least, Math.hypot(x - a.x - p * t, z - a.z - q * t));
+}, Infinity);
+
 /** Spaces to go flat out in. */
 const FAST = new Set(['quayRun', 'boxCanyon']);
 /** Spaces that take the way far off its line. */
@@ -346,12 +354,7 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
   // No buffer stands where the way crosses the end of a crane's rail.
   for (const g of L.goods) if (g.k === 'craneway' && g.h > 0.115) {
     const [x, z] = [g.x - (Math.sin(g.rot) * g.d) / 2, g.z - (Math.cos(g.rot) * g.d) / 2];
-    if (L.pts.some((b, i) => {
-      const a = L.pts[Math.max(0, i - 1)];
-      const [p, q] = [b.x - a.x, b.z - a.z];
-      const t = Math.max(0, Math.min(1, ((x - a.x) * p + (z - a.z) * q) / (p * p + q * q || 1)));
-      return Math.hypot(x - a.x - p * t, z - a.z - q * t) < 8.5;
-    })) g.h = 0.11;
+    if (offWay(L, x, z) < 8.5) g.h = 0.11;
   }
   return L;
 }
