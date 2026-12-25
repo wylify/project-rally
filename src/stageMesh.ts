@@ -3,6 +3,7 @@
 // alpha-cut tree cards, grass and flowers that sway, rocks, rally dressing
 // (chevrons, bales, spectators behind tape), gantries and the sky dome.
 
+import { passLamp } from './passLights';
 import { FineMesh, pavingAt, type FineCell } from './stonePaving';
 import { addCut, type CutCell } from './worksCut';
 import { hasLines, RoadLines, type LineRow } from './roadLines';
@@ -2006,6 +2007,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
         const rot = i >= 0 ? Math.atan2(p.x - stage.xs[i], p.z - stage.zs[i]) : p.rot;
         return { x: p.x, z: p.z, y: stage.heightAt(p.x, p.z), rot, s: 1 };
       });
+      if (night) for (const l of list) passLamp(l.x - Math.sin(l.rot) * 1.2, l.y + 4.7, l.z - Math.cos(l.rot) * 1.2, 0xffd890, 0.9);
       const poles = instanced(root, pole, retroMaterial(), list, 300);
       const heads = instanced(root, head, retroMaterial({ unlit: night }), list, 300);
       list.forEach((it, i) => knock.add(root, 'lamp', it, [poles[i], heads[i]]));

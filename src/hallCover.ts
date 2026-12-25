@@ -1,11 +1,10 @@
 // Under the roofs of the industrial lands: where rain and snow do not fall,
-// and how much darker the car is in there than outdoors.
+// and what light there is on the car in there (carLook.ts).
 
 import type * as THREE from 'three';
 import type { DryBox, Precip } from './precip';
-import { mudUniforms } from './retro';
-import { envOf } from './siteKit';
-import type { SiteEnv } from './siteKit';
+import type { PassLamp } from './passLights';
+import { lightProbe } from './siteKit';
 import type { SiteScene } from './siteScene';
 import type { V } from './siteSkin';
 import type { Stage } from './stage';
@@ -13,15 +12,10 @@ import { ROOFED } from './worksInlandShapes';
 import { spansOf } from './worksSpans';
 import { HALL_ROOF, HALL_WALL } from './yards';
 
-/** Light on the car in the plain halls over the road (industryHall.ts), against outdoors. */
-const PLAIN_HALL = 0.6;
-
 export class HallCover {
   private readonly boxes: DryBox[] = [];
-  private readonly env: SiteEnv;
 
   constructor(private readonly stage: Stage, private readonly scene: SiteScene | null) {
-    this.env = envOf(stage.biome);
     for (const s of stage.sites) {
       for (const b of s.buildings) if (b.lane || b.look !== 'ruin') this.boxes.push({ x: b.x, z: b.z, rot: b.rot, hw: b.w / 2 - 0.1, hd: b.d / 2 - 0.1, top: b.y + b.h });
       for (const g of s.goods ?? []) if (ROOFED.has(g.k) || g.k === 'shiptower') this.boxes.push({ x: g.x, z: g.z, rot: g.rot, hw: g.w / 2, hd: g.d / 2, top: g.y + g.h });
@@ -42,29 +36,48 @@ export class HallCover {
     return p.setDry(this.boxes, cam.x, cam.y, cam.z);
   }
 
-  /** Fits the light on the car to where it is, over a few tenths of a second. */
-  light(car: { x: number; y: number; z: number }, dt: number): void {
-    let to: V = [1, 1, 1];
-    const lit = this.scene?.lightAt(car.x, car.y + 0.8, car.z);
-    if (lit) {
-      const p: V = [car.x, car.y + 0.8, car.z];
-      const [a, b, c] = [lit(p, [0, 1, 0]), lit(p, [1, 0, 0]), lit(p, [-1, 0, 0])];
-      const e = this.env;
-      const k = [0, 1, 2].map((q) => (a[q] * 0.5 + (b[q] + c[q]) * 0.25) / (e.ambient[q] + e.sun[q] * 0.55));
-      // Mostly how bright it is, a little of the colour: the car keeps its paint.
-      const mean = (k[0] + k[1] + k[2]) / 3;
-      const least = e.night ? 0.95 : 0.45;
-      to = k.map((q) => Math.min(1.5, Math.max(least, mean + (q - mean) * 0.3))) as V;
-    } else if (this.stage.yards?.halls.length) {
-      const i = this.stage.nearestIndex(car.x, car.z);
-      if (this.stage.yards.halls.some((h) => i >= h.a && i <= h.b)) to = [PLAIN_HALL, PLAIN_HALL, PLAIN_HALL];
-    }
-    const u = mudUniforms.uIndoor.value;
-    const k = 1 - Math.exp(-dt * 7);
-    u.set(u.x + (to[0] - u.x) * k, u.y + (to[1] - u.y) * k, u.z + (to[2] - u.z) * k);
+  /** The light at a spot under a roof or under ground, or null in the open. */
+  indoors(x: number, y: number, z: number): Indoors | null {
+    const lit = this.scene?.lightAt(x, y, z);
+    if (!lit) return null;
+    const p: V = [x, y, z];
+    const heard: NonNullable<(typeof lightProbe)['out']> = [];
+    // The first is asked along the world's x: how the building is turned shows in the normal it passes on.
+    lightProbe.out = heard;
+    const left = lit(p, [1, 0, 0]);
+    lightProbe.out = null;
+    const lamps: PassLamp[] = [];
+    for (const { q, n, A, near } of heard)
+      for (const o of near) {
+        const [dx, dy, dz] = [A[o] - q[0], A[o + 1] - q[1], A[o + 2] - q[2]];
+        // (Shining away from the spot, it is not seen from there.)
+        if ((A[o + 3] || A[o + 4] || A[o + 5]) && dx * A[o + 3] + dy * A[o + 4] + dz * A[o + 5] > 0) continue;
+        lamps.push({ x: x + dx * n[0] + dz * n[2], y: y + dy, z: z - dx * n[2] + dz * n[0], c: [A[o + 6], A[o + 7], A[o + 8]], soft: A[o + 9] });
+      }
+    return { box: [left, lit(p, [-1, 0, 0]), lit(p, [0, 1, 0]), lit(p, [0, -1, 0]), lit(p, [0, 0, 1]), lit(p, [0, 0, -1])], lamps };
   }
 
-  dispose(): void {
-    mudUniforms.uIndoor.value.set(1, 1, 1);
+  /** In one of the plain halls over the road (industryHall.ts), which have no light worked out? */
+  plainHall(x: number, z: number): boolean {
+    if (!this.stage.yards?.halls.length) return false;
+    const i = this.stage.nearestIndex(x, z);
+    return this.stage.yards.halls.some((h) => i >= h.a && i <= h.b);
   }
+
+  /** Under a roof that keeps the rain off (x, z)? */
+  roofed(x: number, y: number, z: number): boolean {
+    for (const b of this.boxes) {
+      const [dx, dz] = [x - b.x, z - b.z];
+      if (Math.abs(dx) + Math.abs(dz) > (b.hw + b.hd) * 1.5 || y > b.top) continue;
+      const [c, s] = [Math.cos(b.rot), Math.sin(b.rot)];
+      if (Math.abs(dx * c - dz * s) < b.hw && Math.abs(dx * s + dz * c) < b.hd) return true;
+    }
+    return false;
+  }
+}
+
+/** Light indoors: on a face looking left, right, up, down, ahead and back in the world, and the lamps and openings near by. */
+export interface Indoors {
+  box: V[];
+  lamps: PassLamp[];
 }

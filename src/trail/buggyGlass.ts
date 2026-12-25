@@ -161,7 +161,7 @@ export class BuggyGlass {
     geo.setAttribute('uv', this.uv);
     geo.setIndex(index);
     geo.boundingSphere = src.boundingSphere?.clone() ?? null;
-    const mat = retroMaterial({ map: glassAtlas(), texGain: 1, reflect: 0.2, spec: 0.35, gloss: 70 });
+    const mat = retroMaterial({ map: glassAtlas(), texGain: 1, car: 'glass' });
     // The same corners as the painted window underneath: draw in front of it.
     mat.polygonOffset = true;
     mat.polygonOffsetFactor = -1;
