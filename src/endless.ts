@@ -3569,7 +3569,8 @@ export class EndlessTrack implements Track {
     // (What is built asks for the ground, at no height in particular: not where the car is.)
     const { level } = this;
     this.level = NaN;
-    this.hurry = deadline - performance.now() > 400 || this.xs.length < progress + ahead + 1600;
+    // (Raw road is not enough: what is ready to drive on may end long before it, at a works.)
+    this.hurry = deadline - performance.now() > 400 || this.xs.length < progress + ahead + 1600 || this.final < progress + ahead + 200;
     this.works.release(this.focus, (w) => this.dropWorks(w));
     const done = this.build(progress, ahead, deadline);
     this.level = level;

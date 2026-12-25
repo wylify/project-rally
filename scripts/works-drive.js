@@ -123,6 +123,13 @@ function late() {
   return out;
 }
 
+/** Lets the page have its turn. (Not a timer: those run once a second while the page is out of sight.) */
+const breath = () => new Promise((r) => {
+  const c = new MessageChannel();
+  c.port1.onmessage = () => (c.port1.close(), r());
+  c.port2.postMessage(0);
+});
+
 /** Drives on to sample `to` (left out: the finish). `each`: called every frame. */
 export async function drive({ to = Infinity, grip = 0.75, dt = 1 / 60, limit = 420, each } = {}) {
   const st = g.stage;
@@ -151,7 +158,7 @@ export async function drive({ to = Infinity, grip = 0.75, dt = 1 / 60, limit = 4
     }
     if (frames % 10 === 0) for (const l of late()) if (tardy.length < 12) tardy.push(`${g.progress}: ${l}`);
     each?.(g.progress);
-    if (frames % 40 === 0) await new Promise((r) => setTimeout(r));
+    if (frames % 40 === 0) await breath();
   }
   g.input.update = own;
   all.sort((a, b) => b - a);

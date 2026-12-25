@@ -17,6 +17,7 @@ const v: Any = new EndlessView(t, 1);
 const from = Number(a), to = Number(b);
 const at = (i: number, ms: number) => v.update(i, t.xs[i], t.zs[i], t.xs[i], t.zs[i], performance.now() + ms);
 // Warm up on the road before.
+at(Math.max(60, from - 1500), 1e9); // (the loading screen)
 for (let i = Math.max(60, from - 1500); i < from; i += 10) at(i, 1e9);
 const steps: Record<string, number[]> = {};
 const wrap = (o: Any, name: string) => {
@@ -64,4 +65,5 @@ const row = (n: string, l: number[]) => console.log(`${n.padEnd(20)} ${String(l.
 console.log(`== ${land} ${seed} ${from}-${to} ${season} (ms)`);
 row('frame', frames);
 for (const [n, l] of Object.entries(steps)) row(n, l);
-
+// (The thread that plans the works would keep this running.)
+Deno.exit(0);

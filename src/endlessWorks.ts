@@ -45,7 +45,7 @@ const GAP = 220;
 const TWO = 3000;
 const THREE = 5400;
 /** Tries at laying one before that place goes without. */
-const TRIES = 14;
+const TRIES = 26;
 /** A works is settled once the road is this far beyond it (m). */
 export const BEYOND = 700;
 /** Road this far behind the car is still asked about by the land and the road's own way (m). */
@@ -299,7 +299,7 @@ export class EndlessWorks {
     if (d.tries % 2 === 0) d.at = start + 35;
     if (HARBOR.has(d.kind) && d.tries === 7) d.kind = 'warehouse';
     // (One that will not fit is another by and by.)
-    else if (d.tries === 6 || d.tries === 10) {
+    else if (d.tries >= 6 && d.tries % 4 === 2) {
       const biome = this.road.biomeAt(d.at).id;
       const k = this.kindFor(SITE_KINDS[biome]?.filter(([q]) => !HARBOR.has(q) && q !== d.kind) ?? [[d.kind, 1]], biome, Math.min(d.len, d.end - d.at), stream(d.seed, 0x6b1 + d.tries)());
       d.len = Math.min(d.len, mostOf(k));
