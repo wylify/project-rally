@@ -62,6 +62,13 @@ Pictures: `docs/megacity-handover/joined/`. Driven whole at night in rain: expre
 (10 over the limit). Known: a route with streets *and* the new expressway has not been built on M1's planner yet (M3 does it first);
 a car can tip over when it clips a jump's side (8 of 96); LOW saves nearly nothing in the streets.
 
+**M3 and M4 merged the same day** (`trial-tokyo` 5.1 km, `trial-peak` 3.6 km). `megacity-check` without faults on all five test stages, the trams keep
+752 m of the avenue, released stages unchanged. Whole drives, graphics card waited for: Tokyo at night most 376k triangles, 217 calls, longest frame 3.7 ms;
+Hong Kong at night in rain 658k, 241 calls, 15.2 ms; at noon 645k, 218 calls, 13.3 ms. Loading: Tokyo 2.0-2.5 s, Hong Kong 3.1-3.3 s (limit 3.2).
+
+Open after them: Hong Kong is slightly over its limits and LOW saves little there; its high road is dark at night with little city in view until the top;
+the avenue's road is dark at night next to Tokyo's; slopes above the road show bare green between trees. Next: the user's drive, then M5.
+
 **Who:** M3 Tokyo stage: the session that built M2. M4 Hong Kong stage: the session that built M1.
 
 ## Decisions (user, 2026-12-22)
