@@ -257,7 +257,7 @@ export function floorSheet(night: boolean): THREE.Texture {
     }
     return out;
   };
-  const roofs = night ? ['#1b1c22', '#202127', '#191b22', '#23221f'] : ['#8d8b86', '#9b9790', '#7b7f83', '#a69c8c', '#86796e', '#757c78', '#b0aca4'];
+  const roofs = night ? ['#1d1e26', '#262833', '#1a1c25', '#2b2823', '#222b33'] : ['#8d8b86', '#9b9790', '#7b7f83', '#a69c8c', '#86796e', '#757c78', '#b0aca4'];
   for (const [z0, z1] of cut(4, S - 4, 44, 78, 11))
     for (const [x0, x1] of cut(4, S - 4, 50, 96, 9)) {
       if (r() < 0.07) {
@@ -278,16 +278,40 @@ export function floorSheet(night: boolean): THREE.Texture {
           if (night && r() < 0.4) (g.fillStyle = r() < 0.7 ? '#e0a850' : '#b8c8e8'), g.fillRect(i + r() * (o - i - 4), e - 3, 3, 2);
         }
     }
-  if (night)
-    for (let i = 0; i < 300; i++) {
-      // Street lamps, on whatever is still street.
-      const [x, y] = [Math.floor(r() * S), Math.floor(r() * S)];
-      if (g.getImageData(x, y, 1, 1).data[2] !== 0x1b) continue;
-      g.fillStyle = 'rgba(255,170,80,0.35)';
-      g.fillRect(x - 3, y - 3, 7, 7);
-      g.fillStyle = '#ffcf90';
-      g.fillRect(x - 1, y - 1, 2, 2);
+  if (night) {
+    // The streets themselves glow: whatever is not a roof, a park or a yard lies in lamp light, warm along most, white along some.
+    const all = g.getImageData(0, 0, S, S);
+    const street = new Uint8Array(S * S);
+    for (let k = 0; k < all.data.length; k += 4) {
+      if (all.data[k] !== 0x15 || all.data[k + 2] !== 0x1b) continue;
+      const [x, y] = [(k / 4) % S, Math.floor(k / 4 / S)];
+      street[k / 4] = 1;
+      const cold = Math.floor(y / 90 + x / 170) % 4 === 0;
+      const q = 0.62 + 0.38 * Math.cos((x + y) * 0.42);
+      const [cr, cg, cb] = cold ? [104, 116, 128] : [150, 92, 40];
+      all.data[k] = 0x15 + cr * q;
+      all.data[k + 1] = 0x16 + cg * q;
+      all.data[k + 2] = 0x1b + cb * q;
     }
+    // Here and there a lit roof: a garden bar, a sports court, a sign laid flat.
+    g.putImageData(all, 0, 0);
+    for (let i = 0; i < 26; i++) {
+      const [x, y] = [Math.floor(r() * (S - 20)), Math.floor(r() * (S - 16))];
+      g.fillStyle = ['#3f7a58', '#2f6a94', '#a8584a', '#c89a48'][i % 4];
+      g.fillRect(x, y, 9 + (i % 3) * 3, 7);
+      g.fillStyle = 'rgba(255,240,200,0.55)';
+      g.fillRect(x + 2, y + 2, 4, 2);
+    }
+    // Lamps along them.
+    for (let y = 3; y < S - 3; y += 6)
+      for (let x = 3 + ((y / 3) % 4) * 3; x < S - 3; x += 13) {
+        if (!street[y * S + x]) continue;
+        g.fillStyle = 'rgba(255,190,110,0.4)';
+        g.fillRect(x - 2, y - 2, 5, 5);
+        g.fillStyle = '#ffe0a8';
+        g.fillRect(x - 1, y - 1, 2, 2);
+      }
+  }
   const t = toTexture(c, true);
   floors.set(night, t);
   return t;

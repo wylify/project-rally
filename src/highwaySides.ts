@@ -6,7 +6,9 @@
 
 import { box, edges, off } from './cityShape';
 import type { CityPlan } from './cityBlocks';
+import { sightTo } from './cityLandmarks';
 import type { CityPart, CityVehicle, Kind, SmallThing } from './cityKit';
+import { onStreet } from './cityStreets';
 import { HighwayDeck, LANE, EDGE, headAt, toWorld, type Dir } from './highway';
 import { clamp, stream } from './noise';
 
@@ -33,6 +35,8 @@ export interface Sides {
   cards: FarCard[];
   vehicles: CityVehicle[];
   police: { x: number; y: number; z: number; rot: number }[];
+  /** A transporter's tractor, unhitched, on the other side of the barrier from its trailer. */
+  tractors: { x: number; y: number; z: number; rot: number }[];
   small: SmallThing[];
   /** Which way the mountain stands, seen down the view stretch (rad, as `Fuji`), or null. */
   mountain: number | null;
@@ -52,23 +56,30 @@ const FAR_TO = 1050;
 
 /** A stage without any streets: ground, and nothing on it yet. */
 export function bareCity(all: CityPlan['box'], y: number, walk: number): CityPlan {
-  return { city: 'tokyo', y, ground: () => y, flat: true, box: all, streets: [], lots: [], sites: [], squares: [], districts: [], sampleAt: () => 0, green: () => 0, shown: null, piers: [], lamps: [], cars: [], barriers: [], kit: null, walk };
+  return { city: 'tokyo', y, ground: () => y, flat: true, floor: true, reach: null, box: all, streets: [], lots: [], sites: [], squares: [], districts: [], sampleAt: () => 0, green: () => 0, shown: null, piers: [], lamps: [], cars: [], barriers: [], kit: null, walk };
 }
 
 /** The barriers themselves, by the car's reckoning, are walls (`RoadWalls`); this is all that stands beyond them. */
-export function planSides(deck: HighwayDeck, seed: number, city: Pick<CityPlan, 'lots' | 'streets'>): Sides {
-  // Among streets (cityBlocks.ts) this only fills what those leave out: the hidden ground, clear of every house and of the road down there.
+export function planSides(deck: HighwayDeck, seed: number, city: Pick<CityPlan, 'lots' | 'streets' | 'sites'>): Sides {
+  // Among streets (cityBlocks.ts) this fills what those leave out, clear of every house and of the road down there.
   const among = city.streets.length > 0;
+  const middles = city.streets.flatMap((s) => { const n = Math.ceil(s.at[s.at.length - 1] / 8); return Array.from({ length: n + 1 }, (_, k) => ({ ...onStreet(s, (s.at[s.at.length - 1] * k) / n), half: s.half + s.walk })); });
   const w = deck.road;
   const taken = (x: number, z: number, R: number): boolean => {
     if (city.lots.some((l) => Math.abs(l.x - x) + Math.abs(l.z - z) < 120 && off(l.pts, x, z) < R)) return true;
+    if (city.sites.some((s) => Math.hypot(s.x - x, s.z - z) < Math.hypot(s.half, s.deep) + R)) return true;
+    if (middles.some((m) => Math.hypot(m.x - x, m.z - z) < m.half + R)) return true;
     for (let i = 0; i < w.xs.length; i += 4) if (!deck.on(i) && Math.hypot(w.xs[i] - x, w.zs[i] - z) < R + 14) return true;
+    return false;
+  };
+  const byStreets = (x: number, z: number): boolean => {
+    if (among) for (let i = 0; i < w.xs.length; i += 10) if (!deck.ownLegs(i) && Math.hypot(w.xs[i] - x, w.zs[i] - z) < 420) return true;
     return false;
   };
   const r = stream(seed, SALT);
   const L = deck.laid;
   const ax = L.axis;
-  const out: Sides = { buildings: [], boards: [], cards: [], vehicles: [], police: [], small: [], mountain: null };
+  const out: Sides = { buildings: [], boards: [], cards: [], vehicles: [], police: [], tractors: [], small: [], mountain: null };
   const spec = L.spec;
   // Seen from here the mountain must stand free: nothing over a low line of sight.
   const eyes: { x: number; z: number }[] = [];
@@ -77,8 +88,9 @@ export function planSides(deck: HighwayDeck, seed: number, city: Pick<CityPlan, 
     out.mountain = headAt(L, at + way * 40) + (way < 0 ? Math.PI : 0) + aside;
     for (let d = 0; d <= over; d += 60) eyes.push(toWorld(L, ax.place(at + way * d, ax.middle(at + way * d, -way as Dir))));
   }
+  const mast = sightTo({ ...w, length: w.xs.length }, city.sites, (i) => deck.on(i));
   const cap = (x: number, z: number, wide: number): number => {
-    let most = Infinity;
+    let most = mast ? mast(x, z, wide) - 5 : Infinity;
     for (const e of eyes) {
       const [dx, dz] = [x - e.x, z - e.z];
       const d = Math.hypot(dx, dz);
@@ -112,10 +124,11 @@ export function planSides(deck: HighwayDeck, seed: number, city: Pick<CityPlan, 
         if (!free) continue;
         const road = deck.deckY + ax.riseAt(at);
         const hidden = !open && deck.solidAt(at) && deck.screened(p.x, p.z, 260);
-        if (among && (!hidden || taken(p.x, p.z, R))) continue;
-        const foot = hidden ? road - FOOT : deck.streetY;
+        if (among && taken(p.x, p.z, R)) continue;
+        // (Seen from the streets as well: then it stands on the ground.)
+        const foot = hidden && !byStreets(p.x, p.z) ? road - FOOT : deck.streetY;
         let h = row.high[0] + f * f * (row.high[1] - row.high[0]) + FOOT;
-        if (!hidden) h += road - FOOT - foot;
+        h += road - FOOT - foot;
         // Where the road looks out: roofs well under its own height near by.
         if (open && n < 2) h = 4.4 + f * (road - foot - 5);
         const top = cap(p.x, p.z, R);
@@ -140,6 +153,7 @@ export function planSides(deck: HighwayDeck, seed: number, city: Pick<CityPlan, 
   // Far off: a field of cards, each facing the road where it comes nearest.
   const near: { x: number; z: number }[] = [];
   for (let s = 0; s < ax.n; s += 40) near.push(toWorld(L, ax.place(s, 0)));
+  if (among) for (let i = 0; i < w.xs.length; i += 40) if (!deck.ownLegs(i)) near.push({ x: w.xs[i], z: w.zs[i] });
   const [x0, x1] = [Math.min(...near.map((p) => p.x)) - FAR_TO, Math.max(...near.map((p) => p.x)) + FAR_TO];
   const [z0, z1] = [Math.min(...near.map((p) => p.z)) - FAR_TO, Math.max(...near.map((p) => p.z)) + FAR_TO];
   for (let gx = x0; gx < x1; gx += 165)
@@ -169,12 +183,21 @@ function parked(deck: HighwayDeck, out: Sides, r: () => number): void {
   const ax = L.axis;
   const road = (s: number, off: number, side: Dir) => ({ ...toWorld(L, ax.place(s, off)), y: deck.deckY + ax.yAt(s, side, off) });
   const used = (s: number, side: Dir, pad: number) => L.marks.some((m, i) => !L.ramp[i] && Math.abs(m - s) < pad && L.offs[i] * side > -4);
-  const roll: CityVehicle['model'][] = ['van', 'cab', 'lightVan', 'minibus', 'pickup', 'cab'];
   let n = 0;
+  const flows = (s: number, side: Dir) => (L.spec.traffic ?? []).some((t) => t.side === side && s > Math.min(t.from, t.to) - 80 && s < Math.max(t.from, t.to) + 80);
+  for (const j of L.spec.jumps ?? []) {
+    const o = -j.side as Dir;
+    const inner = ax.lanes[o < 0 ? 0 : 1][Math.round(j.at)] - 1;
+    if (j.kind !== 'transporter' || used(j.at, o, 45) || (L.spec.traffic ?? []).some((t) => t.side === o && t.lanes.includes(inner) && (j.at - t.from) * (j.at - t.to) < 0)) continue;
+    const way = L.marks[1] > L.marks[0] ? 1 : -1;
+    out.tractors.push({ ...road(j.at + way * 16, o * (ax.gapAt(j.at) + EDGE + 1.5), o), rot: headAt(L, j.at) + (o > 0 ? Math.PI : 0) + 0.06 });
+    n++;
+  }
+  const roll: CityVehicle['model'][] = ['van', 'cab', 'lightVan', 'minibus', 'pickup', 'cab'];
   for (const side of [-1, 1] as const)
     for (let s = 30 + r() * 40; s < ax.n - 20; s += 55 + r() * 95) {
       const [a, b] = [r(), r()];
-      if (used(s, side, 45)) continue;
+      if (used(s, side, 45) || flows(s, side)) continue;
       const lanes = ax.lanes[side < 0 ? 0 : 1][Math.round(s)];
       const off = side * (ax.gapAt(s) + EDGE + (Math.floor(a * lanes) + 0.5) * LANE);
       out.vehicles.push({ ...road(s, off, side), rot: headAt(L, s) + (side > 0 ? Math.PI : 0) + (b < 0.25 ? (a - 0.5) * 1.2 : 0), gx: 0, gz: 0, model: roll[n % roll.length], seed: Math.floor(b * 1e6) });

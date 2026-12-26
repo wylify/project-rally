@@ -11,7 +11,7 @@
 // How to use it: docs/megacity-handover/m1.md.
 
 import type { City } from './cityArt';
-import type { DeckLayer, RoadWalls } from './expressway';
+import type { Elevated, RoadWalls } from './expressway';
 import { clamp, lerp, stream } from './noise';
 import { FRONT, Places, area, box, carve, centre, clip, edges, gap, hull, off, type Pt, type Shape } from './cityShape';
 
@@ -184,7 +184,7 @@ export interface Net {
 
 export interface NetInput {
   road: NetRoad;
-  deck: DeckLayer | null;
+  deck: Elevated | null;
   walls: RoadWalls;
   walk: number;
   districts: District[];
@@ -235,6 +235,11 @@ export function layStreets(input: NetInput): Net {
   // ---- the driven road from wall to wall, and the room the raised road needs
   const parts: [number, number][] = [];
   for (let i = 0; i < n; i++) if (!on(i)) (parts.length && parts[parts.length - 1][1] === i - 1 ? (parts[parts.length - 1][1] = i) : parts.push([i, i]));
+  // (An expressway of both directions takes more room than the way driven over it.)
+  const more = deck?.footprint(0.8 + DECK_CLEAR) ?? null;
+  for (const p of more ?? []) taken.add(p, 'deck');
+  /** Up on the expressway itself: what stands round it is highwaySides.ts's. The city follows the streets and ramps. */
+  const high = (i: number) => !!deck?.ownLegs(i);
   const STEP = 3;
   for (let i = 0; i + 1 < n; i += STEP) {
     const j = Math.min(n - 1, i + STEP);
@@ -244,7 +249,7 @@ export function layStreets(input: NetInput): Net {
       const p = (k: number, s: -1 | 1): Pt => [road.xs[k] - road.dzs[k] * s * w(k, s), road.zs[k] + road.dxs[k] * s * w(k, s)];
       return hull([p(i, -1), p(i, 1), p(j, -1), p(j, 1)]);
     };
-    if (up) taken.add(strip(0.8 + DECK_CLEAR), 'deck');
+    if (up) more || taken.add(strip(0.8 + DECK_CLEAR), 'deck');
     else {
       // (A front may cut the wall line's curve by a hand's breadth; the wall moves to it. Everything else keeps off.)
       taken.add(strip(-0.4), 'own');
@@ -276,11 +281,14 @@ export function layStreets(input: NetInput): Net {
   /** Metres out from the driven street's wall line. */
   const offWall = (x: number, z: number) => {
     const m = nearest(x, z, 40, on);
-    return m.i < 0 ? 1e3 : m.d - Math.max(walls.left[m.i], walls.right[m.i]);
+    // (The wall on its own side: a tram strip makes one side much wider.)
+    return m.i < 0 ? 1e3 : m.d - ((x - road.xs[m.i]) * -road.dzs[m.i] + (z - road.zs[m.i]) * road.dxs[m.i] < 0 ? walls.left : walls.right)[m.i];
   };
   /** Room under the deck at (x, z), or Infinity beside it. */
   const headroom = (x: number, z: number, pad: number): number => {
     let low = Infinity;
+    const all = deck?.over(x, z, 0, 0, pad);
+    if (all) return all.low;
     if (deck)
       for (const e of deck.parts) if (e.at(x, z) && e.hit.d < road.hw[e.hit.i] + pad) low = Math.min(low, road.ys[e.hit.i] - ground(x, z));
     return low;
@@ -325,6 +333,8 @@ export function layStreets(input: NetInput): Net {
         if (grade([x, z], [nx, nz]) > 0.42) break;
         // Not into a ramp or too low a deck.
         if (headroom(nx, nz, w + 3) < 6.4) break;
+        // Behind an expressway's barriers nobody sees a street, and past them highwaySides.ts builds.
+        if (deck?.screened(nx, nz) && nearest(nx, nz, 70, high).i < 0) break;
         // Another stretch of the road?
         const m = offWall(nx, nz);
         const free = Math.min(w + 9, out * 0.42);
@@ -468,6 +478,7 @@ export function layStreets(input: NetInput): Net {
     for (const e of deck.parts)
       for (let i = e.a + 60; i < e.b - 40; i += 52 + Math.floor(own() * 36)) {
         const skew = (own() * 2 - 1) * 26 * RAD;
+        if (high(i)) continue;
         const half = 2.6 + own() * 1.9;
         for (const s of [-1, 1] as const) lay([road.xs[i], road.zs[i]], Math.atan2(-road.dzs[i] * s, road.dxs[i] * s) + skew, 80 + own() * 60, half, 1.8, 'neon', null, own);
       }
@@ -836,7 +847,7 @@ export function layStreets(input: NetInput): Net {
     for (let z = z0 - FILL_REACH; z < z1 + FILL_REACH; z += GRID) {
       const [q0, q1, q2, q3] = [fr(), fr(), fr(), fr()];
       const [cx, cz] = [x + (q0 - 0.5) * 9, z + (q1 - 0.5) * 9];
-      const m = nearest(cx, cz, FILL_REACH, () => false);
+      const m = nearest(cx, cz, FILL_REACH, high);
       if (m.i < 0 || m.d > FILL_REACH) continue;
       const [fx, fz] = [(road.xs[m.i] - cx) / m.d, (road.zs[m.i] - cz) / m.d];
       const old = districts[m.i] === 'old' && !on(m.i) && m.d < 44;

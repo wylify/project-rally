@@ -19,6 +19,8 @@ export interface Screen {
   x1: number;
   z1: number;
   top: number;
+  /** It hangs over the ground: nothing to whoever looks from lower than this. */
+  base?: number;
 }
 
 interface Road {
@@ -31,8 +33,8 @@ interface Road {
   length: number;
 }
 
-/** Marks what is seen (`seen`, `under`, `roof` of the parts); returns where ground shows. */
-export function look(road: Road, parts: CityPart[], up: (i: number) => boolean, box: [number, number, number, number], screens: Screen[] = []): (x: number, z: number) => boolean {
+/** Marks what is seen (`seen`, `under`, `roof` of the parts); returns where ground shows. `farAt`: how far each sample looks. */
+export function look(road: Road, parts: CityPart[], up: (i: number) => boolean, box: [number, number, number, number], screens: Screen[] = [], farAt?: (i: number) => number): (x: number, z: number) => boolean {
   interface Side {
     x: number;
     z: number;
@@ -40,15 +42,16 @@ export function look(road: Road, parts: CityPart[], up: (i: number) => boolean, 
     nz: number;
     half: number;
     top: number;
+    base: number;
     part: CityPart | null;
     f: number;
   }
   const sides: Side[] = [];
-  for (const p of parts) p.faces.forEach((f, k) => sides.push({ x: f.x, z: f.z, nx: f.nx, nz: f.nz, half: f.half, top: p.y + p.h, part: p, f: k }));
+  for (const p of parts) p.faces.forEach((f, k) => sides.push({ x: f.x, z: f.z, nx: f.nx, nz: f.nz, half: f.half, top: p.y + p.h, base: -Infinity, part: p, f: k }));
   for (const s of screens) {
     const l = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
     const [nx, nz] = [-(s.z1 - s.z0) / l, (s.x1 - s.x0) / l];
-    for (const m of [1, -1]) sides.push({ x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2, nx: nx * m, nz: nz * m, half: l / 2, top: s.top, part: null, f: -1 });
+    for (const m of [1, -1]) sides.push({ x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2, nx: nx * m, nz: nz * m, half: l / 2, top: s.top, base: s.base ?? -Infinity, part: null, f: -1 });
   }
   // By place, in squares.
   const S = 60;
@@ -66,19 +69,21 @@ export function look(road: Road, parts: CityPart[], up: (i: number) => boolean, 
   const rz = new Float64Array(RAYS);
   for (let r = 0; r < RAYS; r++) [rx[r], rz[r]] = [Math.sin((r / RAYS) * Math.PI * 2), Math.cos((r / RAYS) * Math.PI * 2)];
   const rays: { d: number; s: Side }[][] = Array.from({ length: RAYS }, () => []);
-  const R = Math.ceil(FAR / S);
   for (let i = 4, k = 0; i < road.length - 2; i += up(i) ? 12 : 8, k++) {
     const o = (k % 2 ? 0.6 : -0.6) * road.hw[i];
     const [ex, ey, ez] = [road.xs[i] - road.dzs[i] * o, road.ys[i] + EYE, road.zs[i] + road.dxs[i] * o];
     for (const l of rays) l.length = 0;
+    const FROM = farAt?.(i) ?? FAR;
+    const R = Math.ceil(FROM / S);
     const [ca, cb] = [Math.floor(ex / S), Math.floor(ez / S)];
     for (let a = -R; a <= R; a++)
       for (let b = -R; b <= R; b++)
         for (const q of cells.get((ca + a + 5000) * 10000 + cb + b + 5000) ?? []) {
           const s = sides[q];
+          if (ey < s.base) continue;
           const [dx, dz] = [s.x - ex, s.z - ez];
           const away = dx * s.nx + dz * s.nz;
-          if (away >= -0.01 || dx * dx + dz * dz > FAR * FAR) continue;
+          if (away >= -0.01 || dx * dx + dz * dz > FROM * FROM) continue;
           const a0 = Math.atan2(dx + s.nz * s.half, dz - s.nx * s.half);
           const a1 = Math.atan2(dx - s.nz * s.half, dz + s.nx * s.half);
           let by = a1 - a0;

@@ -6,6 +6,7 @@
 import { layHighway, wayHalf, type Highway, type LaidHighway } from './highway';
 import { severityOf } from './roadgen';
 import type { PaceNote } from './stage';
+import type { HillWish } from './cityHill';
 import type { District, SiteWish } from './cityStreets';
 import { clamp, lerp, smoothstep } from './noise';
 
@@ -28,6 +29,8 @@ export type RouteStep = {
   highway?: Highway;
   /** The finish line stands at the end of this piece. */
   finish?: boolean;
+  /** Ground kept for a landmark beside this piece: `at` metres into it. */
+  site?: SiteWish | SiteWish[];
   /** The district from here on (cityStreets.ts; else it follows from the road's width). */
   district?: District;
 };
@@ -40,6 +43,8 @@ export interface CityRoute {
   walk: number;
   /** Ground kept beside the road for landmarks (cityStreets.ts). */
   sites?: SiteWish[];
+  /** A mountain over the city and a harbor before it, trams along the avenue (cityHill.ts). */
+  hill?: HillWish;
 }
 
 /** What laying a route gives: the centreline, 1 m apart, and what is where along it. */
@@ -57,6 +62,7 @@ export interface LaidRoute {
   /** The district named for each sample, if any. */
   districts: (District | undefined)[];
   finish: number;
+  sites: SiteWish[];
   /** The structure: foot of the ramp up, its top, start of the ramp down, its foot. Null without one. */
   deck: { a: number; upTo: number; downFrom: number; b: number } | null;
   /** The expressway, and the sample its way begins at. */
@@ -79,6 +85,7 @@ export function layRoute(route: CityRoute): LaidRoute {
   const slope: number[] = [];
   const districts: LaidRoute['districts'] = [];
   let district: District | undefined;
+  const sites: SiteWish[] = [...(route.sites ?? [])];
   const notes: PaceNote[] = [];
   const straights: [number, number][] = [];
   const corners: LaidRoute['corners'] = [];
@@ -101,6 +108,7 @@ export function layRoute(route: CityRoute): LaidRoute {
       downFrom = b = curv.length - 1;
       hw = 5.6;
     }
+    for (const w of s.site ? [s.site].flat() : []) sites.push({ ...w, at: from + w.at });
     if (s.hw) hw = s.hw;
     if (s.walk) walk = s.walk;
     if (s.district) district = s.district;
@@ -116,8 +124,9 @@ export function layRoute(route: CityRoute): LaidRoute {
       // (A turn to the right lowers the heading.)
       for (const c of shape) curv.push((-Math.sign(s.turn) * angle * c) / sum);
       const dir = (s.turn > 0 ? 1 : -1) as -1 | 1;
-      const square = R < 24 && Math.abs(s.turn) >= 75;
-      notes.push({ index: from, dir, severity: square ? 1 : severityOf(R), length: n, ...(square ? { shape: 'square' as const } : {}), ...(n > 170 ? { long: true } : {}) });
+      const round = R < 24 && Math.abs(s.turn) >= 140;
+      const square = R < 24 && Math.abs(s.turn) >= 75 && !round;
+      notes.push({ index: from, dir, severity: square ? 1 : severityOf(R), length: n, ...(square ? { shape: 'square' as const } : round ? { shape: 'hairpin' as const } : {}), ...(n > 170 ? { long: true } : {}) });
       if (R < 24) corners.push({ a: from, b: from + n - 1, dir });
     } else for (let k = 0; k < (s.go ?? 0); k++) curv.push(0);
     const to = curv.length;
@@ -199,7 +208,7 @@ export function layRoute(route: CityRoute): LaidRoute {
     notes.push({ index: downFrom - 40, dir: 1, severity: 0, length: b - downFrom, kind: 'ramp', extra: 'RAMP DOWN, INTO STREETS' });
   }
   notes.sort((p, q) => p.index - q.index);
-  return { xs, zs, heads, hw: w, walk: eased(wantWalk, WIDTH_EASE, 2), rise, shaped, notes, districts, finish: finish < 0 ? n - 60 : finish, deck, highway, straights, corners };
+  return { xs, zs, heads, hw: w, walk: eased(wantWalk, WIDTH_EASE, 2), rise, shaped, notes, districts, sites, finish: finish < 0 ? n - 60 : finish, deck, highway, straights, corners };
 }
 
 /** How far up the structure sample i is, 0 at street level .. 1 on the deck: an S curve with no kink at foot or top. */

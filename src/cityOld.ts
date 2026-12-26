@@ -7,6 +7,7 @@ import { SURF } from './atlas';
 import type { Biome } from './biomes';
 import type { CityPart } from './cityKit';
 import { box, edges, type Shape } from './cityShape';
+import { drawMastFoot, drawScramble, mast } from './cityLandmarks';
 import type { CitySite } from './cityStreets';
 import type { Plot } from './fabric';
 import { stream } from './noise';
@@ -93,7 +94,8 @@ export function drawGarden(k: Kit, p: CityPart, i: number): void {
   for (const f of p.faces) {
     if (!f.seen || f.half < 0.3) continue;
     k.gb.at(f.x - f.nx * 0.55, p.y, f.z - f.nz * 0.55, Math.atan2(f.nx, f.nz));
-    drawOldProp(k, plotOf(p.x, p.y, p.z, 0, i), prop('bukewall', f.half * 2, 0.5, p.h));
+    // (A flank meeting the front at a sharp corner must not come out before it.)
+    drawOldProp(k, plotOf(p.x, p.y, p.z, 0, i), prop('bukewall', f.t === 1 || f.half < 1 ? f.half * 2 : f.half * 2 - 1.3, 0.5, p.h));
   }
 }
 
@@ -136,7 +138,7 @@ function temple(s: CitySite): SitePiece[] {
 }
 
 /** What stands on each kind of landmark ground. A new landmark is a line here and a case in `drawSite`. */
-export const SITES: Record<string, (s: CitySite) => SitePiece[]> = { temple };
+export const SITES: Record<string, (s: CitySite) => SitePiece[]> = { temple, mast };
 
 /** A piece's middle in the world and the way it looks. */
 export function onSite(s: CitySite, p: SitePiece): { x: number; z: number; fx: number; fz: number } {
@@ -150,6 +152,7 @@ export const pieceShape = (s: CitySite, p: SitePiece): Shape => {
 
 export function drawSite(k: Kit, s: CitySite): void {
   const { gb, win } = k;
+  if (s.kind === 'scramble') return drawScramble(gb, win, s);
   // Raked gravel.
   const at = (u: number, o: number): [number, number, number] => [s.x + s.fz * u + s.fx * o, s.y + 0.05, s.z - s.fx * u + s.fz * o];
   gb.surf = SURF.GRAIN;
@@ -161,6 +164,7 @@ export function drawSite(k: Kit, s: CitySite): void {
     win.at(q.x, s.y + 0.06, q.z, rot);
     const plot = plotOf(q.x, s.y, q.z, rot, s.i);
     if (p.what === 'lantern') stoneLantern(gb, win, 0, 0, 0, k.night, 0.95);
+    else if (p.what === 'mastfoot') drawMastFoot(gb, win, s, k.night);
     else if (p.what === 'dobei' || p.what === 'path') drawFixture(k, plot, prop(p.what, p.w, p.d, p.h));
     else if (p.what !== 'tree') drawJapanese(k, { lx: 0, lz: 0, w: p.w, d: p.d, h: p.h, roof: 'hip', seed: s.seed, jp: p.what as BuildingPart['jp'] }, true);
   }
