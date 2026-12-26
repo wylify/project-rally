@@ -709,8 +709,29 @@ function terrace(k: Sink, p: CityPart, r: () => number): void {
     }
     // Weep holes with their stains, and buttresses.
     if (face.role === 'road') for (let u = -h + 2; u < h - 1; u += 4.2 + r()) solid(k, f, u, 0.5, p.lo - 0.4, top - 0.5, 0, 0.07, 0x8e887e, SURF.STONE);
+    if (face.role === 'road' && p.h > 2.4 && h > 2.4) roots(k, f, (r() - 0.5) * (h - 2) * 1.4, p.y + 0.1, top, r);
   }
   lid(k.walls, p.pts, p.h < 0.4 ? top + 0.02 : top, 2, woods ? 0x5a6e3e : 0x6a7a4c, TILE.ROOF);
+}
+
+/** A wall tree's roots: over the coping and down the stones, forking, thinner and thinner. */
+function roots(k: Sink, f: Frame, u: number, lo: number, top: number, r: () => number): void {
+  const g = k.gb;
+  g.surf = SURF.TIMBER;
+  const strand = (u0: number, y0: number, w0: number, way: number, forks: number): void => {
+    let [a, y, w] = [u0, y0, w0];
+    const n = 3 + Math.floor(r() * 2);
+    for (let i = 0; i < n && y > lo + 0.1; i++) {
+      const [b, z, v] = [a + way * (0.25 + r() * 0.5) + (r() - 0.5) * 0.3, Math.max(lo, y - (0.5 + r() * 0.8)), w * 0.74];
+      const hex = [0x6a5a48, 0x5c4e3e, 0x76664f][i % 3];
+      g.quadW(at(f, b - v, z, 0.05), at(f, b + v, z, 0.05), at(f, a + w, y, 0.09), at(f, a - w, y, 0.09), hex);
+      if (forks && i === 0) strand(b, z, v * 0.7, way > 0 ? -0.6 : 0.6, forks - 1);
+      [a, y, w] = [b, z, v];
+    }
+  };
+  for (let i = 0; i < 5; i++) strand(u + (i - 2) * 0.22, top + 0.17, 0.14, (i - 2) * 0.55, i % 2);
+  // Where they come from: the foot of the tree.
+  solid(k, f, u, 1.1, top + 0.1, top + 0.4, -0.7, 0.07, 0x5c4e3e, SURF.TIMBER);
 }
 
 /** The garden wall of a villa along its street, a hedge over it. */
