@@ -1063,7 +1063,9 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   const { nx, nz } = stage;
   const bnx = Math.ceil((nx - 1) / BLOCK);
   const bnz = Math.ceil((nz - 1) / BLOCK);
-  const drawn = (bi: number, bj: number) => bi >= 0 && bj >= 0 && bi < bnx && bj < bnz && road.d[bj * bnx + bi] < nearReach;
+  // (A city that is only an expressway has no land of its own: highwayMesh.ts lays a floor.)
+  const noLand = !!stage.city?.floor;
+  const drawn = (bi: number, bj: number) => !noLand && bi >= 0 && bj >= 0 && bi < bnx && bj < bnz && road.d[bj * bnx + bi] < nearReach;
   // Blocks on the corridor's edge stay at full detail, so the skirt meets them exactly.
   const onEdge = (bi: number, bj: number) => !drawn(bi - 1, bj) || !drawn(bi + 1, bj) || !drawn(bi, bj - 1) || !drawn(bi, bj + 1);
   const steps = new Int8Array(bnx * bnz).fill(-1);
@@ -1310,7 +1312,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   const fz0 = Math.floor((z0 - ext) / FAR_CELL) * FAR_CELL;
   const fnx = Math.ceil((x1 + ext - fx0) / FAR_CELL) + 1;
   const fnz = Math.ceil((z1 + ext - fz0) / FAR_CELL) + 1;
-  {
+  if (!noLand) {
     const hs = new Float32Array(fnx * fnz);
     const inside = new Uint8Array(fnx * fnz);
     for (let j = 0; j < fnz; j++)
@@ -2063,7 +2065,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   // Things that move (windmill sails) are listed for the game loop to turn.
   root.userData.spinners = addLandmarks(root, stage, stage.landmarks);
 
-  addCity(root, stage);
+  addCity(root, stage, quality < 0.7 ? (T.halfTextures() ? 2 : 1) : 0);
   // (Their detail is picked once a frame: main.ts.)
   root.userData.sites = addSites(root, stage);
   if (b.family === 'industrial') (root.userData.terrain as TerrainStream | undefined)?.hideFar(root, b.fogFar * reach * 1.6);

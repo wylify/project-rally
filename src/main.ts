@@ -65,6 +65,8 @@ import { forgetLamps } from './passLights';
 import type { CoveredRoad } from './hallCover';
 import { SITE_KINDS } from './sites';
 import { Petals } from './petals';
+import { hillAir } from './cityHill';
+import { CityLife } from './cityLife';
 import { Era2Life } from './era2Life';
 import { RailClank } from './railClank';
 import { HudLayout } from './hudLayout';
@@ -188,6 +190,8 @@ let highland: Highland | null = null;
 let setPieces: SetPieces[] = [];
 /** Birds, a train and sparks of the era-2 lands (era2Life.ts). */
 let era2Life: Era2Life | null = null;
+/** Trams and street light of a megacity (cityLife.ts). */
+let cityLife: CityLife | null = null;
 const railClank = new RailClank();
 /** Is the car under the roof of a hall or a rock shed (era-2 lands: their sound rings hollow)? */
 function coveredByYard(): boolean {
@@ -549,6 +553,11 @@ function unloadWorld(): void {
   life = null;
   petals.detach();
   era2Life?.dispose();
+  if (cityLife) {
+    scene.remove(cityLife.root);
+    cityLife.dispose();
+    cityLife = null;
+  }
   hallCover = null;
   era2Life = null;
   highland?.dispose();
@@ -745,6 +754,7 @@ function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather 
   carMesh.root.visible = true;
   cond = pre ?? stageConditions(spec, fixed);
   const b = applyConditions(base, cond);
+  if (spec.route?.hill) hillAir(b);
   const st = new Stage(b, spec);
   stage = st;
   stageGroup = stageScene(st);
@@ -780,6 +790,10 @@ function addSetPieces(road: ConstructorParameters<typeof Industry>[0], b: Biome,
   if ((b.family && b.family !== 'megacity') || changing) {
     era2Life = new Era2Life(road, b, seed);
     scene.add(era2Life.root);
+  }
+  if (road instanceof Stage && road.city?.hill) {
+    cityLife = new CityLife(road, stageGroup!);
+    scene.add(cityLife.root);
   }
   petals.attach(road, (setPieces.find((s) => s instanceof Nippon) as Nippon | undefined) ?? null);
 }
@@ -4050,6 +4064,7 @@ function frame(now: number): void {
       if (highland) car.v.multiplyScalar(Math.pow(0.95, highland.update(dt, progress, renderP, car.v, chase.camera.position)));
       for (const s of setPieces) s.update(dt, progress, chase.camera.position);
       era2Life?.update(dt, progress, renderP, chase.camera.position);
+      cityLife?.update(dt, progress, renderP);
       // People get out of the car's way (peopleAside.ts).
       {
         const q = renderQ;

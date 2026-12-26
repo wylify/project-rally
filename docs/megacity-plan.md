@@ -1,10 +1,75 @@
-# Megacity landscapes: plan (v2, 2026-12-22; C0-C2 done, on dev in 0.28.0-alpha14; paused)
+# Megacity landscapes: plan (v3, 2026-12-26; C0-C2 done; v3 below is what is built now)
 
 Two new landscapes sharing one city kit: one inspired by **Tokyo**, one by **Hong Kong**.
 Dense city streets and fast main roads in the same stage. Places are evoked, never copied:
 no real names, logos or exact buildings.
 
 Target release: **0.29.0**. Two short test stages come earlier, in the 0.28 dev version only.
+
+## v3 (user, 2026-12-26)
+
+Where this differs from the older text below, this counts. Work branch: `megacity/works`. The stages stay in the TEST list
+(dev only) until 0.29, so 0.28.0 can ship at any time.
+
+### Decisions
+
+| Question | Decision |
+| --- | --- |
+| Expressway's share of a Tokyo stage | Differs by stage, 25 to 90 %; some stages may be expressway only. Single stretches long: 1.5-4 km |
+| Lanes | 2-4 per direction (about 8-15 m of road), with exits and merging ramps, many of them only for looks |
+| Changing direction | At set, clearly marked places: slanted crossover at speed, wide hairpin into the opposite lanes, loop ramp under the deck. Barrier elsewhere, no shortcuts |
+| Opposite lanes | Beside yours, or for a while a deck of its own |
+| Stunts | Sensible, one or two a stage: car transporter with its ramp down, roadworks, gap in an unfinished deck. Always a lane past, always called |
+| Fuji | A mountain like it far off on clear days, seen down long straights (`nipponFuji.ts` exists) |
+| Tokyo streets | No perfect grid: avenues, small streets, and old quarters as islands of 300-600 m (stone lanes, dark wooden houses, walls, temple, gate, pagoda) with lit towers behind |
+| Corners | Widths of C2 are good (4.5-12.4 m). Fewer square corners: angled junctions, curved avenues, forks, rounded corners |
+| Hong Kong | Like the island's north shore: avenues with double-deck trams, small steep streets, more and more green toward the peak |
+| Trams | Moving on their own track in the middle of avenues, behind low railings; some stand at stops; crossing only on side streets. Rails in the driven road are for looks |
+| Order | Both cities at once |
+
+### Fast because of what is not there
+
+1. **Sound barriers hide the ground.** Between solid barriers (3-5 m) neither streets nor lower storeys are built: buildings beside the deck
+   start at deck height. Streets below are only built at ramps, and at a few open stretches kept for the view.
+2. **Barriers and fronts are the occluders.** Where the road can never see a back row, it is not in the plan at all.
+3. **One strip for both directions.** Lanes, markings, joints and barriers are one mesh with one material per stretch; gantries, lamps, posts instanced.
+4. **Far city as cards:** beyond about 400 m one ring of skyline per stage, lit windows in the texture.
+5. **Trees toward the peak** use the forest's existing trees and distances, no new kind of drawing.
+6. **Moving things** instanced, at most 40 vehicles and 6 trams in view, on fixed paths, no physics unless the car can reach them.
+
+| Limit (HIGH, whole stage, same method as C2) | Expressway | Streets | Peak |
+| --- | --- | --- | --- |
+| Triangles, most | 450k | 700k | 600k |
+| Draw calls, most | 160 | 230 | 200 |
+
+Longest frame of work while driving 8 ms; building a stage 3.2 s at most, alone on this computer. LOW and ULTRA LOW are looked at in every package, not at the end.
+
+### Packages
+
+| Package | Contents | Owns | Needs |
+| --- | --- | --- | --- |
+| **M1** City streets | Streets that are no grid (avenues, bends, forks, angled corners, blocks of any shape), districts by place, old-quarter islands, greener with height | `cityBlocks.ts`, `cityGround.ts`, `cityKit.ts`, `cityHouses.ts`, `cityProps.ts`, new `cityStreets.ts` | - |
+| **M2** Expressway | Both directions, lanes 2-4, barriers, exits and merges, the three ways across, stunts, hidden ground, Fuji; its own test stage | `expressway.ts`, `cityRoute.ts`, new `cityDeck.ts` (out of `cityMesh.ts`) | - |
+| **M3** Tokyo test stage | About 5 km: avenue, small streets, old quarter, ramp, long expressway with a change of direction, back down | Tokyo files | M1, M2 |
+| **M4** Hong Kong test stage | About 4 km: tram avenue, market lanes, terraces, climb into green, viewpoint. Trams | Hong Kong files | M1, M2 |
+| | **User drives both and the expressway test on dev** | | |
+| **M5** Stages from seeds | Routes laid by seed for both cities, expressway share 25-90 % or all; then C4-C7 as below | | the user's drive |
+
+M1 and M2 run side by side, then M3 and M4.
+
+**State 2026-12-26:** M1 and M2 are merged on `megacity/works`, `megacity-check` has no faults on all three test stages, released stages unchanged.
+Pictures: `docs/megacity-handover/joined/`. Driven whole at night in rain: expressway at most 129k triangles, 155 calls; quarter 510k and 240 calls
+(10 over the limit). Known: a route with streets *and* the new expressway has not been built on M1's planner yet (M3 does it first);
+a car can tip over when it clips a jump's side (8 of 96); LOW saves nearly nothing in the streets.
+
+**M3 and M4 merged the same day** (`trial-tokyo` 5.1 km, `trial-peak` 3.6 km). `megacity-check` without faults on all five test stages, the trams keep
+752 m of the avenue, released stages unchanged. Whole drives, graphics card waited for: Tokyo at night most 376k triangles, 217 calls, longest frame 3.7 ms;
+Hong Kong at night in rain 658k, 241 calls, 15.2 ms; at noon 645k, 218 calls, 13.3 ms. Loading: Tokyo 2.0-2.5 s, Hong Kong 3.1-3.3 s (limit 3.2).
+
+Open after them: Hong Kong is slightly over its limits and LOW saves little there; its high road is dark at night with little city in view until the top;
+the avenue's road is dark at night next to Tokyo's; slopes above the road show bare green between trees. Next: the user's drive, then M5.
+
+**Who:** M3 Tokyo stage: the session that built M2. M4 Hong Kong stage: the session that built M1.
 
 ## Decisions (user, 2026-12-22)
 
@@ -148,7 +213,7 @@ C1 is done, so C2 may change the city and road files. C3 starts from C2.
 ## Still open (defaults in brackets)
 
 - Final names of the landscapes (the working names above).
-- Both cities in 0.29.0, or one first (decide after the C3 test).
+- Both cities in 0.29.0 (the user wants both at once).
 - Trail mode in the city (no).
 - Left-hand traffic for the moving cars, as in both cities (yes).
 

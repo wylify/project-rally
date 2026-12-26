@@ -7,6 +7,7 @@
 import type { Obstacle, Track } from '../stage';
 import { eastAsian } from '../biomes';
 import { creekRuns, type StreamHost } from '../nipponStream';
+import { tramNear } from '../cityTram';
 import { people } from '../peopleAside';
 import { noiseBuffer, noiseHit, noiseLoop } from './noiseBank';
 import type { NoiseLoop } from './noiseBank';
@@ -39,9 +40,9 @@ export interface Echo {
 }
 
 /** How far each thing carries, metres (`pass`: room beside the car). */
-export const RANGE = { crowd: 45, church: 140, pass: 2.5, water: 32, geta: 22, onsenBell: 70 };
+export const RANGE = { crowd: 45, church: 140, pass: 2.5, water: 32, geta: 22, onsenBell: 70, tram: 55 };
 /** Peak levels of the onsen street's sounds (of the effects volume, before distance). */
-export const LEVEL = { water: 0.055, geta: 0.045, temple: 0.05 };
+export const LEVEL = { water: 0.055, geta: 0.045, temple: 0.05, tram: 0.075, tramBell: 0.035 };
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 /** 1 up close, falling smoothly to exactly 0 at the edge of the range. */
@@ -100,6 +101,9 @@ export class Trackside {
   private getaTimer = 0;
   private templeTimer = 6;
   private obs: Obstacle[] = [];
+  private tramSource: Source;
+  private tramRumble: NoiseLoop[];
+  private tramBell = 2;
 
   constructor(
     private ctx: BaseAudioContext,
@@ -114,6 +118,9 @@ export class Trackside {
     this.waterSource = new Source(ctx, out);
     this.getaSource = new Source(ctx, out);
     this.templeSource = new Source(ctx, out);
+    // A tram: wheels on old rails, low, and a light grinding over it.
+    this.tramSource = new Source(ctx, out);
+    this.tramRumble = [noiseLoop(ctx, this.air, 'bandpass', 95, 0.9, this.tramSource.input), noiseLoop(ctx, this.air, 'bandpass', 420, 1.6, this.tramSource.input)];
     // Running water: a low rush and a lighter trickle over it.
     this.water = [
       noiseLoop(ctx, this.air, 'bandpass', 700, 0.8, this.waterSource.input),
@@ -128,6 +135,24 @@ export class Trackside {
       [1250, 4, 0.6],
     ])
       noiseHit(this.ctx, this.crowdSource.input, this.air, 'bandpass', hz * (0.9 + Math.random() * 0.2), q, gain * level, 1.2, 0, 0.5);
+  }
+
+  /** A tram's bell: ding, ding. */
+  private ding(gain: number): void {
+    for (const at of [0, 0.24]) {
+      const t = this.ctx.currentTime + at;
+      for (const [hz, level, decay] of [[1570, 1, 0.7], [2360, 0.4, 0.4], [4100, 0.15, 0.2]]) {
+        const o = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        o.frequency.value = hz;
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(gain * level, t + 0.004);
+        g.gain.exponentialRampToValueAtTime(1e-5, t + decay);
+        o.connect(g).connect(this.tramSource.input);
+        o.start(t);
+        o.stop(t + decay);
+      }
+    }
   }
 
   /** A single stroke of a church bell. */
@@ -305,6 +330,20 @@ export class Trackside {
       } else this.getaTimer = 0.5;
     }
 
+    // The nearest tram: as loud as it rolls; its bell, two light strokes, as it comes near and now and then.
+    let tram = 0;
+    if (tramNear.on && tramNear.d < RANGE.tram) {
+      this.tramSource.place(f, tramNear.x, tramNear.z, RANGE.tram);
+      tram = loudnessAt(tramNear.d, RANGE.tram) * clamp01(tramNear.v / 7);
+      this.tramBell -= dt;
+      if (this.tramBell <= 0) {
+        this.tramBell = 7 + Math.random() * 9;
+        this.ding(LEVEL.tramBell * loudnessAt(tramNear.d, RANGE.tram));
+      }
+    } else this.tramBell = Math.min(this.tramBell, 0.6);
+    this.tramRumble[0].set(tram * LEVEL.tram);
+    this.tramRumble[1].set(tram * LEVEL.tram * 0.3);
+
     // In Japan the hall by the road is a temple: its bell is deep and rare, and
     // an onsen street hears it from somewhere up the valley too.
     const temple = eastAsian((f.stage as unknown as { biome: Parameters<typeof eastAsian>[0] }).biome);
@@ -356,5 +395,6 @@ export class Trackside {
   silence(): void {
     for (const m of this.murmur) m.set(0);
     for (const m of this.water) m.set(0);
+    for (const m of this.tramRumble) m.set(0);
   }
 }

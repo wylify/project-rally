@@ -44,9 +44,15 @@ import type { Piece, PlannedCorner, PlannedEvent } from './roadgen';
 import { asianSolids } from './asian';
 import { MudField, mudLandOf, mudSurface, mudWetness, placeMud } from './mud';
 import { deckBank, layRoute, rampShare } from './cityRoute';
+import { HighwayDeck, wayHalf } from './highway';
+import { bareCity, planSides } from './highwaySides';
 import type { CityRoute } from './cityRoute';
-import { cityBox, cityLevel, cityShare, landUnder, planCity, stairRuns } from './cityBlocks';
+import { cityBox, cityLevel, cityShare, landUnder, planCity } from './cityBlocks';
+import { Hill, TRAM, tramShare } from './cityHill';
 import { cameraClear, planKit } from './cityKit';
+import { dressHill } from './cityPeak';
+import { planTrams } from './cityTram';
+import { crowd } from './cityLandmarks';
 import type { CityPlan } from './cityBlocks';
 import { Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
 import type { DeckLayer } from './expressway';
@@ -895,7 +901,7 @@ export class Stage implements Track {
   /** The city round a route stage: streets, buildings, piers (cityBlocks.ts). */
   city: CityPlan | null = null;
   /** The levelled ground the city stands on. */
-  private cityGround: { box: CityPlan['box']; at: (x: number, z: number) => number } | null = null;
+  private cityGround: { box: CityPlan['box']; at: (x: number, z: number) => number; hill?: Hill } | null = null;
 
   /** Builds a route stage: the road as laid, its deck and walls, and the city plan. Nothing else
    *  is placed, and nothing is rolled that another stage rolls. */
@@ -919,7 +925,9 @@ export class Stage implements Track {
     this.splitMarks = this.checkpoints.map(() => 'gantry');
     const y = Math.round(terrainRawFor(this.biome, this.xs[0], this.zs[0]));
     const ground = cityBox(this.xs, this.zs);
-    this.cityGround = { box: ground, at: cityLevel(ground, laid, y) };
+    const flat = cityLevel(ground, laid, y);
+    const hill = route.hill ? new Hill(laid, route.hill, y, route.sites) : null;
+    this.cityGround = hill ? { box: ground, at: (x, z) => hill.over(flat(x, z), x, z), hill } : { box: ground, at: flat };
     const d = laid.deck;
     this.bank = new Float32Array(n);
     for (let i = 0; i < n; i++) {
@@ -927,7 +935,19 @@ export class Stage implements Track {
       this.ys.push(y + laid.rise[i] + route.deck * up);
       if (up > 0) this.bank[i] = deckBank(laid.heads, i) * up;
     }
-    if (d) this.decks = this.express = new Elevated(this, d.a, d.b, d.upTo, d.downFrom);
+    const way = laid.highway;
+    if (way) {
+      const { laid: L, first } = way;
+      for (let k = 0; k < L.marks.length; k++) {
+        this.ys[first + k] += L.lift[k];
+        this.bank[first + k] = L.bank[k];
+        this.hw[first + k] = wayHalf(L.left[k], L.right[k]);
+      }
+      // (The ramps before and after it begin at its own height.)
+      const end = first + L.marks.length - 1;
+      for (let i = 0; i < n; i++) if (d && (i < first || i > end)) this.ys[i] += L.lift[i < first ? 0 : L.lift.length - 1] * rampShare(d, i);
+    }
+    if (d) this.decks = this.express = way ? new HighwayDeck(this, d.a, d.b, d.upTo, d.downFrom, way.laid, way.first, y + route.deck, y) : new Elevated(this, d.a, d.b, d.upTo, d.downFrom);
     // The walls: building fronts along the streets, a little nearer round the corners,
     // the parapets on the structure.
     const edge = new Float32Array(n);
@@ -938,30 +958,66 @@ export class Stage implements Track {
       if (d) out = lerp(out, PARAPET_IN, smoothstep(d.a - 26, d.a, i) * (1 - smoothstep(d.b, d.b + 26, i)));
       edge[i] = this.hw[i] + out;
     }
-    this.walls = new RoadWalls(this, edge, edge.slice(), 6, n - 6);
+    const right = edge.slice();
+    // (While streets and houses are laid the tram strip counts as street.)
+    if (hill) for (let i = 0; i < n; i++) right[i] = lerp(edge[i], this.hw[i] + TRAM.front, tramShare(hill.wish, i).open);
+    this.walls = new RoadWalls(this, edge, right, 6, n - 6);
+    if (way) {
+      this.walls.left.set(way.laid.left, way.first);
+      this.walls.right.set(way.laid.right, way.first);
+    }
     this.buildHeightfield();
     this.computeWater();
-    this.city = planCity(this, laid, this.express, this.walls, route.walk, y, (x, z) => this.groundAt(x, z), this.spec.seed);
+    // (An expressway from start to finish has no streets round it: only what stands beside it.)
+    this.city = way && !laid.straights.length ? bareCity(ground, y, route.walk) : planCity(this, laid, this.express, this.walls, route.walk, y, (x, z) => this.groundAt(x, z), this.spec.seed, this.biome.id === 'harborheights' ? 'hongkong' : 'tokyo', laid.sites, hill);
     this.meshY = landUnder(this.city);
     const plan = this.city;
-    plan.kit = planKit(this, plan, this.biome.id === 'harborheights' ? 'hongkong' : 'tokyo', (s) => stairRuns(plan, s), this.spec.seed);
+    plan.kit = planKit(this, plan, this.spec.seed, this.express?.screens(4.2));
+    if (hill) this.dressCity(plan, hill);
+    if (plan.districts.includes('old')) this.pavedAt = (i) => plan.districts[i] === 'old';
+    for (const t of plan.kit.forest) this.addObstacle({ x: t.x, z: t.z, r: 0.35 * t.s, kind: 'tree', scale: t.s, sp: 'leafy' });
+    for (const s of plan.sites) for (const p of crowd(s)) this.props.push({ kind: 'spectator', ...p });
     this.walls!.clear = cameraClear(this);
+    if (this.express instanceof HighwayDeck) {
+      const sides = (this.express.sides = planSides(this.express, this.spec.seed, plan));
+      plan.kit.small.push(...sides.small);
+      for (const p of this.express.rails()) this.addObstacle({ x: p.x, z: p.z, r: 0.16, kind: 'wall', scale: 1, tx: p.tx, tz: p.tz, y1: p.y, y0: p.y - 2.5 });
+      plan.kit.vehicles.push(...sides.vehicles);
+    }
     // (The walls stop the car first: these are for the camera, and for whatever asks what stands here.)
     for (const l of this.city.lots) {
       if (!l.front) continue;
-      const box: ObstacleBox = { cx: l.x, cz: l.z, ux: 1, uz: 0, hw: l.hx, hd: l.hz };
+      // (A little smaller: fronts stand at small angles to each other, and one ahead must not pull the camera into the next.)
+      const box: ObstacleBox = { cx: l.x, cz: l.z, ux: l.fz, uz: -l.fx, hw: Math.max(0.5, l.hx - 0.4), hd: Math.max(0.5, l.hz - 0.4) };
       for (let u = -l.hx + 4; u < l.hx + 4; u += 8)
-        for (let v = -l.hz + 4; v < l.hz + 4; v += 8) this.addObstacle({ x: l.x + Math.min(u, l.hx), z: l.z + Math.min(v, l.hz), r: 4, kind: 'house', scale: 1, h: l.h, box });
+        for (let v = -l.hz + 4; v < l.hz + 4; v += 8) {
+          const [a, c] = [Math.min(u, l.hx), Math.min(v, l.hz)];
+          this.addObstacle({ x: l.x + l.fz * a + l.fx * c, z: l.z - l.fx * a + l.fz * c, r: 4, kind: 'house', scale: 1, h: l.h, box });
+        }
     }
     // Arrows on the outside of the square corners, against the barrier.
     for (const c of laid.corners) {
       const i = (c.a + c.b) >> 1;
       for (const [k, back] of [[i - 4, c.a], [i, c.a + 3], [i + 4, c.a + 6]]) {
-        const p = this.sideOf(k, -c.dir, edge[k] - 0.6);
+        const p = this.sideOf(k, -c.dir, (c.dir > 0 ? this.walls!.left : this.walls!.right)[k] - 0.6);
         this.props.push({ kind: 'chevron', ...p, rot: Math.atan2(-this.dxs[back], -this.dzs[back]), dir: c.dir, seed: k });
       }
     }
     this.wearRoad();
+  }
+
+  /** A hill city's own things (cityPeak.ts, cityTram.ts): then the car's wall comes in to the tram railing. */
+  private dressCity(plan: CityPlan, hill: Hill): void {
+    const W = this.walls!;
+    plan.front = [W.left.slice(), W.right.slice()];
+    plan.trams = planTrams(this, plan, hill.wish.tram);
+    plan.dress = dressHill(this, plan, plan.front, this.spec.seed);
+    for (let i = 0; i < this.length; i++) W.right[i] = lerp(W.right[i], Math.min(W.right[i], this.hw[i] + TRAM.rail), tramShare(hill.wish, i).rail);
+    for (const t of plan.dress.trees) this.addObstacle({ x: t.x, z: t.z, r: 0.35 * t.s, kind: 'tree', scale: t.s, sp: t.sp });
+    for (const p of plan.dress.people) {
+      this.props.push({ kind: 'spectator', ...p });
+      this.addObstacle({ x: p.x, z: p.z, r: 0.3, kind: 'person', scale: 1 });
+    }
   }
 
   // ---------------------------------------------------------------- sites (sites.ts)
@@ -1262,6 +1318,7 @@ export class Stage implements Track {
 
   /** Background forest density 0..1 (dense patches with clearings; none in fields and villages). */
   forestAt(x: number, z: number): number {
+    if (this.cityGround?.hill) return this.cityGround.hill.wooded(x, z, this.cityGround.at(x, z), cityShare(this.cityGround.box, x, z));
     // (An onsen valley's sides are wooded all along.)
     const own = forestAtFor(this.biome, x, z);
     const f = (this.valley ? Math.max(own, 0.85 * this.valley.wooded(x, z)) : own) * this.belowTreeLine(x, z);
@@ -1493,7 +1550,9 @@ export class Stage implements Track {
   /** Height of the distant landscape: the base terrain plus mountain ranges
    *  that grow with the distance `out` beyond the playable area. */
   farHeight(x: number, z: number, out: number): number {
+    const hill = this.cityGround?.hill;
     const h = farLandFor(this.biome, x, z, out, this.terrainRaw(x, z), this.coast);
+    if (hill) return hill.beyond(h, x, z);
     const t = this.hilltop;
     if (!t) return h;
     // The town's hill has a level top to stand on.
@@ -1536,6 +1595,10 @@ export class Stage implements Track {
 
   // ---------------------------------------------------------------- water
   private computeWater(): void {
+    if (this.biome.family === 'megacity') {
+      this.waterLevel = this.cityGround?.hill?.sea ?? null;
+      return;
+    }
     if (this.coast) {
       this.waterLevel = SEA_LEVEL;
       return;
@@ -2928,6 +2991,7 @@ export class Stage implements Track {
   }
 
   ceilingAt(x: number, z: number): number {
+    if (this.express) return this.express.ceilingAt(x, z, this.level);
     if (this.sites.length) {
       const s = this.siteOn(x, z);
       if (s) return overAt(s, x, z, this.level);
@@ -3467,7 +3531,10 @@ export class Stage implements Track {
   private landRaw(x: number, z: number): number {
     const b = this.biome;
     let h = terrainRawFor(b, x, z);
-    if (this.cityGround) return lerp(h, this.cityGround.at(x, z), cityShare(this.cityGround.box, x, z));
+    if (this.cityGround) {
+      const l = lerp(h, this.cityGround.at(x, z), cityShare(this.cityGround.box, x, z));
+      return this.cityGround.hill?.beyond(l, x, z) ?? l;
+    }
     const sw = this.switchbacks;
     if (sw) {
       // An even slope where the hairpins climb it, the ground higher from there on.
@@ -4052,7 +4119,8 @@ export class Stage implements Track {
           const sw = this.switchbacks;
           // (Not right at the ends, where the road is simply the nearest one.)
           if (sw && n >= sw.a + 25 && n <= sw.b - 25) ry = legHeight(this, sw.legs, x, z, ry);
-          const d = Math.min(this.dist[idx], perp + 0.0);
+          // (A road that ends at a lookout does not go on under the land before it.)
+          const d = this.cityGround?.hill && n === this.length - 1 ? this.dist[idx] : Math.min(this.dist[idx], perp + 0.0);
           this.dist[idx] = d;
           // Banked: the road leans across, its verges following the edges.
           const bk = this.bank[n];
@@ -4063,6 +4131,8 @@ export class Stage implements Track {
           const tk = town ? smoothstep(town[0] - 40, town[0], n) * (1 - smoothstep(town[1], town[1] + 40, n)) : 0;
           const flat = lerp(hw + 2.2, hw + 16, tk);
           let w = smoothstep(flat, STAMP_RADIUS - 4, d);
+          // (High over the city it falls away right behind the railing.)
+          if (this.cityGround?.hill && t < ry && ry - this.cityGround.hill.y > 40) w = smoothstep(hw + 2, hw + 9, d);
           const sk = this.shelfK ? this.shelfK[n] : 0;
           w = shelfBlend(w, d, hw, sk);
           // The road's embankment stops short of the shore, so beaches stay

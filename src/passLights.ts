@@ -30,10 +30,14 @@ export function forgetLamps(): void {
   cells.clear();
 }
 
+/** Lamps that move (trams): whoever moves them keeps them here, places up to date. */
+export const movingLamps: PassLamp[] = [];
+
 /** Those within some 24 to 48 m of (x, z), into `out`. */
 export function lampsNear(x: number, z: number, out: PassLamp[]): PassLamp[] {
   out.length = 0;
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const l of cells.get(keyOf(x + i * CELL, z + j * CELL))?.values() ?? []) out.push(l);
+  for (const l of movingLamps) if (Math.abs(l.x - x) + Math.abs(l.z - z) < 48) out.push(l);
   return out;
 }
 

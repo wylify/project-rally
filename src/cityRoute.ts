@@ -3,8 +3,11 @@
 // Used by the megacity landscapes (docs/megacity-plan.md): streets on level
 // ground with square corners, ramps, and an expressway above it all.
 
+import { layHighway, wayHalf, type Highway, type LaidHighway } from './highway';
 import { severityOf } from './roadgen';
 import type { PaceNote } from './stage';
+import type { HillWish } from './cityHill';
+import type { District, SiteWish } from './cityStreets';
 import { clamp, lerp, smoothstep } from './noise';
 
 /** One piece of the route. `hw`: the road's half width from here on (it eases over). */
@@ -22,8 +25,14 @@ export type RouteStep = {
   rise?: number;
   /** The road climbs onto the deck over this piece, or comes down from it. All between is deck. */
   ramp?: 'up' | 'down';
+  /** An expressway of both directions, driven as it says (highway.ts). Up on the deck: after a ramp up, or from the start. */
+  highway?: Highway;
   /** The finish line stands at the end of this piece. */
   finish?: boolean;
+  /** Ground kept for a landmark beside this piece: `at` metres into it. */
+  site?: SiteWish | SiteWish[];
+  /** The district from here on (cityStreets.ts; else it follows from the road's width). */
+  district?: District;
 };
 
 export interface CityRoute {
@@ -32,6 +41,10 @@ export interface CityRoute {
   deck: number;
   /** Pavement between the road's edge and the building line, street parts (m). */
   walk: number;
+  /** Ground kept beside the road for landmarks (cityStreets.ts). */
+  sites?: SiteWish[];
+  /** A mountain over the city and a harbor before it, trams along the avenue (cityHill.ts). */
+  hill?: HillWish;
 }
 
 /** What laying a route gives: the centreline, 1 m apart, and what is where along it. */
@@ -46,9 +59,14 @@ export interface LaidRoute {
   /** Uses pavements or slopes of its own: the blocks are fitted to the road (cityBlocks.ts). */
   shaped: boolean;
   notes: PaceNote[];
+  /** The district named for each sample, if any. */
+  districts: (District | undefined)[];
   finish: number;
+  sites: SiteWish[];
   /** The structure: foot of the ramp up, its top, start of the ramp down, its foot. Null without one. */
   deck: { a: number; upTo: number; downFrom: number; b: number } | null;
+  /** The expressway, and the sample its way begins at. */
+  highway: { laid: LaidHighway; first: number } | null;
   /** Straight street parts [from, to], for the plots along them. */
   straights: [number, number][];
   /** Square corners: first and last sample. */
@@ -65,6 +83,9 @@ export function layRoute(route: CityRoute): LaidRoute {
   const want: number[] = [];
   const wantWalk: number[] = [];
   const slope: number[] = [];
+  const districts: LaidRoute['districts'] = [];
+  let district: District | undefined;
+  const sites: SiteWish[] = [...(route.sites ?? [])];
   const notes: PaceNote[] = [];
   const straights: [number, number][] = [];
   const corners: LaidRoute['corners'] = [];
@@ -75,10 +96,22 @@ export function layRoute(route: CityRoute): LaidRoute {
   let upTo = -1;
   let downFrom = -1;
   let b = -1;
+  let highway: LaidRoute['highway'] = null;
   for (const s of route.steps) {
     const from = curv.length;
+    if (s.highway) {
+      const laid = layHighway(s.highway);
+      highway = { laid, first: from };
+      for (const c of laid.curv) curv.push(c);
+      for (const q of laid.notes) notes.push({ ...q, index: q.index + from });
+      if (a < 0) a = upTo = from;
+      downFrom = b = curv.length - 1;
+      hw = 5.6;
+    }
+    for (const w of s.site ? [s.site].flat() : []) sites.push({ ...w, at: from + w.at });
     if (s.hw) hw = s.hw;
     if (s.walk) walk = s.walk;
+    if (s.district) district = s.district;
     if (s.turn) {
       const angle = (Math.abs(s.turn) * Math.PI) / 180;
       const R = s.r ?? 12;
@@ -91,19 +124,21 @@ export function layRoute(route: CityRoute): LaidRoute {
       // (A turn to the right lowers the heading.)
       for (const c of shape) curv.push((-Math.sign(s.turn) * angle * c) / sum);
       const dir = (s.turn > 0 ? 1 : -1) as -1 | 1;
-      const square = R < 24 && Math.abs(s.turn) >= 75;
-      notes.push({ index: from, dir, severity: square ? 1 : severityOf(R), length: n, ...(square ? { shape: 'square' as const } : {}), ...(n > 170 ? { long: true } : {}) });
+      const round = R < 24 && Math.abs(s.turn) >= 140;
+      const square = R < 24 && Math.abs(s.turn) >= 75 && !round;
+      notes.push({ index: from, dir, severity: square ? 1 : severityOf(R), length: n, ...(square ? { shape: 'square' as const } : round ? { shape: 'hairpin' as const } : {}), ...(n > 170 ? { long: true } : {}) });
       if (R < 24) corners.push({ a: from, b: from + n - 1, dir });
     } else for (let k = 0; k < (s.go ?? 0); k++) curv.push(0);
     const to = curv.length;
     while (want.length < to) {
       want.push(hw);
       wantWalk.push(walk);
+      districts.push(district);
       slope.push((s.rise ?? 0) / (to - from));
     }
     if (s.ramp === 'up') [a, upTo] = [from, to];
     if (s.ramp === 'down') [downFrom, b] = [from, to];
-    if (!s.turn && !s.ramp && (a < 0 || b >= 0)) straights.push([from, to - 1]);
+    if (!s.turn && !s.ramp && !s.highway && (a < 0 || (b >= 0 && b < from))) straights.push([from, to - 1]);
     if (s.finish) finish = to;
   }
   const n = curv.length;
@@ -121,6 +156,16 @@ export function layRoute(route: CityRoute): LaidRoute {
     x += Math.sin(h);
     z += Math.cos(h);
   }
+  if (highway) {
+    // Its axis lies where the way comes onto it.
+    const { laid, first } = highway;
+    const p = laid.axis.place(laid.marks[0], laid.offs[0]);
+    const own = laid.axis.heads[Math.round(laid.marks[0])] + (laid.spec.way < 0 ? Math.PI : 0);
+    laid.at.turn = heads[first] - own;
+    const [c, q] = [Math.cos(laid.at.turn), Math.sin(laid.at.turn)];
+    laid.at.x = xs[first] - (p.x * c + p.z * q);
+    laid.at.z = zs[first] - (-p.x * q + p.z * c);
+  }
   // Widths ease over: never a step in the road's edge.
   const eased = (list: number[], reach: number, step: number): Float32Array => {
     const out = new Float32Array(n);
@@ -137,6 +182,17 @@ export function layRoute(route: CityRoute): LaidRoute {
     return out;
   };
   const w = eased(want, WIDTH_EASE, 2);
+  if (highway) {
+    // A ramp meets it as wide as the lanes it leads to.
+    const { laid, first } = highway;
+    const last = first + laid.marks.length - 1;
+    const join = 60;
+    for (let k = 1; k <= join; k++) {
+      const f = 0.5 + 0.5 * Math.cos((Math.PI * k) / join);
+      if (first - k >= 0) w[first - k] += (wayHalf(laid.left[0], laid.right[0]) - w[first - k]) * f;
+      if (last + k < n) w[last + k] += (wayHalf(laid.left[last - first], laid.right[last - first]) - w[last + k]) * f;
+    }
+  }
   // Heights: the slopes ease over, then add up (so crests and dips are round).
   const rise = new Float32Array(n);
   if (slope.some((v) => v)) {
@@ -145,16 +201,19 @@ export function layRoute(route: CityRoute): LaidRoute {
   }
   const shaped = route.steps.some((s) => s.walk || s.rise);
   const deck = a >= 0 && b > 0 ? { a, upTo, downFrom, b } : null;
-  if (deck) {
+  if (deck && upTo > a) {
     notes.push({ index: a - 30, dir: 1, severity: 0, length: upTo - a, kind: 'ramp', extra: 'RAMP UP, EXPRESSWAY' });
+  }
+  if (deck && b > downFrom) {
     notes.push({ index: downFrom - 40, dir: 1, severity: 0, length: b - downFrom, kind: 'ramp', extra: 'RAMP DOWN, INTO STREETS' });
   }
   notes.sort((p, q) => p.index - q.index);
-  return { xs, zs, heads, hw: w, walk: eased(wantWalk, WIDTH_EASE, 2), rise, shaped, notes, finish: finish < 0 ? n - 60 : finish, deck, straights, corners };
+  return { xs, zs, heads, hw: w, walk: eased(wantWalk, WIDTH_EASE, 2), rise, shaped, notes, districts, sites, finish: finish < 0 ? n - 60 : finish, deck, highway, straights, corners };
 }
 
 /** How far up the structure sample i is, 0 at street level .. 1 on the deck: an S curve with no kink at foot or top. */
 export function rampShare(d: NonNullable<LaidRoute['deck']>, i: number): number {
+  if (i >= d.upTo && i <= d.downFrom) return 1;
   return i <= d.upTo ? smoothstep(d.a, d.upTo, i) : 1 - smoothstep(d.downFrom, d.b, i);
 }
 
@@ -176,54 +235,55 @@ export function deckBank(heads: ArrayLike<number>, i: number, most = 0.065): num
   return -Math.sign(k) * lerp(0, most, clamp(Math.abs(k) * 200, 0, 1));
 }
 
-/** The city stages being tried out. */
+/**
+ * Expressway only (docs/megacity-handover/m2.md). Up with the marks from 1500 on the left side, through the tunnel and
+ * along the open stretch with the mountain, down the loop at 3290 and back on the other side to 1000, over the
+ * middle to the left side again, round the hairpin at 215 and up the right side to the finish.
+ * (The city's other test routes: cityTrials.ts.)
+ */
 export const EXPRESSWAY_TEST: CityRoute = {
   deck: 10,
   walk: 2.6,
   steps: [
-    { go: 245, hw: 4.3 },
-    { turn: 90, r: 11 },
-    { go: 80 },
-    { turn: -90, r: 11 },
-    { go: 245 },
-    { turn: -90, r: 11 },
-    { go: 35 },
-    { go: 35, hw: 5 },
-    { go: 170, ramp: 'up', hw: 5.6 },
-    { go: 30, hw: 6 },
-    { turn: -60, r: 170, ease: 50 },
-    { turn: 20, r: 260, ease: 40 },
-    { turn: -140, r: 128, ease: 45 },
-    { go: 405 },
-    { go: 170, ramp: 'down', hw: 5.6 },
-    { go: 50, hw: 4.6 },
-    { turn: 90, r: 11 },
-    { go: 75, hw: 4.3 },
-    { turn: -90, r: 11 },
-    { go: 110, finish: true },
-    { go: 110 },
-  ],
-};
-
-/** Harbor Heights: a main road, market lanes barely wider than a bus, then a climb of 24 m through the streets. */
-export const HARBOR_TEST: CityRoute = {
-  deck: 0,
-  walk: 2.6,
-  steps: [
-    { go: 110, hw: 6.2, walk: 3 },
-    { go: 60, hw: 4.3, walk: 2.4 },
-    { turn: 90, r: 11 },
-    { go: 150, hw: 2.4, walk: 1.5 },
-    { turn: -90, r: 11 },
-    { go: 90, hw: 2.25, walk: 1.4 },
-    { turn: 90, r: 11 },
-    { go: 200, hw: 4, walk: 2.2, rise: 13 },
-    { turn: -90, r: 11, rise: 0.4 },
-    { go: 120, hw: 3.4, walk: 1.8, rise: 8.5 },
-    { turn: -90, r: 11 },
-    { go: 130, rise: 6.5, hw: 4.6 },
-    { turn: 90, r: 11 },
-    { go: 140, hw: 5.6, walk: 2.6, rise: -2.4, finish: true },
-    { go: 100 },
+    {
+      highway: {
+        axis: [
+          { turn: 50, r: 130, ease: 50, lanes: [3, 3], sides: ['panel', 'green'] }, // 0
+          { go: 260 }, // 163
+          { turn: -70, r: 190, ease: 60, lanes: [3, 2], sides: ['green', 'panel'] }, // 423
+          { go: 330, lanes: [3, 3] }, // 715
+          { turn: 95, r: 150, ease: 60, sides: ['glass', 'panel'], rise: 2.5 }, // 1045
+          { go: 400, lanes: [3, 4], sides: ['panel', 'glass'], rise: -2.5 }, // 1354
+          { turn: -60, r: 240, ease: 70, roof: true, lanes: [3, 3] }, // 1754
+          { go: 540, lanes: [4, 3], sides: ['open', 'panel'], rise: 3 }, // 2075
+          { turn: 110, r: 135, ease: 60, lanes: [3, 3], split: 9 }, // 2615
+          { turn: -45, r: 200, ease: 50, lanes: [2, 3], sides: ['glass', 'green'], rise: -3 }, // 2934
+          { go: 400, lanes: [3, 3], split: 0, sides: ['panel', 'panel'] }, // 3141
+          { turn: 40, r: 160, ease: 50 }, // 3541
+        ],
+        from: 1500,
+        way: 1,
+        drive: [{ to: 3240 }, { loop: 3240 }, { to: 1010 }, { cross: 1010, over: 160 }, { to: 215 }, { hairpin: 215 }, { to: 840 }],
+        spurs: [
+          { at: 1590, side: -1, kind: 'exit' },
+          { at: 1480, side: 1, kind: 'exit' },
+          { at: 2560, side: 1, kind: 'merge' },
+          { at: 3010, side: -1, kind: 'exit' },
+          { at: 640, side: -1, kind: 'merge' },
+          { at: 420, side: 1, kind: 'exit' },
+        ],
+        jumps: [
+          { at: 2230, side: -1, lane: 0.3, kind: 'transporter' },
+          { at: 1640, side: 1, lane: 2.9, kind: 'works' },
+        ],
+        gantries: [
+          { at: 2440, side: -1, way: 1, sign: 9 },
+          { at: 2360, side: 1, way: -1, sign: 10 },
+          { at: 1240, side: 1, way: -1, sign: 8 },
+          { at: 560, side: 1, way: 1, sign: 11 },
+        ],
+        mountain: { at: 2075, way: 1, over: 480, aside: 0.05 },
+      },
+    },
   ],
 };

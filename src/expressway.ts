@@ -12,6 +12,8 @@
 // joints to slip through and no top to climb over.
 
 import type * as THREE from 'three';
+import type { Shape } from './cityShape';
+import type { Screen } from './citySight';
 import { clamp, lerp } from './noise';
 
 /** Width of the driving surface beyond the lane edge up to the parapet's face (m). */
@@ -58,20 +60,24 @@ export class Elevated implements DeckLayer {
   readonly hit = { i: -1, d: 1e9, perp: 0, y: 0, out: 0 };
 
   constructor(
-    private road: Centreline,
+    private line: Centreline,
     /** Foot of the ramp up, and of the ramp down. */
     readonly a: number,
     readonly b: number,
     readonly upTo: number,
     readonly downFrom: number,
+    /** Leaves the finding to its parts (highway.ts). */
+    whole = false,
   ) {
+    this.grid = new Int32Array(0);
+    if (whole) return;
     let x1 = -Infinity;
     let z1 = -Infinity;
     for (let i = a; i <= b; i++) {
-      this.ox = Math.min(this.ox, road.xs[i]);
-      this.oz = Math.min(this.oz, road.zs[i]);
-      x1 = Math.max(x1, road.xs[i]);
-      z1 = Math.max(z1, road.zs[i]);
+      this.ox = Math.min(this.ox, line.xs[i]);
+      this.oz = Math.min(this.oz, line.zs[i]);
+      x1 = Math.max(x1, line.xs[i]);
+      z1 = Math.max(z1, line.zs[i]);
     }
     this.ox -= REACH;
     this.oz -= REACH;
@@ -81,11 +87,11 @@ export class Elevated implements DeckLayer {
     const best = new Float32Array(this.grid.length).fill(REACH * REACH);
     const R = Math.ceil(REACH / CELL);
     for (let i = a; i <= b; i++) {
-      const ci = Math.round((road.xs[i] - this.ox) / CELL);
-      const cj = Math.round((road.zs[i] - this.oz) / CELL);
+      const ci = Math.round((line.xs[i] - this.ox) / CELL);
+      const cj = Math.round((line.zs[i] - this.oz) / CELL);
       for (let j = Math.max(0, cj - R); j <= Math.min(this.nz - 1, cj + R); j++)
         for (let k = Math.max(0, ci - R); k <= Math.min(this.nx - 1, ci + R); k++) {
-          const d = (this.ox + k * CELL - road.xs[i]) ** 2 + (this.oz + j * CELL - road.zs[i]) ** 2;
+          const d = (this.ox + k * CELL - line.xs[i]) ** 2 + (this.oz + j * CELL - line.zs[i]) ** 2;
           const g = j * this.nx + k;
           if (d < best[g]) {
             best[g] = d;
@@ -107,7 +113,7 @@ export class Elevated implements DeckLayer {
     if (!(gi >= 0 && gj >= 0 && gi < this.nx && gj < this.nz)) return false;
     let i = this.grid[gj * this.nx + gi];
     if (i < 0) return false;
-    const r = this.road;
+    const r = this.line;
     // The grid's sample is right to a metre or two: walk to the nearest.
     let d = (r.xs[i] - x) ** 2 + (r.zs[i] - z) ** 2;
     for (const s of [1, -1]) {
@@ -138,11 +144,42 @@ export class Elevated implements DeckLayer {
     return true;
   }
 
+  // ---- for the city's planner; an expressway of both directions knows more (highway.ts `HighwayDeck`).
+  /** Is the ground beside sample i out of sight of the road, behind solid barriers on both sides? */
+  hidden(_i: number): boolean {
+    return false;
+  }
+  /** Is all of the road that comes near (x, z) hidden: is there no need for a street or a house there? */
+  screened(_x: number, _z: number): boolean {
+    return false;
+  }
+  /** How near anything raised comes to a rectangle (from its outer face), and the lowest it is over the street
+   *  within `clear` m of it; null: only this stretch's own samples count. */
+  over(_x: number, _z: number, _hx: number, _hz: number, _clear: number): { gap: number; low: number } | null {
+    return null;
+  }
+  /** Its ground on the map, where it is more than the driven road's own strip (null). */
+  footprint(_pad: number): Shape[] | null {
+    return null;
+  }
+  /** Walls up on it that hide the city from whoever drives there. */
+  screens(_high: number): Screen[] {
+    return [];
+  }
+  /** Does whoever draws it set its legs there as well? */
+  ownLegs(_i: number): boolean {
+    return false;
+  }
+  /** Height of a roof over the road at (x, z), for whoever is at `level`. */
+  ceilingAt(_x: number, _z: number, _level: number): number {
+    return Infinity;
+  }
+
   /** Height of the deck's surface at (x, z), or NaN beside it. */
   heightAt(x: number, z: number, pad = PAD): number {
     if (!this.at(x, z)) return NaN;
     const h = this.hit;
-    return h.out > 0.01 || Math.abs(h.perp) > this.road.hw[h.i] + pad ? NaN : h.y;
+    return h.out > 0.01 || Math.abs(h.perp) > this.line.hw[h.i] + pad ? NaN : h.y;
   }
 
   /** Of the deck and the ground's nearest road sample (`gi`, `gd` away), which one a question

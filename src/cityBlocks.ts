@@ -1,35 +1,20 @@
-// The city round a hand-laid route (cityRoute.ts): a grid of streets, and
-// blocks of buildings between them that leave the raised road its room. This
-// is the plan only, plain boxes without a look: the megacity kit (package C2)
-// replaces the boxes and keeps the plan. See docs/megacity-handover/c0-c1.md.
+// The city round a hand-laid route (cityRoute.ts), as plain data without a look:
+// streets, building ground, piers of the raised road, closures, street level.
+// cityStreets.ts lays the streets and cuts the lots; cityKit.ts says what
+// stands on them. See docs/megacity-handover/m1.md.
 
-import type { Elevated, RoadWalls } from './expressway';
-import type { LaidRoute } from './cityRoute';
+import type { City } from './cityArt';
 import type { CityKit } from './cityKit';
+import type { LaidRoute } from './cityRoute';
+import { Places, off } from './cityShape';
+import { fitWalls, layStreets, onStreet, toStreet, usualDistrict, type CityLot, type CitySite, type CitySquare, type CityStreet, type District, type SiteWish } from './cityStreets';
+import type { Elevated, RoadWalls } from './expressway';
+import type { Hill } from './cityHill';
+import { type HillDress, inView } from './cityPeak';
+import type { TramPlan } from './cityTram';
 import { clamp, lerp, stream } from './noise';
 
-/** One building's ground, square to the streets. */
-export interface CityLot {
-  x: number;
-  z: number;
-  /** Half sizes along world x and z. */
-  hx: number;
-  hz: number;
-  /** Height over `y`. */
-  h: number;
-  /** Ground floor level: the highest ground along its front. The ground round it goes down to `lo`:
-   *  whatever stands here reaches that far down, so nothing floats on a slope. */
-  y: number;
-  lo: number;
-  /** The way its front faces (unit, along an axis). */
-  fx: number;
-  fz: number;
-  /** Fronts the driven road (its front wall stands on the wall line). */
-  front: boolean;
-  /** Under or right beside the deck: nothing here may be taller than `h`. */
-  low: boolean;
-  seed: number;
-}
+export type { CityLot, CitySite, CitySquare, CityStreet, District, SiteWish };
 
 export interface CityPier {
   x: number;
@@ -41,33 +26,48 @@ export interface CityPier {
   top: number;
 }
 
-/** A street of the grid: runs along z at x = at (axis 'z'), or along x at z = at. */
-export interface CityStreet {
-  axis: 'x' | 'z';
-  at: number;
-  half: number;
-}
-
 export interface CityPlan {
+  city: City;
   /** Street level at the start. The city slopes: ask `ground`. */
   y: number;
   /** Street level at (x, z): what the car drives on, never the deck. */
   ground: (x: number, z: number) => number;
   /** The whole city lies level. */
   flat: boolean;
-  /** Does the car drive along this street anywhere between two points of it (or up on the deck's ramps)? */
-  driven: (s: CityStreet, from: number, to: number) => boolean;
+  /** Beside an expressway of both directions: a sheet of roofs lies under everything (highwayMesh.ts), and no land. */
+  floor: boolean;
+  /** Is this near enough to the driven streets and ramps to be laid out in full? Null: all of the box is. */
+  reach: ((x: number, z: number) => boolean) | null;
   /** World box the city fills. */
   box: [number, number, number, number];
+  /** Side streets (the driven road is not among them). */
   streets: CityStreet[];
   lots: CityLot[];
+  /** Ground of landmarks, and small squares where the fronts stand back. */
+  sites: CitySite[];
+  squares: CitySquare[];
   piers: CityPier[];
   lamps: { x: number; z: number; rot: number }[];
   cars: { x: number; z: number; rot: number; seed: number }[];
   /** Barrier runs along the wall line where no building stands on it: side and samples. */
   barriers: { side: -1 | 1; a: number; b: number }[];
+  /** The district at each road sample. */
+  districts: District[];
+  /** The road sample nearest a place. */
+  sampleAt: (x: number, z: number) => number;
+  /** How green the city is at a place, 0 (stone) .. 1 (forest): grows with the height over its lowest street. Hong Kong only. */
+  green: (x: number, z: number) => number;
+  /** Is ground shown at (x, z)? Set by citySight.ts: where nobody can see it none is laid. */
+  shown: ((x: number, z: number) => boolean) | null;
   /** What stands there (cityKit.ts). */
   kit: CityKit | null;
+  /** Building line left and right, where that is not the wall the car meets (trams run between). */
+  front?: [Float32Array, Float32Array] | null;
+  /** Mountain and harbor (cityHill.ts), and the trams (cityTram.ts). */
+  hill?: Hill | null;
+  trams?: TramPlan | null;
+  /** Forest, footbridges, people of a hill city (cityPeak.ts). */
+  dress?: HillDress | null;
   /** Usual pavement width (m), building line to road edge. */
   walk: number;
 }
@@ -84,208 +84,61 @@ interface CityHost {
   startIndex: number;
 }
 
-/** Half width of the grid's streets, and the least gap between two of them. */
-const HALF = 4.3;
-const BLOCK = 62;
-/** Buildings keep this far from the deck's outer face. */
-const DECK_CLEAR = 3.5;
-/** Room kept free under the deck's slab for what stands below it. */
-const LOW = 4.2;
 const PIER_EVERY = 30;
 /** The city goes on this far past the road (m). */
 const CITY_REACH = 230;
+/** Metres over the lowest street at which green begins, and at which all is green. */
+const GREEN: [number, number] = [9, 52];
 
-export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null, walls: RoadWalls, walk: number, y: number, ground: CityPlan['ground'], seed: number): CityPlan {
-  const rng = stream(seed, 0xc171);
-  const box = cityBox(road.xs, road.zs);
-
-  // Streets: the driven ones carry on through the city, more between them.
-  const own: { x: number[]; z: number[] } = { x: [], z: [] };
-  const line = (axis: 'x' | 'z', at: number) => {
-    if (!own[axis].some((v) => Math.abs(v - at) < 3)) own[axis].push(at);
+export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null, walls: RoadWalls, walk: number, y: number, ground: CityPlan['ground'], seed: number, city: City = 'tokyo', wishes: SiteWish[] = [], hill: Hill | null = null): CityPlan {
+  const districts: District[] = [];
+  for (let i = 0; i < road.length; i++) districts.push(laid.districts[i] ?? usualDistrict(city, road.hw[i]));
+  const net = layStreets({ road, deck, walls, walk, districts, wishes, ground, seed });
+  // (No street runs on past a lookout at the road's end.)
+  const q = road.length - 1;
+  const streets = hill ? net.streets.filter((s) => Math.hypot(s.pts[0][0] - road.xs[q], s.pts[0][1] - road.zs[q]) > 12) : net.streets;
+  // (Nothing stands in the harbor.)
+  // (Nor before a lookout, or where the road ends high over the harbor.)
+  const open = hill ? [...net.sites.filter((v) => v.kind === 'view'), { x: road.xs[q], z: road.zs[q], y: road.ys[q], fx: -road.dxs[q], fz: -road.dzs[q], half: 26, deep: 6 }] : [];
+  const shut = (x: number, z: number) => open.some((v) => Math.hypot(x - v.x, z - v.z) < 170 && inView(v, x, z) && ground(x, z) + 9 > v.y);
+  const lots = hill ? net.lots.filter((l) => !l.pts.some((c) => shut(c.x, c.z)) && l.pts.every((c) => hill.out(c.x, c.z) < -7 && Math.hypot(c.x - hill.mark[0], c.z - hill.mark[1]) > 52)) : net.lots;
+  let lowest = Infinity;
+  for (let i = 0; i < road.length; i += 5) if (!deck?.on(i)) lowest = Math.min(lowest, road.ys[i]);
+  const green = city === 'tokyo' ? () => 0 : (x: number, z: number) => clamp((ground(x, z) - lowest - GREEN[0]) / (GREEN[1] - GREEN[0]), 0, 1);
+  // Samples in 30 m squares; further off than two of them, by looking through every tenth.
+  const by = new Map<number, number[]>();
+  const key = (x: number, z: number) => (Math.floor(x / 30) + 5000) * 10000 + Math.floor(z / 30) + 5000;
+  for (let i = 0; i < road.length; i += 3) by.set(key(road.xs[i], road.zs[i]), [...(by.get(key(road.xs[i], road.zs[i])) ?? []), i]);
+  const sampleAt = (x: number, z: number): number => {
+    let [best, at] = [Infinity, 0];
+    const test = (i: number) => {
+      const d = (road.xs[i] - x) ** 2 + (road.zs[i] - z) ** 2;
+      if (d < best) [best, at] = [d, i];
+    };
+    for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) for (const i of by.get(key(x + a * 30, z + b * 30)) ?? []) test(i);
+    if (best > 3600) for (let i = 0; i < road.length; i += 10) test(i);
+    return at;
   };
-  for (const [a, b] of laid.straights) {
-    const m = (a + b) >> 1;
-    if (Math.abs(road.dzs[m]) > 0.999) line('z', road.xs[m]);
-    else if (Math.abs(road.dxs[m]) > 0.999) line('x', road.zs[m]);
+  const flat = !laid.rise.some((v) => v);
+  // Where an expressway runs on alone, highwaySides.ts builds: this city keeps to the streets and ramps.
+  let reach: CityPlan['reach'] = null;
+  if (laid.highway) {
+    const cells = new Set<number>();
+    const at = (x: number, z: number) => (Math.floor(x / 20) + 5000) * 10000 + Math.floor(z / 20) + 5000;
+    const R = 12;
+    for (let i = 0; i < road.length; i += 8)
+      if (!deck?.ownLegs(i)) for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) if (a * a + b * b <= R * R) cells.add(at(road.xs[i] + a * 20, road.zs[i] + b * 20));
+    reach = (x, z) => cells.has(at(x, z));
   }
-  const fill = (list: number[], lo: number, hi: number): number[] => {
-    const at = [...list].sort((p, q) => p - q);
-    const out: number[] = [...at];
-    const ends = [lo, ...at, hi];
-    for (let k = 0; k + 1 < ends.length; k++) {
-      const gap = ends[k + 1] - ends[k];
-      const n = Math.max(1, Math.round(gap / BLOCK));
-      for (let j = 1; j < n; j++) out.push(ends[k] + (gap * j) / n);
-    }
-    return out.sort((p, q) => p - q);
-  };
-  const X = fill(own.z, box[0], box[1]);
-  const Z = fill(own.x, box[2], box[3]);
-  // Where the road has widths of its own the blocks are fitted to it: this far out from a street's
-  // middle the driven road's wall line reaches, at most, between two points along it (0: not driven there).
-  const shaped = laid.shaped;
-  const edgeAlong = (axis: 'x' | 'z', at: number, p0: number, p1: number): number => {
-    let out = 0;
-    const [across, along, dir] = axis === 'z' ? [road.xs, road.zs, road.dzs] : [road.zs, road.xs, road.dxs];
-    for (let i = 0; i < road.length; i++) if (Math.abs(across[i] - at) < 0.4 && Math.abs(dir[i]) > 0.99 && along[i] >= p0 && along[i] <= p1 && !deck?.on(i)) out = Math.max(out, walls.left[i], walls.right[i]);
-    return out;
-  };
-  const wide = stream(seed, 0xc172);
-  const halves = (axis: 'x' | 'z', list: number[]): number[] =>
-    list.map((at) => {
-      if (!shaped) return HALF;
-      const roll = 3 + wide() * 1.5;
-      let hw = 0;
-      for (const [a, b] of laid.straights) {
-        const m = (a + b) >> 1;
-        if (Math.abs((axis === 'z' ? road.xs : road.zs)[m] - at) < 0.4 && Math.abs((axis === 'z' ? road.dzs : road.dxs)[m]) > 0.99) hw = Math.max(hw, road.hw[m]);
-      }
-      return hw || roll;
-    });
-  const HX = halves('z', X);
-  const HZ = halves('x', Z);
-  const streets: CityStreet[] = [...X.map((at, k) => ({ axis: 'z' as const, at, half: HX[k] })), ...Z.map((at, k) => ({ axis: 'x' as const, at, half: HZ[k] }))];
-
-  // How near the deck comes to a rectangle (from its outer face), and the lowest it is there.
-  const deckOver = (x: number, z: number, hx: number, hz: number): { gap: number; low: number } => {
-    let gap = Infinity;
-    let low = Infinity;
-    if (deck)
-      for (let i = deck.a; i <= deck.b; i += 2) {
-        const dx = Math.max(0, Math.abs(road.xs[i] - x) - hx);
-        const dz = Math.max(0, Math.abs(road.zs[i] - z) - hz);
-        const g = Math.hypot(dx, dz) - road.hw[i] - 0.8;
-        gap = Math.min(gap, g);
-        if (g < DECK_CLEAR) low = Math.min(low, road.ys[i] - ground(x, z));
-      }
-    return { gap, low };
-  };
-  // The driven streets: how far a rectangle stays off the wall line (samples not on the deck).
-  const streetGap = (x: number, z: number, hx: number, hz: number): number => {
-    let gap = Infinity;
-    for (let i = 0; i < road.length; i += 2) {
-      if (deck?.on(i)) continue;
-      const dx = Math.max(0, Math.abs(road.xs[i] - x) - hx);
-      const dz = Math.max(0, Math.abs(road.zs[i] - z) - hz);
-      gap = Math.min(gap, Math.hypot(dx, dz) - Math.min(walls.left[i], walls.right[i]));
-    }
-    return gap;
-  };
-
-  const lots: CityLot[] = [];
-  const level = (l: Pick<CityLot, 'x' | 'z' | 'hx' | 'hz' | 'fx' | 'fz'>): { y: number; lo: number } => {
-    let hi = -Infinity;
-    let lo = Infinity;
-    for (let u = -1; u <= 1.001; u += 0.25)
-      for (let v = -1; v <= 1.001; v += 0.25) {
-        const h = ground(l.x + u * l.hx, l.z + v * l.hz);
-        lo = Math.min(lo, h);
-        if ((l.fx ? u * l.fx : v * l.fz) > 0.99) hi = Math.max(hi, h);
-      }
-    return { y: hi, lo };
-  };
-  const add = (l: Omit<CityLot, 'y' | 'lo'>) => lots.push({ ...l, ...level(l) });
-  const put = (x: number, z: number, hx: number, hz: number, fx: number, fz: number): void => {
-    const s = Math.floor(rng() * 1e6);
-    const roll = rng();
-    const tall = rng();
-    if (hx < 3 || hz < 3) return;
-    const over = deckOver(x, z, hx, hz);
-    let gap = streetGap(x, z, hx, hz);
-    if (gap < -0.02 && gap > -3) {
-      // The street is wider here: the front stands back.
-      x += (fx * gap) / 2;
-      z += (fz * gap) / 2;
-      hx += (Math.abs(fx) * gap) / 2;
-      hz += (Math.abs(fz) * gap) / 2;
-      gap = streetGap(x, z, hx, hz);
-    }
-    if (shaped && gap < -0.02) {
-      // The road cuts this corner of the block: the largest part of the ground clear of it.
-      const [x0, x1, z0, z1] = [x - hx, x + hx, z - hz, z + hz];
-      const [ox, oz, wx, wz] = [x, z, hx, hz];
-      let best = 0;
-      for (const sx of [-1, 1])
-        for (const sz of [-1, 1])
-          for (let cx = 0; cx < 2 * wx - 6; cx += 0.5)
-            for (let cz = 0; cz < 2 * wz - 6; cz += 0.5) {
-              const area = (x1 - x0 - cx) * (z1 - z0 - cz);
-              if (area <= best) break;
-              const r = [ox + (sx * cx) / 2, oz + (sz * cz) / 2, (x1 - x0 - cx) / 2, (z1 - z0 - cz) / 2];
-              const g = streetGap(r[0], r[1], r[2], r[3]);
-              if (g < -0.02) continue;
-              best = area;
-              [x, z, hx, hz] = r;
-              gap = g;
-              break;
-            }
-      if (hx < 3 || hz < 3) return;
-    }
-    if (gap < -0.1) return;
-    const front = gap < 0.6;
-    if (over.gap < DECK_CLEAR) {
-      // Beside a ramp there is no room under it; further along something low fits.
-      if (over.low < LOW + 3 || roll < 0.45) return;
-      add({ x, z, hx: hx - 0.3, hz: hz - 0.3, h: 3 + tall * (LOW - 3), fx, fz, front, low: true, seed: s });
-      return;
-    }
-    // Taller along the expressway and away from the streets driven on.
-    const h = over.gap < 40 ? 22 + tall * 42 : front ? 11 + tall * 24 : 16 + tall * tall * 80;
-    add({ x, z, hx, hz, h: Math.round(h / 3.2) * 3.2 + 1, fx, fz, front, low: false, seed: s });
-  };
-  const inset = HALF + walk;
-  for (let a = 0; a + 1 < X.length; a++)
-    for (let c = 0; c + 1 < Z.length; c++) {
-      const E = shaped
-        ? [edgeAlong('z', X[a], Z[c], Z[c + 1]), edgeAlong('z', X[a + 1], Z[c], Z[c + 1]), edgeAlong('x', Z[c], X[a], X[a + 1]), edgeAlong('x', Z[c + 1], X[a], X[a + 1])]
-        : [0, 0, 0, 0];
-      const bx0 = X[a] + (E[0] || (shaped ? HX[a] + walk : inset));
-      const bx1 = X[a + 1] - (E[1] || (shaped ? HX[a + 1] + walk : inset));
-      const bz0 = Z[c] + (E[2] || (shaped ? HZ[c] + walk : inset));
-      const bz1 = Z[c + 1] - (E[3] || (shaped ? HZ[c + 1] + walk : inset));
-      const w = bx1 - bx0;
-      const d = bz1 - bz0;
-      if (w < 8 || d < 8) continue;
-      // Two rows back to back, each facing its street; lots 14 to 24 m wide.
-      // (The rows look at the driven road where there is one.)
-      const own = E[2] + E[3] - E[0] - E[1];
-      const alongX = own ? own > 0 : w >= d;
-      const long = alongX ? w : d;
-      const deep = alongX ? d : w;
-      const rows = deep > 26 ? 2 : 1;
-      for (let r = 0; r < rows; r++) {
-        const n = Math.max(1, Math.round(long / (15 + rng() * 9)));
-        for (let k = 0; k < n; k++) {
-          const u = (long * (k + 0.5)) / n;
-          const hu = long / n / 2 - (n > 1 ? 0.35 : 0);
-          const hv = deep / rows / 2 - (rows > 1 ? 0.6 : 0);
-          const v = rows === 1 ? deep / 2 : r === 0 ? hv : deep - hv;
-          const f = r === 0 ? -1 : 1;
-          const l = alongX ? { x: bx0 + u, z: bz0 + v, hx: hu, hz: hv } : { x: bx0 + v, z: bz0 + u, hx: hv, hz: hu };
-          if (shaped) {
-            // Where the road is narrower along this one house, its walls come forward to it.
-            const e = [
-              E[0] && l.x - l.hx < bx0 + 0.01 ? X[a] + (edgeAlong('z', X[a], l.z - l.hz, l.z + l.hz) || E[0]) : l.x - l.hx,
-              E[1] && l.x + l.hx > bx1 - 0.01 ? X[a + 1] - (edgeAlong('z', X[a + 1], l.z - l.hz, l.z + l.hz) || E[1]) : l.x + l.hx,
-              E[2] && l.z - l.hz < bz0 + 0.01 ? Z[c] + (edgeAlong('x', Z[c], l.x - l.hx, l.x + l.hx) || E[2]) : l.z - l.hz,
-              E[3] && l.z + l.hz > bz1 - 0.01 ? Z[c + 1] - (edgeAlong('x', Z[c + 1], l.x - l.hx, l.x + l.hx) || E[3]) : l.z + l.hz,
-            ];
-            [l.x, l.z, l.hx, l.hz] = [(e[0] + e[1]) / 2, (e[2] + e[3]) / 2, (e[1] - e[0]) / 2, (e[3] - e[2]) / 2];
-          }
-          put(l.x, l.z, l.hx, l.hz, alongX ? 0 : f, alongX ? f : 0);
-        }
-      }
-    }
+  if (!flat) for (const s of streets) s.stairs = stairRuns(s, ground, streets, road, walls);
 
   // ---- piers: under the middle, else on two legs astride the street, else a little further on.
-  const inStreet = (x: number, z: number, r: number): boolean =>
-    streets.some((s) => Math.abs((s.axis === 'z' ? x : z) - s.at) < s.half + r + 0.2) || streetGapAt(x, z) < r + 0.3;
-  const streetGapAt = (x: number, z: number): number => {
+  const wallGap = (x: number, z: number): number => {
     let gap = Infinity;
-    for (let i = 0; i < road.length; i += 2) if (!deck?.on(i)) gap = Math.min(gap, Math.hypot(road.xs[i] - x, road.zs[i] - z) - Math.min(walls.left[i], walls.right[i]));
+    for (let i = 0; i < road.length; i += 2) if (!deck?.on(i)) gap = Math.min(gap, Math.hypot(road.xs[i] - x, road.zs[i] - z) - Math.max(walls.left[i], walls.right[i]));
     return gap;
   };
+  const inStreet = (x: number, z: number, r: number): boolean => streets.some((s) => toStreet(s, x, z).d < s.half + r + 0.2) || wallGap(x, z) < r + 0.3;
   const piers: CityPier[] = [];
   if (deck) {
     const at = (i: number, off: number) => ({ x: road.xs[i] - road.dzs[i] * off, z: road.zs[i] + road.dxs[i] * off });
@@ -297,7 +150,7 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
       let done = -1;
       for (const d of [0, 3, -3, 6, -6, 9, -9, 12, -12]) {
         const k = i + d;
-        if (k <= next - 1 || k >= deck.b || up(k) < 4.8) continue;
+        if (k <= next - 1 || k >= deck.b || up(k) < 4.8 || deck.ownLegs(k)) continue;
         const legs = road.hw[k] - 0.3;
         // (Astride a street met at an angle, a leg may have to stand a little outside the deck.)
         const set = free(k, [0], 1.3) ? [0] : [[0, 0], [0, 2.5], [2.5, 0], [2.5, 2.5], [0, 5], [5, 0]].map(([l, r]) => [-legs - l, legs + r]).find((s) => free(k, s, 0.7));
@@ -314,20 +167,16 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
     }
   }
   // Nothing low stands where a pier does.
-  const clear = lots.filter((l) => !l.low || !piers.some((p) => Math.abs(p.x - l.x) < l.hx + p.r + 0.3 && Math.abs(p.z - l.z) < l.hz + p.r + 0.3));
+  const clear = lots.filter((l) => !l.low || !piers.some((p) => off(l.pts, p.x, p.z) < p.r + 0.3));
 
   // ---- barriers: wherever the wall line has no building on it.
+  const covered = fitWalls(road, (i) => !!deck?.on(i), walls, clear);
   const barriers: CityPlan['barriers'] = [];
   for (const side of [-1, 1] as const) {
-    const edge = side < 0 ? walls.left : walls.right;
+    const on = covered[side < 0 ? 0 : 1];
     let from = -1;
     for (let i = walls.from; i <= walls.to + 1; i++) {
-      let open = false;
-      if (i <= walls.to && !deck?.on(i)) {
-        const x = road.xs[i] - road.dzs[i] * side * (edge[i] + 0.4);
-        const z = road.zs[i] + road.dxs[i] * side * (edge[i] + 0.4);
-        open = !clear.some((l) => l.front && Math.abs(x - l.x) <= l.hx + 0.6 && Math.abs(z - l.z) <= l.hz + 0.6);
-      }
+      const open = i <= walls.to && !deck?.on(i) && !on[i];
       if (open && from < 0) from = i;
       if (!open && from >= 0) {
         barriers.push({ side, a: Math.max(walls.from, from - 1), b: Math.min(walls.to, i) });
@@ -336,14 +185,11 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
     }
   }
 
-  // ---- lamps and parked cars along the grid (not on the driven streets, nor in a pier).
+  // ---- lamps and parked cars along the side streets (where the raised road looks down on them).
+  const rng = stream(seed, 0xc171);
   const lamps: CityPlan['lamps'] = [];
   const cars: CityPlan['cars'] = [];
-  const near = (x: number, z: number) => {
-    // Only where it can be seen from the raised road.
-    if (!deck) return false;
-    return deck.at(x, z) && deck.hit.d < 42;
-  };
+  const near = (x: number, z: number) => !!deck && deck.at(x, z) && deck.hit.d < 42;
   // Room under the deck for something this high (none beside a ramp's foot: the ramp is solid there).
   const clearOver = (x: number, z: number, r: number, h: number) => {
     if (!deck || !deck.at(x, z)) return true;
@@ -353,28 +199,21 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
     for (let k = Math.max(deck.a, i - 5); k <= Math.min(deck.b, i + 5); k++) low = Math.min(low, road.ys[k] - ground(x, z));
     return low > Math.max(h + 2.2, 5.6);
   };
-  const crossing = (s: CityStreet, t: number) => (s.axis === 'z' ? Z : X).some((v) => Math.abs(v - t) < HALF + 5);
-  for (const s of streets) {
-    const [lo, hi] = s.axis === 'z' ? [box[2], box[3]] : [box[0], box[1]];
-    for (let t = lo + 8; t < hi; t += 7) {
+  const crowded = (s: CityStreet, x: number, z: number) => streets.some((o) => o !== s && toStreet(o, x, z).d < o.half + o.walk + 3);
+  for (const s of streets)
+    for (let t = 8, k = 0; t < s.at[s.at.length - 1] - 3; t += 7, k++) {
       const roll = rng();
       const which = rng() < 0.5 ? -1 : 1;
       const cs = Math.floor(rng() * 1e6);
-      if (crossing(s, t)) continue;
-      const p = (off: number) => (s.axis === 'z' ? { x: s.at + off, z: t } : { x: t, z: s.at + off });
-      const lampHere = Math.round((t - lo - 8) / 7) % 4 === 0;
-      const q = p(which * (s.half + 0.7));
-      const c = p(which * (s.half - 1.1));
-      if (lampHere && clearOver(q.x, q.z, 1.4, 5.3) && near(q.x, q.z) && streetGapAt(q.x, q.z) > 1 && !piers.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < o.r + 0.6)) lamps.push({ ...q, rot: s.axis === 'z' ? (which > 0 ? -Math.PI / 2 : Math.PI / 2) : which > 0 ? Math.PI : 0 });
-      else if (roll < 0.42 && clearOver(c.x, c.z, 2.3, 1.5) && near(c.x, c.z) && streetGapAt(c.x, c.z) > 3 && !piers.some((o) => Math.hypot(o.x - c.x, o.z - c.z) < o.r + 2.6)) cars.push({ ...c, rot: (s.axis === 'z' ? 0 : Math.PI / 2) + (which > 0 ? Math.PI : 0), seed: cs });
+      const q = onStreet(s, t, which * (s.half + 0.7));
+      if (!near(q.x, q.z)) continue;
+      const c = onStreet(s, t, which * (s.half - 1.1));
+      const way = Math.atan2(q.dx, q.dz);
+      if (crowded(s, q.x, q.z)) continue;
+      if (k % 4 === 0 && clearOver(q.x, q.z, 1.4, 5.3) && wallGap(q.x, q.z) > 1 && !piers.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < o.r + 0.6)) lamps.push({ x: q.x, z: q.z, rot: way + (which * Math.PI) / 2 });
+      else if (roll < 0.42 && s.half > 2.3 && clearOver(c.x, c.z, 2.3, 1.5) && wallGap(c.x, c.z) > 3 && !piers.some((o) => Math.hypot(o.x - c.x, o.z - c.z) < o.r + 2.6)) cars.push({ x: c.x, z: c.z, rot: way + (which > 0 ? Math.PI : 0), seed: cs });
     }
-  }
-  const driven = (s: CityStreet, from: number, to: number): boolean => {
-    const [across, along] = s.axis === 'z' ? [road.xs, road.zs] : [road.zs, road.xs];
-    for (let i = 0; i < road.length; i++) if (Math.abs(across[i] - s.at) < 3 && along[i] > from && along[i] < to) return true;
-    return false;
-  };
-  return { y, ground, flat: !laid.rise.some((v) => v), driven, box, streets, lots: clear, piers, lamps, cars, barriers, kit: null, walk };
+  return { city, y, ground, flat, floor: !!laid.highway && flat, reach, box: cityBox(road.xs, road.zs), streets, lots: clear, sites: net.sites, squares: net.squares, piers, lamps, cars, barriers, districts, sampleAt, green, shown: null, kit: null, walk, front: null, hill, trams: null };
 }
 
 /** The world box the city round a road fills. */
@@ -467,30 +306,41 @@ const SUNK = 0.7;
 
 /** The drawn land's height at a vertex: lowered under what the city lays over it, so that it never shows through. */
 export function landUnder(plan: CityPlan): (x: number, z: number, y: number) => number {
-  const line = (axis: 'x' | 'z') => plan.streets.filter((s) => s.axis === axis).map((s) => s.at);
-  const [X, Z] = [line('z'), line('x')];
-  const [x0, x1, z0, z1] = [Math.min(...X) + 3, Math.max(...X) - 3, Math.min(...Z) + 3, Math.max(...Z) - 3];
+  const [x0, x1, z0, z1] = [plan.box[0] + 3, plan.box[1] - 3, plan.box[2] + 3, plan.box[3] - 3];
   return (x, z, y) => (x > x0 && x < x1 && z > z0 && z < z1 ? y - SUNK : y);
 }
 
 /** Steeper than this a side street is a flight of steps. */
 export const STAIR_GRADE = 0.13;
 
-/** Runs of a street as steps or tarmac: [from, to] along it. */
-export function stairRuns(plan: CityPlan, s: CityStreet): [number, number][] {
-  if (plan.flat) return [];
-  const [lo, hi] = s.axis === 'z' ? [plan.box[2], plan.box[3]] : [plan.box[0], plan.box[1]];
-  const at = (t: number) => (s.axis === 'z' ? plan.ground(s.at, t) : plan.ground(t, s.at));
-  const cross = plan.streets.filter((o) => o.axis !== s.axis).sort((a, b) => a.at - b.at);
-  const out: [number, number][] = [];
-  // Block by block: from pavement to pavement of the streets it joins.
-  for (let k = 0; k + 1 < cross.length; k++) {
-    const a = Math.max(lo, cross[k].at + cross[k].half + plan.walk + 0.5);
-    const b = Math.min(hi, cross[k + 1].at - cross[k + 1].half - plan.walk - 0.5);
-    if (b - a < 12 || plan.driven(s, a, b)) continue;
-    let steep = 0;
-    for (let t = a; t + 6 <= b; t += 3) steep = Math.max(steep, Math.abs(at(t + 6) - at(t)) / 6);
-    if (steep > STAIR_GRADE) out.push([a, b]);
+/** Runs of a side street that are steps: [from, to] along it, clear of the streets it meets. */
+function stairRuns(s: CityStreet, ground: CityPlan['ground'], streets: CityStreet[], road: CityHost, walls: RoadWalls): [number, number][] {
+  const L = s.at[s.at.length - 1];
+  const open: [number, number][] = [];
+  const roads = new Places<number>();
+  for (let i = 0; i < road.length; i += 3) roads.add([{ x: road.xs[i], z: road.zs[i], t: 0 }], i);
+  const flatAt = (d: number): boolean => {
+    const p = onStreet(s, d);
+    for (const o of streets) if (o !== s && toStreet(o, p.x, p.z).d < o.half + 1.8) return true;
+    for (const e of roads.near([{ x: p.x, z: p.z, t: 0 }], 24)) if (Math.hypot(e.p[0].x - p.x, e.p[0].z - p.z) < Math.max(walls.left[e.v], walls.right[e.v]) + 0.8) return true;
+    return false;
+  };
+  let from = -1;
+  for (let d = 0; d <= L + 0.5; d += 0.5) {
+    const f = d > L || flatAt(d);
+    if (!f && from < 0) from = d;
+    if (f && from >= 0) {
+      if (d - from > 6) open.push([from, Math.min(L, d - 0.5)]);
+      from = -1;
+    }
   }
-  return out;
+  return open.filter(([a, b]) => {
+    let steep = 0;
+    for (let t = a; t + 5 <= b; t += 2.5) {
+      const [p, q] = [onStreet(s, t), onStreet(s, t + 5)];
+      steep = Math.max(steep, Math.abs(ground(q.x, q.z) - ground(p.x, p.z)) / 5);
+    }
+    return steep > STAIR_GRADE;
+  });
 }
+
