@@ -288,6 +288,8 @@ export class BuggyModel implements VehicleModel {
       const bright = face(s, 0xff3020);
       const mesh = glow(s > 0 ? 'tailL' : 'tailR', bright);
       const dim = face(s, 0x8a1208).translate(-mesh.position.x, -mesh.position.y, -mesh.position.z);
+      // One shape in two colours: a crash that bends one bends the other.
+      for (const n of ['position', 'normal']) dim.setAttribute(n, bright.getAttribute(n));
       this.tailBright.push(bright);
       this.tailDim.push(dim);
       return mesh;

@@ -27,6 +27,17 @@ interface Base {
 /** Meshes that bend. The crew and cage stay put. */
 const SOFT: PartName[] = ['shell', 'bonnet', 'bumperF', 'bumperR', 'innerF', 'innerR', 'innerB', 'fitF', 'fitR', 'wing', 'trim', 'under', 'lensF', 'lensR', 'flaps', 'windscreen', 'rearGlass', 'glassL', 'glassR', 'mirrorL', 'mirrorR', 'headL', 'headR', 'tailL', 'tailR'];
 const BREAKABLE: Breakable[] = ['bumperF', 'bumperR', 'bonnet', 'wing', 'mirrorL', 'mirrorR', 'flaps', 'windscreen', 'rearGlass', 'glassL', 'glassR'];
+/** Panels that lamps, grilles and plates are laid on. */
+const PAINT: PartName[] = ['shell', 'bonnet', 'bumperF', 'bumperR', 'mirrorL', 'mirrorR'];
+/** What is laid on them, and so moves with the paint under it, not on its own. */
+const LAID: PartName[] = ['lensF', 'lensR', 'headL', 'headR', 'tailL', 'tailR', 'fitF', 'fitR'];
+/** Further than this from any paint, a vertex crumples by itself. */
+const NEAR = 0.15;
+/** Side of the cubes the paint is sorted into for that search. */
+const CELL = 0.16;
+
+/** The points that move a vertex, and their shares: x, y, z, share per point. */
+type Anchor = number[];
 const GLASS = new Set<Breakable>(['windscreen', 'rearGlass', 'glassL', 'glassR']);
 
 let cracks: THREE.Texture | null = null;
@@ -84,6 +95,7 @@ export class Wreck {
   private dentKey = '';
   private lampKey = '';
   private shake = 0;
+  private anchors: Map<PartName, Anchor[]> | null = null;
   private car: CarModel;
 
   constructor(car: CarModel) {
@@ -210,8 +222,70 @@ export class Wreck {
     return this.cracked;
   }
 
+  /**
+   * For each vertex laid on the paint, the corners of the paint triangle under
+   * it: it then moves exactly as that spot of the panel does.
+   */
+  private bind(): Map<PartName, Anchor[]> {
+    // Paint triangles filed by the cells they reach, so each vertex only looks at its neighbours.
+    const grid = new Map<number, THREE.Triangle[]>();
+    const cell = (v: number) => Math.floor(v / CELL);
+    const key = (x: number, y: number, z: number) => ((x + 64) * 128 + y + 64) * 128 + z + 64;
+    const point = (b: Base, i: number) => new THREE.Vector3().fromArray(b.pos, i).add(b.pivot);
+    const box = new THREE.Box3();
+    for (const name of PAINT) {
+      const b = this.base.get(name);
+      if (!b) continue;
+      for (let i = 0; i < b.pos.length; i += 9) {
+        const t = new THREE.Triangle(point(b, i), point(b, i + 3), point(b, i + 6));
+        if (t.getArea() < 1e-7) continue;
+        box.setFromPoints([t.a, t.b, t.c]).expandByScalar(NEAR);
+        for (let x = cell(box.min.x); x <= cell(box.max.x); x++)
+          for (let y = cell(box.min.y); y <= cell(box.max.y); y++)
+            for (let z = cell(box.min.z); z <= cell(box.max.z); z++) {
+              const k = key(x, y, z);
+              const list = grid.get(k);
+              if (list) list.push(t);
+              else grid.set(k, [t]);
+            }
+      }
+    }
+    const out = new Map<PartName, Anchor[]>();
+    // Corners shared between triangles (most of them) are matched once.
+    const seen = new Map<string, Anchor>();
+    const close = new THREE.Vector3();
+    const share = new THREE.Vector3();
+    for (const name of LAID) {
+      const b = this.base.get(name);
+      if (!b) continue;
+      const list: Anchor[] = [];
+      for (let i = 0; i < b.pos.length; i += 3) {
+        const p = point(b, i);
+        const id = `${p.x.toFixed(4)},${p.y.toFixed(4)},${p.z.toFixed(4)}`;
+        let found = seen.get(id);
+        if (!found) {
+          let best = NEAR * NEAR;
+          found = [p.x, p.y, p.z, 1];
+          for (const t of grid.get(key(cell(p.x), cell(p.y), cell(p.z))) ?? []) {
+            t.closestPointToPoint(p, close);
+            const d = close.distanceToSquared(p);
+            if (d >= best) continue;
+            best = d;
+            t.getBarycoord(close, share);
+            found = [t.a, t.b, t.c].flatMap((c, k) => [c.x, c.y, c.z, share.getComponent(k)]);
+          }
+          seen.set(id, found);
+        }
+        list.push(found);
+      }
+      out.set(name, list);
+    }
+    return out;
+  }
+
   /** Rebuilds every panel from its clean shape plus all the dents so far. */
   private deform(d: Damage): void {
+    const anchors = (this.anchors ??= this.bind());
     for (const [name, base] of this.base) {
       const mesh = this.car.parts[name]!;
       const g = mesh.geometry;
@@ -224,25 +298,15 @@ export class Wreck {
         const x = base.pos[i] + base.pivot.x;
         const y = base.pos[i + 1] + base.pivot.y;
         const z = base.pos[i + 2] + base.pivot.z;
-        let mx = 0;
-        let my = 0;
-        let mz = 0;
+        const on = anchors.get(name)?.[i / 3] ?? [x, y, z, 1];
         let scuff = 0;
-        for (const q of d.dents) {
-          const w = weight(q, x, y, z);
-          if (w <= 0) continue;
-          const crumple = 1 + noise(x, y, z) * 0.45;
-          const push = q.depth * w * crumple;
-          mx += q.dx * push + noise(y, z, x) * q.depth * w * 0.22;
-          my += q.dy * push + noise(z, x, y) * q.depth * w * 0.22;
-          mz += q.dz * push;
-          scuff = Math.max(scuff, w * Math.min(1, q.depth * 4.5) * (0.55 + 0.45 * noise(z, y, x)));
+        for (let a = 0; a < on.length; a += 4) {
+          const [mx, my, mz, s] = crumpled(d, on[a], on[a + 1], on[a + 2]);
+          pos[i] += mx * on[a + 3];
+          pos[i + 1] += my * on[a + 3];
+          pos[i + 2] += mz * on[a + 3];
+          scuff += s * on[a + 3];
         }
-        const len = Math.hypot(mx, my, mz);
-        const cap = len > 0.36 ? 0.36 / len : 1;
-        pos[i] += mx * cap;
-        pos[i + 1] += my * cap;
-        pos[i + 2] += mz * cap;
         if (scuff > 0) for (let k = 0; k < 3; k++) col[i + k] *= 1 - 0.55 * Math.min(1, scuff);
         // Broken lamps go dark on their side of the car.
         const dead = (name === 'lensF' && Math.abs(x) > 0.27 && y > -0.05 && (x > 0 ? d.headL : d.headR)) || (name === 'lensR' && (x > 0 ? d.tailL : d.tailR));
@@ -259,6 +323,27 @@ export class Wreck {
       g.computeBoundingSphere();
     }
   }
+}
+
+/** How far the dents move the paint at a point, and how much they scuff it. */
+function crumpled(d: Damage, x: number, y: number, z: number): [number, number, number, number] {
+  let mx = 0;
+  let my = 0;
+  let mz = 0;
+  let scuff = 0;
+  for (const q of d.dents) {
+    const w = weight(q, x, y, z);
+    if (w <= 0) continue;
+    const crumple = 1 + noise(x, y, z) * 0.45;
+    const push = q.depth * w * crumple;
+    mx += q.dx * push + noise(y, z, x) * q.depth * w * 0.22;
+    my += q.dy * push + noise(z, x, y) * q.depth * w * 0.22;
+    mz += q.dz * push;
+    scuff = Math.max(scuff, w * Math.min(1, q.depth * 4.5) * (0.55 + 0.45 * noise(z, y, x)));
+  }
+  const len = Math.hypot(mx, my, mz);
+  const cap = len > 0.36 ? 0.36 / len : 1;
+  return [mx * cap, my * cap, mz * cap, scuff];
 }
 
 /** 1 at the centre of a dent, fading smoothly to 0 at its radius. */

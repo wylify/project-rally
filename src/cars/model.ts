@@ -17,7 +17,7 @@ import { halfTextures } from '../textures';
 import type { ShadowGround } from './shadow';
 import type { Vehicle } from '../vehicle';
 import type { CarSpec, P2 } from './specs';
-import { Mesher, tint, v } from './geom';
+import { Mesher, tint, v, refine } from './geom';
 import type { UV, V } from './geom';
 import { ARCH_R, FLOOR, SHOULDER_IN, WHEEL_R, WHEEL_X, WHEEL_Y, WHEEL_Z, cabinRange, extentsOf, flareAt, lowEdge, roofHalf, roofLine, section } from './shape';
 import type { Extents } from './shape';
@@ -59,6 +59,9 @@ export type PartName =
   | 'headR'
   | 'tailL'
   | 'tailR';
+
+/** The longest edge in a lamp's mesh. */
+const LAMP_EDGE = 0.05;
 
 /** Parts that only show once the one over them has come off. */
 export const INNER = ['innerF', 'innerR', 'innerB'] as const;
@@ -1338,6 +1341,11 @@ export class CarModel {
     if (spec.tailBand) buildTailBand(ctx, surface);
     else decals(ctx.get('lensR'), ctx, both(spec.face.tail), -1, surface);
     for (const [name, m] of meshers) attach(name, m, mat, 0.75);
+    // The lenses lie on the paint: fine enough to crumple with it.
+    for (const name of ['lensF', 'lensR'] as const) {
+      const lens = this.parts[name];
+      if (lens) lens.geometry = refine(lens.geometry, LAMP_EDGE);
+    }
 
     const lampMat = retroMaterial({ unlit: true });
     const glow = (name: PartName, g: THREE.BufferGeometry | null) => {
@@ -1350,15 +1358,21 @@ export class CarModel {
       return mesh;
     };
     const headGlow = (s: number) => (spec.headPods ? tint(lampSkin(spec.headPods, s, 0, 0.85, 0.042, surface), 0xfff4c8) : lampGlow(spec.face.head, s, 1, 0xfff4c8, surface));
-    this.head = [glow('headL', headGlow(1)), glow('headR', headGlow(-1))];
+    const fine = (g: THREE.BufferGeometry | null) => g && refine(g, LAMP_EDGE);
+    this.head = [glow('headL', fine(headGlow(1))), glow('headR', fine(headGlow(-1)))];
     const tailGlow = (s: number, hex: number) => {
       const band = spec.tailBand;
       return band ? tint(tailBand(ctx, s, band.y0, band.y1, 0.027, surface), hex) : lampGlow([spec.face.tail], s, -1, hex, surface);
     };
     // A wraparound strip stays clearly lit with the lights on, not only under braking.
     const [bright, dim] = spec.tailBand ? [0xff4330, 0xd8201a] : [0xff3020, 0x8a1208];
-    this.tailBright = [tailGlow(1, bright), tailGlow(-1, bright)];
-    this.tailDim = [tailGlow(1, dim), tailGlow(-1, dim)];
+    this.tailBright = [fine(tailGlow(1, bright)), fine(tailGlow(-1, bright))];
+    this.tailDim = [fine(tailGlow(1, dim)), fine(tailGlow(-1, dim))];
+    // One shape in two colours: a crash that bends one bends the other.
+    this.tailDim.forEach((g, i) => {
+      const from = this.tailBright[i];
+      if (g && from) for (const n of ['position', 'normal']) g.setAttribute(n, from.getAttribute(n));
+    });
     this.tail = [glow('tailL', this.tailBright[0]), glow('tailR', this.tailBright[1])];
     // ULTRA LOW: fewer draw calls, by joining meshes that always stay together.
     // Done last, as the rays above are cast at the panels as first built.

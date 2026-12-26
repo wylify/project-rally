@@ -103,6 +103,46 @@ export class Mesher {
   }
 }
 
+/**
+ * The same shape in triangles no longer than `maxEdge`, so that a thin overlay
+ * can follow the panel under it when that crumples. Non-indexed geometry only.
+ */
+export function refine(geo: THREE.BufferGeometry, maxEdge: number): THREE.BufferGeometry {
+  const names = Object.keys(geo.attributes);
+  const size = names.map((n) => geo.getAttribute(n).itemSize);
+  const at = names.indexOf('position');
+  const out: number[][] = names.map(() => []);
+  type Corner = number[][];
+  const split = (t: Corner[]): void => {
+    // Halve the longest edge: neighbours halve the same edge at the same point.
+    let long = 0;
+    let len = maxEdge;
+    for (let i = 0; i < 3; i++) {
+      const a = t[i][at];
+      const b = t[(i + 1) % 3][at];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      if (d > len) {
+        len = d;
+        long = i + 1;
+      }
+    }
+    if (!long) {
+      for (const corner of t) corner.forEach((v, k) => out[k].push(...v));
+      return;
+    }
+    const [a, b, c] = [t[long - 1], t[long % 3], t[(long + 1) % 3]];
+    const mid = a.map((v, k) => v.map((x, j) => (x + b[k][j]) / 2));
+    split([a, mid, c]);
+    split([mid, b, c]);
+  };
+  const count = geo.getAttribute('position').count;
+  for (let i = 0; i < count; i += 3)
+    split([0, 1, 2].map((c) => names.map((n, k) => Array.from({ length: size[k] }, (_, j) => geo.getAttribute(n).getComponent(i + c, j)))));
+  const fine = new THREE.BufferGeometry();
+  names.forEach((n, k) => fine.setAttribute(n, new THREE.Float32BufferAttribute(out[k], size[k])));
+  return fine;
+}
+
 /** Averages normals across faces that meet at a shallow angle (crease shading). */
 export function smoothNormals(geo: THREE.BufferGeometry, creaseCos: number): void {
   geo.computeVertexNormals(); // non-indexed: one flat normal per face
