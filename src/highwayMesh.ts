@@ -402,7 +402,6 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
       lay(k * 1.5, k * 1.5 + 1.5, [e(p, 0), e(p, 1.15)], [e(q, 0), e(q, 1.15)], 'stripes', 1, out);
       f.quad([e(p, 1.15), e(q, 1.15), [c[0], c[1] + 1.15, c[2]], [c[0], c[1] + 1.15, c[2]]], [[0.985, 0], [0.985, 0], [0.985, 0], [0.985, 0]], [0.8, 0.24, 0.16], UP);
     }
-    board(c[0], c[1] + 1.3, c[2], headAt(L, h.at) + (h.way > 0 ? Math.PI : 0), 1.7, h.way * -Math.sign(L.offs[Math.max(0, nearest(h.at - h.way * 20, 0) - deck.first)]) > 0 ? SIGN.ARROW_R : SIGN.ARROW_L);
   }
   put(f.mesh(mat));
 

@@ -2,7 +2,8 @@
 // parapets, what stands near the roads, a drive from start to finish, and the
 // camera. About a minute.
 //   deno run -A --unstable-sloppy-imports scripts/megacity-check.ts [quick] [ground|kit|walls|drive|highway]
-// (A part's name runs only that part: they can run side by side.)
+// (A part's name runs only that part: they can run side by side. The walls in full take minutes: `share=1/3`,
+// `share=2/3` and `share=3/3` each throw a third of the cars.)
 
 import * as THREE from 'three';
 import { ChaseCamera } from '../src/camera.ts';
@@ -20,7 +21,8 @@ import { Vehicle } from '../src/vehicle.ts';
 
 const DT = 1 / 120;
 const quick = Deno.args.includes('quick');
-const parts = Deno.args.filter((a) => a !== 'quick' && a !== 'all');
+const parts = Deno.args.filter((a) => a !== 'quick' && a !== 'all' && !a.startsWith('share='));
+const [share, shares] = (Deno.args.find((a) => a.startsWith('share=')) ?? 'share=1/1').slice(6).split('/').map(Number);
 const part = (name: string) => !parts.length || parts.includes(name);
 let faults = 0;
 const report = (name: string, bad: number, note: string) => {
@@ -385,6 +387,7 @@ if (part('walls')) {
         for (const turn of [8, 25, 50, 75, 90]) {
           // Every way of coming at it in turn: nose first, sideways, tail first; on the ground, off a jump.
           k++;
+          if (Math.floor(k / 25) % shares !== share - 1) continue;
           const side = k % 2 ? 1 : -1;
           const spin = [0, 90, 180, 35, -90][k % 5];
           const lift = [0, 0, 1.5, 3, 0, 6, 0][k % 7];
