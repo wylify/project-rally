@@ -1,8 +1,9 @@
 // Measures the megacity trial stages: the raised road and its joints, the
 // parapets, what stands near the roads, a drive from start to finish, and the
 // camera. About a minute.
-//   deno run -A --unstable-sloppy-imports scripts/megacity-check.ts [quick] [ground|net|kit|walls|drive] [stage id]
-// (A part's name runs only that part: they can run side by side, three at a time.)
+//   deno run -A --unstable-sloppy-imports scripts/megacity-check.ts [quick] [ground|net|kit|walls|drive|highway] [stage id]
+// (A part's name runs only that part: they can run side by side, three at a time. The walls in full take minutes:
+// `share=1/3`, `share=2/3` and `share=3/3` each throw a third of the cars.)
 
 import './headless-dom.ts';
 import * as THREE from 'three';
@@ -15,6 +16,7 @@ import { SITES, drawGarden, drawOldHouse, drawSite, oldKit, pieceShape } from '.
 import { Places, edges, gap, off as offShape, type Shape } from '../src/cityShape.ts';
 import { toStreet } from '../src/cityStreets.ts';
 import { drawClosure, drawLamp, drawPole, drawSmall } from '../src/cityProps.ts';
+import { HighwayDeck, wayAt } from '../src/highway.ts';
 import { glowCards } from '../src/onsenGlow.ts';
 import { applySeason } from '../src/seasons.ts';
 import { Stage } from '../src/stage.ts';
@@ -25,7 +27,8 @@ import { Vehicle } from '../src/vehicle.ts';
 const DT = 1 / 120;
 const quick = Deno.args.includes('quick');
 const only = Deno.args.filter((a) => a.startsWith('trial-'));
-const parts = Deno.args.filter((a) => a !== 'quick' && a !== 'all' && !a.startsWith('trial-'));
+const parts = Deno.args.filter((a) => a !== 'quick' && a !== 'all' && !a.startsWith('trial-') && !a.startsWith('share='));
+const [share, shares] = (Deno.args.find((a) => a.startsWith('share=')) ?? 'share=1/1').slice(6).split('/').map(Number);
 const part = (name: string) => !parts.length || parts.includes(name);
 let faults = 0;
 const report = (name: string, bad: number, note: string) => {
@@ -45,7 +48,8 @@ const lane = (a: [number, number], b: [number, number], half: number): Shape => 
 };
 
 // ---------------------------------------------------------------- surface and layers
-for (const st of part('ground') ? stages : []) {
+// (An expressway of both directions is measured in a part of its own, below.)
+for (const st of part('ground') ? stages.filter((s) => !(s.express instanceof HighwayDeck)) : []) {
   console.log(`\n== ${st.spec.name}: ${st.length} m of road, ${st.finishIndex - st.startIndex} m driven ==`);
   const W = st.walls!;
   let gaps = 0;
@@ -455,6 +459,7 @@ for (const st of part('kit') ? stages : []) {
   // Small things on the pavement: off the road, off the walls.
   let loose = 0;
   for (const t of kit.small) {
+    if (d && d instanceof HighwayDeck) continue; // (cones on the deck)
     const [i, q] = road(t.x, t.z, false);
     if (i < 0 || q < st.hw[i] + 0.3 || q > wallTo(i, t.x, t.z)) loose++;
   }
@@ -502,7 +507,13 @@ if (part('walls')) {
     const d = st.express;
     const W = st.walls!;
     const spots: number[] = [];
-    if (d) for (let i = d.a - 40; i < d.b + 45; i += quick ? 97 : 5) spots.push(i);
+    if (d) for (let i = Math.max(20, d.a - 40); i < Math.min(st.length - 20, d.b + 45); i += quick ? 97 : 5) spots.push(i);
+    // Every opening of an expressway again, close by: crossings, hairpins, loops, exits closed off.
+    if (d instanceof HighwayDeck) {
+      const L = d.laid;
+      const near = (m: number) => L.openMiddle.some(([a, b]) => m > a - 6 && m < b + 6) || L.openSide.some((o) => m > o.a - 6 && m < o.b + 6);
+      for (let k = 20; k < L.marks.length - 20; k += quick ? 23 : 3) if (L.ramp[k] || near(L.marks[k])) spots.push(d.first + k);
+    }
     for (let i = 20; i < st.length - 20; i += quick ? 211 : 11) if (!d?.on(i)) spots.push(i);
     let k = 0;
     for (const i of spots)
@@ -510,6 +521,7 @@ if (part('walls')) {
         for (const turn of [8, 25, 50, 75, 90]) {
           // Every way of coming at it in turn: nose first, sideways, tail first; on the ground, off a jump.
           k++;
+          if (Math.floor(k / 25) % shares !== share - 1) continue;
           const side = k % 2 ? 1 : -1;
           const spin = [0, 90, 180, 35, -90][k % 5];
           const lift = [0, 0, 1.5, 3, 0, 6, 0][k % 7];
@@ -576,7 +588,7 @@ if (part('walls')) {
   let worst = 0;
   let spun = 0;
   let count = 0;
-  for (let i = st.express!.a + 20; i < st.express!.b - 130; i += quick ? 60 : 9)
+  for (let i = Math.max(20, st.express!.a + 20); i < st.express!.b - 130; i += quick ? 60 : 9)
     for (const side of [-1, 1]) {
       const car = new Vehicle();
       car.reset(st, i);
@@ -593,6 +605,10 @@ if (part('walls')) {
         car.step(DT, { steer: side * 0.15, throttle: 0.6, brake: 0, handbrake: 0 }, st as never);
         k = st.walls!.track(k, car.p.x, car.p.z);
       }
+      // (Not into the bend of a hairpin or a loop: that is a wall ahead, whatever the speed.)
+      let sharp = false;
+      for (let q = i; q < Math.min(st.length - 6, i + 70); q += 3) sharp ||= st.curvature(q, 5) > 1 / 60;
+      if (sharp) continue;
       count++;
       worst = Math.max(worst, 200 - car.speed * 3.6);
       f.set(0, 0, 1).applyQuaternion(car.q);
@@ -600,6 +616,120 @@ if (part('walls')) {
     }
   report('scraping along at 200 km/h', spun, `${count} times from 5°: loses at most ${worst.toFixed(0)} km/h in a second, never turned more than 45° off the road`);
   }
+}
+
+// ---------------------------------------------------------------- an expressway of both directions
+for (const st of part('highway') ? stages : []) {
+  const d = st.express;
+  if (!(d instanceof HighwayDeck)) continue;
+  const L = d.laid;
+  const W = st.walls!;
+  console.log(`\n== ${st.spec.name}: both directions, ${st.finishIndex - st.startIndex} m driven on ${L.axis.n} m of expressway ==`);
+  let [holes, steps, lost, grade, kink, side, fly] = [0, 0, 0, 0, 0, 0, 0];
+  const at = (i: number, q: number): [number, number, number] => [st.xs[i] - st.dzs[i] * q, st.ys[i] - st.bank[i] * q, st.zs[i] + st.dxs[i] * q];
+  for (let i = W.from; i < W.to; i++) {
+    grade = Math.max(grade, Math.abs(st.ys[i + 1] - st.ys[i]) || 0);
+    if (i > 1) kink = Math.max(kink, Math.abs(st.ys[i + 1] - 2 * st.ys[i] + st.ys[i - 1]) || 0);
+    if (i > W.from) side = Math.max(side, Math.abs(W.left[i] - W.left[i - 1]), Math.abs(W.right[i] - W.right[i - 1]));
+    for (let o = -1; o <= 1.0001; o += 0.125) {
+      const [x, y, z] = at(i, o < 0 ? o * (W.left[i] - 0.05) : o * (W.right[i] - 0.05));
+      st.level = y + 0.5;
+      if (!(Math.abs(st.heightAt(x, z) - d.rampAt(i, x, z) - y) < 0.05)) holes++;
+      // Progress: the way's own step there, never one of the lanes beside it or over it.
+      const k = st.nearestIndex(x, z);
+      if (Math.abs(k - i) > 8) lost++;
+      // Higher up, as in a jump: still this one.
+      st.level = y + 3;
+      if (Math.abs(st.nearestIndex(x, z) - i) > 8) fly++;
+      if (i + 1 < W.to && Math.abs(st.heightAt(...((p) => [p[0], p[2]] as [number, number])(at(i + 1, 0))) - st.ys[i + 1]) > 1) steps++;
+    }
+  }
+  report('surface between the walls', holes + steps, 'the road\'s own height to 5 cm, wall to wall');
+  report('progress on both directions', lost + fly, 'nearest step right from wall to wall, on the road and 3 m over it');
+  report('slopes', grade > 0.1 || kink > 0.004 ? 1 : 0, `steepest ${(grade * 100).toFixed(1)} %, sharpest bend ${(kink * 1000).toFixed(1)} mm/m²`);
+  report('sides', side > 0.7 ? 1 : 0, `move at most ${(side * 100).toFixed(0)} cm per m`);
+
+  // Between the two directions: wherever the way passes a mark twice, only a crossing leads over.
+  let [close, pairs] = [Infinity, 0];
+  for (let i = 0; i < L.marks.length; i += 5)
+    for (let j = i + 200; j < L.marks.length; j += 2) {
+      const [p, q] = [d.first + i, d.first + j];
+      const gap = Math.hypot(st.xs[p] - st.xs[q], st.zs[p] - st.zs[q]);
+      if (gap > 40 || Math.abs(st.ys[p] - st.ys[q]) > 4) continue;
+      pairs++;
+      close = Math.min(close, gap - Math.max(W.left[p], W.right[p]) - Math.max(W.left[q], W.right[q]));
+    }
+  report('the two directions apart', close < 0.2 && pairs ? 1 : 0, pairs ? `at least ${close.toFixed(2)} m of barrier between their walls` : 'never side by side');
+
+  // Reset from anywhere: on its wheels, on the road, facing the way it was going.
+  let [wrong, sets] = [0, 0];
+  for (let i = st.startIndex; i < st.finishIndex; i += quick ? 41 : 7) {
+    const car = new Vehicle();
+    for (const o of [-1, 1]) {
+      const [x, y, z] = at(i, o * ((o < 0 ? W.left[i] : W.right[i]) - 1.1));
+      st.level = y + 0.5;
+      const k = st.nearestIndex(x, z);
+      car.reset(st, Math.max(st.startIndex, k - 4));
+      for (let t = 0; t < 1; t += DT) car.step(DT, { steer: 0, throttle: 0, brake: 1, handbrake: 0 }, st as never);
+      const g = W.track(k, car.p.x, car.p.z);
+      f.set(0, 0, 1).applyQuaternion(car.q);
+      sets++;
+      if (Math.abs(g - i) > 14 || car.up.y < 0.9 || f.x * st.dxs[g] + f.z * st.dzs[g] < 0.9 || car.wheelsDown() < 3 || Math.abs(car.p.y - st.ys[g]) > 1.6) wrong++;
+    }
+  }
+  report('resets', wrong, `${sets} of them: on the wheels, on the same side, facing along the way`);
+  const dirs = [...new Set(L.marks.map((_, i) => `${wayAt(L, i) > 0 ? 'with' : 'against'} on side ${Math.sign(L.offs[i])}`))];
+  console.log(`     driven: ${dirs.join(', ')}`);
+
+  // The co-driver: every change of direction and every jump called, a board before each.
+  report('calls', L.hairpins.length + L.loops.length + d.ramps.length > st.notes.filter((n) => n.extra).length ? 1 : 0, st.notes.filter((n) => n.extra).map((n) => n.extra).join(' · '));
+
+  // ---- jumps: at every speed, off its line and at a slant; and past it.
+  for (const j of d.ramps) {
+    let [bad, runs, up, far] = [0, 0, 0, 0];
+    let why = '';
+    for (const kmh of quick ? [10, 40, 120, 180] : [10, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200])
+      for (const off of [-1, -0.5, 0, 0.5, 1])
+        for (const lean of [-0.04, 0, 0.04]) {
+          const from = j.i - 14;
+          const car = new Vehicle();
+          car.reset(st, from);
+          const q = j.q + off * 0.67 * j.half;
+          const h = Math.atan2(st.dxs[from], st.dzs[from]) + lean;
+          const v = kmh / 3.6;
+          car.p.x -= st.dzs[from] * q;
+          car.p.z += st.dxs[from] * q;
+          car.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), h);
+          car.v.set(Math.sin(h) * v, 0, Math.cos(h) * v);
+          for (const w of car.wheels) w.spinRate = v / car.params.wheelRadius;
+          let [i, still, flown] = [from, 0, 0];
+          let end = 'too slow';
+          for (let t = 0; t < 30; t += DT) {
+            i = W.track(i, car.p.x, car.p.z);
+            f.set(0, 0, 1).applyQuaternion(car.q);
+            const a = Math.min(st.length - 1, i + Math.round(8 + car.speed * 0.5));
+            let e = Math.atan2(st.xs[a] - car.p.x, st.zs[a] - car.p.z) - Math.atan2(f.x, f.z);
+            e = Math.atan2(Math.sin(e), Math.cos(e));
+            car.step(DT, { steer: i < j.i + j.len + 2 ? 0 : Math.max(-1, Math.min(1, -e * 1.6)), throttle: car.speed < v ? 0.7 : 0, brake: 0, handbrake: 0 }, st as never);
+            up = Math.max(up, car.p.y - st.ys[i]);
+            flown = car.wheelsDown() ? 0 : flown + DT * car.speed;
+            far = Math.max(far, flown);
+            still = car.speed < 0.4 ? still + DT : 0;
+            if (still > 2.5) (end = 'stuck'), (t = 99);
+            if (car.up.y < 0.2 && car.speed < 2) (end = 'on its roof'), (t = 99);
+            if (i > j.i + j.len + Math.max(40, kmh) && car.up.y > 0.75) (end = ''), (t = 99);
+          }
+          runs++;
+          if (end) bad++, (why ||= `${end} at ${kmh} km/h`);
+        }
+    report(`jump: ${j.kind}`, bad, why || `${runs} times at 10-200 km/h: always on its wheels again, up to ${up.toFixed(1)} m high and ${far.toFixed(0)} m far`);
+    const free = Math.max(j.q - j.half - 0.8 + W.left[j.i], W.right[j.i] - (j.q + j.half + 0.8));
+    report('  the way past it', free < 3.2 ? 1 : 0, `${free.toFixed(1)} m free`);
+  }
+  // ---- under the roofs: the car's flight and the gantries leave room.
+  let low = Infinity;
+  for (const q of d.roofs) low = Math.min(low, q.h);
+  report('lowest thing overhead', low < 4.5 ? 1 : 0, `${low.toFixed(1)} m`);
 }
 
 // ---------------------------------------------------------------- a drive, and the camera on it
@@ -646,7 +776,7 @@ for (const st of part('drive') ? stages : []) {
       const k = W.track(i, p.x, p.z);
       const q = across(st, k, p.x, p.z);
       st.level = car.p.y;
-      const why = Math.min(W.left[k] + q, W.right[k] - q) < 0.05 ? 'through a wall' : byFront(st, p.x, p.y, p.z) ? 'among the awnings' : st.city!.kit!.signs.some((o) => Math.abs(o.x - p.x) < 4 && Math.abs(o.z - p.z) < 4 && p.y > o.y0 - 0.15 && p.y < o.y1 + 0.15 && Math.abs((p.x - o.wx) * o.nz - (p.z - o.wz) * o.nx) < 0.3 && (p.x - o.wx) * o.nx + (p.z - o.wz) * o.nz < o.out[1] + 0.15 && (p.x - o.wx) * o.nx + (p.z - o.wz) * o.nz > 0) ? 'in a sign' : p.y < st.heightAt(p.x, p.z) + 0.2 ? 'under the road' : st.city!.kit!.parts.some((l) => Math.abs(p.x - l.x) + Math.abs(p.z - l.z) < 60 && p.y < l.y + l.h && offShape(l.pts, p.x, p.z) < 0) ? 'in a building' : '';
+      const why = Math.min(W.left[k] + q, W.right[k] - q) < 0.05 ? 'through a wall' : byFront(st, p.x, p.y, p.z) ? 'among the awnings' : st.city!.kit!.signs.some((o) => Math.abs(o.x - p.x) < 4 && Math.abs(o.z - p.z) < 4 && p.y > o.y0 - 0.15 && p.y < o.y1 + 0.15 && Math.abs((p.x - o.wx) * o.nz - (p.z - o.wz) * o.nx) < 0.3 && (p.x - o.wx) * o.nx + (p.z - o.wz) * o.nz < o.out[1] + 0.15 && (p.x - o.wx) * o.nx + (p.z - o.wz) * o.nz > 0) ? 'in a sign' : p.y < st.heightAt(p.x, p.z) + 0.2 ? 'under the road' : st.express && p.y > st.express.ceilingAt(p.x, p.z, car.p.y) - 0.15 ? 'in the roof' : st.city!.kit!.parts.some((l) => Math.abs(p.x - l.x) + Math.abs(p.z - l.z) < 60 && p.y < l.y + l.h && offShape(l.pts, p.x, p.z) < 0) ? 'in a building' : '';
       if (why) {
         camBad++;
         camWhy ||= `${why} at sample ${k}, ${Math.min(W.left[k] + q, W.right[k] - q).toFixed(2)} m from the wall`;

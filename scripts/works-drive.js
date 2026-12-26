@@ -163,7 +163,7 @@ export async function drive({ to = Infinity, grip = 0.75, dt = 1 / 60, limit = 4
   g.input.update = own;
   all.sort((a, b) => b - a);
   slow.sort((a, b) => b[0] - a[0]);
-  return { from, at: g.progress, finish: st.finishIndex, state: g.state, time: Math.round(g.raceTime), frames: all.length, slowest: slow.slice(0, 8), over25: slow.filter((s) => s[0] > 25).length, middle: +all[all.length >> 1]?.toFixed(1), p99: +all[Math.floor(all.length / 100)]?.toFixed(1), most: Math.round(most / 1000) + 'k', mostAt, calls, hits, resets, late: tardy, errors: errors.splice(0) };
+  return { from, at: g.progress, finish: st.finishIndex, state: g.state, time: Math.round(g.raceTime), frames: all.length, slowest: slow.slice(0, 8), over25: slow.filter((s) => s[0] > 25).length, longest: +all[0]?.toFixed(1), middle: +all[all.length >> 1]?.toFixed(1), p99: +all[Math.floor(all.length / 100)]?.toFixed(1), most: Math.round(most / 1000) + 'k', mostAt, calls, hits, resets, late: tardy, errors: errors.splice(0) };
 }
 
 const cut = (w) => {

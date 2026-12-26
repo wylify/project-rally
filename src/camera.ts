@@ -212,6 +212,7 @@ interface OverheadRoad {
   checkpoints?: number[];
   splitMarks?: SplitMark[];
   city?: { kit: { signs: { i: number; y0: number; over: boolean }[] } | null } | null;
+  express?: { roofs?: readonly Overhead[] } | null;
 }
 
 /** The fabric's connectors over the road, by fabric (the footbridges come from the yards). */
@@ -250,6 +251,8 @@ function overheadsNear(stage: Stage, lo: number, hi: number, out: Overhead[]): O
   if (road.fabrics) for (const f of road.fabrics.values()) for (const o of linkOverheads(f, stage)) add(o);
   // A megacity's signs hung over the road (cityKit.ts).
   for (const s of road.city?.kit?.signs ?? []) if (s.over && s.y0 - stage.ys[s.i] < 7) add({ a: s.i, b: s.i, h: s.y0 - stage.ys[s.i] - 0.1, walled: false });
+  // An expressway's roofs and boards (highway.ts).
+  for (const o of road.express?.roofs ?? []) add(o);
   // Industrial sites: halls, door lintels, bridges and decks over the road (sites.ts).
   for (const s of stage.sites ?? []) if (s.b >= lo - ROOF_RAMP && s.a <= hi + ROOF_RAMP) for (const o of s.roofs) add(o);
   // The start, split and finish gantries (stageMesh.ts).

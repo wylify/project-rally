@@ -119,7 +119,7 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
       let done = -1;
       for (const d of [0, 3, -3, 6, -6, 9, -9, 12, -12]) {
         const k = i + d;
-        if (k <= next - 1 || k >= deck.b || up(k) < 4.8) continue;
+        if (k <= next - 1 || k >= deck.b || up(k) < 4.8 || deck.ownLegs(k)) continue;
         const legs = road.hw[k] - 0.3;
         // (Astride a street met at an angle, a leg may have to stand a little outside the deck.)
         const set = free(k, [0], 1.3) ? [0] : [[0, 0], [0, 2.5], [2.5, 0], [2.5, 2.5], [0, 5], [5, 0]].map(([l, r]) => [-legs - l, legs + r]).find((s) => free(k, s, 0.7));
