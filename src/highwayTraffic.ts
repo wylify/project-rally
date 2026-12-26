@@ -75,7 +75,8 @@ export function trafficLine(deck: HighwayDeck, t: Traffic, lane: number): (Spot 
 }
 
 /** Puts the moving vehicles into the scene: one instanced mesh a model, and one for all their lamps. */
-export function addTraffic(root: THREE.Object3D, deck: HighwayDeck, night: boolean, seed: number): void {
+export function addTraffic(root: THREE.Object3D, deck: HighwayDeck, night: boolean, seed: number, level = 0): void {
+  const most = [MOST, 28, 16][level];
   const streams = (deck.laid.spec.traffic ?? []).map((t, n) => {
     const lines = t.lanes.map((l) => trafficLine(deck, t, l));
     const r = stream(seed, 0xc5a1 + n);
@@ -91,7 +92,7 @@ export function addTraffic(root: THREE.Object3D, deck: HighwayDeck, night: boole
   const meshes = MODELS.map((model, k) => {
     const g = new GB();
     // (Its lamps by day are part of the body.)
-    drawVehicle(g, night ? new GB() : g, night, 'tokyo', { x: 0, y: 0, z: 0, rot: 0, gx: 0, gz: 0, model, seed: k * 3 + 1 });
+    drawVehicle(g, night ? new GB() : g, night, 'tokyo', { x: 0, y: 0, z: 0, rot: 0, gx: 0, gz: 0, model, seed: k * 3 + 1 }, true);
     return new THREE.InstancedMesh(g.geometry()!, solid, MOST);
   });
   if (night) {
@@ -113,7 +114,7 @@ export function addTraffic(root: THREE.Object3D, deck: HighwayDeck, night: boole
     const t = retroUniforms.uTime.value * SPEED;
     for (const s of streams)
       for (const c of s.cars) {
-        if (all >= MOST) break;
+        if (all >= most) break;
         const u = ((c.at + t) % s.long) / 4;
         const line = s.lines[c.lane];
         const i = Math.min(line.length - 2, Math.floor(u));

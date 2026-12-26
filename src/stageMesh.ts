@@ -2065,7 +2065,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   // Things that move (windmill sails) are listed for the game loop to turn.
   root.userData.spinners = addLandmarks(root, stage, stage.landmarks);
 
-  addCity(root, stage);
+  addCity(root, stage, quality < 0.7 ? (T.halfTextures() ? 2 : 1) : 0);
   // (Their detail is picked once a frame: main.ts.)
   root.userData.sites = addSites(root, stage);
   if (b.family === 'industrial') (root.userData.terrain as TerrainStream | undefined)?.hideFar(root, b.fogFar * reach * 1.6);

@@ -96,6 +96,8 @@ export interface Sink {
   neon: boolean;
   /** Snow lies on the roofs. */
   snow?: boolean;
+  /** Graphics: 0 HIGH, 1 LOW (signs without frames), 2 ULTRA LOW (and less light round them). */
+  level?: number;
 }
 
 const WALLS: Record<string, number[]> = {
@@ -254,7 +256,7 @@ export function drawPart(k: Sink, p: CityPart): void {
           const u = Math.min(half - 0.09, Math.max(-half + 0.09, -half + c * w));
           solid(k, f, u, 0.18, from, from + storeys * S, back, 0.03, hex);
         }
-        if (rich) balconyLife(k, f, half, from, S, Math.min(storeys, 7), cols, w, r);
+        if (rich) balconyLife(k, f, half, from, S, Math.min(storeys, k.level ? 3 : 7), cols, w, r);
       } else if (T.length === 1) wall(k, f, -half, half, from, roofY, 0, T[0], hex, [hue + i * 50, 3 + skip, cols, storeys], 0.9, 1);
       else if (p.lod === 2 || (!open && p.lod === 1)) {
         // Far off: a few broad stripes of the same windows.
@@ -501,8 +503,8 @@ function fronts(k: Sink, p: CityPart, f: Frame, half: number, from: number, S: n
     high = Math.max(high, k.ground(q[0], q[2]));
   }
   const s0 = Math.max(0, Math.ceil((high + WALK_CLEAR + 0.2 - from) / S));
-  // Details up to about 24 m; plain floors over that.
-  const seen = Math.min(storeys, Math.floor(24 / S));
+  // Details up to about 24 m (on LOW 11 m); plain floors over that.
+  const seen = Math.min(storeys, Math.floor((k.level ? 11 : 24) / S));
   if (p.kind === 'tonglau' || p.kind === 'slab') {
     const deep = verandah(p);
     if (deep) {
@@ -539,11 +541,11 @@ function fronts(k: Sink, p: CityPart, f: Frame, half: number, from: number, S: n
         } else if (q < 0.66) band(k, f, u - 1.1, u + 1.1, y + 2.4, y + 2.48, 0, 0.55, pick([0x5a8a7a, 0x8a9a9a, 0xb0a48a], r()), SURF.METAL);
       }
     // Waste pipes down the wall.
-    for (let c = 1; c < cols; c += 2) solid(k, f, -half + c * w, 0.13, (s0 ? from + s0 * S : from - 0.6), from + storeys * S - 0.4, 0, 0.14, 0x8c8f88, SURF.METAL);
+    for (let c = 1; c < cols; c += k.level ? 4 : 2) solid(k, f, -half + c * w, 0.13, (s0 ? from + s0 * S : from - 0.6), from + storeys * S - 0.4, 0, 0.14, 0x8c8f88, SURF.METAL);
   } else if (p.kind === 'pencil') {
     if (style < 0.55 && half > 2) solid(k, f, -half + 0.14, 0.28, from, from + storeys * S, 0, 0.12, pick(ACCENT, r()));
     // Bars and clubs up the stairs: a name board between floors.
-    for (let s = s0; s < storeys; s++) {
+    for (let s = s0; s < (k.level ? Math.min(storeys, seen + 1) : storeys); s++) {
       const q = r();
       const u = (r() - 0.5) * half * 0.5;
       if (q < 0.34 && s < 7) {
@@ -740,10 +742,11 @@ export function drawSign(k: Sink, s: CitySign, roadY: number | null): void {
   const T = s.over ? 0.13 : 0.09;
   const [o0, o1] = s.out;
   const rect = s.art === 'blade' ? bladeRect(s.k) : flatRect(s.k);
-  solid(k, f, 0, T * 2, s.y0, s.y1, o0, o1, 0x2c2e34, SURF.STEEL);
+  const level = k.level ?? 0;
+  if (!level) solid(k, f, 0, T * 2, s.y0, s.y1, o0, o1, 0x2c2e34, SURF.STEEL);
   for (const m of [1, -1]) {
     // Seen from either end of the street; reading left to right both ways.
-    const u = m * (T + 0.012);
+    const u = m * (level ? 0.012 : T + 0.012);
     const [a, b] = m > 0 ? [o1, o0] : [o0, o1];
     k.art.quad([at(f, u, s.y0, a), at(f, u, s.y0, b), at(f, u, s.y1, b), at(f, u, s.y1, a)], [f.nz * m, 0, -f.nx * m], rect, 0xffffff);
   }
@@ -756,7 +759,7 @@ export function drawSign(k: Sink, s: CitySign, roadY: number | null): void {
       if (m < 0) q.reverse();
       g.quadW(...q, STEEL);
     }
-  } else for (const y of [s.y0 + 0.3, s.y1 - 0.4]) solid(k, f, 0, 0.07, y, y + 0.07, 0, o0 + 0.02, STEEL, SURF.STEEL);
+  } else if (!level) for (const y of [s.y0 + 0.3, s.y1 - 0.4]) solid(k, f, 0, 0.07, y, y + 0.07, 0, o0 + 0.02, STEEL, SURF.STEEL);
   const mid = (o0 + o1) / 2;
   const [a, b] = [(o1 - o0) * 0.5 + 0.8, (s.y1 - s.y0) * 0.5 + 0.8];
   const y = (s.y0 + s.y1) / 2;
@@ -769,7 +772,7 @@ export function drawSign(k: Sink, s: CitySign, roadY: number | null): void {
     // Its colour round it, on the wall behind it, and on the ground under the lowest of a stack.
     const c = vivid(hex);
     pool([at(f, 0, y - b, mid - a), at(f, 0, y - b, mid + a), at(f, 0, y + b, mid + a), at(f, 0, y + b, mid - a)], c, 0.26);
-    halo(f, 0, y, 1.9, b + 0.5, 0.06, c, 0.34);
+    if (level < 2) halo(f, 0, y, 1.9, b + 0.5, 0.06, c, 0.34);
     const up = s.y0 - k.ground(s.wx, s.wz);
     if (up < 6) spill(k, f, 0, 3.6, 9, c, 0.34);
     if (k.wet > 0.15 && up < 12) {

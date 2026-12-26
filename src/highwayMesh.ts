@@ -83,6 +83,8 @@ export interface CityMats {
   solid: THREE.Material;
   /** Bright bits drawn into the art sheet's mesh. */
   bright: (art: Sheet, win: GB) => void;
+  /** Graphics: 0 HIGH, 1 LOW, 2 ULTRA LOW. */
+  level: number;
 }
 
 const UP: V = [0, 1, 0];
@@ -585,7 +587,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
   for (const e of sides.buildings)
     into(e.x, e.z, (k) => {
       const from = [k.walls.pos.length, k.art.pos.length, k.gb.pos.length];
-      drawPart(k, e.part);
+      drawPart(k, mats.level > 1 ? { ...e.part, lod: 2 } : e.part);
       const [c, s] = [Math.cos(e.rot), Math.sin(e.rot)];
       const turn = (list: number[], i: number, x: number, z: number) => {
         const [p, q] = [list[i], list[i + 2]];
@@ -627,7 +629,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
     far.quad([[c.x - ux, c.y, c.z - uz], [c.x + ux, c.y, c.z + uz], [c.x + ux, c.y + c.h, c.z + uz], [c.x - ux, c.y + c.h, c.z - uz]], [[0.004, v + 0.004], [0.996, v + 0.004], [0.996, v + 0.246], [0.004, v + 0.246]], 1, [Math.sin(c.rot), 0, Math.cos(c.rot)]);
   }
   put(far.mesh(retroMaterial({ map: skylineSheet(night), texGain: 1, alphaTest: true, self: { value: night ? 0.75 : 0.15 }, side: THREE.DoubleSide })));
-  addTraffic(root, deck, night, stage.spec.seed);
+  addTraffic(root, deck, night, stage.spec.seed, mats.level);
   // The mountain, on clear days.
   if (sides.mountain !== null && b.fogFar > 850 && !b.precip) {
     const fuji = new Fuji(sides.mountain, snowLineFor(b.season));
