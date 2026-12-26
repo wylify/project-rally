@@ -44,6 +44,8 @@ import type { Piece, PlannedCorner, PlannedEvent } from './roadgen';
 import { asianSolids } from './asian';
 import { MudField, mudLandOf, mudSurface, mudWetness, placeMud } from './mud';
 import { deckBank, layRoute, rampShare } from './cityRoute';
+import { HighwayDeck, wayHalf } from './highway';
+import { bareCity, planSides } from './highwaySides';
 import type { CityRoute } from './cityRoute';
 import { cityBox, cityLevel, cityShare, landUnder, planCity, stairRuns } from './cityBlocks';
 import { cameraClear, planKit } from './cityKit';
@@ -927,7 +929,16 @@ export class Stage implements Track {
       this.ys.push(y + laid.rise[i] + route.deck * up);
       if (up > 0) this.bank[i] = deckBank(laid.heads, i) * up;
     }
-    if (d) this.decks = this.express = new Elevated(this, d.a, d.b, d.upTo, d.downFrom);
+    const way = laid.highway;
+    if (way) {
+      const { laid: L, first } = way;
+      for (let k = 0; k < L.marks.length; k++) {
+        this.ys[first + k] += L.lift[k];
+        this.bank[first + k] = L.bank[k];
+        this.hw[first + k] = wayHalf(L.left[k], L.right[k]);
+      }
+    }
+    if (d) this.decks = this.express = way ? new HighwayDeck(this, d.a, d.b, d.upTo, d.downFrom, way.laid, way.first, y + route.deck, y) : new Elevated(this, d.a, d.b, d.upTo, d.downFrom);
     // The walls: building fronts along the streets, a little nearer round the corners,
     // the parapets on the structure.
     const edge = new Float32Array(n);
@@ -939,13 +950,23 @@ export class Stage implements Track {
       edge[i] = this.hw[i] + out;
     }
     this.walls = new RoadWalls(this, edge, edge.slice(), 6, n - 6);
+    if (way) {
+      this.walls.left.set(way.laid.left, way.first);
+      this.walls.right.set(way.laid.right, way.first);
+    }
     this.buildHeightfield();
     this.computeWater();
-    this.city = planCity(this, laid, this.express, this.walls, route.walk, y, (x, z) => this.groundAt(x, z), this.spec.seed);
+    // (An expressway from start to finish has no streets round it: only what stands beside it.)
+    this.city = way && !laid.straights.length ? bareCity(ground, y, route.walk) : planCity(this, laid, this.express, this.walls, route.walk, y, (x, z) => this.groundAt(x, z), this.spec.seed);
     this.meshY = landUnder(this.city);
     const plan = this.city;
     plan.kit = planKit(this, plan, this.biome.id === 'harborheights' ? 'hongkong' : 'tokyo', (s) => stairRuns(plan, s), this.spec.seed);
     this.walls!.clear = cameraClear(this);
+    if (this.express instanceof HighwayDeck) {
+      const sides = (this.express.sides = planSides(this.express, this.spec.seed));
+      plan.kit.small.push(...sides.small);
+      plan.kit.vehicles.push(...sides.vehicles);
+    }
     // (The walls stop the car first: these are for the camera, and for whatever asks what stands here.)
     for (const l of this.city.lots) {
       if (!l.front) continue;
@@ -2928,6 +2949,7 @@ export class Stage implements Track {
   }
 
   ceilingAt(x: number, z: number): number {
+    if (this.express) return this.express.ceilingAt(x, z, this.level);
     if (this.sites.length) {
       const s = this.siteOn(x, z);
       if (s) return overAt(s, x, z, this.level);

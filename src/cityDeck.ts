@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { UNDER } from './expressway';
+import { HighwayDeck } from './highway';
 import { ROAD_LIFT, onGround } from './ground';
 import { glowMesh, glowPiece, marker, streak } from './onsenGlow';
 import { retroMaterial } from './retro';
@@ -17,7 +18,7 @@ const PARAPET_T = 0.3;
 /** How far a deck lamp's light runs along the road each way (samples); they stand 36 apart. */
 const REACH = 26;
 /** Depth of the deck's girder under the road. */
-const GIRDER = 1.4;
+export const GIRDER = 1.4;
 
 type V = [number, number, number];
 
@@ -101,15 +102,22 @@ function ribbonWall(q: Quads, stage: Stage, side: number, a: number, b: number, 
 /** The raised road: surface with its lines, parapets, girder (solid down to the ground at the ramps' feet), piers. */
 export function addDeck(root: THREE.Object3D, stage: Stage, evening: number): void {
   const E = stage.express;
+  if (!E) return;
+  // (An expressway of both directions is drawn by highwayMesh.ts: only the ramps before and after it are left.)
+  const runs: [number, number][] = E instanceof HighwayDeck ? [[E.a, E.first], [E.first + E.laid.marks.length - 1, E.b]] : [[E.a, E.b]];
+  for (const [a, b] of runs) if (b - a > 4) deckRun(root, stage, evening, a, b);
+}
+
+function deckRun(root: THREE.Object3D, stage: Stage, evening: number, first: number, last: number): void {
   const city = stage.city;
-  if (!E || !city || !stage.walls) return;
+  if (!city || !stage.walls) return;
   const b = stage.biome;
   const wet = b.wet ?? 0;
   const top = onGround(retroMaterial({ map: roadTexture(b.seed + 1, 'tarmac'), texGain: 1.65, reflect: Math.max(0.05, wet * 0.5), spec: 0.1 + wet * 0.7, gloss: 40 }), 2);
   const mat = retroMaterial();
   // On even samples, as the street's ribbon ends on one.
-  const from = E.a - (E.a % STEP);
-  const to = E.b + (E.b % STEP);
+  const from = first - (first % STEP);
+  const to = last + (last % STEP);
   const road = new THREE.Color(b.roadColor);
   const line = new THREE.Color(0xdcdcd4);
   const conc = new THREE.Color(0xa6a7a8);
@@ -132,7 +140,7 @@ export function addDeck(root: THREE.Object3D, stage: Stage, evening: number): vo
       const p = cols(i);
       const r = cols(j);
       const at = (k: number, o: number): V => [stage.xs[k] - stage.dzs[k] * o, yAt(k, o) + ROAD_LIFT, stage.zs[k] + stage.dxs[k] * o];
-      const dash = ((i - from) / STEP) % 6 < 2 && i > E.a + 60 && j < E.b - 60;
+      const dash = ((i - from) / STEP) % 6 < 2 && i > first + 60 && j < last - 60;
       for (let c = 0; c < p.length - 1; c++) {
         const paint = c === 1 || c === 7 || ((c === 3 || c === 5) && dash);
         // A joint in the surface every 30 m, a little darker in the wheel tracks.
@@ -165,6 +173,7 @@ export function addDeck(root: THREE.Object3D, stage: Stage, evening: number): vo
   const heads = new Quads();
   const done = new Set<number>();
   for (const p of city.piers) {
+    if (p.i < first || p.i > last) continue;
     const [dx, dz] = [stage.dxs[p.i], stage.dzs[p.i]];
     q.turned(p.x, p.z, dx, dz, p.r * 1.7, p.r * 1.7, city.y - 0.2, p.top, conc);
     if (done.has(p.i)) continue;
@@ -182,7 +191,7 @@ export function addDeck(root: THREE.Object3D, stage: Stage, evening: number): vo
     const g = glowMesh(b);
     if (g) root.add(g);
   };
-  for (let i = E.a + 50, k = 0; i < E.b - 40; i += 36, k++) {
+  for (let i = first + 50, k = 0; i < last - 40; i += 36, k++) {
     const side = k % 2 ? 1 : -1;
     const o = W(i) + 0.15;
     const x = stage.xs[i] - stage.dzs[i] * side * o;
@@ -196,8 +205,8 @@ export function addDeck(root: THREE.Object3D, stage: Stage, evening: number): vo
     const pt = (k: number, off: number): V => [stage.xs[k] - stage.dzs[k] * off, yAt(k, off) + ROAD_LIFT + 0.02, stage.zs[k] + stage.dxs[k] * off];
     const mid = side * (W(i) - 1.6);
     // It runs into the next lamp's, so the road never goes black between them; in short pieces, to bend with it.
-    for (let j = Math.max(E.a, i - REACH); j < Math.min(E.b, i + REACH); j += 6) {
-      const l = Math.min(E.b, i + REACH, j + 6);
+    for (let j = Math.max(first, i - REACH); j < Math.min(last, i + REACH); j += 6) {
+      const l = Math.min(last, i + REACH, j + 6);
       const [t0, t1] = [(j - i) / REACH, (l - i) / REACH];
       // (Brightest a third of the way over from the lamp's side.)
       glowPiece([pt(j, side * (W(j) - 0.25)), pt(l, side * (W(l) - 0.25)), pt(l, 0.25 * side - side * W(l)), pt(j, 0.25 * side - side * W(j))], [[t0, -0.5], [t1, -0.5], [t1, 0.8], [t0, 0.8]], 0xff9a3c, 0.4);
@@ -224,12 +233,12 @@ export function addDeck(root: THREE.Object3D, stage: Stage, evening: number): vo
     if (k % 6 === 5) shine();
   }
   // Marker lights along the parapets' tops: white on the left, amber on the right, closer together in bends.
-  for (let i = E.a + 4, n = 0; i < E.b - 4; n++) {
+  for (let i = first + 4, n = 0; i < last - 4; n++) {
     for (const side of [-1, 1]) {
       const o = side * (W(i) + 0.1);
       marker(stage.xs[i] - stage.dzs[i] * o, yAt(i, o) + PARAPET + 0.12, stage.zs[i] + stage.dxs[i] * o, 0.32, side < 0 ? 0xf4f6ff : 0xffa030, 0.95);
     }
-    const turn = Math.abs(stage.dxs[Math.min(E.b, i + 12)] - stage.dxs[i]) + Math.abs(stage.dzs[Math.min(E.b, i + 12)] - stage.dzs[i]);
+    const turn = Math.abs(stage.dxs[Math.min(last, i + 12)] - stage.dxs[i]) + Math.abs(stage.dzs[Math.min(last, i + 12)] - stage.dzs[i]);
     i += turn > 0.06 ? 8 : 16;
     if (n % 20 === 19) shine();
   }

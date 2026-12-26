@@ -12,6 +12,8 @@ import { Sheet, drawPart, drawScreen, drawSign, type Sink } from './cityHouses';
 import type { CityKit, SmallThing } from './cityKit';
 import { SMALL_KNOCK, drawClosure, drawLamp, drawPole, drawSmall } from './cityProps';
 import { ROAD_LIFT, onGround } from './ground';
+import { HighwayDeck } from './highway';
+import { addHighway } from './highwayMesh';
 import { knock } from './knock';
 import { mulberry32 } from './noise';
 import { evening, glowMesh } from './onsenGlow';
@@ -130,6 +132,7 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
   const ends = q.mesh(retroMaterial());
   if (ends) root.add(ends);
   addDeck(root, stage, lit);
+  if (stage.express instanceof HighwayDeck) addHighway(root, stage, stage.express, lit, { walls: wallMat, art: artMat, solid: solidMat, bright: lampsInto });
 }
 
 /** How much signs and shop windows shine by themselves. */
