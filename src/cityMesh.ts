@@ -18,6 +18,7 @@ import { addHighway } from './highwayMesh';
 import { knock } from './knock';
 import { mulberry32 } from './noise';
 import { evening, glowMesh } from './onsenGlow';
+import { drawMast, scrambleBars } from './cityLandmarks';
 import { cityNight, retroMaterial, streetGlow } from './retro';
 import type { Stage } from './stage';
 import { GB } from './structures';
@@ -85,6 +86,7 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
     });
   for (const s of plan.sites) into(s.x, s.z, CHUNK, (c) => drawSite(oldKit(c.gb, c.win, stage, b, night), s));
   for (const s of kit.signs) into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, s.over ? stage.ys[s.i] + ROAD_LIFT : null));
+  for (const s of kit.screens) into(s.x, s.z, CHUNK, (_c, k) => drawScreen(k, s));
   if (neon) {
     for (const s of kit.evening.signs) into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, null));
     for (const s of kit.evening.screens) into(s.x, s.z, CHUNK, (_c, k) => drawScreen(k, s));
@@ -117,6 +119,12 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
     if (loose) for (const s of c.small) knock.add(root, SMALL_KNOCK[s.t.kind], { x: s.t.x, y: s.t.y, z: s.t.z, rot: s.t.rot, s: 1 }, [{ mesh: loose, index: -1, range: { start: s.start, count: s.count } }]);
     const cards = glowMesh(b);
     if (cards) root.add(cards);
+  }
+  for (const s of plan.sites) {
+    if (s.kind !== 'mast') continue;
+    const [g, win] = [new GB(), new GB()];
+    drawMast(g, win, s, night);
+    for (const m of [put(g.geometry(), retroMaterial({ atlas: surfaceAtlas(), lift: 0.5 })), put(win.geometry(), retroMaterial({ unlit: true }))]) if (m) m.name = 'mast';
   }
   addTrees(root, stage, kit);
   addZebras(root, stage, kit);
@@ -200,7 +208,20 @@ function addTrees(root: THREE.Object3D, stage: Stage, kit: CityKit): void {
 function addZebras(root: THREE.Object3D, stage: Stage, kit: CityKit): void {
   const g = new GB();
   g.surf = SURF.CONCRETE;
+  const crossings = new Set(stage.city!.sites.filter((s) => s.kind === 'scramble').map((s) => s.i));
+  const bar = (along: number, o: number, half: number, lift: number) => {
+    const e = (q: number, off: number): V => {
+      const [i, t] = [Math.floor(q), q - Math.floor(q)];
+      const [x, z] = [stage.xs[i] * (1 - t) + stage.xs[i + 1] * t, stage.zs[i] * (1 - t) + stage.zs[i + 1] * t];
+      return [x - stage.dzs[i] * off, stage.ys[i] - stage.bank[i] * off + ROAD_LIFT + 0.006 + lift, z + stage.dxs[i] * off];
+    };
+    g.paveW(e(along - half, o - 0.22), e(along - half, o + 0.22), e(along + half, o + 0.22), e(along + half, o - 0.22), 0xd8d6cc);
+  };
   for (const i of kit.zebras) {
+    if (crossings.has(i)) {
+      scrambleBars(i, stage.hw[i], bar);
+      continue;
+    }
     const n = Math.floor((stage.hw[i] * 2 - 0.6) / 0.9);
     const p = (k: number, o: number): V => [stage.xs[k] - stage.dzs[k] * o, stage.ys[k] - stage.bank[k] * o + ROAD_LIFT + 0.006, stage.zs[k] + stage.dxs[k] * o];
     for (let s = 0; s < n; s++) {

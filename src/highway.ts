@@ -16,6 +16,8 @@
 
 import { deckBank } from './cityRoute';
 import { Elevated, PARAPET_IN, UNDER, type Centreline } from './expressway';
+import { hull, type Pt, type Shape } from './cityShape';
+import type { Screen } from './citySight';
 import { clamp, lerp, smoothstep } from './noise';
 import { severityOf } from './roadgen';
 import type { Sides } from './highwaySides';
@@ -54,7 +56,21 @@ export type Drive =
   /** Turns round the end of the barrier at this mark, back on the other carriageway. */
   | { hairpin: number }
   /** Leaves by a ramp at this mark, turns under the deck and comes up onto the other carriageway at the same mark, going back. */
-  | { loop: number };
+  | { loop: number }
+  /** Leaves for good by a ramp that begins at this mark; the route goes on from its end, 120 m on (a `ramp: 'down'` that bends away from the deck). */
+  | { leave: number };
+
+/** Vehicles on the move along a carriageway the stage does not use, from one mark to another in that side's direction.
+ *  Either end is an exit or merge (`spurs`) at that mark, or lies under a roof: they come and go out of sight. */
+export interface Traffic {
+  side: Dir;
+  from: number;
+  to: number;
+  /** Lanes, counted from the outer edge inward. */
+  lanes: number[];
+  /** Vehicles per 100 m of lane. */
+  much?: number;
+}
 
 /** An exit or a slip road only for looks. `side` as above; it leaves (or joins) in that side's direction of travel. */
 export interface Spur {
@@ -91,6 +107,7 @@ export interface Highway {
   spurs?: Spur[];
   jumps?: JumpSpec[];
   gantries?: Gantry[];
+  traffic?: Traffic[];
   /** Far off a mountain like Fuji stands at the end of this view (Tokyo, clear days): from a mark on, going `way`,
    *  kept free of tall buildings over so many metres; `aside`: how far beside the road's own direction (rad, + left). */
   mountain?: { at: number; way: Dir; over?: number; aside?: number };
@@ -114,6 +131,9 @@ export const RAMPS: Record<JumpSpec['kind'], { half: number; len: number; h: num
 };
 /** A ramp's sides slope down to half its height over so much (m), and end there: a wheel that strays off tips the car less than an edge would. */
 export const FLANK = 0.8;
+/** The rail along a ramp's sides: from so far up it, a post every so many metres; and its top over the road. */
+export const RAIL = { from: 1.5, every: 0.6 };
+export const railTop = (r: { h: number; len: number }, u: number): number => Math.max(0.95, (r.h * u) / r.len + 0.62);
 const DENSE = 0.25;
 const halfFor = (lanes: number): number => (lanes * LANE) / 2 + EDGE;
 
@@ -259,12 +279,14 @@ export interface LaidHighway {
   /** The barrier in the middle is left out between these marks. */
   openMiddle: [number, number][];
   /** The outer walls are left out between these marks. */
-  openSide: { side: Dir; a: number; b: number; why: 'loop' | 'spur' }[];
+  openSide: { side: Dir; a: number; b: number; why: 'loop' | 'leave' | 'spur' }[];
   /** Barriers put up across lanes, to keep to the way: lines of points in the axis' own frame [mark, off]. */
   closures: [number, number][][];
   /** Hairpins: mark, way it was come from, radius of the outer line. */
   hairpins: { at: number; way: Dir; r: number }[];
   loops: { at: number; way: Dir; side: Dir; r: number }[];
+  /** The ramp the way leaves by: mark, way, side. */
+  leaves: { at: number; way: Dir; side: Dir }[];
   /** Boards over the road: the stage's own (well before every change of direction and jump), and those asked for. */
   boards: Gantry[];
   /** Where the axis' mark 0 lies in the world: filled in by `layRoute`. */
@@ -276,7 +298,7 @@ export function layHighway(spec: Highway): LaidHighway {
   const spots: Spot[] = [];
   const events: { spot: number; note: Omit<PaceNote, 'index'>; before?: number }[] = [];
   const foldSpots: number[] = [];
-  const out: Pick<LaidHighway, 'openMiddle' | 'openSide' | 'closures' | 'hairpins' | 'loops' | 'boards'> = { openMiddle: [], openSide: [], closures: [], hairpins: [], loops: [], boards: [...(spec.gantries ?? [])] };
+  const out: Pick<LaidHighway, 'openMiddle' | 'openSide' | 'closures' | 'hairpins' | 'loops' | 'leaves' | 'boards'> = { leaves: [], openMiddle: [], openSide: [], closures: [], hairpins: [], loops: [], boards: [...(spec.gantries ?? [])] };
   let way = spec.way;
   let side = -way as Dir;
   let s = spec.from;
@@ -310,6 +332,7 @@ export function layHighway(spec: Highway): LaidHighway {
     if ('cross' in d) warn(d.cross, SIGN.CROSS_R, SIGN.CROSS_L, -side * way);
     if ('hairpin' in d) warn(d.hairpin, SIGN.TURN_R, SIGN.TURN_L, -side * way);
     if ('loop' in d) warn(d.loop, SIGN.LOOP_R, SIGN.LOOP_L, side * way);
+    if ('leave' in d) warn(d.leave, SIGN.EXIT_R, SIGN.EXIT_L, side * way);
     if ('to' in d) ride(d.to);
     else if ('cross' in d) {
       ride(d.cross);
@@ -360,18 +383,20 @@ export function layHighway(spec: Highway): LaidHighway {
       side = -side as Dir;
       way = -way as Dir;
     } else {
-      ride(d.loop);
-      const at = d.loop;
+      const off = 'leave' in d;
+      const at = off ? d.leave : d.loop;
+      ride(at);
       const { drop, slant, slope, gap } = LOOP;
       const c = side;
       const go = way;
       const wide = Math.max(...[0, slant / 2, slant, slant + slope].map((t) => Math.max(Math.abs(ax.outer(at + go * t, 1)), Math.abs(ax.outer(at + go * t, -1)))));
       const E = wide + gap + RAMP_HALF;
-      call(`EXIT ${c * way > 0 ? 'RIGHT' : 'LEFT'}, LOOP UNDER THE ROAD`, slant, 'ramp', (c * way) as Dir);
-      out.loops.push({ at, way: go, side: c, r: E });
+      call(`EXIT ${c * way > 0 ? 'RIGHT' : 'LEFT'}${off ? '' : ', LOOP UNDER THE ROAD'}`, slant, 'ramp', (c * way) as Dir);
+      if (off) out.leaves.push({ at, way: go, side: c });
+      else out.loops.push({ at, way: go, side: c, r: E });
       const legs = (back: boolean) => {
         const k0 = back ? (-c as Dir) : c;
-        const total = slant + slope;
+        const total = off ? slant : slant + slope;
         const line: [number, number][] = [];
         let [open, shut] = [NaN, NaN];
         for (let t = 0; t < total; t += DENSE) {
@@ -383,7 +408,7 @@ export function layHighway(spec: Highway): LaidHighway {
           const o = lerp(Math.abs(mid), E, e);
           const w = lerp(ax.halfAt(q, k0), RAMP_HALF, e);
           const edge = Math.abs(ax.outer(q, k0));
-          const down = drop * smoothstep(slant * 0.97, slant + slope, u);
+          const down = off ? 0 : drop * smoothstep(slant * 0.97, slant + slope, u);
           const [near, far] = [o - w, o + w];
           const y = ax.yAt(q, k0, k0 * Math.min(o, edge)) - down;
           const [r, l] = (way > 0) === k0 > 0 ? [w, w] : [w, w];
@@ -391,10 +416,11 @@ export function layHighway(spec: Highway): LaidHighway {
           if (far > edge + 0.1 && near < edge) [open, shut] = [Number.isNaN(open) ? q : open, q];
           if (near > ax.gapAt(q) + 0.12 && near < edge) line.push([q, k0 * near]);
         }
-        out.openSide.push({ side: k0, a: Math.min(open, shut), b: Math.max(open, shut), why: 'loop' });
+        out.openSide.push({ side: k0, a: Math.min(open, shut), b: Math.max(open, shut), why: off ? 'leave' : 'loop' });
         out.closures.push(line.filter((_, k) => k % 8 === 0 || k === line.length - 1));
       };
       legs(false);
+      if (off) break;
       const n = Math.round((Math.PI * E) / DENSE);
       const q0 = at + go * (slant + slope);
       const dir = (-c * way) as Dir;
@@ -671,6 +697,23 @@ export class HighwayDeck extends Elevated {
     return y;
   }
 
+  /** The low rails along the ramps' sides, post by post (the car slides along them as along any barrier): who clips a
+   *  ramp from the lane beside it is turned aside, who drifts on it stays on. */
+  rails(): { x: number; z: number; y: number; tx: number; tz: number }[] {
+    const w = this.way;
+    return this.ramps.flatMap((r) => {
+      const out: { x: number; z: number; y: number; tx: number; tz: number }[] = [];
+      for (const s of [-1, 1])
+        for (let u = RAIL.from; u <= r.len + 0.01; u += RAIL.every) {
+          const i = r.i + Math.min(r.len, Math.floor(u));
+          const q = r.q + s * (r.half + FLANK - 0.1);
+          const [tx, tz] = [w.dxs[r.i], w.dzs[r.i]];
+          out.push({ x: w.xs[r.i] + tx * u - tz * q, z: w.zs[r.i] + tz * u + tx * q, y: w.ys[i] - w.bank[i] * q + railTop(r, u), tx, tz });
+        }
+      return out;
+    });
+  }
+
   /** What a ramp adds to the road's height there. (Its sides and front are faces too steep to drive: the car meets them as walls.) */
   rampAt(i: number, x: number, z: number): number {
     for (const r of this.ramps) {
@@ -723,6 +766,7 @@ export class HighwayDeck extends Elevated {
     const m = clamp(Math.round(s), 0, this.laid.axis.n - 1);
     if (this.laid.axis.roof[m]) return true;
     if (this.laid.axis.sides[0][m] === 'open' || this.laid.axis.sides[1][m] === 'open') return false;
+    if (this.laid.leaves.some((l) => (m - l.at) * l.way > -20 && (m - l.at) * l.way < LOOP.slant + 90)) return false;
     return !this.laid.loops.some((l) => (m - l.at) * l.way > -20 && (m - l.at) * l.way < LOOP.slant + LOOP.slope + l.r + 60);
   }
 
@@ -765,6 +809,43 @@ export class HighwayDeck extends Elevated {
       if (g < clear) low = Math.min(low, y - this.streetY);
     });
     return { gap, low };
+  }
+
+  /** Its ground on the map: all lanes of both directions, ramps and exits, `pad` m more on every side. */
+  override footprint(pad: number): Shape[] {
+    const out: Shape[] = [];
+    const L = this.laid;
+    const ax = L.axis;
+    const strip = (a: Pt[], b: Pt[]) => out.push(hull([...a, ...b]));
+    const cross = (s: number): Pt[] => ([-1, 1] as const).map((k) => ((p) => [p.x, p.z] as Pt)(toWorld(L, ax.place(s, ax.outer(s, k) + k * pad))));
+    for (let s = 0; s < ax.n - 1; s += 8) strip(cross(s), cross(Math.min(ax.n - 1, s + 8)));
+    const w = this.way;
+    const own = (i: number): Pt[] => [-1, 1].map((k) => [w.xs[i] - w.dzs[i] * k * (w.hw[i] + pad), w.zs[i] + w.dxs[i] * k * (w.hw[i] + pad)]);
+    for (let i = this.a; i < this.b; i += 4) {
+      const k = i - this.first;
+      if (k < 0 || k >= L.ramp.length || L.ramp[k]) strip(own(i), own(Math.min(this.b, i + 4)));
+    }
+    for (const j of L.spec.spurs ?? []) {
+      const pts = spurLine(L, j).map((p) => [-1, 1].map((k) => [p.x - p.dz * k * (p.half + pad), p.z + p.dx * k * (p.half + pad)] as Pt));
+      for (let k = 0; k + 1 < pts.length; k++) strip(pts[k], pts[k + 1]);
+    }
+    return out;
+  }
+
+  /** What its sound barriers hide from whoever drives on it (citySight.ts): their pieces on the map with their tops. */
+  override screens(high: number): Screen[] {
+    const out: Screen[] = [];
+    const L = this.laid;
+    const ax = L.axis;
+    for (const side of [-1, 1] as const)
+      for (let s = 0; s + 12 < ax.n; s += 12) {
+        const m = s + 6;
+        if (!ax.roof[m] && (ax.sides[side < 0 ? 0 : 1][m] === 'open' || L.openSide.some((o) => o.side === side && s + 12 > o.a && s < o.b))) continue;
+        const [p, q] = [s, s + 12].map((t) => toWorld(L, ax.place(t, ax.outer(t, side))));
+        const y = this.deckY + ax.yAt(m, side, ax.outer(m, side));
+        out.push({ x0: p.x, z0: p.z, x1: q.x, z1: q.z, top: y + high, base: y - 1 });
+      }
+    return out;
   }
 
   override screened(x: number, z: number, reach = 320): boolean {

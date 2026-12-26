@@ -19,6 +19,8 @@ export interface Screen {
   x1: number;
   z1: number;
   top: number;
+  /** It hangs over the ground: nothing to whoever looks from lower than this. */
+  base?: number;
 }
 
 interface Road {
@@ -40,15 +42,16 @@ export function look(road: Road, parts: CityPart[], up: (i: number) => boolean, 
     nz: number;
     half: number;
     top: number;
+    base: number;
     part: CityPart | null;
     f: number;
   }
   const sides: Side[] = [];
-  for (const p of parts) p.faces.forEach((f, k) => sides.push({ x: f.x, z: f.z, nx: f.nx, nz: f.nz, half: f.half, top: p.y + p.h, part: p, f: k }));
+  for (const p of parts) p.faces.forEach((f, k) => sides.push({ x: f.x, z: f.z, nx: f.nx, nz: f.nz, half: f.half, top: p.y + p.h, base: -Infinity, part: p, f: k }));
   for (const s of screens) {
     const l = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
     const [nx, nz] = [-(s.z1 - s.z0) / l, (s.x1 - s.x0) / l];
-    for (const m of [1, -1]) sides.push({ x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2, nx: nx * m, nz: nz * m, half: l / 2, top: s.top, part: null, f: -1 });
+    for (const m of [1, -1]) sides.push({ x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2, nx: nx * m, nz: nz * m, half: l / 2, top: s.top, base: s.base ?? -Infinity, part: null, f: -1 });
   }
   // By place, in squares.
   const S = 60;
@@ -76,6 +79,7 @@ export function look(road: Road, parts: CityPart[], up: (i: number) => boolean, 
       for (let b = -R; b <= R; b++)
         for (const q of cells.get((ca + a + 5000) * 10000 + cb + b + 5000) ?? []) {
           const s = sides[q];
+          if (ey < s.base) continue;
           const [dx, dz] = [s.x - ex, s.z - ez];
           const away = dx * s.nx + dz * s.nz;
           if (away >= -0.01 || dx * dx + dz * dz > FAR * FAR) continue;

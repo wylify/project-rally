@@ -49,6 +49,7 @@ import { bareCity, planSides } from './highwaySides';
 import type { CityRoute } from './cityRoute';
 import { cityBox, cityLevel, cityShare, landUnder, planCity } from './cityBlocks';
 import { cameraClear, planKit } from './cityKit';
+import { crowd } from './cityLandmarks';
 import type { CityPlan } from './cityBlocks';
 import { Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
 import type { DeckLayer } from './expressway';
@@ -937,6 +938,9 @@ export class Stage implements Track {
         this.bank[first + k] = L.bank[k];
         this.hw[first + k] = wayHalf(L.left[k], L.right[k]);
       }
+      // (The ramps before and after it begin at its own height.)
+      const end = first + L.marks.length - 1;
+      for (let i = 0; i < n; i++) if (d && (i < first || i > end)) this.ys[i] += L.lift[i < first ? 0 : L.lift.length - 1] * rampShare(d, i);
     }
     if (d) this.decks = this.express = way ? new HighwayDeck(this, d.a, d.b, d.upTo, d.downFrom, way.laid, way.first, y + route.deck, y) : new Elevated(this, d.a, d.b, d.upTo, d.downFrom);
     // The walls: building fronts along the streets, a little nearer round the corners,
@@ -957,16 +961,18 @@ export class Stage implements Track {
     this.buildHeightfield();
     this.computeWater();
     // (An expressway from start to finish has no streets round it: only what stands beside it.)
-    this.city = way && !laid.straights.length ? bareCity(ground, y, route.walk) : planCity(this, laid, this.express, this.walls, route.walk, y, (x, z) => this.groundAt(x, z), this.spec.seed, this.biome.id === 'harborheights' ? 'hongkong' : 'tokyo', route.sites);
+    this.city = way && !laid.straights.length ? bareCity(ground, y, route.walk) : planCity(this, laid, this.express, this.walls, route.walk, y, (x, z) => this.groundAt(x, z), this.spec.seed, this.biome.id === 'harborheights' ? 'hongkong' : 'tokyo', laid.sites);
     this.meshY = landUnder(this.city);
     const plan = this.city;
-    plan.kit = planKit(this, plan, this.spec.seed);
+    plan.kit = planKit(this, plan, this.spec.seed, this.express?.screens(4.2));
     if (plan.districts.includes('old')) this.pavedAt = (i) => plan.districts[i] === 'old';
     for (const t of plan.kit.forest) this.addObstacle({ x: t.x, z: t.z, r: 0.35 * t.s, kind: 'tree', scale: t.s, sp: 'leafy' });
+    for (const s of plan.sites) for (const p of crowd(s)) this.props.push({ kind: 'spectator', ...p });
     this.walls!.clear = cameraClear(this);
     if (this.express instanceof HighwayDeck) {
       const sides = (this.express.sides = planSides(this.express, this.spec.seed, plan));
       plan.kit.small.push(...sides.small);
+      for (const p of this.express.rails()) this.addObstacle({ x: p.x, z: p.z, r: 0.16, kind: 'wall', scale: 1, tx: p.tx, tz: p.tz, y1: p.y, y0: p.y - 2.5 });
       plan.kit.vehicles.push(...sides.vehicles);
     }
     // (The walls stop the car first: these are for the camera, and for whatever asks what stands here.)

@@ -31,6 +31,10 @@ export interface CityPlan {
   ground: (x: number, z: number) => number;
   /** The whole city lies level. */
   flat: boolean;
+  /** Beside an expressway of both directions: a sheet of roofs lies under everything (highwayMesh.ts), and no land. */
+  floor: boolean;
+  /** Is this near enough to the driven streets and ramps to be laid out in full? Null: all of the box is. */
+  reach: ((x: number, z: number) => boolean) | null;
   /** World box the city fills. */
   box: [number, number, number, number];
   /** Side streets (the driven road is not among them). */
@@ -99,6 +103,16 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
     return at;
   };
   const flat = !laid.rise.some((v) => v);
+  // Where an expressway runs on alone, highwaySides.ts builds: this city keeps to the streets and ramps.
+  let reach: CityPlan['reach'] = null;
+  if (laid.highway) {
+    const cells = new Set<number>();
+    const at = (x: number, z: number) => (Math.floor(x / 20) + 5000) * 10000 + Math.floor(z / 20) + 5000;
+    const R = 12;
+    for (let i = 0; i < road.length; i += 8)
+      if (!deck?.ownLegs(i)) for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) if (a * a + b * b <= R * R) cells.add(at(road.xs[i] + a * 20, road.zs[i] + b * 20));
+    reach = (x, z) => cells.has(at(x, z));
+  }
   if (!flat) for (const s of streets) s.stairs = stairRuns(s, ground, streets, road, walls);
 
   // ---- piers: under the middle, else on two legs astride the street, else a little further on.
@@ -182,7 +196,7 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
       if (k % 4 === 0 && clearOver(q.x, q.z, 1.4, 5.3) && wallGap(q.x, q.z) > 1 && !piers.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < o.r + 0.6)) lamps.push({ x: q.x, z: q.z, rot: way + (which * Math.PI) / 2 });
       else if (roll < 0.42 && s.half > 2.3 && clearOver(c.x, c.z, 2.3, 1.5) && wallGap(c.x, c.z) > 3 && !piers.some((o) => Math.hypot(o.x - c.x, o.z - c.z) < o.r + 2.6)) cars.push({ x: c.x, z: c.z, rot: way + (which > 0 ? Math.PI : 0), seed: cs });
     }
-  return { city, y, ground, flat, box: cityBox(road.xs, road.zs), streets, lots: clear, sites: net.sites, squares: net.squares, piers, lamps, cars, barriers, districts, sampleAt, green, shown: null, kit: null, walk };
+  return { city, y, ground, flat, floor: !!laid.highway && flat, reach, box: cityBox(road.xs, road.zs), streets, lots: clear, sites: net.sites, squares: net.squares, piers, lamps, cars, barriers, districts, sampleAt, green, shown: null, kit: null, walk };
 }
 
 /** The world box the city round a road fills. */

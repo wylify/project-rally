@@ -9,7 +9,8 @@ import { SURF } from './atlas';
 import { drawVehicle } from './cityCars';
 import { Sheet, drawPart, drawScreen, type Sink } from './cityHouses';
 import { GIRDER } from './cityDeck';
-import { EDGE, HighwayDeck, LANE, NOSE, RAMP_HALF, ROOF, SIGN, SIGN_LOW, headAt, spurLine, toWorld, wayAt, type Dir, type Side } from './highway';
+import { addTraffic } from './highwayTraffic';
+import { EDGE, HighwayDeck, LANE, NOSE, RAIL, RAMP_HALF, ROOF, SIGN, SIGN_LOW, headAt, railTop, spurLine, toWorld, wayAt, type Dir, type Side } from './highway';
 import { FLOOR, PERIOD, column, floorSheet, roadSheet, signRect, signSheet, skylineSheet, type Column } from './highwayArt';
 import { clamp, lerp } from './noise';
 import { ROAD_LIFT } from './ground';
@@ -277,14 +278,14 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
     }
   };
   const base = (y: number) => (y - deck.streetY < 4.5 ? deck.streetY - 0.3 : y - 1.1);
-  for (const l of L.loops) {
+  for (const l of [...L.loops, ...L.leaves]) {
     let list: Row[] = [];
     let far = 0;
     for (let k = 0; k < L.marks.length; k += 2) {
       const edge = Math.abs(ax.outer(L.marks[k], L.offs[k] < 0 ? -1 : 1));
       const w = wayAt(L, k);
       const reach = Math.abs(L.offs[k]) + RAMP_HALF;
-      const on = Math.abs(L.marks[k] - l.at) < 330 && (L.ramp[k] || (reach > edge + 0.15 && Math.abs(L.marks[k] - l.at) < 125 && L.openSide.some((o) => o.why === 'loop' && L.marks[k] > o.a - 6 && L.marks[k] < o.b + 14)));
+      const on = Math.abs(L.marks[k] - l.at) < 330 && (L.ramp[k] || (reach > edge + 0.15 && Math.abs(L.marks[k] - l.at) < 125 && L.openSide.some((o) => o.why !== 'spur' && L.marks[k] > o.a - 6 && L.marks[k] < o.b + 14)));
       if (on) {
         const i = deck.first + k;
         const out = Math.sign(L.offs[k]) * w; // the path's side that looks away from the deck
@@ -490,7 +491,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
     if (!L.ramp[k] || k < next) continue;
     next = k + 34;
     const i = deck.first + k;
-    const l = L.loops.reduce((p, q) => (Math.abs(q.at - L.marks[k]) < Math.abs(p.at - L.marks[k]) ? q : p));
+    const l = [...L.loops, ...L.leaves].reduce((p, q) => (Math.abs(q.at - L.marks[k]) < Math.abs(p.at - L.marks[k]) ? q : p));
     const mid = toWorld(L, ax.place(l.at, L.offs[k] * 0.2));
     const side = (mid.x - stage.xs[i]) * -stage.dzs[i] + (mid.z - stage.zs[i]) * stage.dxs[i] > 0 ? -1 : 1;
     const spot = (n: number, q: number, h: number): V => {
@@ -564,6 +565,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
   const sides = deck.sides;
   const win = new GB();
   for (const p of sides?.police ?? []) patrol(gb, win, p, night);
+  for (const p of sides?.tractors ?? []) tractor(gb, win, p, night);
   const art = new Sheet();
   mats.bright(art, win);
   put(meshOf(gb.geometry(), mats.solid));
@@ -603,7 +605,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
     shine();
   }
   // No streets anywhere: one floor for the whole city, out into the haze.
-  if (!stage.city!.streets.length) {
+  if (stage.city!.floor) {
     const [bx0, bx1, bz0, bz1] = stage.city!.box;
     const out = b.fogFar * 1.6;
     const [x0, z0, x1, z1] = [bx0 - out, bz0 - out, bx1 + out, bz1 + out];
@@ -612,7 +614,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
     for (let i = 0; i < N; i++)
       for (let k = 0; k < N; k++) {
         const [a, e, p, q] = [lerp(x0, x1, i / N), lerp(x0, x1, (i + 1) / N), lerp(z0, z1, k / N), lerp(z0, z1, (k + 1) / N)];
-        const y = deck.streetY;
+        const y = deck.streetY - (stage.city!.streets.length ? 0.6 : 0);
         floor.quad([[a, y, p], [e, y, p], [e, y, q], [a, y, q]], [[a / FLOOR, p / FLOOR], [e / FLOOR, p / FLOOR], [e / FLOOR, q / FLOOR], [a / FLOOR, q / FLOOR]], 1, UP);
       }
     put(floor.mesh(retroMaterial({ map: floorSheet(night), texGain: 1, self: { value: night ? 0.7 : 0 } })));
@@ -625,6 +627,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
     far.quad([[c.x - ux, c.y, c.z - uz], [c.x + ux, c.y, c.z + uz], [c.x + ux, c.y + c.h, c.z + uz], [c.x - ux, c.y + c.h, c.z - uz]], [[0.004, v + 0.004], [0.996, v + 0.004], [0.996, v + 0.246], [0.004, v + 0.246]], 1, [Math.sin(c.rot), 0, Math.cos(c.rot)]);
   }
   put(far.mesh(retroMaterial({ map: skylineSheet(night), texGain: 1, alphaTest: true, self: { value: night ? 0.75 : 0.15 }, side: THREE.DoubleSide })));
+  addTraffic(root, deck, night, stage.spec.seed);
   // The mountain, on clear days.
   if (sides.mountain !== null && b.fogFar > 850 && !b.precip) {
     const fuji = new Fuji(sides.mountain, snowLineFor(b.season));
@@ -676,6 +679,23 @@ function ramp(g: GB, stage: Stage, j: HighwayDeck['ramps'][number], night: boole
     const h = (q: number) => rise(j.len) * (1 - 0.5 * clamp((Math.abs(q) - W) / skirt, 0, 1));
     g.quadW(p(j.len, e, -0.05), p(j.len, a, -0.05), p(j.len, a, h(a)), p(j.len, e, h(e)), k % 2 ? 0x202226 : edge, 0.9);
   }
+  // The low rails that turn aside who clips it (`HighwayDeck.rails`).
+  for (const s of [-1, 1])
+    for (let u = RAIL.from; u < j.len - 0.01; u += 2) {
+      const v = Math.min(j.len, u + 2);
+      const o = s * (W + skirt - 0.1);
+      const bar = (q: number, low: number, high: number, k: number) => {
+        const c: [V, V, V, V] = [p(u, q, railTop(j, u) + low), p(v, q, railTop(j, v) + low), p(v, q, railTop(j, v) + high), p(u, q, railTop(j, u) + high)];
+        g.quadW(c[0], c[1], c[2], c[3], 0xe6e6e0, k);
+        g.quadW(c[1], c[0], c[3], c[2], 0xe6e6e0, k);
+      };
+      bar(o - 0.05, -0.32, 0, 1);
+      bar(o + 0.05, -0.32, 0, 0.9);
+      g.paveW(p(u, o - 0.05, railTop(j, u)), p(u, o + 0.05, railTop(j, u)), p(v, o + 0.05, railTop(j, v)), p(v, o - 0.05, railTop(j, v)), 0xc8402c);
+      const c = p(u, o, railTop(j, u) / 2);
+      g.at(c[0], c[1], c[2], 0);
+      g.box(0, 0, 0, 0.1, railTop(j, u), 0.1, 0x7a7e84);
+    }
   if (truck) {
     // Wheels along its flanks, and lamps at the tail.
     const rot = Math.atan2(stage.dxs[j.i], stage.dzs[j.i]);
@@ -691,6 +711,29 @@ function ramp(g: GB, stage: Stage, j: HighwayDeck['ramps'][number], night: boole
     const c = p(0.4, s * (W + skirt + 0.45), 0);
     if (night) marker(c[0], c[1] + 0.7, c[2], 0.5, 0xffa020, 1);
   }
+}
+
+/** The transporter's tractor, unhitched: a square cab over its wheels, the bare chassis behind, a lamp on the roof. */
+function tractor(g: GB, win: GB, p: { x: number; y: number; z: number; rot: number }, night: boolean): void {
+  g.at(p.x, p.y, p.z, p.rot);
+  win.at(p.x, p.y, p.z, p.rot);
+  const [blue, dark] = [0x3a5a8c, 0x23262c];
+  g.surf = SURF.PLASTER;
+  g.box(0, 1.15, 1.7, 2.3, 0.9, 2, blue);
+  g.box(0, 2.15, 1.6, 2.26, 1.1, 1.8, blue, 0x4a6a9c);
+  g.box(0, 2.85, 1.2, 2, 0.3, 1, 0xe4e4de);
+  g.surf = SURF.GLASS;
+  g.box(0, 2.2, 2.51, 2, 0.75, 0.03, 0x2c3a46);
+  for (const s of [-1, 1]) g.box(s * 1.14, 2.2, 1.9, 0.03, 0.65, 0.9, 0x2c3a46);
+  g.surf = SURF.STEEL;
+  g.box(0, 0.75, -0.9, 0.9, 0.3, 4.2, dark);
+  g.box(0, 1, -1.7, 1, 0.16, 1, 0x6a6e74);
+  g.box(0, 0.55, 2.75, 2.3, 0.4, 0.16, 0xc8ccd0);
+  g.surf = SURF.GRAIN;
+  for (const [z, w] of [[1.9, 0.32], [-1.2, 0.6], [-2.4, 0.6]]) for (const s of [-1, 1]) g.box(s * 0.98, 0.5, z, w, 0.98, 0.98, 0x1a1b1d);
+  win.box(0, 3.1, 1.2, 0.3, 0.2, 0.3, night ? 0xffa020 : 0xd88a18);
+  for (const s of [-1, 1]) win.box(s * 0.85, 0.95, 2.72, 0.34, 0.22, 0.04, night ? 0xfff0c8 : 0xe8e8e0);
+  if (night) marker(p.x, p.y + 3.15, p.z, 0.8, 0xffa020, 1);
 }
 
 /** A police car of our own: the city's cab shape in black and white with a red bar. */

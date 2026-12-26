@@ -1064,7 +1064,7 @@ export function buildStageScene(stage: Stage, quality = 1, reach = 1): THREE.Gro
   const bnx = Math.ceil((nx - 1) / BLOCK);
   const bnz = Math.ceil((nz - 1) / BLOCK);
   // (A city that is only an expressway has no land of its own: highwayMesh.ts lays a floor.)
-  const noLand = !!stage.city && !stage.city.streets.length;
+  const noLand = !!stage.city?.floor;
   const drawn = (bi: number, bj: number) => !noLand && bi >= 0 && bj >= 0 && bi < bnx && bj < bnz && road.d[bj * bnx + bi] < nearReach;
   // Blocks on the corridor's edge stay at full detail, so the skirt meets them exactly.
   const onEdge = (bi: number, bj: number) => !drawn(bi - 1, bj) || !drawn(bi + 1, bj) || !drawn(bi, bj - 1) || !drawn(bi, bj + 1);
