@@ -642,7 +642,8 @@ export class HighwayDeck extends Elevated {
     let cost = Infinity;
     for (const p of this.parts) {
       if (!p.at(x, z)) continue;
-      const c = this.outside(p) + p.hit.d * 0.001 + (Number.isFinite(level) ? 3 * Math.max(0, Math.abs(level - p.hit.y) - 1.5) : 0);
+      // (Between its walls counts most: in the air over a banked bend the other direction may well be the nearer in height.)
+      const c = 4 * this.outside(p) + p.hit.d * 0.001 + (Number.isFinite(level) ? 3 * Math.max(0, Math.abs(level - p.hit.y) - 3.5) : 0);
       if (c < cost) [cost, best] = [c, p];
     }
     return best;
@@ -657,12 +658,15 @@ export class HighwayDeck extends Elevated {
   override heightAt(x: number, z: number, pad = 1.5): number {
     const level = this.way.level;
     let y = NaN;
+    let off = 0;
     for (const p of this.parts) {
-      if (!p.at(x, z) || p.hit.out > 0.01 || this.outside(p) > pad) continue;
+      if (!p.at(x, z) || p.hit.out > 0.01) continue;
+      const out = this.outside(p);
+      if (out > pad) continue;
       const h = p.hit.y + this.rampAt(p.hit.i, x, z);
-      // (What is far over whoever asks is a roof to them, not a floor.)
+      // (What is far over whoever asks is a roof to them, not a floor; of two side by side the one whose lanes it is counts.)
       const [low, was] = [h - UNDER < level || Number.isNaN(level), y - UNDER < level || Number.isNaN(level)];
-      if (Number.isNaN(y) || (low && !was) || (low === was && (low ? h > y : h < y))) y = h;
+      if (Number.isNaN(y) || (low && !was) || (low === was && (Math.abs(h - y) < 2 ? out < off : low ? h > y : h < y))) [y, off] = [h, out];
     }
     return y;
   }
