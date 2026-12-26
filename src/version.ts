@@ -27,6 +27,7 @@ export const CHANGELOG: Release[] = [
       'Endless roads run through works too, one after another. In the rally builder, choose how much of the road goes through works and which kind, for a stage or an endless road.',
       'In the builder, typing just a number as the seed now keeps the choices you have made.',
       'On a phone or tablet, type or paste a seed or a code with ENTER CODE or the SEED row.',
+      'Full screen is one tap away while driving and in the pause menu.',
     ],
   },
   {

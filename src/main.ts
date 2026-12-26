@@ -4491,6 +4491,7 @@ onInstallChange(() => {
 // Hold the chosen orientation: an installed app can from the start, a browser
 // tab only once full screen.
 void applyOrientation(settings.orientation);
+syncDriveFsButtons();
 onFullscreenChange((active) => {
   if (active) void applyOrientation(settings.orientation).then(redrawFullscreenRow);
   const chosen = leavingFullscreen;

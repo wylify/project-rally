@@ -71,6 +71,7 @@ export class TouchControls {
         <div class="t-small" data-p="cam">CAM</div>
         <div class="t-small" data-p="reset">↺</div>
         <div class="t-small" data-p="pause">II</div>
+        <button type="button" class="t-small drivefs hidden" tabindex="-1">⛶</button>
       </div>`;
     document.body.appendChild(this.root);
     this.knob = this.root.querySelector('.t-knob')!;
