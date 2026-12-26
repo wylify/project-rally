@@ -578,7 +578,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
   const into = (x: number, z: number, draw: (k: Sink) => void) => {
     const key = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
     let c = chunks.get(key);
-    if (!c) chunks.set(key, (c = { sink: { city: 'tokyo', walls: new Sheet(), art: new Sheet(), gb: new GB(), ground: () => deck.streetY, wet: 0, neon: false }, list: [] }));
+    if (!c) chunks.set(key, (c = { sink: { city: 'tokyo', walls: new Sheet(), art: new Sheet(), gb: new GB(), ground: () => deck.streetY, wet: 0, neon: false, snow: b.groundKind === 'snow' }, list: [] }));
     const { sink } = c;
     c.list.push(() => draw(sink));
   };
@@ -615,7 +615,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
       for (let k = 0; k < N; k++) {
         const [a, e, p, q] = [lerp(x0, x1, i / N), lerp(x0, x1, (i + 1) / N), lerp(z0, z1, k / N), lerp(z0, z1, (k + 1) / N)];
         const y = deck.streetY - (stage.city!.streets.length ? 0.6 : 0);
-        floor.quad([[a, y, p], [e, y, p], [e, y, q], [a, y, q]], [[a / FLOOR, p / FLOOR], [e / FLOOR, p / FLOOR], [e / FLOOR, q / FLOOR], [a / FLOOR, q / FLOOR]], 1, UP);
+        floor.quad([[a, y, p], [e, y, p], [e, y, q], [a, y, q]], [[a / FLOOR, p / FLOOR], [e / FLOOR, p / FLOOR], [e / FLOOR, q / FLOOR], [a / FLOOR, q / FLOOR]], b.groundKind === 'snow' ? 1.5 : 1, UP);
       }
     put(floor.mesh(retroMaterial({ map: floorSheet(night), texGain: 1, self: { value: night ? 0.7 : 0 } })));
   }

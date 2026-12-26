@@ -49,6 +49,10 @@ export function addCityGround(root: THREE.Object3D, stage: Stage, glow: boolean)
   const wet = b.wet ?? 0;
   const c = new THREE.Color();
   const shown = plan.shown ?? (() => true);
+  /** In winter snow lies on whatever is not driven on: trodden on the pavements, whole elsewhere. */
+  const snow = b.groundKind === 'snow';
+  const white = new THREE.Color(0xe8ecf2);
+  const under = (hex: number, much: number) => (snow ? new THREE.Color(hex).lerp(white, much).getHex() : hex);
   const vert = (x: number, z: number, hex: number, k: number, surf: Surf | null): DV => {
     c.setHex(hex).multiplyScalar(k);
     const inv = surf === null ? 1 / 9 : 1 / SURF_SIZE[surf];
@@ -90,7 +94,7 @@ export function addCityGround(root: THREE.Object3D, stage: Stage, glow: boolean)
       if (l === was && plan.flat && x - from < 60) continue;
       if (was) {
         const P = was === 'grass' ? { pave: GRASS, surf: SURF.GRAIN } : PAVING[was as District];
-        piece(pave, [[from, z], [x, z], [x, z + CELL], [from, z + CELL]], P.pave, 0.97, P.surf);
+        piece(pave, [[from, z], [x, z], [x, z + CELL], [from, z + CELL]], under(P.pave, 0.72), 0.97, P.surf);
       }
       [from, was] = [x, l];
     }
@@ -113,7 +117,7 @@ export function addCityGround(root: THREE.Object3D, stage: Stage, glow: boolean)
       for (let n = 0; n < 2; n++) {
         const quad: [Pt, Pt, Pt, Pt] = [at(i, side, p[n]), at(i, side, p[n + 1]), at(j, side, q[n + 1]), at(j, side, q[n])];
         if (side < 0) quad.reverse();
-        const v = quad.map(([x, z]) => vert(x, z, n ? P.pave : P.kerb, 1, n ? P.surf : SURF.CONCRETE));
+        const v = quad.map(([x, z]) => vert(x, z, n ? under(P.pave, 0.4) : P.kerb, 1, n ? P.surf : SURF.CONCRETE));
         walk.tri(v[0], v[1], v[2]);
         walk.tri(v[0], v[2], v[3]);
       }

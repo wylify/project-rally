@@ -94,6 +94,8 @@ export interface Sink {
   wet: number;
   /** Tokyo after dark: everything that shines throws its colour on walls and ground, and more of it does. */
   neon: boolean;
+  /** Snow lies on the roofs. */
+  snow?: boolean;
 }
 
 const WALLS: Record<string, number[]> = {
@@ -269,7 +271,7 @@ export function drawPart(k: Sink, p: CityPart): void {
     }
     // Its roof, sunk behind the walls' top.
     const y = roofY - (last ? lip : 0);
-    lid(k.walls, pts, y, 4, 0x8c8a88, TILE.ROOF);
+    lid(k.walls, pts, y, 4, k.snow ? 0xf4f6fa : 0x8c8a88, k.snow ? TILE.PLASTER : TILE.ROOF);
     if (last && lip)
       for (const face of faces) {
         // The parapet's inner side, seen from the deck and from above.

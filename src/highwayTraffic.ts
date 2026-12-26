@@ -87,7 +87,7 @@ export function addTraffic(root: THREE.Object3D, deck: HighwayDeck, night: boole
     return { lines, long, cars };
   });
   if (!streams.some((s) => s.cars.length)) return;
-  const solid = retroMaterial({ atlas: surfaceAtlas() });
+  const solid = retroMaterial({ atlas: surfaceAtlas(), lift: 0.5 });
   const meshes = MODELS.map((model, k) => {
     const g = new GB();
     // (Its lamps by day are part of the body.)

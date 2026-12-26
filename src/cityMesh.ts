@@ -63,6 +63,7 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
   const artMat = retroMaterial({ map: artSheet(city), texGain: 1, self: selfLit, selfTop: !night ? 0 : lit * (neon ? 0.5 : 0.72) });
   const solidMat = retroMaterial({ atlas: surfaceAtlas(), street: neon });
   const groundY = plan.ground;
+  const snow = b.groundKind === 'snow';
   const chunks = new Map<string, Chunk>();
   const chunk = (x: number, z: number, size: number): Chunk => {
     const key = `${size},${Math.floor(x / size)},${Math.floor(z / size)}`;
@@ -76,7 +77,7 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
     const c = chunk(x, z, size);
     let l = work.get(c);
     if (!l) work.set(c, (l = []));
-    l.push(() => f(c, { city, walls: c.walls, art: c.art, gb: c.gb, ground: groundY, wet, neon }));
+    l.push(() => f(c, { city, walls: c.walls, art: c.art, gb: c.gb, ground: groundY, wet, neon, snow }));
   };
   for (const p of kit.parts)
     into(p.x, p.z, p.lod === 2 ? FAR_CHUNK : CHUNK, (c, k) => {
@@ -124,7 +125,7 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
     if (s.kind !== 'mast') continue;
     const [g, win] = [new GB(), new GB()];
     drawMast(g, win, s, night);
-    for (const m of [put(g.geometry(), retroMaterial({ atlas: surfaceAtlas(), lift: 0.5 })), put(win.geometry(), retroMaterial({ unlit: true }))]) if (m) m.name = 'mast';
+    for (const m of [put(g.geometry(), retroMaterial({ atlas: surfaceAtlas(), lift: 0.4, self: { value: night ? 1 : 0 } })), put(win.geometry(), retroMaterial({ unlit: true }))]) if (m) m.name = 'mast';
   }
   addTrees(root, stage, kit);
   addZebras(root, stage, kit);
