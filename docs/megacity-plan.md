@@ -57,6 +57,13 @@ Longest frame of work while driving 8 ms; building a stage 3.2 s at most, alone 
 
 M1 and M2 run side by side, then M3 and M4.
 
+**State 2026-12-26:** M1 and M2 are merged on `megacity/works`, `megacity-check` has no faults on all three test stages, released stages unchanged.
+Pictures: `docs/megacity-handover/joined/`. Driven whole at night in rain: expressway at most 129k triangles, 155 calls; quarter 510k and 240 calls
+(10 over the limit). Known: a route with streets *and* the new expressway has not been built on M1's planner yet (M3 does it first);
+a car can tip over when it clips a jump's side (8 of 96); LOW saves nearly nothing in the streets.
+
+**Who:** M3 Tokyo stage: the session that built M2. M4 Hong Kong stage: the session that built M1.
+
 ## Decisions (user, 2026-12-22)
 
 | Question | Decision |
