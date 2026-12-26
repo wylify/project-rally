@@ -11,6 +11,7 @@ import { addCityGround } from './cityGround';
 import { Sheet, drawPart, drawScreen, drawSign, type Sink } from './cityHouses';
 import type { CityKit, SmallThing } from './cityKit';
 import { SMALL_KNOCK, drawClosure, drawLamp, drawPole, drawSmall } from './cityProps';
+import { drawGarden, drawOldHouse, drawSite, oldKit } from './cityOld';
 import { UNDER } from './expressway';
 import { ROAD_LIFT, onGround } from './ground';
 import { knock } from './knock';
@@ -118,7 +119,7 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
   selfLit.value = night ? 0.45 + 0.5 * lit : 0.12;
   glowMesh(b); // (leaves none over from somewhere else)
 
-  addCityGround(root, stage, city === 'tokyo' ? { pave: 0xa09c96, pave2: 0x94908c, kerb: 0xb8b4ac, surf: SURF.CONCRETE, steps: 0xa8a49c, glow: neon } : { pave: 0xa8988a, pave2: 0x98908a, kerb: 0xb0aaa0, surf: SURF.CONCRETE, steps: 0xa89e92 });
+  addCityGround(root, stage, neon);
 
   const { map, glow } = facadeAtlas();
   const wallMat = retroMaterial({ atlas: map, city: glow, texGain: 1.6, street: neon });
@@ -140,7 +141,13 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
     if (!l) work.set(c, (l = []));
     l.push(() => f(c, { city, walls: c.walls, art: c.art, gb: c.gb, ground: groundY, wet, neon }));
   };
-  for (const p of kit.parts) into(p.x, p.z, p.lod === 2 ? FAR_CHUNK : CHUNK, (_c, k) => drawPart(k, p));
+  for (const p of kit.parts)
+    into(p.x, p.z, p.lod === 2 ? FAR_CHUNK : CHUNK, (c, k) => {
+      if (p.kind === 'old') drawOldHouse(oldKit(c.gb, c.win, stage, b, night), p, plan.sampleAt(p.x, p.z));
+      else if (p.kind === 'garden') drawGarden(oldKit(c.gb, c.win, stage, b, night), p, plan.sampleAt(p.x, p.z));
+      else drawPart(k, p);
+    });
+  for (const s of plan.sites) into(s.x, s.z, CHUNK, (c) => drawSite(oldKit(c.gb, c.win, stage, b, night), s));
   for (const s of kit.signs) into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, s.over ? stage.ys[s.i] + ROAD_LIFT : null));
   if (neon) {
     for (const s of kit.evening.signs) into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, null));
@@ -221,7 +228,7 @@ function lampsInto(art: Sheet, win: GB): void {
   }
 }
 
-/** Trees on the terraces: crossed cards. */
+/** Trees on the terraces, in gardens and squares: crossed cards. */
 function addTrees(root: THREE.Object3D, stage: Stage, kit: CityKit): void {
   const list = kit.parts.filter((p) => p.kind === 'terrace');
   if (!list.length && !kit.trees.length) return;
@@ -237,9 +244,11 @@ function addTrees(root: THREE.Object3D, stage: Stage, kit: CityKit): void {
   for (const p of list) {
     const r = mulberry32(p.seed);
     const n = Math.max(2, Math.round((p.hx * p.hz) / 14));
+    const wide = p.hx > p.hz;
     for (let i = 0; i < n; i++) {
-      const x = p.x + (((i + 0.5) / n) * 2 - 1) * (p.hx > p.hz ? p.hx - 2 : Math.max(0, p.hx - 3) * (r() - 0.5));
-      const z = p.z + (p.hx > p.hz ? Math.max(0, p.hz - 3) * (r() - 0.5) : (((i + 0.5) / n) * 2 - 1) * (p.hz - 2));
+      const [t, q] = [((i + 0.5) / n) * 2 - 1, r() - 0.5];
+      const [u, o] = wide ? [t * Math.max(0, p.hx - 2), Math.max(0, p.hz - 3) * q] : [Math.max(0, p.hx - 3) * q, t * Math.max(0, p.hz - 2)];
+      const [x, z] = [p.x + p.fz * u + p.fx * o, p.z - p.fx * u + p.fz * o];
       const [h, w, a, k] = [5.5 + r() * 3, 2 + r() * 0.8, r() * 3, 0.85 + r() * 0.25];
       tree(x, p.y + p.h - 0.2, z, h, w, a, k, Math.floor(r() * sheets.length));
     }

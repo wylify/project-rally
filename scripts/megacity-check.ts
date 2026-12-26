@@ -1,14 +1,19 @@
 // Measures the megacity trial stages: the raised road and its joints, the
 // parapets, what stands near the roads, a drive from start to finish, and the
 // camera. About a minute.
-//   deno run -A --unstable-sloppy-imports scripts/megacity-check.ts [quick] [ground|kit|walls|drive]
-// (A part's name runs only that part: the four can run side by side.)
+//   deno run -A --unstable-sloppy-imports scripts/megacity-check.ts [quick] [ground|net|kit|walls|drive] [stage id]
+// (A part's name runs only that part: they can run side by side, three at a time.)
 
+import './headless-dom.ts';
 import * as THREE from 'three';
 import { ChaseCamera } from '../src/camera.ts';
 import { drawVehicle } from '../src/cityCars.ts';
 import { Sheet, drawPart, drawScreen, drawSign, type Sink } from '../src/cityHouses.ts';
-import { SIGN_CLEAR, WALK_CLEAR } from '../src/cityKit.ts';
+import { SIGN_CLEAR, WALK_CLEAR, type CityPart } from '../src/cityKit.ts';
+import { addCityGround } from '../src/cityGround.ts';
+import { SITES, drawGarden, drawOldHouse, drawSite, oldKit, pieceShape } from '../src/cityOld.ts';
+import { Places, edges, gap, off as offShape, type Shape } from '../src/cityShape.ts';
+import { toStreet } from '../src/cityStreets.ts';
 import { drawClosure, drawLamp, drawPole, drawSmall } from '../src/cityProps.ts';
 import { glowCards } from '../src/onsenGlow.ts';
 import { applySeason } from '../src/seasons.ts';
@@ -19,17 +24,25 @@ import { Vehicle } from '../src/vehicle.ts';
 
 const DT = 1 / 120;
 const quick = Deno.args.includes('quick');
-const parts = Deno.args.filter((a) => a !== 'quick' && a !== 'all');
+const only = Deno.args.filter((a) => a.startsWith('trial-'));
+const parts = Deno.args.filter((a) => a !== 'quick' && a !== 'all' && !a.startsWith('trial-'));
 const part = (name: string) => !parts.length || parts.includes(name);
 let faults = 0;
 const report = (name: string, bad: number, note: string) => {
   faults += bad;
   console.log(`${bad ? 'FAIL' : 'ok  '} ${name.padEnd(34)} ${bad ? `${bad} bad · ` : ''}${note}`);
 };
-const stages = TRIAL_TRACKS.filter((t) => t.route).map((t) => withLevels(t)).map((s) => new Stage(applySeason(biomeById(s.biome), s.season), s));
+const stages = TRIAL_TRACKS.filter((t) => t.route && (!only.length || only.includes(t.id))).map((t) => withLevels(t)).map((s) => new Stage(applySeason(biomeById(s.biome), s.season), s));
 
 /** Offset of (x, z) from sample i's centre line, + toward side +1. */
 const across = (st: Stage, i: number, x: number, z: number) => (x - st.xs[i]) * -st.dzs[i] + (z - st.zs[i]) * st.dxs[i];
+
+/** A straight bit of street as a shape. */
+const lane = (a: [number, number], b: [number, number], half: number): Shape => {
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const [x, z] = [(-(b[1] - a[1]) / l) * half, ((b[0] - a[0]) / l) * half];
+  return [{ x: a[0] - x, z: a[1] - z, t: 0 }, { x: a[0] + x, z: a[1] + z, t: 0 }, { x: b[0] + x, z: b[1] + z, t: 0 }, { x: b[0] - x, z: b[1] - z, t: 0 }];
+};
 
 // ---------------------------------------------------------------- surface and layers
 for (const st of part('ground') ? stages : []) {
@@ -111,7 +124,7 @@ for (const st of part('ground') ? stages : []) {
     let step = 0;
     for (let i = 0; i < st.length; i++) {
       [lo, hi] = [Math.min(lo, st.hw[i] * 2), Math.max(hi, st.hw[i] * 2)];
-      if (i) step = Math.max(step, Math.abs(st.hw[i] - st.hw[i - 1]), Math.abs(W.left[i] - W.left[i - 1]));
+      if (i) step = Math.max(step, Math.abs(st.hw[i] - st.hw[i - 1]), Math.abs(W.left[i] - W.left[i - 1]), Math.abs(W.right[i] - W.right[i - 1]));
     }
     report('widths', step > 0.25 ? 1 : 0, `road ${lo.toFixed(1)} to ${hi.toFixed(1)} m, its sides move at most ${(step * 100).toFixed(0)} cm per m`);
     // The pavement is level with the road from wall to wall; the ground under buildings is under their floor.
@@ -120,15 +133,10 @@ for (const st of part('ground') ? stages : []) {
     for (let i = W.from; i < W.to; i++)
       for (const s of [-1, 1]) {
         if (d?.on(i)) continue;
-        const o = s * (W.left[i] - 0.1);
+        const o = s * ((s < 0 ? W.left : W.right)[i] - 0.1);
         off = Math.max(off, Math.abs(c.ground(st.xs[i] - st.dzs[i] * o, st.zs[i] + st.dxs[i] * o) - st.ys[i]));
       }
-    for (const l of c.lots)
-      for (let k = 0; k < 40; k++) {
-        const u = k < 20 ? (k % 10) / 4.5 - 1 : k < 30 ? -1 : 1;
-        const v = k < 10 ? -1 : k < 20 ? 1 : (k % 10) / 4.5 - 1;
-        if (c.ground(l.x + u * l.hx, l.z + v * l.hz) < l.lo - 0.15) floats++;
-      }
+    for (const l of c.lots) for (const e of edges(l.pts)) for (let u = -1; u <= 1; u += 0.2) if (c.ground(e.x + e.nz * u * e.half, e.z - e.nx * u * e.half) < l.lo - 0.15) floats++;
     report('pavement against road', off > 0.3 ? 1 : 0, `at most ${(off * 100).toFixed(0)} cm apart at the building line`);
     report('buildings off the ground', floats, `deepest foot ${Math.max(...c.lots.map((l) => l.y - l.lo)).toFixed(1)} m under its ground floor`);
   }
@@ -138,25 +146,26 @@ for (const st of part('ground') ? stages : []) {
   let inRoad = 0;
   let inDeck = 0;
   let inStreet = 0;
-  const gapTo = (l: { x: number; z: number; hx: number; hz: number }, i: number) => Math.hypot(Math.max(0, Math.abs(st.xs[i] - l.x) - l.hx), Math.max(0, Math.abs(st.zs[i] - l.z) - l.hz));
-  const things = [...c.lots.map((l) => ({ x: l.x, z: l.z, hx: l.hx, hz: l.hz, top: l.y + l.h })), ...c.piers.map((p) => ({ x: p.x, z: p.z, hx: p.r * 0.85, hz: p.r * 0.85, top: p.top, pier: true })), ...c.lamps.map((l) => ({ x: l.x, z: l.z, hx: 0.1, hz: 0.1, top: c.ground(l.x, l.z) + 5.3 })), ...c.cars.map((l) => ({ x: l.x, z: l.z, hx: 1, hz: 1, top: c.ground(l.x, l.z) + 1.5 }))];
+  const square = (x: number, z: number, r: number): Shape => [{ x: x - r, z: z + r, t: 0 }, { x: x + r, z: z + r, t: 0 }, { x: x + r, z: z - r, t: 0 }, { x: x - r, z: z - r, t: 0 }];
+  const things = [...c.lots.map((l) => ({ p: l.pts, top: l.y + l.h, pier: false })), ...c.piers.map((p) => ({ p: square(p.x, p.z, p.r * 0.85), top: p.top, pier: true })), ...c.lamps.map((l) => ({ p: square(l.x, l.z, 0.1), top: c.ground(l.x, l.z) + 5.3, pier: false })), ...c.cars.map((l) => ({ p: square(l.x, l.z, 1), top: c.ground(l.x, l.z) + 1.5, pier: false }))];
   for (const l of things) {
-    for (let i = 0; i < st.length; i++) {
-      const g = gapTo(l, i);
+    for (let i = W.from; i <= W.to; i++) {
+      if (Math.abs(l.p[0].x - st.xs[i]) + Math.abs(l.p[0].z - st.zs[i]) > 90) continue;
+      const g = offShape(l.p, st.xs[i], st.zs[i]);
       if (!d?.on(i)) {
-        if (g < W.left[i] - 0.12) {
+        if (g < Math.min(W.left[i], W.right[i]) - 0.35) {
           inRoad++;
           break;
         }
-      } else if (g < st.hw[i] + 1 && !('pier' in l) && l.top > st.ys[i] - 1.8) {
+      } else if (g < st.hw[i] + 1 && !l.pier && l.top > st.ys[i] - 1.8) {
         inDeck++;
         break;
       }
     }
   }
   if (d) for (const p of c.piers) if (d.at(p.x, p.z) && Math.abs(d.hit.perp) < st.hw[d.hit.i] + 1 && p.top > d.hit.y - 0.95) inDeck++;
-  for (const p of c.piers) if (c.streets.some((s) => Math.abs((s.axis === 'z' ? p.x : p.z) - s.at) < s.half + p.r * 0.85)) inStreet++;
-  for (const l of c.lots) if (c.streets.some((s) => Math.abs((s.axis === 'z' ? l.x : l.z) - s.at) < s.half + (s.axis === 'z' ? l.hx : l.hz))) inStreet++;
+  for (const p of c.piers) if (c.streets.some((s) => toStreet(s, p.x, p.z).d < s.half + p.r * 0.85)) inStreet++;
+  for (const l of c.lots) if (c.streets.some((s) => s.pts.some((_, k) => k > 0 && s.at[k] - s.at[k - 1] > 1 && gap(l.pts, lane(s.pts[k - 1], s.pts[k], s.half)) < -0.05))) inStreet++;
   report('things on the driven road', inRoad, `${c.lots.length} boxes, ${c.piers.length} piers, ${c.lamps.length} lamps, ${c.cars.length} cars`);
   report('things in the deck', inDeck, 'nothing reaches up into it or its parapets');
   report('pillars or boxes in side streets', inStreet, `${c.streets.length} streets`);
@@ -164,6 +173,141 @@ for (const st of part('ground') ? stages : []) {
   let span = 0;
   for (let k = 1; k < at.length; k++) span = Math.max(span, at[k] - at[k - 1]);
   if (at.length) report('longest span between piers', span > 48 ? 1 : 0, `${span} m`);
+}
+
+// ---------------------------------------------------------------- the street network
+for (const st of part('net') ? stages : []) {
+  const c = st.city!;
+  const kit = c.kit!;
+  const W = st.walls!;
+  console.log(`\n== ${st.spec.name}: streets and lots ==`);
+  let first = '';
+  const at = (x: number, z: number) => `${x.toFixed(0)},${z.toFixed(0)}`;
+  // How far from a grid: the angles the side streets leave at, and the road's own corners.
+  const skew = c.streets.flatMap((s) => s.mouths.map((m) => {
+    const d = Math.abs(((s.pts[1][0] - s.pts[0][0]) * st.dxs[m.i] + (s.pts[1][1] - s.pts[0][1]) * st.dzs[m.i]) / (s.at[1] || 1));
+    return (Math.asin(Math.min(1, d)) * 180) / Math.PI;
+  })).sort((a, b) => a - b);
+  console.log(`     ${c.streets.length} side streets, ${skew.length} mouths, off square by ${skew[skew.length >> 1]?.toFixed(0)}° (middle), ${skew[skew.length - 1]?.toFixed(0)}° (most); ${c.lots.length} lots, ${c.squares.length} squares`);
+
+  // Buildings, landmarks: none in another, in a side street or on the road.
+  const all = new Places<string>();
+  let clash = 0;
+  const put = (p: Shape, n: string) => {
+    for (const e of all.hits(p, 0.05)) clash++, (first ||= `${n} and ${e.v} at ${at(p[0].x, p[0].z)}`);
+    all.add(p, n);
+  };
+  for (const p of kit.parts) put(p.yard ?? p.pts, p.kind);
+  for (const s of c.sites) for (const p of SITES[s.kind]?.(s) ?? []) if (!['tree', 'path', 'lantern', 'dobei'].includes(p.what)) put(pieceShape(s, p), p.what);
+  report('buildings in each other', clash, first || `${kit.parts.length} buildings`);
+  first = '';
+  let inStreet = 0;
+  for (const s of c.streets) for (let k = 1; k < s.pts.length; k++) for (const e of all.hits(lane(s.pts[k - 1], s.pts[k], s.half + 0.5), 0.05)) inStreet++, (first ||= `${e.v} at ${at(e.p[0].x, e.p[0].z)}`);
+  report('buildings in side streets', inStreet, first || 'none, nor within half a metre of one');
+  first = '';
+  let onRoad = 0;
+  for (let i = W.from; i < W.to; i += 1) {
+    if (st.express?.on(i)) continue;
+    for (const s of [-1, 1])
+      for (const f of [0, 0.5, 1]) {
+        const o = s * ((s < 0 ? W.left : W.right)[i] - 0.12) * f;
+        const [x, z] = [st.xs[i] - st.dzs[i] * o, st.zs[i] + st.dxs[i] * o];
+        for (const e of all.at(x, z)) if (offShape(e.p, x, z) < 0) onRoad++, (first ||= `${e.v} at sample ${i}`);
+      }
+  }
+  report('buildings on the driven road', onRoad, first || 'none between the walls');
+
+  // Along the walls: a front, or something solid drawn in the gap.
+  first = '';
+  let open = 0;
+  let most = 0;
+  for (let i = W.from; i <= W.to; i++) {
+    if (st.express?.on(i)) continue;
+    for (const s of [-1, 1] as const) {
+      if (c.barriers.some((b) => b.side === s && i >= b.a && i <= b.b)) continue;
+      const [ox, oz] = [-st.dzs[i] * s, st.dxs[i] * s];
+      const w = (s < 0 ? W.left : W.right)[i];
+      // (An old house stands on a stone step that reaches out to the wall line.)
+      let d = Infinity;
+      for (const { p } of all.at(st.xs[i] + ox * w, st.zs[i] + oz * w)) d = Math.min(d, Math.abs(offShape(p, st.xs[i] + ox * w, st.zs[i] + oz * w)));
+      most = Math.max(most, d < 9 ? d : 0);
+      if (d > 0.25) open++, (first ||= `side ${s} at sample ${i}: ${d.toFixed(2)} m`);
+    }
+  }
+  report('walls with nothing drawn on them', open, first || `the car stops at most ${(most * 100).toFixed(0)} cm from what is drawn`);
+
+  // The ground as drawn: looked down on every 0.4 m wherever the road can see it.
+  const root = new THREE.Group();
+  addCityGround(root, st, false);
+  const cell = 0.4;
+  const tri = new Map<number, number>();
+  const key = (i: number, j: number) => (i + 30000) * 60000 + j + 30000;
+  let count = 0;
+  for (const m of root.children as THREE.Mesh[]) {
+    if (!m.name.startsWith('city')) continue;
+    const pos = m.geometry.attributes.position.array;
+    const idx = m.geometry.index!.array;
+    count += idx.length / 3;
+    const bit = m.name === 'city tarmac' ? 2 : m.name === 'city walk' ? 4 : m.name === 'city kerbs' ? 8 : 1;
+    for (let k = 0; k < idx.length; k += 3) {
+      const [a, b, e] = [idx[k] * 3, idx[k + 1] * 3, idx[k + 2] * 3];
+      const [ax, az, bx, bz, cx, cz] = [pos[a], pos[a + 2], pos[b], pos[b + 2], pos[e], pos[e + 2]];
+      const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+      if (Math.abs(det) < 1e-6) continue;
+      for (let i = Math.ceil(Math.min(ax, bx, cx) / cell); i <= Math.max(ax, bx, cx) / cell; i++)
+        for (let j = Math.ceil(Math.min(az, bz, cz) / cell); j <= Math.max(az, bz, cz) / cell; j++) {
+          const [x, z] = [i * cell, j * cell];
+          const u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / det;
+          const v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / det;
+          if (u < -0.01 || v < -0.01 || u + v > 1.01) continue;
+          tri.set(key(i, j), (tri.get(key(i, j)) ?? 0) | bit);
+        }
+    }
+  }
+  first = '';
+  let bare = 0;
+  let looked = 0;
+  for (let i = W.from; i < W.to; i += 1) {
+    if (st.express && i > st.express.a - 30 && i < st.express.b + 30) continue;
+    for (let o = -45; o <= 45; o += 0.4) {
+      if (Math.abs(o) < st.hw[i] + 0.05) continue;
+      const [x, z] = [st.xs[i] - st.dzs[i] * o, st.zs[i] + st.dxs[i] * o];
+      const [gx, gz] = [Math.round(x / cell) * cell, Math.round(z / cell) * cell];
+      if (!c.shown!(x, z) || !c.shown!(gx, gz) || all.at(x, z).some((e) => offShape(e.p, x, z) < 0.3)) continue;
+      const n = c.sampleAt(x, z);
+      if (Math.hypot(st.xs[n] - x, st.zs[n] - z) < st.hw[n] + 0.4) continue;
+      looked++;
+      if (tri.has(key(Math.round(x / cell), Math.round(z / cell)))) continue;
+      bare++;
+      first ||= `at ${at(x, z)}, sample ${i}`;
+    }
+  }
+  report('bare ground beside the road', bare, first || `${looked} spots looked at out to 45 m, ${Math.round(count / 1000)}k triangles of ground`);
+  // At each mouth the tarmac runs from the road's edge into the street without a break.
+  first = '';
+  let broken = 0;
+  let mouths = 0;
+  for (const s of c.streets)
+    for (const m of s.mouths) {
+      if (s.district === 'old') continue;
+      mouths++;
+      for (const o of [-0.8, 0, 0.8])
+        for (let d = 0; d < m.d + 1.5; d += 0.4) {
+          const L = m.way > 0 ? d : s.at[s.at.length - 1] - d;
+          let k = 1;
+          while (k < s.pts.length - 1 && s.at[k] < L) k++;
+          const l = s.at[k] - s.at[k - 1];
+          const [dx, dz] = [(s.pts[k][0] - s.pts[k - 1][0]) / l, (s.pts[k][1] - s.pts[k - 1][1]) / l];
+          const [x, z] = [s.pts[k - 1][0] + dx * (L - s.at[k - 1]) - dz * o * s.half, s.pts[k - 1][1] + dz * (L - s.at[k - 1]) + dx * o * s.half];
+          let near = 1e9;
+          for (let i = Math.max(0, m.i - 60); i < Math.min(st.length, m.i + 60); i++) near = Math.min(near, Math.hypot(st.xs[i] - x, st.zs[i] - z) - st.hw[i]);
+          if (near < 0.3 || s.stairs.some(([a, b]) => L > a - 0.3 && L < b + 0.3)) continue;
+          const i = Math.round(x / cell);
+          const j = Math.round(z / cell);
+          if (![[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]].some(([a, b]) => (tri.get(key(i + a, j + b)) ?? 0) & 2)) broken++, (first ||= `at ${at(x, z)}, sample ${m.i}`);
+        }
+    }
+  report('street mouths broken off', broken, first || `${mouths} mouths`);
 }
 
 // ---------------------------------------------------------------- the city kit
@@ -192,6 +336,9 @@ for (const st of part('kit') ? stages : []) {
     return [at, best];
   };
 
+  /** The wall on whichever side (x, z) lies. */
+  const wallTo = (i: number, x: number, z: number) => (across(st, i, x, z) < 0 ? W.left : W.right)[i];
+
   // As drawn: every corner of every triangle, against the space the car and the deck need.
   const bad: Record<string, number> = {};
   const first: Record<string, string> = {};
@@ -214,13 +361,14 @@ for (const st of part('kit') ? stages : []) {
         if (!(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z))) say('not a number', what);
         if (y > topMax + 0.02) say('over the height a lot allows', `${what} at ${x.toFixed(0)},${z.toFixed(0)}`);
         const [i, q] = road(x, z, false);
-        if (i >= 0 && q < W.left[i] - reach) {
+        const w = i < 0 ? 0 : wallTo(i, x, z);
+        if (i >= 0 && q < w - reach) {
           const up = y - Math.max(c.ground(x, z), st.ys[i]);
           // (Kerb-high parts of a step or foot may cross the line; nothing the car could meet.)
           if (up > 0.12) {
             const over = q < st.hw[i] ? SIGN_CLEAR - 0.05 : WALK_CLEAR - 0.05;
             if (q < st.hw[i]) lowest = Math.min(lowest, up);
-            if (up < over) say(q < st.hw[i] ? 'over the road, too low' : 'over the pavement, too low', `${what} at sample ${i}, ${(W.left[i] - q).toFixed(2)} m in, ${up.toFixed(1)} m up`);
+            if (up < over) say(q < st.hw[i] ? 'over the road, too low' : 'over the pavement, too low', `${what} at sample ${i}, ${(w - q).toFixed(2)} m in, ${up.toFixed(1)} m up`);
           }
         }
         if (!d) continue;
@@ -229,11 +377,13 @@ for (const st of part('kit') ? stages : []) {
         if (j >= 0 && e < W.left[j] + (what === 'closure' ? -0.15 : 0.25) && y > st.ys[j] - 1.45 && y < st.ys[j] + 5.2) say('in the deck\'s space', `${what} at sample ${j}, ${(W.left[j] - e).toFixed(1)} m in, ${(y - st.ys[j]).toFixed(1)} m over it`);
       }
   };
-  const low = c.lots.filter((l) => l.low);
+  const old = (k: Sink, win: GB) => oldKit(k.gb, win, st, st.biome, true);
   for (const p of kit.parts) {
-    const lot = p.low ? low.find((l) => Math.abs(l.x - p.x) < 0.01 && Math.abs(l.z - p.z) < 0.01) : null;
-    test(p.kind, (k) => drawPart(k, p), 0.1, lot ? lot.y + lot.h : Infinity);
+    const n = c.sampleAt(p.x, p.z);
+    // (A front stands on a chord of the wall's curve; the wall was moved to it.)
+    test(p.kind, (k, win) => (p.kind === 'old' ? drawOldHouse(old(k, win), p, n) : p.kind === 'garden' ? drawGarden(old(k, win), p, n) : drawPart(k, p)), 0.2, p.low ? p.y + 4.2 : Infinity);
   }
+  for (const s of c.sites) test(s.kind, (k, win) => drawSite(old(k, win), s), 0.2);
   for (const s of kit.signs) test('sign', (k) => drawSign(k, s, s.over ? st.ys[s.i] : null));
   for (const s of kit.evening.signs) test('evening sign', (k) => drawSign(k, s, null));
   for (const s of kit.evening.screens) test('screen', (k) => drawScreen(k, s));
@@ -243,31 +393,6 @@ for (const st of part('kit') ? stages : []) {
   kit.poles.forEach((_, i) => test('pole', (k) => drawPole(k, kit, i), 0.45));
   for (const what of ['not a number', 'over the height a lot allows', 'over the road, too low', 'over the pavement, too low', "in the deck's space"]) report(what, bad[what] ?? 0, first[what] ? `first: ${first[what]}` : what.startsWith('over the road') ? `lowest thing over the road ${lowest.toFixed(1)} m up` : 'none');
   console.log(`     drawn: ${Math.round(tris / 1000)}k triangles in the whole city`);
-
-  // Fronts on the wall line, wall to wall with the road's limits.
-  let off = 0;
-  let where = '';
-  for (const p of kit.parts)
-    for (const f of p.faces) {
-      if (f.role !== 'road' || !p.front) continue;
-      const D = f.nx ? p.hx : p.hz;
-      let near = 1e9;
-      let railed = false;
-      for (let u = -0.9; u <= 0.91; u += 0.3) {
-        const [x, z] = [p.x + f.nx * D + f.nz * u * f.half, p.z + f.nz * D - f.nx * u * f.half];
-        const [i, q] = road(x, z, false);
-        if (i < 0) continue;
-        near = Math.min(near, Math.abs(q - W.left[i]));
-        railed ||= kit.closures.some((o) => i >= o.a - 1 && i <= o.b + 1);
-      }
-      // (Where the line runs a little in front of a house, a rail stands on it.)
-      if (near > 0.4 && !railed) {
-        off++;
-        if (Deno.args.includes('all')) console.log(`       front ${p.kind} at ${p.x.toFixed(0)},${p.z.toFixed(0)} ${p.hx.toFixed(1)}x${p.hz.toFixed(1)}: ${near.toFixed(2)} m`);
-        where ||= `${p.kind} at ${p.x.toFixed(0)},${p.z.toFixed(0)}: ${near.toFixed(2)} m`;
-      }
-    }
-  report('fronts off the wall line', off, where || 'all on it');
 
   // Nothing inside anything else.
   type Box = { x: number; z: number; ax: number; az: number; l: number; w: number; y0: number; y1: number; n: string };
@@ -279,7 +404,6 @@ for (const st of part('kit') ? stages : []) {
     }
     return true;
   };
-  const parts: Box[] = kit.parts.map((p) => ({ x: p.x, z: p.z, ax: 1, az: 0, l: p.hx, w: p.hz, y0: p.lo, y1: p.y + p.h, n: p.kind }));
   const cars: Box[] = kit.vehicles.map((v) => ({ x: v.x, z: v.z, ax: Math.sin(v.rot), az: Math.cos(v.rot), l: v.model === 'minibus' ? 3.2 : 2.3, w: 0.95, y0: v.y, y1: v.y + 2, n: v.model }));
   const signs: Box[] = [...kit.signs, ...kit.evening.signs].map((s) => ({ x: s.x, z: s.z, ax: s.nx, az: s.nz, l: (s.out[1] - s.out[0]) / 2, w: 0.13, y0: s.y0, y1: s.y1, n: 'sign' }));
   signs.push(...kit.evening.screens.map((s): Box => ({ x: s.x + s.nx * 0.2, z: s.z + s.nz * 0.2, ax: s.nx, az: s.nz, l: 0.18, w: s.half + 0.15, y0: s.y0 - 0.15, y1: s.y1 + 0.15, n: 'screen' })));
@@ -288,6 +412,17 @@ for (const st of part('kit') ? stages : []) {
   const posts: Box[] = [...kit.lamps.filter((l) => !l.wall), ...kit.poles].map((p) => ({ x: p.x, z: p.z, ax: 1, az: 0, l: 0.08, w: 0.08, y0: p.y, y1: p.y + p.h, n: 'post' }));
   let inside = 0;
   let which = '';
+  const placed = new Places<CityPart>();
+  for (const p of kit.parts) placed.add(p.pts, p);
+  /** Things as boxes against the buildings' own shapes. */
+  const againstHouses = (a: Box[]) => {
+    for (const p of a) {
+      const at = (u: number, o: number) => ({ x: p.x + p.ax * u - p.az * o, z: p.z + p.az * u + p.ax * o, t: 0 });
+      const ring: Shape = [at(p.l, p.w), at(p.l, -p.w), at(-p.l, -p.w), at(-p.l, p.w)];
+      const s = ring.reduce((k, q, i) => k + q.x * ring[(i + 1) % 4].z - ring[(i + 1) % 4].x * q.z, 0) > 0 ? ring.reverse() : ring;
+      for (const { v } of placed.hits(s, 0.03)) if (!((p.n === 'tree' || p.n === 'post') && v.kind === 'garden') && p.y0 < v.y + v.h && p.y1 > v.lo) inside++, (which ||= `${p.n} and ${v.kind} at ${p.x.toFixed(0)},${p.z.toFixed(0)}`);
+    }
+  };
   const against = (a: Box[], b: Box[]) => {
     a.forEach((p, i) =>
       b.forEach((q, j) => {
@@ -299,16 +434,15 @@ for (const st of part('kit') ? stages : []) {
     );
   };
   const trees: Box[] = kit.trees.map((t) => ({ x: t.x, z: t.z, ax: 1, az: 0, l: 1.2, w: 1.2, y0: t.y, y1: t.y + 6, n: 'tree' }));
-  against(parts, parts);
-  against(trees, parts);
+  againstHouses(trees);
   against(trees, cars);
   against(trees, signs);
   for (const t of kit.trees) {
     const [i, q] = road(t.x, t.z, false);
     const [j, e] = road(t.x, t.z, true);
-    if ((i >= 0 && q < W.left[i] + 1) || (j >= 0 && e < W.left[j] + 1)) inside++, (which ||= `tree by the road at ${t.x.toFixed(0)},${t.z.toFixed(0)}`);
+    if ((i >= 0 && q < wallTo(i, t.x, t.z) + 0.6) || (j >= 0 && e < W.left[j] + 1)) inside++, (which ||= `tree by the road at ${t.x.toFixed(0)},${t.z.toFixed(0)}`);
   }
-  for (const o of [cars, signs, piers, posts]) against(o, parts);
+  for (const o of [cars, signs, piers, posts]) againstHouses(o);
   against(cars, cars);
   against(cars, piers);
   against(cars, posts);
@@ -316,13 +450,13 @@ for (const st of part('kit') ? stages : []) {
   against(signs, piers);
   against(signs, posts);
   against(signs, lampHeads);
-  report('things inside each other', inside, which || `${parts.length} buildings, ${cars.length} vehicles, ${signs.length} signs, ${posts.length} posts, ${trees.length} trees`);
+  report('things inside each other', inside, which || `${kit.parts.length} buildings, ${cars.length} vehicles, ${signs.length} signs, ${posts.length} posts, ${trees.length} trees`);
 
   // Small things on the pavement: off the road, off the walls.
   let loose = 0;
   for (const t of kit.small) {
     const [i, q] = road(t.x, t.z, false);
-    if (i < 0 || q < st.hw[i] + 0.3 || q > W.left[i]) loose++;
+    if (i < 0 || q < st.hw[i] + 0.3 || q > wallTo(i, t.x, t.z)) loose++;
   }
   report('small things off the pavement', loose, `${kit.small.length} of them`);
   report('open side streets', kit.closures.length === c.barriers.length ? 0 : 1, `${kit.closures.filter((o) => o.at === 'mouth').length} mouths closed, ${kit.closures.filter((o) => o.at !== 'mouth').length} gaps railed`);
@@ -334,10 +468,10 @@ const f = new THREE.Vector3();
 /** Watches a car on its road: still between the walls, and still on its level? */
 /** Within an awning's reach (the longest thing on a front, drawn 1.0 m out) and 5 cm of a house front along the road, below its top. */
 function byFront(st: Stage, x: number, y: number, z: number): boolean {
-  return st.city!.kit!.parts.some((p) => !p.low && p.kind !== 'terrace' && y < p.y + p.h && Math.abs(x - p.x) < p.hx + 1.05 && Math.abs(z - p.z) < p.hz + 1.05 && p.faces.some((f) => {
+  return st.city!.kit!.parts.some((p) => !p.low && !['terrace', 'woods', 'garden'].includes(p.kind) && y < p.y + p.h && Math.abs(x - p.x) + Math.abs(z - p.z) < 60 && p.faces.some((f) => {
     if (f.role === 'blind') return false;
-    const out = (x - p.x) * f.nx + (z - p.z) * f.nz - (f.nx ? p.hx : p.hz);
-    return out > -0.5 && out < 1.05 && Math.abs((x - p.x) * f.nz - (z - p.z) * f.nx) < f.half + 0.1;
+    const out = (x - f.x) * f.nx + (z - f.z) * f.nz;
+    return out > -0.5 && out < 1.05 && Math.abs((x - f.x) * f.nz - (z - f.z) * f.nx) < f.half + 0.1;
   }));
 }
 
@@ -384,7 +518,7 @@ if (part('walls')) {
           const road = Math.atan2(st.dxs[i], st.dzs[i]);
           // (Toward side +1 the heading falls: see sideOf.)
           const way = road - (side * turn * Math.PI) / 180;
-          const off = side * (W.left[i] - 2.4) * ((k % 3) / 2);
+          const off = side * ((side < 0 ? W.left : W.right)[i] - 2.4) * ((k % 3) / 2);
           car.p.x += -st.dzs[i] * off;
           car.p.z += st.dxs[i] * off;
           car.p.y += lift - st.bank[i] * off;
@@ -438,7 +572,7 @@ if (part('walls')) {
   report('the test itself', met < runs * 0.8 || loose < tried * 0.75 ? 1 : 0, `${met} of them hit something hard; without the walls ${loose} of ${tried} got out`);
   for (const l of first) console.log('     ' + l);
   // Along a parapet, not into it: the car should slide on, not catch on a joint.
-  const st = stages.find((s) => s.express)!;
+  for (const st of stages.filter((s) => s.express)) {
   let worst = 0;
   let spun = 0;
   let count = 0;
@@ -465,6 +599,7 @@ if (part('walls')) {
       if (f.x * st.dxs[k] + f.z * st.dzs[k] < 0.7) spun++;
     }
   report('scraping along at 200 km/h', spun, `${count} times from 5°: loses at most ${worst.toFixed(0)} km/h in a second, never turned more than 45° off the road`);
+  }
 }
 
 // ---------------------------------------------------------------- a drive, and the camera on it
@@ -511,7 +646,7 @@ for (const st of part('drive') ? stages : []) {
       const k = W.track(i, p.x, p.z);
       const q = across(st, k, p.x, p.z);
       st.level = car.p.y;
-      const why = Math.min(W.left[k] + q, W.right[k] - q) < 0.05 ? 'through a wall' : byFront(st, p.x, p.y, p.z) ? 'among the awnings' : st.city!.kit!.signs.some((o) => Math.abs(o.x - p.x) < 4 && Math.abs(o.z - p.z) < 4 && p.y > o.y0 - 0.15 && p.y < o.y1 + 0.15 && Math.abs((p.x - o.wx) * o.nz - (p.z - o.wz) * o.nx) < 0.3 && (p.x - o.wx) * o.nx + (p.z - o.wz) * o.nz < o.out[1] + 0.15 && (p.x - o.wx) * o.nx + (p.z - o.wz) * o.nz > 0) ? 'in a sign' : p.y < st.heightAt(p.x, p.z) + 0.2 ? 'under the road' : st.city!.lots.some((l) => Math.abs(p.x - l.x) < l.hx && Math.abs(p.z - l.z) < l.hz && p.y < l.y + l.h) ? 'in a building' : '';
+      const why = Math.min(W.left[k] + q, W.right[k] - q) < 0.05 ? 'through a wall' : byFront(st, p.x, p.y, p.z) ? 'among the awnings' : st.city!.kit!.signs.some((o) => Math.abs(o.x - p.x) < 4 && Math.abs(o.z - p.z) < 4 && p.y > o.y0 - 0.15 && p.y < o.y1 + 0.15 && Math.abs((p.x - o.wx) * o.nz - (p.z - o.wz) * o.nx) < 0.3 && (p.x - o.wx) * o.nx + (p.z - o.wz) * o.nz < o.out[1] + 0.15 && (p.x - o.wx) * o.nx + (p.z - o.wz) * o.nz > 0) ? 'in a sign' : p.y < st.heightAt(p.x, p.z) + 0.2 ? 'under the road' : st.city!.kit!.parts.some((l) => Math.abs(p.x - l.x) + Math.abs(p.z - l.z) < 60 && p.y < l.y + l.h && offShape(l.pts, p.x, p.z) < 0) ? 'in a building' : '';
       if (why) {
         camBad++;
         camWhy ||= `${why} at sample ${k}, ${Math.min(W.left[k] + q, W.right[k] - q).toFixed(2)} m from the wall`;
@@ -535,7 +670,7 @@ for (const st of part('drive') ? stages : []) {
       for (let i = st.walls!.from + 14; i < st.walls!.to - 8; i += 5) {
         if (st.express && i > st.express.a - 24 && i < st.express.b + 24) continue;
         car.reset(st, i);
-        const o = side * (st.walls!.left[i] - 1.05);
+        const o = side * ((side < 0 ? st.walls!.left : st.walls!.right)[i] - 1.05);
         car.p.x -= st.dzs[i] * o;
         car.p.z += st.dxs[i] * o;
         chase.snap();

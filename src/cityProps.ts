@@ -48,7 +48,16 @@ export function drawClosure(k: Sink, stage: Stage, c: Closure): void {
     const j = Math.min(c.b, i + 2);
     const [a, b] = [p(i), p(j)];
     i = j;
-    if (c.at !== 'mouth') {
+    if (c.district === 'old' || c.district === 'upper') {
+      // Low, of dark wood between stone posts.
+      along(g, a, b, (l) => {
+        g.surf = SURF.STONE;
+        g.box(-l / 2, 0.4, 0, 0.2, 1.3, 0.2, 0x8e887c);
+        g.surf = SURF.TIMBER;
+        for (const y of [0.4, 0.78]) g.box(0, y, 0, l, 0.1, 0.08, 0x4a3426);
+        for (let u = -l / 2 + 0.3; u < l / 2 - 0.1; u += 0.34) g.box(u, 0.5, 0, 0.07, 0.86, 0.06, 0x3a2a20);
+      });
+    } else if (c.at !== 'mouth') {
       // Plain rails, as along any kerb: silver in one city, white in the other.
       const hex = k.city === 'hongkong' ? 0xa8b0b0 : 0xe4e4de;
       along(g, a, b, (l) => {
@@ -93,7 +102,7 @@ export function drawClosure(k: Sink, stage: Stage, c: Closure): void {
       });
     }
   }
-  if (c.at !== 'mouth' || deck) return;
+  if (c.at !== 'mouth' || deck || c.district === 'old') return;
   // The notice, just behind it, facing the road.
   const f: Frame = { x: c.x + c.nx * 0.75, z: c.z + c.nz * 0.75, nx: -c.nx, nz: -c.nz };
   const y = k.ground(f.x, f.z);
@@ -103,7 +112,6 @@ export function drawClosure(k: Sink, stage: Stage, c: Closure): void {
   for (const s of [-1, 1]) g.box(s * w * 0.8, 1.1, -0.06, 0.08, 2.5, 0.08, STEEL);
   g.box(0, 1.35 + w / 2, -0.02, w * 2 + 0.1, w + 0.1, 0.05, 0x8a8e90);
   k.art.quad([at(f, -w, y + 1.35, 0.02), at(f, w, y + 1.35, 0.02), at(f, w, y + 1.35 + w, 0.02), at(f, -w, y + 1.35 + w, 0.02)], [f.nx, 0, f.nz], boardRect(BOARD.CLOSED), 0xffffff);
-  // Lanterns on the barrier's ends.
 }
 
 export function drawLamp(k: Sink, win: GB, l: CityLamp, lit: boolean, groundY: (x: number, z: number) => number): void {
