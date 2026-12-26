@@ -1615,6 +1615,8 @@ export class EndlessTrack implements Track {
       }
     }
     this.shapeProfile(ys, w0);
+    const over = this.overOlder(w0, w1, f0);
+    this.meetOlder(ys, w0, over);
     if (this.coast) for (let i = 0; i < len; i++) ys[i] = Math.max(ys[i], SEA_LEVEL + 2.2);
     if (f0 === 0) levelStart(ys, START + 10, Math.min(len - 1, START + 150));
     // Where this window disagrees with the road already settled behind it (new
@@ -1626,6 +1628,7 @@ export class EndlessTrack implements Track {
     const joined = ys.map((v, k) => (k + w0 < f0 ? this.ys[k + w0] : v + gap * (1 - smoothstep(f0 - 1, f0 - 1 + run, k + w0))));
     const floor = this.waterLevel === null ? -Infinity : this.waterLevel + (this.coast ? 2 : WATER_CLEAR);
     if (this.works) this.easeToWorks(joined, w0, f0, f1);
+    this.meetOlder(joined, w0, over, f0);
     const lift = this.waterLevel !== null ? liftAbove(joined, floor) : null;
     for (let i = f0; i < f1; i++) {
       // (Eased in from the settled road, but never short of what this sample needs.)
@@ -1638,6 +1641,50 @@ export class EndlessTrack implements Track {
     this.computeBank(f0, f1);
     if (K) this.layStone(f0, f1, K.subarray(f0 - w0, f1 - w0));
     if (f0 === 0) this.planStart();
+  }
+
+  /** Where the road, boxed in, runs over settled road of its own from long before: its sample and the older one, for each such place. */
+  private overOlder(a: number, b: number, f0: number): [number, number][] {
+    const out: [number, number][] = [];
+    let last = -1e9;
+    let near = Infinity;
+    for (let i = a; i < b; i++) {
+      let k = -1;
+      let kd = 14 * 14;
+      const cx = Math.floor(this.xs[i] / 50);
+      const cz = Math.floor(this.zs[i] / 50);
+      for (let p = -1; p <= 1; p++)
+        for (let q = -1; q <= 1; q++)
+          for (const o of this.hash.get((cx + p + 100000) * 200000 + (cz + q + 100000)) ?? []) {
+            // (Older than that is gone when the car comes by.)
+            if (o >= f0 || o > i - 120 || o < i - 8000) continue;
+            const d = (this.xs[o] - this.xs[i]) ** 2 + (this.zs[o] - this.zs[i]) ** 2;
+            if (d < kd) [k, kd] = [o, d];
+          }
+      if (k < 0 || this.works?.of(i) || this.works?.of(k)) continue;
+      // (One place for each run of samples: where the two are closest.)
+      if (i > last + 20) near = Infinity;
+      if (kd < near) {
+        if (near < Infinity) out.pop();
+        out.push([i, k]);
+        near = kd;
+      }
+      last = i;
+    }
+    return out;
+  }
+
+  /** Brings the profile to the older road's height where it runs over it, as at a junction; from sample `from` on only. */
+  private meetOlder(ys: number[], w0: number, over: [number, number][], from = -1): void {
+    for (const [i, k] of over) {
+      if (i < from) continue;
+      // (Never a steep pitch: what does not fit into the room there is stays.)
+      const most = from < 0 ? 9 : Math.max(0.3, (i - from) * 0.06);
+      const by = clamp(this.ys[k] - ys[i - w0], -most, most);
+      const run = Math.max(120, Math.abs(by) * 32);
+      for (let q = Math.max(0, from - w0, Math.ceil(i - w0 - run)); q < Math.min(ys.length, i - w0 + run); q++)
+        ys[q] += by * (1 - smoothstep(6, run, Math.abs(q + w0 - i))) * (from < 0 ? 1 : smoothstep(from - 1, Math.max(from + 1, Math.min(from + 150, i)), q + w0));
+    }
   }
 
   /** Street weight of samples [a, b), or null with no stone street in or near them. */

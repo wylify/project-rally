@@ -226,3 +226,4 @@ if (env('PIC')) {
   }
 }
 console.log(`SUM ${JSON.stringify(Object.fromEntries(Object.entries(total).sort()))}`);
+Deno.exit(0); // (The works' planner may keep a worker open.)

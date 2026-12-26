@@ -468,3 +468,4 @@ if (creekLands.length) {
   void pavedAt;
   console.log(bad ? `creeks: ${bad} faults` : 'creeks: 0 faults');
 }
+Deno.exit(0); // (The works' planner may keep a worker open.)
