@@ -193,6 +193,8 @@ export class CarLook {
       sky = 0.72 + 0.28 * this.shadeAt;
     }
     const all = inside ? inside.lamps : lampsNear(p.x, p.z, this.near);
+    // (High over a hill city no signs stand about the car: cityLife.ts moves the street light's level.)
+    const among = (stage as { city?: { hill?: unknown } }).city?.hill ? Math.exp(-Math.max(0, y - streetGlow.value.y) / streetGlow.value.z) : 1;
     if (!inside) {
       for (const l of all) {
         const [dx, dy, dz] = [l.x - p.x, l.y - y, l.z - p.z];
@@ -210,7 +212,7 @@ export class CarLook {
       // A street full of signs is bright from both sides.
       if (stage.sites === undefined || (stage as { city?: unknown }).city) {
         const g = s.look.family === 'megacity' ? streetGlow.value.x : 0;
-        if (g > 0) for (const i of [0, 1, 4, 5]) want[i].addScaledVector(at.set(0.36, 0.24, 0.32), g);
+        if (g > 0) for (const i of [0, 1, 4, 5]) want[i].addScaledVector(at.set(0.36, 0.24, 0.32), g * among);
       }
       // (Many at once never burn it out.)
       for (const v of want) {
@@ -219,7 +221,7 @@ export class CarLook {
       }
     }
     // Lit shop fronts and signs along a city street, mirrored as they go by.
-    const signs = s.look.family === 'megacity' && !under ? (streetGlow.value.x > 0 ? 1 : 0.6 * evening(s.look)) : 0;
+    const signs = s.look.family === 'megacity' && !under ? (streetGlow.value.x > 0 ? 1 : 0.6 * evening(s.look)) * among : 0;
     this.signs += (signs - this.signs) * k;
     this.open += (sky - this.open) * k;
     this.sun += (sun - this.sun) * k;

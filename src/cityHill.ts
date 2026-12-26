@@ -188,8 +188,14 @@ export class Hill {
 
 /** The air over the harbor: one sees across it, and by night the city glows in the haze. `b` is a stage's own copy. */
 export function hillAir(b: Biome): void {
-  // (Mist and rain close in as anywhere.)
-  if (b.fogFar < 420) return;
+  // (Mist closes in as anywhere. Rain does too, but by night the city still glows through it.)
+  if (b.fogFar < 420) {
+    if (!b.night || !b.precip) return;
+    b.fogFar *= 1.8;
+    b.fog = blend(b.fog, 0x4a3550, 0.6);
+    b.skyHorizon = blend(b.skyHorizon, 0x4a3550, 0.6);
+    return;
+  }
   b.fogNear *= 1.5;
   b.fogFar *= b.night ? 2.5 : 1.5;
   const [glow, k] = b.night ? [0x3a2c46, 1] : b.evening ? [0xb07878, b.evening * 0.4] : [0, 0];

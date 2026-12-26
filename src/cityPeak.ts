@@ -200,7 +200,7 @@ export function dressHill(road: Road, plan: CityPlan, front: [Float32Array, Floa
       }
   };
   grow(6.2, 0, 48, 0.95);
-  grow(2.9, 0, 30, 1, true);
+  grow(2.4, 0, 27, 1, true);
   grow(10, 48, 120, 1.15);
   grow(17, 120, 1e9, 1.6);
   return { bridges, trees, people };

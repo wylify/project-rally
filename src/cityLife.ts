@@ -77,7 +77,9 @@ export class CityLife {
       // (From above, signs and balconies are small sooner than along a street.)
       if (o instanceof THREE.LOD && o.levels.length > 1) {
         const l = o.levels[1];
-        l.distance = (o.userData.far ??= l.distance) * lerp(1, 0.5, this.open);
+        const far = (o.userData.far ??= l.distance) as number;
+        // (Never so near that something beside the road is missing: a square is 160 m wide.)
+        l.distance = Math.max(Math.min(far, 250), far * lerp(1, 0.5, this.open));
         continue;
       }
       // (A piece of land is a group: its ground and its skirt.)

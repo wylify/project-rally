@@ -756,7 +756,7 @@ if (part('walls')) {
   }
   console.log(`\n== walls ==`);
   report('escapes', escaped, `${runs} hits at 60-260 km/h, 8-90°, sideways, backward, rolled and airborne; middle never nearer than ${tight.toFixed(2)} m to a wall, up to ${peak.toFixed(1)} m high (${((performance.now() - t0) / 1000).toFixed(0)} s)`);
-  report('the test itself', met < runs * 0.8 || loose < tried * (stages.every((s) => s.city?.hill) ? 0.6 : 0.75) ? 1 : 0, `${met} of them hit something hard; without the walls ${loose} of ${tried} got out`);
+  report('the test itself', met < runs * 0.8 || loose < tried * (stages.every((s) => !s.express) ? 0.6 : 0.75) ? 1 : 0, `${met} of them hit something hard; without the walls ${loose} of ${tried} got out`);
   for (const l of first) console.log('     ' + l);
   // Along a parapet, not into it: the car should slide on, not catch on a joint.
   for (const st of stages.filter((s) => s.express)) {

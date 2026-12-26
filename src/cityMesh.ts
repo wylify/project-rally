@@ -60,10 +60,10 @@ const PLAIN_FROM = [24, 13, 9];
 const DETAIL_TO = [480, 330, 210];
 
 /** Something drawn only when the camera is within `far` of the middle of its square. */
-function upTo(m: THREE.Object3D, x: number, z: number, far: number): THREE.LOD {
+function upTo(m: THREE.Object3D, x: number, z: number, far: number, y = 0): THREE.LOD {
   const l = new THREE.LOD();
-  l.position.set(x, 0, z);
-  m.position.set(-x, 0, -z);
+  l.position.set(x, y, z);
+  m.position.set(-x, -y, -z);
   l.addLevel(m, 0);
   l.addLevel(new THREE.Object3D(), far, 0.04);
   return l;
@@ -157,17 +157,19 @@ export function addCity(root: THREE.Object3D, stage: Stage, level = 0): void {
     to.add(m);
     return m;
   };
+  // (On a mountain the distance is measured from where the square lies, not from the level of the sea.)
+  const high = (c: Chunk) => (plan.hill ? groundY(c.x, c.z) : 0);
   for (const [c, l] of work) {
     for (const f of l) f();
     lampsInto(c.art, c.win);
     const hold = c.near ? new THREE.Group() : null;
-    if (hold) root.add(upTo(hold, c.x, c.z, DETAIL_TO[level]));
+    if (hold) root.add(upTo(hold, c.x, c.z, DETAIL_TO[level], high(c)));
     put(c.art.geometry(false), artMat, hold ?? root);
     put(c.gb.geometry(), solidMat, hold ?? root);
     const loose = put(c.loose.geometry(), solidMat, hold ?? root);
     if (loose) for (const s of c.small) knock.add(root, SMALL_KNOCK[s.t.kind], { x: s.t.x, y: s.t.y, z: s.t.z, rot: s.t.rot, s: 1 }, [{ mesh: loose, index: -1, range: { start: s.start, count: s.count } }]);
     const cards = glowMesh(b);
-    if (cards) root.add(c.near ? upTo(cards, c.x, c.z, DETAIL_TO[level] * 1.5) : cards);
+    if (cards) root.add(c.near ? upTo(cards, c.x, c.z, DETAIL_TO[level] * 1.5, high(c)) : cards);
   }
   for (const c of chunks.values()) put(c.walls.geometry(true), wallMat);
   for (const s of plan.sites) {
