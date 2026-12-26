@@ -5,6 +5,7 @@
 
 import { severityOf } from './roadgen';
 import type { PaceNote } from './stage';
+import type { District, SiteWish } from './cityStreets';
 import { clamp, lerp, smoothstep } from './noise';
 
 /** One piece of the route. `hw`: the road's half width from here on (it eases over). */
@@ -24,6 +25,8 @@ export type RouteStep = {
   ramp?: 'up' | 'down';
   /** The finish line stands at the end of this piece. */
   finish?: boolean;
+  /** The district from here on (cityStreets.ts; else it follows from the road's width). */
+  district?: District;
 };
 
 export interface CityRoute {
@@ -32,6 +35,8 @@ export interface CityRoute {
   deck: number;
   /** Pavement between the road's edge and the building line, street parts (m). */
   walk: number;
+  /** Ground kept beside the road for landmarks (cityStreets.ts). */
+  sites?: SiteWish[];
 }
 
 /** What laying a route gives: the centreline, 1 m apart, and what is where along it. */
@@ -46,6 +51,8 @@ export interface LaidRoute {
   /** Uses pavements or slopes of its own: the blocks are fitted to the road (cityBlocks.ts). */
   shaped: boolean;
   notes: PaceNote[];
+  /** The district named for each sample, if any. */
+  districts: (District | undefined)[];
   finish: number;
   /** The structure: foot of the ramp up, its top, start of the ramp down, its foot. Null without one. */
   deck: { a: number; upTo: number; downFrom: number; b: number } | null;
@@ -65,6 +72,8 @@ export function layRoute(route: CityRoute): LaidRoute {
   const want: number[] = [];
   const wantWalk: number[] = [];
   const slope: number[] = [];
+  const districts: LaidRoute['districts'] = [];
+  let district: District | undefined;
   const notes: PaceNote[] = [];
   const straights: [number, number][] = [];
   const corners: LaidRoute['corners'] = [];
@@ -79,6 +88,7 @@ export function layRoute(route: CityRoute): LaidRoute {
     const from = curv.length;
     if (s.hw) hw = s.hw;
     if (s.walk) walk = s.walk;
+    if (s.district) district = s.district;
     if (s.turn) {
       const angle = (Math.abs(s.turn) * Math.PI) / 180;
       const R = s.r ?? 12;
@@ -99,6 +109,7 @@ export function layRoute(route: CityRoute): LaidRoute {
     while (want.length < to) {
       want.push(hw);
       wantWalk.push(walk);
+      districts.push(district);
       slope.push((s.rise ?? 0) / (to - from));
     }
     if (s.ramp === 'up') [a, upTo] = [from, to];
@@ -150,7 +161,7 @@ export function layRoute(route: CityRoute): LaidRoute {
     notes.push({ index: downFrom - 40, dir: 1, severity: 0, length: b - downFrom, kind: 'ramp', extra: 'RAMP DOWN, INTO STREETS' });
   }
   notes.sort((p, q) => p.index - q.index);
-  return { xs, zs, heads, hw: w, walk: eased(wantWalk, WIDTH_EASE, 2), rise, shaped, notes, finish: finish < 0 ? n - 60 : finish, deck, straights, corners };
+  return { xs, zs, heads, hw: w, walk: eased(wantWalk, WIDTH_EASE, 2), rise, shaped, notes, districts, finish: finish < 0 ? n - 60 : finish, deck, straights, corners };
 }
 
 /** How far up the structure sample i is, 0 at street level .. 1 on the deck: an S curve with no kink at foot or top. */
@@ -176,7 +187,7 @@ export function deckBank(heads: ArrayLike<number>, i: number, most = 0.065): num
   return -Math.sign(k) * lerp(0, most, clamp(Math.abs(k) * 200, 0, 1));
 }
 
-/** The city stages being tried out. */
+/** The expressway being tried out (the city's other test routes: cityTrials.ts). */
 export const EXPRESSWAY_TEST: CityRoute = {
   deck: 10,
   walk: 2.6,
@@ -202,28 +213,5 @@ export const EXPRESSWAY_TEST: CityRoute = {
     { turn: -90, r: 11 },
     { go: 110, finish: true },
     { go: 110 },
-  ],
-};
-
-/** Harbor Heights: a main road, market lanes barely wider than a bus, then a climb of 24 m through the streets. */
-export const HARBOR_TEST: CityRoute = {
-  deck: 0,
-  walk: 2.6,
-  steps: [
-    { go: 110, hw: 6.2, walk: 3 },
-    { go: 60, hw: 4.3, walk: 2.4 },
-    { turn: 90, r: 11 },
-    { go: 150, hw: 2.4, walk: 1.5 },
-    { turn: -90, r: 11 },
-    { go: 90, hw: 2.25, walk: 1.4 },
-    { turn: 90, r: 11 },
-    { go: 200, hw: 4, walk: 2.2, rise: 13 },
-    { turn: -90, r: 11, rise: 0.4 },
-    { go: 120, hw: 3.4, walk: 1.8, rise: 8.5 },
-    { turn: -90, r: 11 },
-    { go: 130, rise: 6.5, hw: 4.6 },
-    { turn: 90, r: 11 },
-    { go: 140, hw: 5.6, walk: 2.6, rise: -2.4, finish: true },
-    { go: 100 },
   ],
 };

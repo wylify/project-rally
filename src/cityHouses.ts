@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { SURF, type Surf } from './atlas';
 import { ART, BOARD, PLAIN_SIZE, WHITE, SHOP_SIGNS, SHUT, TILE, bladeRect, boardRect, flatRect, shopRect, signLight, type City, type Rect, type Tile } from './cityArt';
+import { inset as drawnIn, edges, type Shape } from './cityShape';
 import { GROUND, SCREEN_OUT, WALK_CLEAR, type CityPart, type CityScreen, type CitySign, type Face, verandah } from './cityKit';
 import { stream } from './noise';
 import { glowCard, pool, streak } from './onsenGlow';
@@ -50,6 +51,20 @@ export class Sheet {
     this.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
   }
 
+  /** A level piece with its corners in order, its texture laid by the map, `size` m a tile. */
+  fan(p: V3[], size: number, hex: number, cell: number): void {
+    const o = this.pos.length / 3;
+    const c = this.c.setHex(hex);
+    for (const q of p) {
+      this.pos.push(q[0], q[1], q[2]);
+      this.nor.push(0, 1, 0);
+      this.col.push(c.r, c.g, c.b);
+      this.uv.push(q[0] / size, -q[2] / size);
+      this.cell.push(cell);
+    }
+    for (let i = 1; i + 1 < p.length; i++) this.idx.push(o, o + i, o + i + 1);
+  }
+
   geometry(tiled: boolean): THREE.BufferGeometry | null {
     if (!this.idx.length) return null;
     const g = new THREE.BufferGeometry();
@@ -87,12 +102,12 @@ const WALLS: Record<string, number[]> = {
   pencil: [0xc4c0b8, 0x94604a, 0xdedace, 0x626a76, 0xb08664, 0x70807a, 0xccba9e, 0x484a50, 0x7c4238, 0xe6e4de],
   mansion: [0xdcd4c4, 0xb8906f, 0xe8e4da, 0xaca79f, 0xa87058, 0xcabfa8],
   office: [0xbcbec0, 0xcfc8ba, 0x949ba2, 0x7a7670, 0xd8d4ca, 0xa89684],
+  villa: [0xf0ece0, 0xe8e0cc, 0xdce4e0, 0xe6d2c0],
   tower: [0xa4bac6, 0x94b0ae, 0x8496ac, 0xbcc4c8, 0xa09a7c, 0x7c98a8, 0xb8a894],
 };
 const ACCENT = [0xb8342a, 0xe0a828, 0x2a6a9a, 0x2c7a56, 0xe07830, 0x7a3a6a, 0xd8d4c8];
 const CLOTH = [0xe8e6e0, 0xc04a3a, 0x3a6aa0, 0xe0b84a, 0x7aa88a, 0xd89ab0, 0x4a4a58];
 const STEEL = 0x5a6064;
-const UP: V3 = [0, 1, 0];
 
 const pick = <T>(a: readonly T[], q: number): T => a[Math.floor(q * a.length) % a.length];
 
@@ -138,7 +153,8 @@ function band(k: Sink, f: Frame, u0: number, u1: number, y0: number, y1: number,
   }
 }
 
-const frameOf = (p: CityPart, f: Face): Frame => ({ x: p.x + f.nx * p.hx * Math.abs(f.nx), z: p.z + f.nz * p.hz * Math.abs(f.nz), nx: f.nx, nz: f.nz });
+/** A flat lid over a shape, seen from above. */
+const lid = (s: Sheet, p: Shape, y: number, size: number, hex: number, tile: Tile): void => s.fan(p.map((c): V3 => [c.x, y, c.z]), size, hex, tile);
 
 /** Blocks a building is made of: inset from the lot, from, to (over its ground floor level). */
 function tiers(p: CityPart, q: number): [number, number, number][] {
@@ -153,53 +169,64 @@ function tiers(p: CityPart, q: number): [number, number, number][] {
 
 export function drawPart(k: Sink, p: CityPart): void {
   const r = stream(p.seed, 0x77);
-  if (p.kind === 'terrace') return terrace(k, p, r);
+  if (p.kind === 'terrace' || p.kind === 'woods') return terrace(k, p, r);
   if (p.kind === 'low') return low(k, p, r);
   const hex = pick(WALLS[p.kind], r());
   const style = r();
   const shape = r();
   const glassy = p.kind === 'tower' || p.kind === 'office';
-  const S = p.kind === 'tonglau' || p.kind === 'mansion' ? 3 : p.kind === 'slab' ? 2.9 : p.kind === 'pencil' ? 3.3 : p.kind === 'office' ? 3.7 : 3.8;
+  const S = p.kind === 'villa' ? 3.1 : p.kind === 'tonglau' || p.kind === 'mansion' ? 3 : p.kind === 'slab' ? 2.9 : p.kind === 'pencil' ? 3.3 : p.kind === 'office' ? 3.7 : 3.8;
   const T: Tile[] =
     p.kind === 'tonglau' ? (style < 0.5 ? [TILE.STEEL, TILE.CAGE] : style < 0.8 ? [TILE.STEEL] : [TILE.CAGE, TILE.STEEL, TILE.STEEL])
     : p.kind === 'slab' ? (style < 0.35 ? [TILE.STEEL, TILE.STEEL, TILE.BATH] : style < 0.7 ? [TILE.SLIDE, TILE.BATH] : [TILE.STEEL, TILE.CAGE, TILE.BATH, TILE.CAGE])
     : p.kind === 'pencil' ? (style < 0.3 ? [TILE.RIBBON] : style < 0.55 ? [TILE.PUNCH] : style < 0.75 ? [TILE.GLASS2] : [TILE.SLIDE])
     : p.kind === 'mansion' ? [TILE.BALCONY]
+    : p.kind === 'villa' ? [style < 0.5 ? TILE.SLIDE : TILE.PUNCH]
     : p.kind === 'office' ? [style < 0.4 ? TILE.RIBBON : style < 0.7 ? TILE.PUNCH : TILE.FINS]
     : [style < 0.42 ? TILE.GLASS : style < 0.8 ? TILE.GLASS2 : TILE.FINS];
   const bay = glassy ? 3.4 : p.kind === 'pencil' ? 2.6 : 3;
   const hue = Math.floor(r() * 400);
-  const plain: Tile = p.kind === 'tonglau' || p.kind === 'slab' ? TILE.STAINED : p.kind === 'pencil' || p.kind === 'mansion' ? (style < 0.5 ? TILE.TILES : TILE.PLASTER) : TILE.CONCRETE;
+  const plain: Tile = p.kind === 'tonglau' || p.kind === 'slab' ? TILE.STAINED : p.kind === 'pencil' || p.kind === 'mansion' || p.kind === 'villa' ? (style < 0.5 ? TILE.TILES : TILE.PLASTER) : TILE.CONCRETE;
   const blocks = tiers(p, shape);
   const near = p.lod < 2;
   const lip = near ? 0.9 : 0;
+  if (p.kind === 'villa') villaWall(k, p, hex);
 
   blocks.forEach(([inset, b0, b1], n) => {
-    const q = { ...p, hx: p.hx - inset, hz: p.hz - inset };
+    const pts = inset ? drawnIn(p.pts, inset) : p.pts;
+    if (pts.length < 3) return;
+    const q = { x: p.x, z: p.z, hx: Math.max(0.5, p.hx - inset), hz: Math.max(0.5, p.hz - inset) };
     const roofY = p.y + b1;
     const last = n === blocks.length - 1;
-    p.faces.forEach((face, i) => {
-      const f = frameOf(q, face);
-      const half = face.half - inset;
-      const from = n ? p.y + b0 : p.y + GROUND;
+    // (Sides drawn in keep what is known of the side below them.)
+    const faces: Face[] = inset ? edges(pts).map((e) => ({ ...(p.faces.find((f) => f.nx * e.nx + f.nz * e.nz > 0.999) ?? p.faces[0]), ...e })) : p.faces;
+    faces.forEach((face, i) => {
+      // What nobody sees has no wall; what rises behind something begins where it shows.
+      if (!face.seen) return;
+      const f: Frame = face;
+      const half = face.half;
+      const low = n ? p.y + b0 : p.y + GROUND;
+      const all = Math.round((roofY - low) / S);
+      const skip = Math.max(0, Math.min(all - 1, Math.floor((face.under - low) / S)));
       const open = face.role !== 'blind';
-      if (!n) {
+      const from = low + skip * S;
+      if (!n && !skip) {
         // The ground storey and what the slope shows under it.
-        if (open && p.lod === 0) shops(k, p, f, half, hex, plain, r);
+        if (open && p.lod === 0 && half > 1.1 && p.kind !== 'villa') shops(k, p, f, half, hex, plain, r);
         else {
           wall(k, f, -half, half, p.lo - 0.4, from, 0, plain, hex, null, 0.62, 0.86);
-          if (p.lod === 1 && (open || face.near < 30)) flatShops(k, p, f, half, r);
+          if (p.lod === 1 && half > 1.6 && p.kind !== 'villa' && (open || face.near < 30)) flatShops(k, p, f, half, r);
         }
       }
-      const storeys = Math.round((roofY - from) / S);
+      const storeys = all - skip;
       if (storeys < 1) return;
       // Old houses and narrow ones have bare flanks; everything else has windows all round.
-      const bare = face.role === 'blind' && (p.kind === 'pencil' || p.kind === 'tonglau' || (p.kind === 'mansion' && half < p.hx + p.hz - half));
+      const bare = half < 0.9 || (face.role === 'blind' && (p.kind === 'pencil' || p.kind === 'tonglau' || (p.kind === 'mansion' && !face.t)));
       if (bare) {
         wall(k, f, -half, half, from, roofY, 0, plain, hex, null, 0.82, 0.95);
         if (near && half > 3) {
           const u = (r() - 0.5) * half;
-          wall(k, f, u - 1.3, u + 1.3, from, from + storeys * S, 0.02, TILE.BATH, hex, [hue, 7, 1, storeys], 0.9);
+          wall(k, f, u - 1.3, u + 1.3, from, from + storeys * S, 0.02, TILE.BATH, hex, [hue, 7 + skip, 1, storeys], 0.9);
           // A bare flank the road or the deck looks at carries an advertisement.
           const w = Math.min(half * 1.7, 11);
           const board = face.near < 60 && w > 5 && roofY - from > w * 0.5 + 6 && r() < 0.55;
@@ -215,10 +242,10 @@ export function drawPart(k: Sink, p: CityPart): void {
       const cols = Math.max(1, Math.round((half * 2) / bay));
       const w = (half * 2) / cols;
       const rich = p.lod === 0 && face.near < 46 && !n;
-      if (p.kind === 'mansion' && open && p.lod < 2) {
+      if (p.kind === 'mansion' && open && p.lod < 2 && half > 1.6) {
         // Balconies all along: the wall stands back, parapets on the building's line.
         const back = -1.15;
-        wall(k, f, -half, half, from, from + storeys * S, back, TILE.BALCONY, hex, [hue + i * 50, 3, cols, storeys], 0.92);
+        wall(k, f, -half, half, from, from + storeys * S, back, TILE.BALCONY, hex, [hue + i * 50, 3 + skip, cols, storeys], 0.92);
         const par = style < 0.5 ? hex : 0xe4e0d8;
         for (let s = 0; s <= storeys; s++) band(k, f, -half, half, from + s * S - 0.14, s === storeys ? from + s * S + 0.1 : from + s * S + 1.02, back, 0, s === storeys ? hex : par, SURF.PLASTER);
         for (let c = 0; c <= cols; c += 2) {
@@ -226,24 +253,28 @@ export function drawPart(k: Sink, p: CityPart): void {
           solid(k, f, u, 0.18, from, from + storeys * S, back, 0.03, hex);
         }
         if (rich) balconyLife(k, f, half, from, S, Math.min(storeys, 7), cols, w, r);
-      } else if (T.length === 1) wall(k, f, -half, half, from, roofY, 0, T[0], hex, [hue + i * 50, 3, cols, storeys], 0.9, 1);
+      } else if (T.length === 1) wall(k, f, -half, half, from, roofY, 0, T[0], hex, [hue + i * 50, 3 + skip, cols, storeys], 0.9, 1);
       else if (p.lod === 2 || (!open && p.lod === 1)) {
         // Far off: a few broad stripes of the same windows.
         const runs = Math.min(3, Math.max(1, Math.round(cols / 4)));
-        for (let c = 0; c < runs; c++) wall(k, f, -half + (half * 2 * c) / runs, -half + (half * 2 * (c + 1)) / runs, from, roofY, 0, T[c % T.length], hex, [hue + i * 50 + c * 9, 3, Math.max(1, Math.round(cols / runs)), storeys], 0.9, 1);
-      } else for (let c = 0; c < cols; c++) wall(k, f, -half + c * w, -half + (c + 1) * w, from, roofY, 0, T[(c + (p.seed % 3)) % T.length], c % 4 === 3 && p.kind === 'slab' ? pick(ACCENT, (p.seed % 71) / 71) : hex, [hue + i * 50 + c, 3, 1, storeys], 0.9, 1);
-      if (rich && open) fronts(k, p, f, half, from, S, storeys, cols, w, hex, style, r);
+        for (let c = 0; c < runs; c++) wall(k, f, -half + (half * 2 * c) / runs, -half + (half * 2 * (c + 1)) / runs, from, roofY, 0, T[c % T.length], hex, [hue + i * 50 + c * 9, 3 + skip, Math.max(1, Math.round(cols / runs)), storeys], 0.9, 1);
+      } else for (let c = 0; c < cols; c++) wall(k, f, -half + c * w, -half + (c + 1) * w, from, roofY, 0, T[(c + (p.seed % 3)) % T.length], c % 4 === 3 && p.kind === 'slab' ? pick(ACCENT, (p.seed % 71) / 71) : hex, [hue + i * 50 + c, 3 + skip, 1, storeys], 0.9, 1);
+      if (rich && open && !skip && half > 1.4) fronts(k, p, f, half, from, S, storeys, cols, w, hex, style, r);
       if (p.lod === 0 && last && open) band(k, f, -half - 0.12, half + 0.12, roofY - 0.28, roofY + 0.06, 0, 0.2, hex, SURF.PLASTER);
     });
+    if (!p.roof) {
+      // Only its outline shows: the lift house on top, no roof.
+      if (last && near) roof(k, p, q, roofY - lip, hex, plain, r);
+      return;
+    }
     // Its roof, sunk behind the walls' top.
     const y = roofY - (last ? lip : 0);
-    const [X, Z] = [q.hx, q.hz];
-    k.walls.quad([[q.x - X, y, q.z + Z], [q.x + X, y, q.z + Z], [q.x + X, y, q.z - Z], [q.x - X, y, q.z - Z]], UP, [0, 0, (X * 2) / 4, (Z * 2) / 4], 0x8c8a88, 1, 1, TILE.ROOF);
+    lid(k.walls, pts, y, 4, 0x8c8a88, TILE.ROOF);
     if (last && lip)
-      for (const face of p.faces) {
+      for (const face of faces) {
         // The parapet's inner side, seen from the deck and from above.
-        const f = frameOf(q, { ...face, nx: -face.nx, nz: -face.nz });
-        wall(k, f, -(face.half - inset), face.half - inset, y, roofY, -2 * (face.nx ? X : Z), plain, hex, null, 0.8);
+        const f: Frame = { ...face, nx: -face.nx, nz: -face.nz };
+        wall(k, f, -face.half, face.half, y, roofY, 0.02, plain, hex, null, 0.8);
       }
     if (last) roof(k, p, q, y, hex, plain, r);
   });
@@ -534,26 +565,31 @@ function fronts(k: Sink, p: CityPart, f: Frame, half: number, from: number, S: n
 // ------------------------------------------------------------------ roofs
 
 function roof(k: Sink, p: CityPart, q: { x: number; z: number; hx: number; hz: number }, y: number, hex: number, plain: Tile, r: () => number): void {
+  // (All in the house's own frame: x along its front, z out to the street.)
+  const P = (x: number, z: number): [number, number] => [q.x + p.fz * x + p.fx * z, q.z - p.fx * x + p.fz * z];
+  const rot = Math.atan2(p.fx, p.fz);
   const box = (x: number, z: number, hx: number, hz: number, h: number, tile: Tile, c: number, y0 = y) => {
     for (const [nx, nz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
-      const f = { x: x + nx * hx, z: z + nz * hz, nx, nz };
+      const [ox, oz] = P(x + nx * hx, z + nz * hz);
+      const f = { x: ox, z: oz, nx: p.fz * nx + p.fx * nz, nz: -p.fx * nx + p.fz * nz };
       const half = nx ? hz : hx;
       wall(k, f, -half, half, y0, y0 + h, 0, tile, c, null, 0.85);
     }
-    k.walls.quad([[x - hx, y0 + h, z + hz], [x + hx, y0 + h, z + hz], [x + hx, y0 + h, z - hz], [x - hx, y0 + h, z - hz]], UP, [0, 0, hx / 2, hz / 2], 0x9a9894, 1, 1, TILE.ROOF);
+    k.walls.fan([P(x - hx, z + hz), P(x + hx, z + hz), P(x + hx, z - hz), P(x - hx, z - hz)].map(([a, b]): V3 => [a, y0 + h, b]), 4, 0x9a9894, TILE.ROOF);
   };
   const a = r();
   const [ux, uz] = [(r() - 0.5) * q.hx * 0.8, (r() - 0.5) * q.hz * 0.8];
   // Lift house or stair head.
-  if (p.lod < 2 || a < 0.7) box(q.x + ux, q.z + uz, Math.min(2.4, q.hx * 0.45), Math.min(2, q.hz * 0.4), p.kind === 'tower' ? 4.5 : 2.9, plain, hex);
+  if (p.lod < 2 || a < 0.7) box(ux, uz, Math.min(2.4, q.hx * 0.45), Math.min(2, q.hz * 0.4), p.kind === 'tower' ? 4.5 : 2.9, plain, hex);
   if (p.kind === 'tower' && a > 0.75) {
-    k.gb.at(q.x - ux * 0.5, 0, q.z - uz * 0.5, 0);
+    const [mx, mz] = P(-ux * 0.5, -uz * 0.5);
+    k.gb.at(mx, 0, mz, rot);
     k.gb.surf = SURF.STEEL;
     k.gb.box(0, y + 7, 0, 0.35, 14, 0.35, 0xb8bcc0);
   }
   if (p.lod === 2) return;
   const g = k.gb;
-  g.at(q.x, y, q.z, 0);
+  g.at(q.x, y, q.z, rot);
   const n = p.lod ? 1 : 3;
   for (let i = 0; i < n; i++) {
     const x = (r() - 0.5) * q.hx * 1.5;
@@ -579,12 +615,12 @@ function roof(k: Sink, p: CityPart, q: { x: number; z: number; hx: number; hz: n
   }
   if (k.city === 'hongkong' && p.kind === 'tonglau' && r() < 0.5) {
     // A hut of sheet metal somebody lives in.
-    box(q.x - ux * 0.8, q.z - uz * 0.8, Math.min(2.2, q.hx * 0.5), Math.min(2.6, q.hz * 0.4), 2.3, TILE.SHEET, pick([0x7a9a9a, 0xa87a5a, 0x8a9a7a], r()));
+    box(-ux * 0.8, -uz * 0.8, Math.min(2.2, q.hx * 0.5), Math.min(2.6, q.hz * 0.4), 2.3, TILE.SHEET, pick([0x7a9a9a, 0xa87a5a, 0x8a9a7a], r()));
   }
   // A billboard toward the road.
-  const face = p.faces.filter((f) => f.near < 46 && f.half > 3.4).sort((s, t) => s.near - t.near)[0];
+  const face = p.faces.filter((f) => f.seen && f.near < 46 && f.half > 3.4).sort((s, t) => s.near - t.near)[0];
   if (face && p.kind !== 'tower' && r() < (k.neon ? 0.8 : k.city === 'tokyo' ? 0.5 : 0.28) && p.h < 46) {
-    const f = frameOf(p, face);
+    const f: Frame = face;
     const w = Math.min(face.half * 1.7, 10);
     const h = w / 2;
     const y0 = p.y + p.h + 0.5;
@@ -633,7 +669,8 @@ function low(k: Sink, p: CityPart, r: () => number): void {
   const hex = pick([0x9aa4a0, 0xb0a48e, 0x8a94a4, 0xa88a72], r());
   const top = p.y + p.h;
   for (const face of p.faces) {
-    const f = frameOf(p, face);
+    if (!face.seen) continue;
+    const f: Frame = face;
     wall(k, f, -face.half, face.half, p.lo - 0.4, top, 0, TILE.SHEET, hex, null, 0.7, 0.95);
     const n = Math.floor((face.half * 2) / 4.6);
     for (let i = 0; i < n && p.h > 3.3; i++) {
@@ -645,25 +682,50 @@ function low(k: Sink, p: CityPart, r: () => number): void {
       picture(k, f, u - 1.9, u + 1.9, y, y + 2.6, 0.03, t < 0.75 ? shopRect(SHUT[0]) : t < 0.88 ? boardRect(BOARD.POSTERS) : shopRect(7), t < 0.75 ? 0xa0a4a8 : 0xffffff);
     }
   }
-  k.walls.quad([[p.x - p.hx, top, p.z + p.hz], [p.x + p.hx, top, p.z + p.hz], [p.x + p.hx, top, p.z - p.hz], [p.x - p.hx, top, p.z - p.hz]], UP, [0, 0, p.hx, p.hz], 0x8a8e90, 1, 1, TILE.SHEET);
+  lid(k.walls, p.pts, top, 2, 0x8a8e90, TILE.SHEET);
 }
 
-/** A stone wall holding up the hill, a railing on it and trees behind. */
+/** A stone wall holding up the hill, a railing on it and trees behind. The woods have a low one, without a rail. */
 function terrace(k: Sink, p: CityPart, r: () => number): void {
   const top = p.y + p.h;
   const g = k.gb;
+  const woods = p.kind === 'woods';
   for (const face of p.faces) {
-    const f = frameOf(p, face);
+    if (!face.seen || p.h < 0.4) continue;
+    const f: Frame = face;
     const h = face.half;
     g.surf = SURF.STONE;
-    g.quadW(at(f, -h, p.lo - 0.4, 0), at(f, h, p.lo - 0.4, 0), at(f, h, top, 0), at(f, -h, top, 0), 0x9c958a);
-    band(k, f, -h, h, top - 0.1, top + 0.16, -0.4, 0.05, 0xb4b0a6, SURF.CONCRETE);
-    for (let u = -h + 0.2; u <= h - 0.15; u += 1.9) solid(k, f, u, 0.06, top + 0.1, top + 1.1, -0.2, -0.14, 0x4a6a5a, SURF.STEEL);
-    for (const y of [0.6, 1.06]) solid(k, f, 0, h * 2 - 0.2, top + y, top + y + 0.05, -0.2, -0.14, 0x4a6a5a, SURF.STEEL);
+    // (In courses along the slope: the woods' wall climbs with the street.)
+    const n = woods ? Math.max(1, Math.round(h / 2)) : 1;
+    for (let i = 0; i < n; i++) {
+      const [u0, u1] = [-h + (2 * h * i) / n, -h + (2 * h * (i + 1)) / n];
+      g.quadW(at(f, u0, p.lo - 0.4, 0), at(f, u1, p.lo - 0.4, 0), at(f, u1, top, 0), at(f, u0, top, 0), woods ? 0x8a8478 : 0x9c958a, woods ? 0.92 + 0.12 * r() : 1);
+    }
+    band(k, f, -h, h, top - 0.1, top + 0.16, -0.4, 0.05, woods ? 0x9a9488 : 0xb4b0a6, SURF.CONCRETE);
+    if (woods) continue;
+    if (h > 0.6) {
+      for (let u = -h + 0.2; u <= h - 0.15; u += 1.9) solid(k, f, u, 0.06, top + 0.1, top + 1.1, -0.2, -0.14, 0x4a6a5a, SURF.STEEL);
+      for (const y of [0.6, 1.06]) solid(k, f, 0, h * 2 - 0.2, top + y, top + y + 0.05, -0.2, -0.14, 0x4a6a5a, SURF.STEEL);
+    }
     // Weep holes with their stains, and buttresses.
     if (face.role === 'road') for (let u = -h + 2; u < h - 1; u += 4.2 + r()) solid(k, f, u, 0.5, p.lo - 0.4, top - 0.5, 0, 0.07, 0x8e887e, SURF.STONE);
   }
-  k.walls.quad([[p.x - p.hx, top, p.z + p.hz], [p.x + p.hx, top, p.z + p.hz], [p.x + p.hx, top, p.z - p.hz], [p.x - p.hx, top, p.z - p.hz]], UP, [0, 0, p.hx, p.hz], 0x6a7a4c, 1, 1, TILE.ROOF);
+  lid(k.walls, p.pts, p.h < 0.4 ? top + 0.02 : top, 2, woods ? 0x5a6e3e : 0x6a7a4c, TILE.ROOF);
+}
+
+/** The garden wall of a villa along its street, a hedge over it. */
+function villaWall(k: Sink, p: CityPart, hex: number): void {
+  if (!p.yard) return;
+  lid(k.walls, p.yard, p.y + 0.05, 2, 0x6a7a4c, TILE.ROOF);
+  for (const e of edges(p.yard)) {
+    const f: Frame = e;
+    const h = e.half;
+    const g = k.gb;
+    g.surf = SURF.STONE;
+    g.quadW(at(f, -h, p.lo - 0.4, 0), at(f, h, p.lo - 0.4, 0), at(f, h, p.y + 0.9, 0), at(f, -h, p.y + 0.9, 0), 0x9c958a);
+    band(k, f, -h, h, p.y + 0.9, p.y + 1.5, -0.3, 0, hex, SURF.PLASTER);
+    band(k, f, -h + 0.1, h - 0.1, p.y + 1.5, p.y + 2.05, -0.75, -0.08, 0x4a6a34, SURF.GRAIN);
+  }
 }
 
 // ------------------------------------------------------------------ signs

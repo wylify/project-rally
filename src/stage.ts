@@ -45,7 +45,7 @@ import { asianSolids } from './asian';
 import { MudField, mudLandOf, mudSurface, mudWetness, placeMud } from './mud';
 import { deckBank, layRoute, rampShare } from './cityRoute';
 import type { CityRoute } from './cityRoute';
-import { cityBox, cityLevel, cityShare, landUnder, planCity, stairRuns } from './cityBlocks';
+import { cityBox, cityLevel, cityShare, landUnder, planCity } from './cityBlocks';
 import { cameraClear, planKit } from './cityKit';
 import type { CityPlan } from './cityBlocks';
 import { Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
@@ -941,23 +941,29 @@ export class Stage implements Track {
     this.walls = new RoadWalls(this, edge, edge.slice(), 6, n - 6);
     this.buildHeightfield();
     this.computeWater();
-    this.city = planCity(this, laid, this.express, this.walls, route.walk, y, (x, z) => this.groundAt(x, z), this.spec.seed);
+    this.city = planCity(this, laid, this.express, this.walls, route.walk, y, (x, z) => this.groundAt(x, z), this.spec.seed, this.biome.id === 'harborheights' ? 'hongkong' : 'tokyo', route.sites);
     this.meshY = landUnder(this.city);
     const plan = this.city;
-    plan.kit = planKit(this, plan, this.biome.id === 'harborheights' ? 'hongkong' : 'tokyo', (s) => stairRuns(plan, s), this.spec.seed);
+    plan.kit = planKit(this, plan, this.spec.seed);
+    if (plan.districts.includes('old')) this.pavedAt = (i) => plan.districts[i] === 'old';
+    for (const t of plan.kit.forest) this.addObstacle({ x: t.x, z: t.z, r: 0.35 * t.s, kind: 'tree', scale: t.s, sp: 'leafy' });
     this.walls!.clear = cameraClear(this);
     // (The walls stop the car first: these are for the camera, and for whatever asks what stands here.)
     for (const l of this.city.lots) {
       if (!l.front) continue;
-      const box: ObstacleBox = { cx: l.x, cz: l.z, ux: 1, uz: 0, hw: l.hx, hd: l.hz };
+      // (A little smaller: fronts stand at small angles to each other, and one ahead must not pull the camera into the next.)
+      const box: ObstacleBox = { cx: l.x, cz: l.z, ux: l.fz, uz: -l.fx, hw: Math.max(0.5, l.hx - 0.4), hd: Math.max(0.5, l.hz - 0.4) };
       for (let u = -l.hx + 4; u < l.hx + 4; u += 8)
-        for (let v = -l.hz + 4; v < l.hz + 4; v += 8) this.addObstacle({ x: l.x + Math.min(u, l.hx), z: l.z + Math.min(v, l.hz), r: 4, kind: 'house', scale: 1, h: l.h, box });
+        for (let v = -l.hz + 4; v < l.hz + 4; v += 8) {
+          const [a, c] = [Math.min(u, l.hx), Math.min(v, l.hz)];
+          this.addObstacle({ x: l.x + l.fz * a + l.fx * c, z: l.z - l.fx * a + l.fz * c, r: 4, kind: 'house', scale: 1, h: l.h, box });
+        }
     }
     // Arrows on the outside of the square corners, against the barrier.
     for (const c of laid.corners) {
       const i = (c.a + c.b) >> 1;
       for (const [k, back] of [[i - 4, c.a], [i, c.a + 3], [i + 4, c.a + 6]]) {
-        const p = this.sideOf(k, -c.dir, edge[k] - 0.6);
+        const p = this.sideOf(k, -c.dir, (c.dir > 0 ? this.walls!.left : this.walls!.right)[k] - 0.6);
         this.props.push({ kind: 'chevron', ...p, rot: Math.atan2(-this.dxs[back], -this.dzs[back]), dir: c.dir, seed: k });
       }
     }
