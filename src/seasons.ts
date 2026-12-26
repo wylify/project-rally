@@ -143,6 +143,8 @@ function family(o: Biome, b: Biome, s: Season): void {
     o.leaves = s === 'autumn' ? 0.15 : 0;
     o.damp = 0;
   }
+  // (Its streets are cleared: no banks along them, the paving would show through.)
+  if (b.family === 'megacity') o.snowbanks = 0;
   if (s === 'spring' && b.roadKind === 'tarmac') o.road = grip(b.road, 0.95);
   if (b.blossom && s === 'spring') {
     o.leafColor = b.blossom.color;

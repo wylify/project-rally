@@ -184,7 +184,7 @@ export function dressHill(road: Road, plan: CityPlan, front: [Float32Array, Floa
         const [d, i] = nearest(x, z);
         if (d < from || d >= to) continue;
         const g = plan.green(x, z);
-        if (q2 > smoothstep(0.12, 0.5, g)) continue;
+        if (bushes ? g < 0.06 : q2 > smoothstep(0.12, 0.5, g)) continue;
         const side = i < 0 ? 1 : (x - road.xs[i]) * -road.dzs[i] + (z - road.zs[i]) * road.dxs[i] < 0 ? 0 : 1;
         if (i >= 0 && d < front[side][i] + 2.4) continue;
         const y = plan.ground(x, z);

@@ -29,6 +29,8 @@ export type RouteStep = {
   highway?: Highway;
   /** The finish line stands at the end of this piece. */
   finish?: boolean;
+  /** Ground kept for a landmark beside this piece: `at` metres into it. */
+  site?: SiteWish | SiteWish[];
   /** The district from here on (cityStreets.ts; else it follows from the road's width). */
   district?: District;
 };
@@ -60,6 +62,7 @@ export interface LaidRoute {
   /** The district named for each sample, if any. */
   districts: (District | undefined)[];
   finish: number;
+  sites: SiteWish[];
   /** The structure: foot of the ramp up, its top, start of the ramp down, its foot. Null without one. */
   deck: { a: number; upTo: number; downFrom: number; b: number } | null;
   /** The expressway, and the sample its way begins at. */
@@ -82,6 +85,7 @@ export function layRoute(route: CityRoute): LaidRoute {
   const slope: number[] = [];
   const districts: LaidRoute['districts'] = [];
   let district: District | undefined;
+  const sites: SiteWish[] = [...(route.sites ?? [])];
   const notes: PaceNote[] = [];
   const straights: [number, number][] = [];
   const corners: LaidRoute['corners'] = [];
@@ -104,6 +108,7 @@ export function layRoute(route: CityRoute): LaidRoute {
       downFrom = b = curv.length - 1;
       hw = 5.6;
     }
+    for (const w of s.site ? [s.site].flat() : []) sites.push({ ...w, at: from + w.at });
     if (s.hw) hw = s.hw;
     if (s.walk) walk = s.walk;
     if (s.district) district = s.district;
@@ -203,7 +208,7 @@ export function layRoute(route: CityRoute): LaidRoute {
     notes.push({ index: downFrom - 40, dir: 1, severity: 0, length: b - downFrom, kind: 'ramp', extra: 'RAMP DOWN, INTO STREETS' });
   }
   notes.sort((p, q) => p.index - q.index);
-  return { xs, zs, heads, hw: w, walk: eased(wantWalk, WIDTH_EASE, 2), rise, shaped, notes, districts, finish: finish < 0 ? n - 60 : finish, deck, highway, straights, corners };
+  return { xs, zs, heads, hw: w, walk: eased(wantWalk, WIDTH_EASE, 2), rise, shaped, notes, districts, sites, finish: finish < 0 ? n - 60 : finish, deck, highway, straights, corners };
 }
 
 /** How far up the structure sample i is, 0 at street level .. 1 on the deck: an S curve with no kink at foot or top. */

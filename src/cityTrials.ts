@@ -34,6 +34,90 @@ export const QUARTER_TEST: CityRoute = {
   ],
 };
 
+/** Tokyo whole: a bending avenue over the scramble, neon, back lanes, the old quarter, an avenue, up onto the expressway,
+ *  out and back round a hairpin, down again between towers. */
+export const TOKYO_TEST: CityRoute = {
+  deck: 10,
+  walk: 3,
+  steps: [
+    // ---- release: a wide avenue, one long bend
+    { go: 160, hw: 5.8, walk: 3.4, district: 'avenue' },
+    { turn: 34, r: 90, ease: 26 },
+    { go: 120, hw: 6.2, site: [{ kind: 'scramble', at: 62, side: -1, wide: 46, deep: 34 }, { kind: 'scramble', at: 62, side: 1, wide: 46, deep: 34 }] },
+    // ---- squeeze: narrower with every corner
+    { turn: -58, r: 36, ease: 12, hw: 4.4 },
+    { go: 90, hw: 3.5, walk: 2.3, district: 'neon' },
+    { turn: 28, r: 62, ease: 16 },
+    { go: 85 },
+    { turn: 72, r: 20, ease: 7, hw: 3 },
+    { go: 65, hw: 2.45, walk: 1.5, district: 'lanes' },
+    { turn: -44, r: 28, ease: 9 },
+    { go: 60 },
+    { turn: -36, r: 34, ease: 10 },
+    { go: 45 },
+    { turn: 50, r: 26, ease: 8 },
+    { go: 80, hw: 2.4, walk: 1.6, district: 'old' },
+    { turn: -50, r: 26, ease: 8 },
+    { go: 120, hw: 2.7, site: { kind: 'temple', at: 62, side: -1, wide: 40, deep: 42 } },
+    { turn: 38, r: 32, ease: 10, hw: 2.4 },
+    { go: 65 },
+    { turn: -30, r: 42, ease: 12 },
+    { go: 45 },
+    // ---- release: wider again, up the ramp
+    { turn: 55, r: 25, ease: 9, hw: 3.2 },
+    { go: 60, hw: 3.8, walk: 2.4, district: 'neon' },
+    { turn: -40, r: 62, ease: 16, hw: 4.8 },
+    { go: 105, hw: 5.6, walk: 3.2, district: 'avenue' },
+    { turn: 25, r: 115, ease: 30 },
+    { go: 60 },
+    { go: 170, ramp: 'up' },
+    {
+      highway: {
+        axis: [
+          { go: 190, lanes: [2, 2], sides: ['panel', 'panel'] }, // 0
+          { go: 270, lanes: [4, 3], sides: ['panel', 'glass'] }, // 190
+          { turn: -45, r: 240, ease: 70, lanes: [3, 3], roof: true }, // 460
+          { go: 300, sides: ['open', 'panel'] }, // 718
+          { turn: 80, r: 150, ease: 60, sides: ['glass', 'green'], rise: 2.5 }, // 1018
+          { go: 120, sides: ['green', 'panel'] }, // 1287
+          { turn: -50, r: 200, ease: 60, sides: ['panel', 'glass'], rise: -2.5 }, // 1407
+          { go: 330, sides: ['panel', 'panel'] }, // 1641
+          { go: 110, roof: true }, // 1971
+        ],
+        from: 4,
+        way: 1,
+        drive: [{ to: 1715 }, { hairpin: 1715 }, { to: 900 }, { leave: 900 }],
+        spurs: [
+          { at: 70, side: 1, kind: 'exit' },
+          { at: 1160, side: -1, kind: 'exit' },
+          { at: 1335, side: 1, kind: 'merge' },
+          { at: 1890, side: 1, kind: 'exit' },
+          { at: 1870, side: -1, kind: 'merge' },
+        ],
+        jumps: [{ at: 300, side: -1, lane: 0.3, kind: 'transporter' }],
+        gantries: [
+          { at: 150, side: -1, way: 1, sign: 9 },
+          { at: 1385, side: 1, way: -1, sign: 11 },
+        ],
+        traffic: [
+          { side: 1, from: 660, to: 70, lanes: [0, 1] },
+          { side: 1, from: 2060, to: 1890, lanes: [0, 1] },
+          { side: -1, from: 1870, to: 2060, lanes: [0, 1] },
+        ],
+        mountain: { at: 718, way: 1, over: 260, aside: 0.04 },
+      },
+    },
+    { turn: -38, r: 260, ease: 60, ramp: 'down' },
+    // ---- squeeze and home: between towers
+    { go: 60, hw: 5.2, walk: 3, district: 'avenue' },
+    { turn: 52, r: 44, ease: 14, hw: 4.4 },
+    { go: 70, hw: 3.8, walk: 2.6, district: 'neon' },
+    { turn: -62, r: 30, ease: 10, hw: 4.6 },
+    { go: 130, hw: 6, walk: 3.4, district: 'avenue', finish: true, site: { kind: 'mast', at: 60, side: 1, wide: 40, deep: 40 } },
+    { go: 100 },
+  ],
+};
+
 /** Harbor Heights: a main road, market lanes barely wider than a bus, then up through the terraces into the green. */
 export const HARBOR_TEST: CityRoute = {
   deck: 0,

@@ -9,7 +9,7 @@ import { drawVehicle } from './cityCars';
 import { Quads, addDeck } from './cityDeck';
 import { addCityGround } from './cityGround';
 import { Sheet, drawPart, drawScreen, drawSign, type Sink } from './cityHouses';
-import type { CityKit, SmallThing } from './cityKit';
+import type { CityKit, CityPart, SmallThing } from './cityKit';
 import { SMALL_KNOCK, drawClosure, drawLamp, drawPole, drawSmall } from './cityProps';
 import { addHill } from './cityPeak';
 import { addTramway } from './cityTram';
@@ -20,6 +20,7 @@ import { addHighway } from './highwayMesh';
 import { knock } from './knock';
 import { mulberry32 } from './noise';
 import { evening, glowMesh } from './onsenGlow';
+import { drawMast, scrambleBars } from './cityLandmarks';
 import { cityNight, retroMaterial, streetGlow } from './retro';
 import type { Stage } from './stage';
 import { GB } from './structures';
@@ -39,9 +40,37 @@ interface Chunk {
   win: GB;
   loose: GB;
   small: { t: SmallThing; start: number; count: number }[];
+  /** Its middle, and whether what is in it (but for the walls) may be left out far from the camera. */
+  x: number;
+  z: number;
+  near: boolean;
 }
 
-export function addCity(root: THREE.Object3D, stage: Stage): void {
+/** How a building is drawn on each graphics setting: LOW keeps shops with depth only on the fronts along the driven street,
+ *  ULTRA LOW paints them; the rows behind go flat sooner. */
+function detail(p: CityPart, level: number): CityPart {
+  let lod = p.lod;
+  if (level === 1) lod = lod === 0 && !p.faces.some((f) => f.role === 'road' && f.seen) ? 1 : lod === 1 && Math.min(...p.faces.map((f) => (f.seen ? f.near : 1e9))) > 28 ? 2 : lod;
+  else if (level === 2) lod = lod === 0 ? 1 : 2;
+  return lod === p.lod ? p : { ...p, lod };
+}
+/** Parked vehicles further from the driven road than this are drawn plain (m). */
+const PLAIN_FROM = [24, 13, 9];
+/** Signs, balconies, vehicles and all else that is not a wall is drawn up to this far from the camera; its light half as far again (m). */
+const DETAIL_TO = [480, 330, 210];
+
+/** Something drawn only when the camera is within `far` of the middle of its square. */
+function upTo(m: THREE.Object3D, x: number, z: number, far: number): THREE.LOD {
+  const l = new THREE.LOD();
+  l.position.set(x, 0, z);
+  m.position.set(-x, 0, -z);
+  l.addLevel(m, 0);
+  l.addLevel(new THREE.Object3D(), far, 0.04);
+  return l;
+}
+
+/** `level`: 0 HIGH, 1 LOW, 2 ULTRA LOW. What stands where is the same on all of them. */
+export function addCity(root: THREE.Object3D, stage: Stage, level = 0): void {
   const plan = stage.city;
   const kit = plan?.kit;
   if (!plan || !kit || !stage.walls) return;
@@ -66,11 +95,12 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
   const artMat = retroMaterial({ map: artSheet(city), texGain: 1, self: selfLit, selfTop: !night ? 0 : lit * (neon ? 0.5 : 0.72) });
   const solidMat = retroMaterial({ atlas: surfaceAtlas(), street });
   const groundY = plan.ground;
+  const snow = b.groundKind === 'snow';
   const chunks = new Map<string, Chunk>();
   const chunk = (x: number, z: number, size: number): Chunk => {
     const key = `${size},${Math.floor(x / size)},${Math.floor(z / size)}`;
     let c = chunks.get(key);
-    if (!c) chunks.set(key, (c = { walls: new Sheet(), art: new Sheet(), gb: new GB(), win: new GB(), loose: new GB(), small: [] }));
+    if (!c) chunks.set(key, (c = { walls: new Sheet(), art: new Sheet(), gb: new GB(), win: new GB(), loose: new GB(), small: [], x: (Math.floor(x / size) + 0.5) * size, z: (Math.floor(z / size) + 0.5) * size, near: size === CHUNK }));
     return c;
   };
   // Light cards are collected in one list, so each kind of thing is drawn chunk by chunk.
@@ -79,22 +109,31 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
     const c = chunk(x, z, size);
     let l = work.get(c);
     if (!l) work.set(c, (l = []));
-    l.push(() => f(c, { city, walls: c.walls, art: c.art, gb: c.gb, ground: groundY, wet, neon }));
+    // (Walls are few triangles and seen from afar: they go together in large squares.)
+    const { walls } = chunk(x, z, FAR_CHUNK);
+    l.push(() => f(c, { city, walls, art: c.art, gb: c.gb, ground: groundY, wet, neon, snow, level }));
   };
-  for (const p of kit.parts)
-    into(p.x, p.z, p.lod === 2 ? FAR_CHUNK : CHUNK, (c, k) => {
+  for (const own of kit.parts) {
+    const p = detail(own, level);
+    into(p.x, p.z, p.lod === 2 || p.kind === 'old' || p.kind === 'garden' ? FAR_CHUNK : CHUNK, (c, k) => {
       if (p.kind === 'old') drawOldHouse(oldKit(c.gb, c.win, stage, b, night), p, plan.sampleAt(p.x, p.z));
       else if (p.kind === 'garden') drawGarden(oldKit(c.gb, c.win, stage, b, night), p, plan.sampleAt(p.x, p.z));
       else drawPart(k, p);
     });
-  for (const s of plan.sites) if (s.kind !== 'view') into(s.x, s.z, CHUNK, (c) => drawSite(oldKit(c.gb, c.win, stage, b, night), s));
+  }
+  for (const s of plan.sites) if (s.kind !== 'view') into(s.x, s.z, FAR_CHUNK, (c) => drawSite(oldKit(c.gb, c.win, stage, b, night), s));
   for (const s of kit.signs) into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, s.over ? stage.ys[s.i] + ROAD_LIFT : null));
+  for (const s of kit.screens) into(s.x, s.z, CHUNK, (_c, k) => drawScreen(k, s));
   if (neon) {
-    for (const s of kit.evening.signs) into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, null));
+    // (On ULTRA LOW every second one.)
+    kit.evening.signs.forEach((s, i) => level > 1 && i % 2 ? 0 : into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, null)));
     for (const s of kit.evening.screens) into(s.x, s.z, CHUNK, (_c, k) => drawScreen(k, s));
   }
   for (const c of kit.closures) into(c.x, c.z, CHUNK, (_c, k) => drawClosure(k, stage, c));
-  for (const v of kit.vehicles) into(v.x, v.z, CHUNK, (c) => drawVehicle(c.gb, c.win, night, city, v));
+  for (const v of kit.vehicles) into(v.x, v.z, CHUNK, (c) => {
+    const i = plan.sampleAt(v.x, v.z);
+    drawVehicle(c.gb, c.win, night, city, v, Math.hypot(stage.xs[i] - v.x, stage.zs[i] - v.z) > PLAIN_FROM[level]);
+  });
   // (On a hillside road a pool lies in the road's plane: the land beside it falls away.)
   const plane = (x: number, z: number) => {
     const i = plan.hill ? stage.nearestIndex(x, z) : -1;
@@ -112,22 +151,30 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
       c.small.push({ t, start, count: c.loose.pos.length / 3 - start });
     }),
   );
-  const put = (g: THREE.BufferGeometry | null, mat: THREE.Material): THREE.Mesh | null => {
+  const put = (g: THREE.BufferGeometry | null, mat: THREE.Material, to: THREE.Object3D = root): THREE.Mesh | null => {
     if (!g) return null;
     const m = new THREE.Mesh(g, mat);
-    root.add(m);
+    to.add(m);
     return m;
   };
   for (const [c, l] of work) {
     for (const f of l) f();
     lampsInto(c.art, c.win);
-    put(c.walls.geometry(true), wallMat);
-    put(c.art.geometry(false), artMat);
-    put(c.gb.geometry(), solidMat);
-    const loose = put(c.loose.geometry(), solidMat);
+    const hold = c.near ? new THREE.Group() : null;
+    if (hold) root.add(upTo(hold, c.x, c.z, DETAIL_TO[level]));
+    put(c.art.geometry(false), artMat, hold ?? root);
+    put(c.gb.geometry(), solidMat, hold ?? root);
+    const loose = put(c.loose.geometry(), solidMat, hold ?? root);
     if (loose) for (const s of c.small) knock.add(root, SMALL_KNOCK[s.t.kind], { x: s.t.x, y: s.t.y, z: s.t.z, rot: s.t.rot, s: 1 }, [{ mesh: loose, index: -1, range: { start: s.start, count: s.count } }]);
     const cards = glowMesh(b);
-    if (cards) root.add(cards);
+    if (cards) root.add(c.near ? upTo(cards, c.x, c.z, DETAIL_TO[level] * 1.5) : cards);
+  }
+  for (const c of chunks.values()) put(c.walls.geometry(true), wallMat);
+  for (const s of plan.sites) {
+    if (s.kind !== 'mast') continue;
+    const [g, win] = [new GB(), new GB()];
+    drawMast(g, win, s, night);
+    for (const m of [put(g.geometry(), retroMaterial({ atlas: surfaceAtlas(), lift: 0.4, self: { value: night ? 1 : 0 } })), put(win.geometry(), retroMaterial({ unlit: true }))]) if (m) m.name = 'mast';
   }
   addTrees(root, stage, kit);
   addZebras(root, stage, kit);
@@ -154,7 +201,7 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
   const own = glowMesh(b);
   if (own) root.add(own);
   addDeck(root, stage, lit);
-  if (stage.express instanceof HighwayDeck) addHighway(root, stage, stage.express, lit, { walls: wallMat, art: artMat, solid: solidMat, bright: lampsInto });
+  if (stage.express instanceof HighwayDeck) addHighway(root, stage, stage.express, lit, { walls: wallMat, art: artMat, solid: solidMat, bright: lampsInto, level });
 }
 
 /** Street light thrown back in Hong Kong, before cityLife moves it up the hill with the car (cityLife.ts). */
@@ -218,7 +265,20 @@ function addTrees(root: THREE.Object3D, stage: Stage, kit: CityKit): void {
 function addZebras(root: THREE.Object3D, stage: Stage, kit: CityKit): void {
   const g = new GB();
   g.surf = SURF.CONCRETE;
+  const crossings = new Set(stage.city!.sites.filter((s) => s.kind === 'scramble').map((s) => s.i));
+  const bar = (along: number, o: number, half: number, lift: number) => {
+    const e = (q: number, off: number): V => {
+      const [i, t] = [Math.floor(q), q - Math.floor(q)];
+      const [x, z] = [stage.xs[i] * (1 - t) + stage.xs[i + 1] * t, stage.zs[i] * (1 - t) + stage.zs[i + 1] * t];
+      return [x - stage.dzs[i] * off, stage.ys[i] - stage.bank[i] * off + ROAD_LIFT + 0.006 + lift, z + stage.dxs[i] * off];
+    };
+    g.paveW(e(along - half, o - 0.22), e(along - half, o + 0.22), e(along + half, o + 0.22), e(along + half, o - 0.22), 0xd8d6cc);
+  };
   for (const i of kit.zebras) {
+    if (crossings.has(i)) {
+      scrambleBars(i, stage.hw[i], bar);
+      continue;
+    }
     const n = Math.floor((stage.hw[i] * 2 - 0.6) / 0.9);
     const p = (k: number, o: number): V => [stage.xs[k] - stage.dzs[k] * o, stage.ys[k] - stage.bank[k] * o + ROAD_LIFT + 0.006, stage.zs[k] + stage.dxs[k] * o];
     for (let s = 0; s < n; s++) {

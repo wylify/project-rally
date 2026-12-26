@@ -13,6 +13,7 @@ import { ART, type City } from './cityArt';
 import type { CityLot, CityPlan, CityStreet, District } from './cityBlocks';
 import { FRONT, Places, area, box, centre, clip, edges, gap, inset, off, type Pt, type Shape } from './cityShape';
 import { SITES, onSite } from './cityOld';
+import { scrambleHouses, sightTo, wallsOf } from './cityLandmarks';
 import { look, type Screen } from './citySight';
 import { onStreet, toStreet } from './cityStreets';
 import type { DeckLayer, RoadWalls } from './expressway';
@@ -197,6 +198,8 @@ export interface CityKit {
   signs: CitySign[];
   /** Tokyo after dark: more and larger signs, and screens on the facades. Not put up by day. */
   evening: { signs: CitySign[]; screens: CityScreen[] };
+  /** Video walls that run day and night (a scramble's). */
+  screens: CityScreen[];
   closures: Closure[];
   vehicles: CityVehicle[];
   small: SmallThing[];
@@ -478,10 +481,26 @@ export function planKit(road: KitRoad, plan: CityPlan, seed: number, screens: Sc
     } else add(l, l.pts, kind, tall(kind, roll2), s);
   }
 
+  const sight = sightTo(road, plan.sites, on);
+  if (sight)
+    for (const p of parts) {
+      const most = sight(p.x, p.z, Math.hypot(p.hx, p.hz)) - 5 - p.y;
+      if (most >= p.h || p.h < 12) continue;
+      p.h = Math.max(GROUND + 6, GROUND + 3.3 * Math.floor((most - GROUND) / 3.3));
+      if (p.kind === 'tower' || p.kind === 'office') p.kind = 'pencil';
+    }
+  const heroes = new Set<CityPart>();
+  for (const s of plan.sites)
+    for (const q of scrambleHouses(s)) {
+      add({ x: s.x, z: s.z, fx: s.fx, fz: s.fz, front: false, low: false, district: 'neon' } as CityLot, q.pts, 'office', q.h, s.seed + heroes.size);
+      heroes.add(parts[parts.length - 1]);
+    }
+
   // What nobody can see from the road is not there.
   // (High on the mountain one looks far down over the city: now and then an eye there sees that far.)
   const hill = plan.hill;
-  plan.shown = look(road, parts, on, plan.box, screens, hill ? (i) => (road.ys[i] - hill.y > 40 && (i - 4) % 32 === 0 ? 1000 : 340) : undefined);
+  const shows = look(road, parts, on, plan.box, screens, hill ? (i) => (road.ys[i] - hill.y > 40 && (i - 4) % 32 === 0 ? 1000 : 340) : undefined);
+  plan.shown = plan.reach ? (x, z) => plan.reach!(x, z) && shows(x, z) : shows;
   parts = parts.filter((p) => p.faces.some((f) => f.seen));
   for (const p of parts) for (const f of p.faces) if (!f.seen) f.under = Infinity;
   const solid = new Places<CityPart>();
@@ -495,7 +514,7 @@ export function planKit(road: KitRoad, plan: CityPlan, seed: number, screens: Sc
   });
   for (let k = forest.length - 1; k >= 0; k--) if (!solid.at(forest[k].x, forest[k].z).some((e) => e.v.kind === 'woods' && off(e.p, forest[k].x, forest[k].z) < 0)) forest.splice(k, 1);
 
-  const byStreet = (x: number, z: number) => plan.streets.some((s) => toStreet(s, x, z).d < s.half + s.walk + 1.6) || plan.squares.some((q) => off(q.pts, x, z) < 0.5);
+  const byStreet = (x: number, z: number) => plan.streets.some((s) => toStreet(s, x, z).d < s.half + s.walk + 1.6) || plan.squares.some((q) => off(q.pts, x, z) < 0.5) || plan.sites.some((s) => s.kind === 'scramble' && off(box(s.x, s.z, s.fx, s.fz, s.half, s.deep), x, z) < 0.5);
   for (const p of parts) {
     for (const f of p.faces) {
       if (!f.seen) continue;
@@ -515,7 +534,7 @@ export function planKit(road: KitRoad, plan: CityPlan, seed: number, screens: Sc
     }
     const seen = p.faces.filter((f) => f.seen);
     const near = Math.min(...seen.map((f) => f.near));
-    p.lod = seen.some((f) => f.role === 'road' || (f.near < 17 && f.under < p.y + 12)) ? 0 : near < 44 ? 1 : 2;
+    p.lod = heroes.has(p) || seen.some((f) => f.role === 'road' || (f.near < 17 && f.under < p.y + 12)) ? 0 : near < 44 ? 1 : 2;
   }
 
   // ---------------------------------------------------------------- signs
@@ -735,6 +754,7 @@ export function planKit(road: KitRoad, plan: CityPlan, seed: number, screens: Sc
         small.push({ kind, x: p.x, y: g(p.x, p.z), z: p.z, rot: Math.atan2(road.dzs[i] * side, -road.dxs[i] * side) + (kind === 'aboard' ? Math.PI / 2 : 0) + (turnR - 0.5) * 0.5 });
       }
   }
+  for (const s of plan.sites) if (s.kind === 'scramble' && !zebras.includes(s.i)) zebras.push(s.i);
   for (const c of closures) {
     if (c.at !== 'mouth' || c.b >= W.to - 4 || c.a < road.startIndex + 24) continue;
     const i = c.a - 5;
@@ -772,8 +792,9 @@ export function planKit(road: KitRoad, plan: CityPlan, seed: number, screens: Sc
       had++;
     }
   }
-  const evening = hk ? { signs: [], screens: [] } : eveningSigns(parts, solid, signs, plan, lamps, poles, seed);
-  return { city, parts, signs, evening, closures, vehicles, small, lamps, poles, trees, forest, zebras };
+  const walls = wallsOf(plan.sites);
+  const evening = hk ? { signs: [], screens: [] } : eveningSigns(walls, parts, solid, signs, plan, lamps, poles, seed);
+  return { city, parts, signs, evening, screens: walls, closures, vehicles, small, lamps, poles, trees, forest, zebras };
 }
 
 const EVENING_SALT = 0xc2b1;
@@ -785,7 +806,7 @@ export const SCREEN_OUT = 0.36;
  * large upright signs high over the pavement, screens on the broad facades. Own stream, own list: the day stays
  * as it was.
  */
-function eveningSigns(parts: CityPart[], solid: Places<CityPart>, day: CitySign[], plan: CityPlan, lamps: CityLamp[], poles: CityKit['poles'], seed: number): CityKit['evening'] {
+function eveningSigns(walls: CityScreen[], parts: CityPart[], solid: Places<CityPart>, day: CitySign[], plan: CityPlan, lamps: CityLamp[], poles: CityKit['poles'], seed: number): CityKit['evening'] {
   const r = stream(seed, EVENING_SALT);
   const signs: CitySign[] = [];
   const screens: CityScreen[] = [];
@@ -803,7 +824,7 @@ function eveningSigns(parts: CityPart[], solid: Places<CityPart>, day: CitySign[
     if (plan.piers.some((o) => hit(o.x, o.z, o.r * 1.2, o.r * 1.2, -1e9, o.top + 0.3))) return true;
     for (const s of day) if (hit(s.x, s.z, Math.abs(s.nx) * (s.out[1] - s.out[0]) * 0.5 + 0.3, Math.abs(s.nz) * (s.out[1] - s.out[0]) * 0.5 + 0.3, s.y0 - 0.15, s.y1 + 0.15)) return true;
     for (const s of signs) if (hit(s.x, s.z, Math.abs(s.nx) * (s.out[1] - s.out[0]) * 0.5 + 0.3, Math.abs(s.nz) * (s.out[1] - s.out[0]) * 0.5 + 0.3, s.y0 - 0.1, s.y1 + 0.1)) return true;
-    for (const s of screens) if (hit(s.x + s.nx * 0.3, s.z + s.nz * 0.3, Math.abs(s.nz) * s.half + 0.35, Math.abs(s.nx) * s.half + 0.35, s.y0 - 0.3, s.y1 + 0.3)) return true;
+    for (const s of [...walls, ...screens]) if (hit(s.x + s.nx * 0.3, s.z + s.nz * 0.3, Math.abs(s.nz) * s.half + 0.35, Math.abs(s.nx) * s.half + 0.35, s.y0 - 0.3, s.y1 + 0.3)) return true;
     if (lamps.some((l) => hit(l.x + l.dx * l.arm * 0.5, l.z + l.dz * l.arm * 0.5, Math.abs(l.dx) * l.arm * 0.5 + 0.7, Math.abs(l.dz) * l.arm * 0.5 + 0.7, l.y - 1, l.y + l.h + 0.6))) return true;
     // Poles, and the wires from each to the next.
     return poles.some((p) => {

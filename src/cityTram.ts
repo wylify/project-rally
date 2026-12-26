@@ -292,7 +292,7 @@ export function addTramway(root: THREE.Object3D, stage: Stage, night: boolean): 
   lay(rails, 4.1, 0.35);
 
   // Solid things in stretches of their own, so that those out of view cost nothing.
-  const SPAN = 130;
+  const SPAN = 260;
   const P = (i: number, o: number, h: number): V3 => {
     const [x, z] = beside(stage, clamp(i, 0, stage.length - 1), o);
     return [x, g(x, z) + h, z];

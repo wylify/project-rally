@@ -12,6 +12,8 @@
 // joints to slip through and no top to climb over.
 
 import type * as THREE from 'three';
+import type { Shape } from './cityShape';
+import type { Screen } from './citySight';
 import { clamp, lerp } from './noise';
 
 /** Width of the driving surface beyond the lane edge up to the parapet's face (m). */
@@ -155,6 +157,14 @@ export class Elevated implements DeckLayer {
    *  within `clear` m of it; null: only this stretch's own samples count. */
   over(_x: number, _z: number, _hx: number, _hz: number, _clear: number): { gap: number; low: number } | null {
     return null;
+  }
+  /** Its ground on the map, where it is more than the driven road's own strip (null). */
+  footprint(_pad: number): Shape[] | null {
+    return null;
+  }
+  /** Walls up on it that hide the city from whoever drives there. */
+  screens(_high: number): Screen[] {
+    return [];
   }
   /** Does whoever draws it set its legs there as well? */
   ownLegs(_i: number): boolean {

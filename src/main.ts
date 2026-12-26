@@ -792,7 +792,7 @@ function addSetPieces(road: ConstructorParameters<typeof Industry>[0], b: Biome,
     scene.add(era2Life.root);
   }
   if (road instanceof Stage && road.city?.hill) {
-    cityLife = new CityLife(road);
+    cityLife = new CityLife(road, stageGroup!);
     scene.add(cityLife.root);
   }
   petals.attach(road, (setPieces.find((s) => s instanceof Nippon) as Nippon | undefined) ?? null);

@@ -20,6 +20,7 @@ import { BRIDGE_CLEAR, addHill } from '../src/cityPeak.ts';
 import { TRAM_L, TRAM_W, addTramway, poseAt, type TramPose } from '../src/cityTram.ts';
 import { drawClosure, drawLamp, drawPole, drawSmall } from '../src/cityProps.ts';
 import { HighwayDeck, wayAt } from '../src/highway.ts';
+import { trafficLine } from '../src/highwayTraffic.ts';
 import { glowCards } from '../src/onsenGlow.ts';
 import { applySeason } from '../src/seasons.ts';
 import { Stage } from '../src/stage.ts';
@@ -897,9 +898,57 @@ for (const st of part('highway') ? stages : []) {
           if (end) bad++, (why ||= `${end} at ${kmh} km/h`);
         }
     report(`jump: ${j.kind}`, bad, why || `${runs} times at 10-200 km/h: always on its wheels again, up to ${up.toFixed(1)} m high and ${far.toFixed(0)} m far`);
+    // Clipping its side from the lane beside it, at a slant or square on; and drifting off it from on top.
+    let [over, clips] = [0, 0];
+    let how = '';
+    for (const kmh of quick ? [60, 140] : [30, 60, 100, 150, 200])
+      for (const s of [-1, 1])
+        for (const deg of quick ? [15, 90] : [6, 15, 40, 90])
+          for (const u of quick ? [2, 9] : [0.5, 2, 5, 9, 13])
+            for (const inside of [false, true]) {
+              if (inside && deg > 15) continue;
+              const i = Math.round(j.i + u);
+              const car = new Vehicle();
+              car.reset(st, i);
+              const q = inside ? j.q + s * j.half * 0.4 : j.q + s * (j.half + 3);
+              if (q < -W.left[i] + 1.2 || q > W.right[i] - 1.2) continue;
+              const a = ((deg * Math.PI) / 180) * (inside ? -1 : 1);
+              const h = Math.atan2(st.dxs[i], st.dzs[i]) + s * a;
+              const v = kmh / 3.6;
+              car.p.x += -st.dzs[i] * q;
+              car.p.z += st.dxs[i] * q;
+              if (inside) car.p.y += (j.h * u) / j.len;
+              car.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), h);
+              car.v.set(Math.sin(h) * v, 0, Math.cos(h) * v);
+              for (const w of car.wheels) w.spinRate = v / car.params.wheelRadius;
+              let [tip, high] = [1, 0];
+              for (let t = 0; t < 4; t += DT) {
+                car.step(DT, { steer: 0, throttle: 0, brake: 0, handbrake: 0 }, st as never);
+                tip = Math.min(tip, car.up.y);
+                high = Math.max(high, car.p.y - st.ys[W.track(i, car.p.x, car.p.z)]);
+              }
+              clips++;
+              if (tip < 0.5 || (!inside && high > 3)) over++, (how ||= `${inside ? 'off it' : 'into it'} at ${kmh} km/h, ${deg}°, ${u} m up: leaned to ${tip.toFixed(2)}, ${high.toFixed(1)} m high`);
+            }
+    report('  its sides', over > clips * 0.01 ? 1 : 0, `${over} of ${clips} cars tipped over${how ? `, first ${how}` : ''}`);
     const free = Math.max(j.q - j.half - 0.8 + W.left[j.i], W.right[j.i] - (j.q + j.half + 0.8));
     report('  the way past it', free < 3.2 ? 1 : 0, `${free.toFixed(1)} m free`);
   }
+  // ---- the moving vehicles: on the deck, clear of the driven way and of every opening, no jerk in their line.
+  let [near, sharp, off] = [Infinity, 0, 0];
+  for (const t of L.spec.traffic ?? [])
+    for (const lane of t.lanes) {
+      const line = trafficLine(d, t, lane);
+      line.forEach((p, i) => {
+        if (i) sharp = Math.max(sharp, Math.abs(Math.atan2(p.dx * line[i - 1].dz - p.dz * line[i - 1].dx, p.dx * line[i - 1].dx + p.dz * line[i - 1].dz)), Math.abs(p.y - line[i - 1].y) / 4);
+        if (Number.isNaN(p.mark)) return;
+        const e = Math.round(p.mark);
+        if (Math.abs(p.off) < L.axis.gapAt(e) + 1) off++;
+        for (let k = 0; k < L.marks.length; k += 2) if (!L.ramp[k] && Math.sign(L.offs[k]) === t.side && Math.abs(L.offs[k]) > 3) near = Math.min(near, Math.abs(L.marks[k] - p.mark));
+        for (const [a, b] of L.openMiddle) near = Math.min(near, Math.max(a - p.mark, p.mark - b));
+      });
+    }
+  if (L.spec.traffic?.length) report('moving vehicles', near < 30 || off || sharp > 0.13 ? 1 : 0, `never nearer than ${near.toFixed(0)} m along the road to a lane driven on or an opening; ${off} spots off their lanes; sharpest kink ${((sharp * 180) / Math.PI).toFixed(1)}°`);
   // ---- under the roofs: the car's flight and the gantries leave room.
   let low = Infinity;
   for (const q of d.roofs) low = Math.min(low, q.h);
