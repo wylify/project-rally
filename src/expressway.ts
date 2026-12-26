@@ -156,6 +156,10 @@ export class Elevated implements DeckLayer {
   over(_x: number, _z: number, _hx: number, _hz: number, _clear: number): { gap: number; low: number } | null {
     return null;
   }
+  /** Does whoever draws it set its legs there as well? */
+  ownLegs(_i: number): boolean {
+    return false;
+  }
   /** Height of a roof over the road at (x, z), for whoever is at `level`. */
   ceilingAt(_x: number, _z: number, _level: number): number {
     return Infinity;

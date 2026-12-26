@@ -6,7 +6,7 @@
 
 import type { CityPlan } from './cityBlocks';
 import type { CityPart, CityVehicle, Kind, SmallThing } from './cityKit';
-import { HighwayDeck, LANE, EDGE, NOSE, headAt, toWorld, type Dir } from './highway';
+import { HighwayDeck, LANE, EDGE, headAt, toWorld, type Dir } from './highway';
 import { clamp, stream } from './noise';
 
 /** A building turned to the road: a part as the kit draws it, at the origin, and where it goes. */
@@ -55,7 +55,15 @@ export function bareCity(box: CityPlan['box'], y: number, walk: number): CityPla
 }
 
 /** The barriers themselves, by the car's reckoning, are walls (`RoadWalls`); this is all that stands beyond them. */
-export function planSides(deck: HighwayDeck, seed: number): Sides {
+export function planSides(deck: HighwayDeck, seed: number, city: Pick<CityPlan, 'lots' | 'streets'>): Sides {
+  // Among streets (cityBlocks.ts) this only fills what those leave out: the hidden ground, clear of every house and of the road down there.
+  const among = city.streets.length > 0;
+  const w = deck.road;
+  const taken = (x: number, z: number, R: number): boolean => {
+    if (city.lots.some((l) => Math.abs(l.x - x) < l.hx + R && Math.abs(l.z - z) < l.hz + R)) return true;
+    for (let i = 0; i < w.xs.length; i += 4) if (!deck.on(i) && Math.hypot(w.xs[i] - x, w.zs[i] - z) < R + 14) return true;
+    return false;
+  };
   const r = stream(seed, SALT);
   const L = deck.laid;
   const ax = L.axis;
@@ -103,6 +111,7 @@ export function planSides(deck: HighwayDeck, seed: number): Sides {
         if (!free) continue;
         const road = deck.deckY + ax.riseAt(at);
         const hidden = !open && deck.solidAt(at) && deck.screened(p.x, p.z, 260);
+        if (among && (!hidden || taken(p.x, p.z, R))) continue;
         const foot = hidden ? road - FOOT : deck.streetY;
         let h = row.high[0] + f * f * (row.high[1] - row.high[0]) + FOOT;
         if (!hidden) h += road - FOOT - foot;
@@ -141,7 +150,7 @@ export function planSides(deck: HighwayDeck, seed: number): Sides {
         const q = Math.hypot(p.x - x, p.z - z);
         if (q < dist) [dist, best] = [q, p];
       }
-      if (dist < FAR_FROM || dist > FAR_TO) continue;
+      if (dist < FAR_FROM || dist > FAR_TO || (among && taken(x, z, 160))) continue;
       const w = 150 + c * 110;
       const h = Math.min(60 + d * 75 + dist * 0.05, cap(x, z, w / 2) - deck.streetY + 1);
       if (h < 14) continue;
@@ -203,6 +212,3 @@ function parked(deck: HighwayDeck, out: Sides, r: () => number): void {
     }
   }
 }
-
-/** The blunt end of the barrier in a hairpin, for the drawing. */
-export const noseRadius = NOSE;

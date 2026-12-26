@@ -704,6 +704,10 @@ export class HighwayDeck extends Elevated {
     return this.laid.marks[i - this.first] ?? NaN;
   }
 
+  override ownLegs(i: number): boolean {
+    return !Number.isNaN(this.mark(i));
+  }
+
   override hidden(i: number): boolean {
     const k = i - this.first;
     if (k < 0 || k >= this.laid.marks.length || this.laid.ramp[k]) return false;
@@ -759,7 +763,7 @@ export class HighwayDeck extends Elevated {
     return { gap, low };
   }
 
-  override screened(x: number, z: number, reach = 150): boolean {
+  override screened(x: number, z: number, reach = 320): boolean {
     let [shut, open] = [Infinity, Infinity];
     this.near(x, z, reach, (px, pz, half, _y, solid) => {
       const d = Math.hypot(px - x, pz - z) - half;

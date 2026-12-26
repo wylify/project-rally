@@ -151,6 +151,8 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
   const deckOver = (x: number, z: number, hx: number, hz: number): { gap: number; low: number } => {
     let gap = Infinity;
     let low = Infinity;
+    const all = deck?.over(x, z, hx, hz, DECK_CLEAR);
+    if (all) return all;
     if (deck)
       for (let i = deck.a; i <= deck.b; i += 2) {
         const dx = Math.max(0, Math.abs(road.xs[i] - x) - hx);
@@ -223,6 +225,8 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
       if (hx < 3 || hz < 3) return;
     }
     if (gap < -0.1) return;
+    // (Behind an expressway's solid barriers nobody sees what is down there: highwaySides.ts sets what rises over them.)
+    if (gap > 60 && deck?.screened(x, z)) return;
     const front = gap < 0.6;
     if (over.gap < DECK_CLEAR) {
       // Beside a ramp there is no room under it; further along something low fits.
@@ -297,7 +301,7 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
       let done = -1;
       for (const d of [0, 3, -3, 6, -6, 9, -9, 12, -12]) {
         const k = i + d;
-        if (k <= next - 1 || k >= deck.b || up(k) < 4.8) continue;
+        if (k <= next - 1 || k >= deck.b || up(k) < 4.8 || deck.ownLegs(k)) continue;
         const legs = road.hw[k] - 0.3;
         // (Astride a street met at an angle, a leg may have to stand a little outside the deck.)
         const set = free(k, [0], 1.3) ? [0] : [[0, 0], [0, 2.5], [2.5, 0], [2.5, 2.5], [0, 5], [5, 0]].map(([l, r]) => [-legs - l, legs + r]).find((s) => free(k, s, 0.7));

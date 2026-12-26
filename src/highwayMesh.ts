@@ -238,10 +238,13 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
   put(f.mesh(mat));
   // Both ends of the structure: a wall across, a long way from where anyone drives.
   f = new Faces();
+  // (Where a ramp of the stage comes up to an end, the lanes it leads to stay open.)
+  const joins = (s: number, side: Dir) => [deck.a < deck.upTo ? 0 : -1, deck.b > deck.downFrom ? L.marks.length - 1 : -1].some((k) => k >= 0 && Math.abs(L.marks[k] - s) < 40 && L.offs[k] * side > 0);
   for (const s of [0, ax.n - 1]) {
     const h = headAt(L, s);
     const to: V = s ? [-Math.sin(h), 0, -Math.cos(h)] : [Math.sin(h), 0, Math.cos(h)];
-    f.quad([at(s, ax.outer(s, -1), -1), at(s, ax.outer(s, 1), 1), at(s, ax.outer(s, 1), 1, WALL), at(s, ax.outer(s, -1), -1, WALL)], [[0.32, 0], [0.32, 1.4], [0.43, 1.4], [0.43, 0]], 0.8, to);
+    for (const side of [-1, 1] as const)
+      if (!joins(s, side)) f.quad([at(s, side * ax.gapAt(s), side), at(s, ax.outer(s, side), side), at(s, ax.outer(s, side), side, WALL), at(s, side * ax.gapAt(s), side, WALL)], [[0.32, 0], [0.32, 0.7], [0.43, 0.7], [0.43, 0]], 0.8, to);
   }
 
   // ------------------------------------------------------------------ ribbons of their own: a loop's ramp, exits for looks

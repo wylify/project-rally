@@ -963,7 +963,7 @@ export class Stage implements Track {
     plan.kit = planKit(this, plan, this.biome.id === 'harborheights' ? 'hongkong' : 'tokyo', (s) => stairRuns(plan, s), this.spec.seed);
     this.walls!.clear = cameraClear(this);
     if (this.express instanceof HighwayDeck) {
-      const sides = (this.express.sides = planSides(this.express, this.spec.seed));
+      const sides = (this.express.sides = planSides(this.express, this.spec.seed, plan));
       plan.kit.small.push(...sides.small);
       plan.kit.vehicles.push(...sides.vehicles);
     }

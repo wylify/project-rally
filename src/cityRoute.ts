@@ -3,7 +3,7 @@
 // Used by the megacity landscapes (docs/megacity-plan.md): streets on level
 // ground with square corners, ramps, and an expressway above it all.
 
-import { layHighway, type Highway, type LaidHighway } from './highway';
+import { layHighway, wayHalf, type Highway, type LaidHighway } from './highway';
 import { severityOf } from './roadgen';
 import type { PaceNote } from './stage';
 import { clamp, lerp, smoothstep } from './noise';
@@ -162,6 +162,17 @@ export function layRoute(route: CityRoute): LaidRoute {
     return out;
   };
   const w = eased(want, WIDTH_EASE, 2);
+  if (highway) {
+    // A ramp meets it as wide as the lanes it leads to.
+    const { laid, first } = highway;
+    const last = first + laid.marks.length - 1;
+    const join = 60;
+    for (let k = 1; k <= join; k++) {
+      const f = 0.5 + 0.5 * Math.cos((Math.PI * k) / join);
+      if (first - k >= 0) w[first - k] += (wayHalf(laid.left[0], laid.right[0]) - w[first - k]) * f;
+      if (last + k < n) w[last + k] += (wayHalf(laid.left[last - first], laid.right[last - first]) - w[last + k]) * f;
+    }
+  }
   // Heights: the slopes ease over, then add up (so crests and dips are round).
   const rise = new Float32Array(n);
   if (slope.some((v) => v)) {
