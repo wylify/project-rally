@@ -124,6 +124,51 @@ export class Skin {
     for (let i = 1; i < pts.length - 1; i++) flip ? this.idx.push(o, o + i + 1, o + i) : this.idx.push(o, o + i, o + i + 1);
   }
 
+  /**
+   * A bent sheet over a grid of points (rows of equally many), each with its own colour. `soft` blends the shading
+   * all over; else each point keeps half of the way its own patch faces. `map`: which way the tile lies, from above
+   * or ('xy') from the front.
+   */
+  blanket(P: V[][], hexes: number[][], soft = true, map: 'xz' | 'xy' = 'xz'): void {
+    const [R, C] = [P.length - 1, P[0].length - 1];
+    // (First and last column the same points: it goes all round, and so does its shading.)
+    const round = len(sub(P[0][0], P[0][C])) < 1e-6 && len(sub(P[R >> 1][0], P[R >> 1][C])) < 1e-6;
+    const face: V[][] = [];
+    let turned = 0;
+    for (let j = 0; j < R; j++) {
+      face.push([]);
+      for (let i = 0; i < C; i++) {
+        const n = cross(sub(P[j + 1][i + 1], P[j][i]), sub(P[j + 1][i], P[j][i + 1]));
+        face[j].push(n);
+        turned += map === 'xz' ? n[1] : n[2];
+      }
+    }
+    const f = turned < 0 ? -1 : 1;
+    const z = ST_SIZE[this.tile] ?? 3;
+    const hex = this.hex;
+    const at = (j: number, i: number): V => (j < 0 || j >= R ? [0, 0, 0] : round ? face[j][(i + C) % C] : i < 0 || i >= C ? [0, 0, 0] : face[j][i]);
+    const point = (j: number, i: number, own: V | null) => {
+      let n = norm(add(add(at(j, i), at(j - 1, i)), add(at(j, i - 1), at(j - 1, i - 1))));
+      if (own) n = norm(add(n, norm(own)));
+      const p = P[j][i];
+      this.hex = hexes[j][i];
+      this.vert(p, [n[0] * f, n[1] * f, n[2] * f], p[0] / z, (map === 'xz' ? p[2] + p[1] * 0.35 : p[1] - p[2] * 0.5) / z, 1);
+    };
+    const quad = (a: number, b: number, c: number, e: number) => (f > 0 ? this.idx.push(a, b, c, b, e, c) : this.idx.push(a, c, b, b, c, e));
+    const o = this.pos.length / 3;
+    if (soft) {
+      for (let j = 0; j <= R; j++) for (let i = 0; i <= C; i++) point(j, i, null);
+      for (let j = 0; j < R; j++) for (let i = 0; i < C; i++) quad(o + j * (C + 1) + i, o + j * (C + 1) + i + 1, o + (j + 1) * (C + 1) + i, o + (j + 1) * (C + 1) + i + 1);
+    } else
+      for (let j = 0; j < R; j++)
+        for (let i = 0; i < C; i++) {
+          const q = this.pos.length / 3;
+          for (const [b, a] of [[0, 0], [0, 1], [1, 0], [1, 1]]) point(j + b, i + a, face[j][i]);
+          quad(q, q + 1, q + 2, q + 3);
+        }
+    this.hex = hex;
+  }
+
   private vert(p: V, n: V, u: number, v: number, k: number): void {
     const w = this.P(p);
     const m: V = [n[0] * this.c + n[2] * this.s, n[1], -n[0] * this.s + n[2] * this.c];

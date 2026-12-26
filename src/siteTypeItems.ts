@@ -5,7 +5,8 @@
 
 import { clamp } from './noise';
 import { PIC, ST } from './siteArt';
-import { DRAW, HOT, heap } from './siteInside';
+import { DRAW, HOT } from './siteInside';
+import { heap } from './siteMounds';
 import type { Draw } from './siteInside';
 import { trestles } from './siteKitPlan';
 import type { Item, SitePlan } from './siteKitPlan';
@@ -86,11 +87,11 @@ const ITEMS: Record<string, Draw> = {
     }
     for (const x of [-i.w / 2, i.w / 2]) sk.set(ST.STEEL, 0x2e3032).beam([x, 0.3, -i.d * 0.3], [x, 0.3, i.d * 0.3], 0.1);
   },
-  sandheap: (q, i, r) => heap(q.sk, i.w, i.h, i.d, r, ST.RUBBLE, 0xb89a68),
+  sandheap: (q, i, r) => heap(q.sk, i.w, i.h, i.d, r, ST.CONC, 0xb89a68),
   coalheap: (q, i, r) => heap(q.sk, i.w, i.h, i.d, r, ST.RUBBLE, 0x35363a),
   gravelheap: (q, i, r) => heap(q.sk, i.w, i.h, i.d, r, ST.RUBBLE, 0x9a9488),
   clayheap: (q, i, r) => heap(q.sk, i.w, i.h, i.d, r, ST.RUBBLE, 0xa0603e),
-  dustheap: (q, i, r) => heap(q.sk, i.w, i.h, i.d, r, ST.RUBBLE, 0xd0a868),
+  dustheap: (q, i, r) => heap(q.sk, i.w, i.h, i.d, r, ST.CONC, 0xd0a868),
   cupola({ sk }, i) {
     // A shaft furnace on legs, glowing at its tap, up through the roof.
     const R = 1.1;

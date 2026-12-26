@@ -2,7 +2,7 @@
 // walls drawn toward the way, does land stand in front of them or gape beside
 // the floors, and does a car driven hard along either side, at the mouths,
 // sliding or backwards ever get wedged there.
-//   deno run -A --unstable-sloppy-imports scripts/under-check.ts [seeds=12] [from=0] [land=ironworks] [stage=trial-steelworks] [cars=0]
+//   deno run -A --unstable-sloppy-imports scripts/under-check.ts [seeds=12] [from=0] [land=ironworks] [stage=ironworks-power] [cars=0]
 
 import * as THREE from 'three';
 import { applySeason } from '../src/seasons.ts';

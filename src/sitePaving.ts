@@ -221,7 +221,7 @@ class Flat {
 }
 
 /** How much of the land at (x, z) is dirt and gravel for a site near by: 1 on it, fading raggedly outside its fence. */
-export function siteDirt(stage: Stage, x: number, z: number): number {
+export function siteDirt(stage: Pick<Stage, 'siteOn'>, x: number, z: number): number {
   const s = stage.siteOn(x, z, 15);
   if (!s) return 0;
   // (A quarry's ground has its own look: only round its yards.)

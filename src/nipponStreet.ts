@@ -22,7 +22,7 @@ import { surfaceAtlas, SURF, SURF_SIZE } from './atlas';
 import type { Biome } from './biomes';
 import type { FabricRoad, Plot, Street } from './fabric';
 import { Drape, onGround, ROAD_LIFT, type DV, type HeightSource } from './ground';
-import { stream } from './noise';
+import { smoothstep, stream, valueNoise } from './noise';
 import { chochin, willow } from './nipponOldMesh';
 import { lanternsAt } from './nipponOld';
 import { bridgeDeck, creekBridges, creekReach, walkOut, walkPieces, capPieces, capPoint, CAP_ROWS, creekCovers, creekRuns, inChannel, h32, pavedAt, S_BRIDGE, S_VERGE, S_BANK, S_BED, S_CAP, S_DROP, S_EDGE, S_FAR, S_HALF, S_KERB, S_KERB_UP, S_WATER, type CreekRun, type EndKind, type StreamHost } from './nipponStream';
@@ -32,13 +32,16 @@ import { atMouth, axisOf, onAxis, onStreet, WALK as BESIDE } from './sideStreets
 import { deepSnow, type Snow, snowCap, snowOf, snowRoll } from './onsenHouses';
 import { crowd, Guests } from './onsenPeople';
 import type { PeopleWorld } from './peopleAside';
+import type { LooseList } from './looseProps';
 import { kerbLight, lampPost, WALK_LEN, walkThing, type WalkThing } from './onsenProps';
 import { retroMaterial } from './retro';
 import { settings } from './settings';
 import { GB } from './structures';
 import { hasFront, setbackAt, toLocal } from './townKit';
 import { reach } from './townFront';
-import { PAVEMENT, PAVEMENT_UP } from './stonePaving';
+import { PAVEMENT, PAVEMENT_UP, type PavedRoad } from './stonePaving';
+import { noseAt } from './creekNose';
+import { onJoint } from './townJoints';
 
 const STREET_SALT = 0x3ad1e6f7;
 
@@ -55,6 +58,8 @@ export interface StreetHost {
   streets: Street[];
   gb: GB;
   win: GB;
+  /** What the car can knock over. */
+  loose: LooseList;
   group: THREE.Group;
   night: boolean;
   sh: StreamHost;
@@ -169,9 +174,10 @@ function* paving(h: StreetHost): Generator<void, void, void> {
 }
 
 /** Is p on the forecourt of a front plot (between its front and the road, or the creek's walk)? */
-function fronted(h: StreetHost, p: V3): boolean {
+function fronted(h: StreetHost, p: V3, joints = true): boolean {
   return h.plots.some((q) => {
     if (!hasFront(q) || (q.x - p[0]) ** 2 + (q.z - p[2]) ** 2 > 900) return false;
+    if (joints && onJoint(q, h.road, p[0], p[2])) return true;
     const { lx, lz } = toLocal(q, p[0], p[2]);
     return Math.abs(lx) < q.w / 2 && Math.abs(lz) < q.d / 2 + 3;
   });
@@ -187,7 +193,8 @@ function* pavement(h: StreetHost): Generator<void, void, void> {
     if (creekCovers(h.sh, x, z, 0.2)) return true;
     // (V2: the mouths of side streets have a pavement of their own, round their corners.)
     if (h.streets.some((s) => s.mouth && s.mouth.hand === side && i > s.mouth.a - 0.5 && i < s.mouth.e + 0.5)) return true;
-    return fronted(h, [x, 0, z]);
+    // (Joints of forecourts run on under it, S7: they do not count here.)
+    return fronted(h, [x, 0, z], false);
   };
   const snow = deepSnow(h.b);
   const V = (i: number, side: number, out: number): V3 => {
@@ -474,7 +481,8 @@ function* creekRun(h: StreetHost, run: CreekRun): Generator<void, void, void> {
       };
       walkPieces(road, run, k, s as 1 | -1, (p, q0, r, t) => gb.paveW(p, q0, r, t, WALK));
       // Its outer edge: a line of stones a little proud, down into the ground, so grass meets it cleanly.
-      if (s !== roadLat) edging(gb, at(a, s * (fa - 0.2), wy(a, s * (fa - 0.2))), at(b, s * (fb - 0.2), wy(b, s * (fb - 0.2))), at(a, s * fa, wy(a, s * fa)), at(b, s * fb, wy(b, s * fb)));
+      // (S7: none where it runs into another creek's walk, or the road's pavement.)
+      if (s !== roadLat && !inPaving(h, run, at(a, s * fa, 0)) && !inPaving(h, run, at(b, s * fb, 0))) edging(gb, at(a, s * (fa - 0.2), wy(a, s * (fa - 0.2))), at(b, s * (fb - 0.2), wy(b, s * (fb - 0.2))), at(a, s * fa, wy(a, s * fa)), at(b, s * fb, wy(b, s * fb)));
       // Behind the far walk a strip of verge (the ground there may be drawn lowered), a stone edge before it.
       // (Not before a house: its forecourt meets the walk, and grass laid over that shows through.)
       if (run.side !== 0 && s !== roadLat && !(fronted(h, at(a, s * (fa + 0.5), 0)) && fronted(h, at(b, s * (fb + 0.5), 0)))) {
@@ -596,6 +604,13 @@ const mul = (hex: number, k: number) => {
   return (r << 16) | (g << 8) | b;
 };
 
+/** Is p, on the edge of a run's paving, inside other paving: another run's, a forecourt, the pavement along the road? */
+function inPaving(h: StreetHost, run: CreekRun, p: V3): boolean {
+  if (creekCovers(h.sh, p[0], p[2], 0, run) || fronted(h, p)) return true;
+  const i = h.road.nearestIndex(p[0], p[2]);
+  return i >= 0 && h.road.distanceToRoad(p[0], p[2]) < h.half(i) + (pavedAt(h.sh, i) ? PAVEMENT : 0);
+}
+
 /** A line of edging stones along a walk's outer edge: i0-i1 its inner line, o0-o1 its outer. */
 function edging(gb: GB, i0: V3, i1: V3, o0: V3, o1: V3): void {
   const up = (p: V3, d: number): V3 => [p[0], p[1] + d, p[2]];
@@ -659,7 +674,7 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
     for (const v of run.side === 0 ? [-right, left] : [run.side > 0 ? left : -right]) {
       if (kind === 'road' && steps[j] > 1.5) continue;
       const w = v - Math.sign(v) * 0.2;
-      edging(gb, cap(w, steps[j]), cap(w, steps[j + 1]), cap(v, steps[j]), cap(v, steps[j + 1]));
+      if (!inPaving(h, run, cap(v, steps[j])) && !inPaving(h, run, cap(v, steps[j + 1]))) edging(gb, cap(w, steps[j]), cap(w, steps[j + 1]), cap(v, steps[j]), cap(v, steps[j + 1]));
     }
     // The verge goes on behind it on the far side.
     if (run.side !== 0 && !fronted(h, cap(((run.side > 0 ? left : -right) + run.side * 0.5), (steps[j] + steps[j + 1]) / 2))) {
@@ -668,6 +683,20 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
       const v1 = v0 + run.side * S_VERGE;
       gb.paveW(cap(v0, steps[j], -0.02), cap(v1, steps[j], -0.02), cap(v1, steps[j + 1], -0.02), cap(v0, steps[j + 1], -0.02), h.b.groundColor2);
     }
+  }
+  // S7: across its end too, and the slits and tips beside it paved to a round nose.
+  if (kind !== 'road') {
+    const n = Math.ceil((left + right) / 1.3);
+    for (let j = 0; j < n; j++) {
+      const [l0, l1] = [j, j + 1].map((c) => -right + ((left + right) * c) / n);
+      if (!inPaving(h, run, cap(l0, S_CAP)) && !inPaving(h, run, cap(l1, S_CAP))) edging(gb, cap(l0, S_CAP - 0.2), cap(l1, S_CAP - 0.2), cap(l0, S_CAP), cap(l1, S_CAP));
+    }
+  }
+  const nose = noseAt(road as unknown as PavedRoad, run, dir);
+  if (nose) {
+    gb.surf = SURF.STONE;
+    for (const { p, edging: rim } of nose.pieces) gb.paveTri(p[0], p[1], p[2], rim ? GRANITE : WALK);
+    for (const [p, q] of nose.rim) fq(p, q, [q[0], q[1] - 0.4, q[2]], [p[0], p[1] - 0.4, p[2]], GRANITE, 0.85);
   }
   if (kind === 'culvert' || kind === 'road') {
     // The culvert's mouth: a dark arch over the water.
@@ -733,11 +762,10 @@ function end(h: StreetHost, run: CreekRun, k: number, dir: -1 | 1, kind: EndKind
 function lamp(h: StreetHost, x: number, y: number, z: number, rot: number, twin: boolean): void {
   h.gb.at(x, y, z, rot);
   h.win.at(x, y, z, rot);
-  lampPost(h, 0, 0, 0, twin);
+  h.loose.mark('gaslamp', x, y, z, rot, [h.gb, h.win], () => lampPost(h, 0, 0, 0, twin));
   h.gb.at(0, 0, 0, 0);
   h.win.at(0, 0, 0, 0);
   wetGlow(h, x, z, 0.3, 0xffc070, 0.42);
-  h.solid(x, z, 0.18, 3.6);
   h.claim(x, z, 0.6);
 }
 
@@ -852,7 +880,8 @@ function* onsenStreet(h: StreetHost): Generator<void, void, void> {
       const x = road.xs[i] - road.dzs[i] * side * off;
       const z = road.zs[i] + road.dxs[i] * side * off;
       if (!h.free(x, z, i, 1.0) || pavedAt(h.sh, i) || inStreets(h, x, z, 2.2)) continue;
-      heap(h, x, z, Math.atan2(road.dzs[i] * side, -road.dxs[i] * side) + Math.PI / 2, 5.6, 0.75, (0.2 + 0.7 * t) * (0.75 + 0.5 * h32(i * 19 + side)));
+      // (Along the road, its foot, local +z, toward it.)
+      heap(h, x, z, Math.atan2(-road.dzs[i] * side, road.dxs[i] * side) + Math.PI, 6.6, 0.75, (0.2 + 0.7 * t) * (0.75 + 0.5 * h32(i * 19 + side)));
     }
   }
 }
@@ -965,36 +994,50 @@ function cornerBanks(h: StreetHost, near: (i: number) => number): void {
   }
 }
 
-/** A heap of ploughed snow, `len` along local x at yaw `rot`, `half` wide each way, `top` high: soft, lumpy, no collider. */
+/**
+ * A heap of ploughed snow, `len` along local x at yaw `rot`, `half` wide each way, `top` high: loads pushed up one
+ * beside the other, clods in its flanks, its ends running out round. No collider.
+ */
 function heap(h: StreetHost, x: number, z: number, rot: number, len: number, half: number, top: number): void {
   const { gb, road } = h;
   const c = Math.cos(rot);
   const s = Math.sin(rot);
-  const n = Math.max(2, Math.round(len / 1.1));
-  const P = (lx: number, lz: number, up: number): V3 => {
-    const wx = x + lx * c + lz * s;
-    const wz = z - lx * s + lz * c;
-    return [wx, road.heightAt(wx, wz) + up, wz];
-  };
   const S: Snow = snowOf(h.b)!;
-  gb.surf = SURF.SNOW;
-  const seed = Math.round(x * 3) + Math.round(z * 5);
-  const row = (j: number): V3[] => {
-    const e = j === 0 || j === n ? 0 : 1;
-    const lx = (j / n - 0.5) * len;
-    const t = top * (e ? 0.72 + 0.5 * h32(seed + j * 17) : 0.02);
-    const w = half * (e ? 0.92 + 0.16 * h32(seed + j * 31) : 0.45);
-    const m = (h32(seed + j * 7) - 0.5) * 0.3 * half;
-    // Steep at the foot, round on top.
-    return [P(lx, w, -0.05), P(lx, w * 0.8, t * 0.55), P(lx, w * 0.35 + m, t * 0.95), P(lx, -w * 0.3 + m, t), P(lx, -w * 0.8, t * 0.6), P(lx, -w, -0.05)];
-  };
-  let prev = row(0);
-  for (let j = 1; j <= n; j++) {
-    const next = row(j);
-    // (Its foot toward the street catches the lamps.)
-    for (let q = 0; q < 5; q++) gb.quadW(prev[q], next[q], next[q + 1], prev[q + 1], q === 0 ? S.lamp : q === 4 ? S.edge : S.top, q === 0 ? S.kl * 0.8 : q === 4 ? S.ke : q === 2 ? S.k : S.k * 0.93);
-    prev = next;
+  const n = Math.max(5, Math.round(len / (rich() ? 0.5 : 0.95)));
+  const across = rich() ? [1, 0.86, 0.62, 0.32, 0, -0.34, -0.66, -0.88, -1] : [1, 0.74, 0.3, -0.3, -0.76, -1];
+  const seed = (Math.round(x * 3) * 31 + Math.round(z * 5)) & 0xffff;
+  // (Even noise about 0, by place: neighbouring heaps that touch swell alike.)
+  const N = (a: number, b: number, q: number) => valueNoise(a, b, seed + q) * 0.5;
+  const end = Math.min(len / 2, half * 1.5);
+  const hue = (hex: number, k: number): V3 => [((hex >> 16) & 255) * k / 255, ((hex >> 8) & 255) * k / 255, (hex & 255) * k / 255];
+  const [cTop, cEdge, cLamp] = [hue(S.top, S.k), hue(S.edge, S.ke), hue(S.lamp, S.kl)];
+  const P: V3[][] = [];
+  const C: V3[][] = [];
+  for (let j = 0; j <= n; j++) {
+    const u = (j / n - 0.5) * len;
+    const q = Math.min(1, (len / 2 - Math.abs(u)) / end);
+    const e = Math.sqrt(Math.max(0, 1 - (1 - q) * (1 - q)));
+    const load = 0.84 + 0.5 * N(u / 1.5 + 9, 3, 1) + 0.1 * Math.sin(u * 2.6 + seed);
+    const lean = N(u / 1.9 + 9, 7, 2) * 0.5;
+    P.push([]);
+    C.push([]);
+    for (const a of across) {
+      const v = (a * (0.14 + 0.86 * e) + lean * (1 - a * a) * e) * half * (0.93 + 0.14 * N(u / 0.9 + 9, a * 2, 3));
+      // Steep at the foot, round on top.
+      const clod = N(u / 0.55 + 9, a * 3 + 9, 4);
+      const t = Math.abs(a) === 1 || j === 0 || j === n ? 0 : top * e * Math.pow(1 - Math.abs(a) ** 2.3, 0.62) * (load + clod * 0.3);
+      const wx = x + u * c + v * s;
+      const wz = z - u * s + v * c;
+      P[j].push([wx, road.heightAt(wx, wz) + (t || -0.05), wz]);
+      // White on top, blue low down and in its hollows; toward the street a breath of the lamps' warmth.
+      const low = 1 - smoothstep(0, 0.75, t / Math.max(0.01, top));
+      const warm = a > 0 ? 0.2 * low : 0;
+      const k = 1 + clod * 0.22 - low * 0.08;
+      C[j].push([0, 1, 2].map((i) => ((cTop[i] * (1 - low) + cEdge[i] * low) * (1 - warm) + cLamp[i] * warm) * k) as V3);
+    }
   }
+  gb.surf = SURF.SNOW;
+  gb.softW(P, C);
 }
 
 /**

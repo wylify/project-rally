@@ -223,6 +223,10 @@ export const skyIn = (env: SiteEnv): V => (env.night ? [env.ambient[0] * 0.8, en
 const LIGHT_CELL = 6;
 const LIGHT_LEAST = 0.012;
 
+/** While `out` is set, whoever asks for the light at a spot leaves here which lamps and openings give it: ten numbers each in `A`,
+ *  `near` the places of those close by, `q` and `n` the spot and the normal asked for in the building's frame (hallCover.ts). */
+export const lightProbe: { out: { q: V; n: V; A: Float64Array; near: Int32Array }[] | null } = { out: null };
+
 /** Light at a point from a list of openings, lamps and fires, with a little from everywhere. Lamps far off count once for a whole cell. */
 export function lightOf(env: SiteEnv, L: Lamp[], all = 1): (q: V, n: V) => V {
   const sky = skyIn(env);
@@ -257,6 +261,7 @@ export function lightOf(env: SiteEnv, L: Lamp[], all = 1): (q: V, n: V) => V {
   return (q, n) => {
     const [x, y, z] = q;
     const { near, far } = cellOf(x, y, z);
+    lightProbe.out?.push({ q, n, A, near });
     // A little light from everywhere, less toward the floor's corners and the roof's underside.
     const up = (0.82 + 0.18 * n[1]) * base;
     let r = sky[0] * up + far[0];

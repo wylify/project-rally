@@ -976,7 +976,12 @@ function crags(L: Lay, s: number, u: number, v0: number, v1: number, h: [number,
     if (v1 - e < 7) e = v1;
     L.good('crag', s * (u + d / 2 + L.n(0, 0.8)), (v + e) / 2, e - v + 2.4, L.n(...h), d, (s * Math.PI) / 2, -0.3);
     const g = L.goods[L.goods.length - 1];
-    g.seed += stone - (g.seed % 320);
+    // (And which of its ends stand against the next piece: `cragJoins` in siteMounds.ts.)
+    const [p, q] = [L.at(0, v), L.at(0, v + 1)];
+    const ahead = Math.cos(g.rot) * (q.x - p.x) - Math.sin(g.rot) * (q.z - p.z) > 0;
+    const [on, back] = [e < v1 - 5, v > v0];
+    const joins = ((ahead ? on : back) ? 1 : 0) + ((ahead ? back : on) ? 2 : 0);
+    g.seed = Math.floor(g.seed / 1280) * 1280 + joins * 320 + stone;
     v = e;
   }
 }

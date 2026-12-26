@@ -104,6 +104,9 @@ function dryDock(F: Front): boolean {
     // Staging along it, blocks and shores under it.
     const [e, f] = [foot + 2, fore - 5];
     if (f - e > 7) L.good('staging', (e + f) / 2, m + s * (beam / 2 + 1.5), 1.3, 11.5, f - e, Math.PI / 2, -H);
+    // More of it close by the ramp: whoever goes over the ramp's edge is thrown back, not wedged beside the ship.
+    const [g, h] = [u0 + run * 0.2, foot + 1.6];
+    L.good('staging', (g + h) / 2, m + s * (wide / 2 - half * 2 - 0.95), 1.3, H + 2.6, h - g, Math.PI / 2, -H);
     L.machine('sparks', L.n(stern + 8, fore - 6), m + s * (beam / 2 + 0.7), 1, 1, 2, -H + L.n(3, 6));
   }
   // Cranes on the rim, one on either side.

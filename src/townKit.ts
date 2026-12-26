@@ -56,7 +56,7 @@ export interface BuildingPart {
 export type PropKind = 'crate' | 'barrel' | 'container' | 'pile' | 'tank' | 'shrub' | 'tree' | 'rubble' | 'pallet' | 'wood' | 'pump' | 'sign' | 'crane' | 'wagon' | 'hull' | 'dock' | JpProp;
 
 /** The plot props the car knocks over (so they have no collider), by their kind in looseProps.ts. */
-export const LOOSE_PROPS: Partial<Record<PropKind, string>> = { vend: 'vending', bikes: 'bikeRack', bike: 'bike', rail: 'guardRail', paysign: 'paysign', aboard: 'aboard', pots: 'pots', pallet: 'pallet', mailbox: 'mailbox' };
+export const LOOSE_PROPS: Partial<Record<PropKind, string>> = { vend: 'vending', bikes: 'bikeRack', bike: 'bike', rail: 'guardRail', paysign: 'paysign', aboard: 'aboard', pots: 'pots', pallet: 'pallet', mailbox: 'mailbox', gaslamp: 'gaslamp' };
 
 /** A prop standing on a plot: an axis-aligned (local) block w x d x h. */
 export interface PropPart {

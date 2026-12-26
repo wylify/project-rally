@@ -100,11 +100,11 @@ export const DEFAULT_BUGGY_COLORS: BuggyColors = BUGGY_LIVERIES[0].colors;
 /** The livery a saved choice stands for (the default for anything out of range). */
 export const buggyLivery = (index: number): BuggyLivery => BUGGY_LIVERIES[Number.isInteger(index) && index >= 0 && index < BUGGY_LIVERIES.length ? index : 0];
 
-/** How the paint takes the light: retroMaterial reflect, spec and gloss. */
+/** How the paint takes the light: how strongly it mirrors against a rally car's satin (1), the dry sun's strength and tightness. */
 export const FINISH: Record<NonNullable<BuggyColors['finish']>, { reflect: number; spec: number; gloss: number }> = {
-  gloss: { reflect: 0, spec: 0.16, gloss: 28 },
-  matt: { reflect: 0, spec: 0.035, gloss: 10 },
-  metal: { reflect: 0.3, spec: 0.5, gloss: 46 },
+  gloss: { reflect: 1.15, spec: 0.16, gloss: 28 },
+  matt: { reflect: 0.35, spec: 0.035, gloss: 10 },
+  metal: { reflect: 1.8, spec: 0.5, gloss: 46 },
 };
 
 const shade = (hex: number, k: number): number => new THREE.Color(hex).multiplyScalar(k).getHex();

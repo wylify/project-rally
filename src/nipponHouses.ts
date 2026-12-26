@@ -646,7 +646,13 @@ function bathhouse(k: Kit, bp: BuildingPart, r: () => number): void {
   // The porch: a curved gable over the doors, a name board, noren.
   const zf = d / 2;
   gb.surf = SURF.TIMBER;
-  for (const s of [-1, 1]) gb.box(s * 1.9, 1.9, zf + 1.4, 0.3, 2.6, 0.3, 0x3a2a20);
+  for (const s of [-1, 1]) {
+    gb.box(s * 1.9, 1.6, zf + 1.4, 0.3, 3.2, 0.3, 0x3a2a20);
+    // (On stones that go down into the ground, which may lie lower out there.)
+    gb.surf = SURF.STONE;
+    gb.box(s * 1.9, -0.7, zf + 1.4, 0.5, 1.9, 0.5, 0x9a948a);
+    gb.surf = SURF.TIMBER;
+  }
   gb.surf = roofSurf(k, SURF.TILES);
   gb.flaredRoof(2.4, 1.3, 3.3, 1.1, 0.4, 0.7, roof, mul(roof, 0.8));
   gb.surf = SURF.GRAIN;

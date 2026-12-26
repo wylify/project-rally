@@ -47,6 +47,8 @@ export interface KindSpec {
   /** Snapped at the foot: it goes over ahead and out from the road, pivoting on
    *  a narrow base (a tall pole, whose arms would otherwise prop it up). */
   topple?: boolean;
+  /** The share of its speed a car loses at most, struck squarely, half of it at the car's corner (else from the mass). */
+  loss?: number;
   /** Struck, it booms like a hollow drum (era-2 traffic cones): 0..1 loudness at full speed. */
   boom?: number;
   /** It may stand on one of several floors over each other: a car on a lower one drives under it. */
@@ -566,7 +568,8 @@ export class Knockables {
       b.half.z = Math.min(b.half.z, 0.2);
     }
     // The car loses the momentum it gave away.
-    const loss = Math.min(0.5, (m / (M + m)) * 1.3);
+    const { halfW } = car.geometry;
+    const loss = it.kind.loss !== undefined ? it.kind.loss * (1 - 0.5 * Math.min(1, Math.abs(across) / halfW)) : Math.min(0.5, (m / (M + m)) * 1.3);
     car.v.x -= car.v.x * loss;
     car.v.z -= car.v.z * loss;
     // A thud: light for a pole, a real knock for a lamp post (which also dents).

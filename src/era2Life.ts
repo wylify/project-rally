@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import type { Biome } from './biomes';
 import { densityAt, districtAt } from './districts';
-import { clamp, stream } from './noise';
+import { clamp, smoothstep, stream } from './noise';
 import { retroMaterial, retroUniforms } from './retro';
 import { STRETCH } from './setpieces';
 import type { SetRoad } from './setpieces';
@@ -55,11 +55,59 @@ interface Flock {
   birds: Bird[];
 }
 
+/**
+ * A shape for birds from triangles [x, y, z] with a grey each. Every face takes its light from above, also those
+ * seen from below: against the sky a bird is a pale or grey shape then, not a black speck.
+ */
+function birdGeo(tris: [number, number, number][][], greys: number[]): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const n = tris.length * 3;
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat(2), 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(greys.flatMap((g) => Array(9).fill(g)), 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(Array.from({ length: n }, () => [0, 1, 0]).flat(), 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
+  return geo;
+}
+
+/** Body, head, bill and fanned tail, nose to +z. */
+function birdBody(): THREE.BufferGeometry {
+  const tris: [number, number, number][][] = [];
+  const greys: number[] = [];
+  // Rings from tail to bill: z, height, half width.
+  const rings = [[-0.24, 0.1, 0.025], [-0.08, 0.1, 0.085], [0.1, 0.11, 0.09], [0.2, 0.15, 0.05], [0.27, 0.17, 0.055], [0.36, 0.15, 0.008]];
+  for (let j = 0; j < rings.length - 1; j++)
+    for (let i = 0; i < 6; i++) {
+      const p = (q: number, k: number): [number, number, number] => [Math.cos((k / 6) * 6.2832) * rings[q][2], rings[q][1] + Math.sin((k / 6) * 6.2832) * rings[q][2], rings[q][0]];
+      const g = (i < 3 ? 1 : 0.9) * (j === 4 ? 0.55 : 1);
+      tris.push([p(j, i), p(j, i + 1), p(j + 1, i)], [p(j + 1, i), p(j, i + 1), p(j + 1, i + 1)]);
+      greys.push(g, g);
+    }
+  const tail: [number, number, number][] = [[0, 0.1, -0.18], [0.11, 0.09, -0.44], [-0.11, 0.09, -0.44]];
+  tris.push(tail, [tail[0], tail[2], tail[1]]);
+  greys.push(0.85, 0.8);
+  return birdGeo(tris, greys);
+}
+
+/** A wing to the side `s` with a bend at the wrist and a dark tip, seen from above and below. */
+function birdWing(s: 1 | -1): THREE.BufferGeometry {
+  const at = (x: number, y: number, z: number): [number, number, number] => [x * s, y + 0.12, z];
+  const [a, b, c, d, e] = [at(0.05, 0, 0.15), at(0.05, 0, -0.12), at(0.45, 0.07, 0.2), at(0.45, 0.07, -0.08), at(1, 0, -0.1)];
+  const m = at(0.76, 0.035, 0.05);
+  const k = at(0.76, 0.035, -0.09);
+  const tris: [number, number, number][][] = [];
+  const greys: number[] = [];
+  for (const [t, g] of [[[a, c, b], 1], [[b, c, d], 0.94], [[c, m, d], 0.96], [[d, m, k], 0.9], [[m, e, k], 0.42]] as [[number, number, number][], number][]) {
+    tris.push(t, [t[0], t[2], t[1]]);
+    greys.push(g, g * 0.92);
+  }
+  return birdGeo(tris, greys);
+}
+
 export class Era2Life {
   readonly root = new THREE.Group();
-  private mat = retroMaterial({ side: THREE.DoubleSide });
+  private mat = retroMaterial();
   private bodyGeo: THREE.BufferGeometry;
-  private wingGeo: THREE.BufferGeometry;
+  private wingGeos: THREE.BufferGeometry[];
   private body: THREE.InstancedMesh;
   private wingL: THREE.InstancedMesh;
   private wingR: THREE.InstancedMesh;
@@ -80,18 +128,8 @@ export class Era2Life {
     _b: Biome,
     private seed: number,
   ) {
-    const gb = new GB();
-    gb.at(0, 0, 0, 0);
-    gb.box(0, 0.1, 0, 0.13, 0.12, 0.3, 0xffffff);
-    gb.box(0, 0.17, 0.2, 0.08, 0.08, 0.1, 0xffffff);
-    gb.box(0, 0.06, -0.24, 0.07, 0.03, 0.2, 0xdddddd);
-    this.bodyGeo = gb.geometry()!;
-    const wing = new THREE.BufferGeometry();
-    wing.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.18, 0.95, 0, -0.12, 0, 0, -0.16], 3));
-    wing.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 0.5, 0.5, 0.55, 1, 1, 1], 3));
-    wing.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(6), 2));
-    wing.computeVertexNormals();
-    this.wingGeo = wing;
+    this.bodyGeo = birdBody();
+    this.wingGeos = [birdWing(1), birdWing(-1)];
     const mk = (geo: THREE.BufferGeometry) => {
       const m = new THREE.InstancedMesh(geo, this.mat, BIRDS);
       m.count = 0;
@@ -101,8 +139,8 @@ export class Era2Life {
       return m;
     };
     this.body = mk(this.bodyGeo);
-    this.wingL = mk(wing);
-    this.wingR = mk(wing);
+    this.wingL = mk(this.wingGeos[1]);
+    this.wingR = mk(this.wingGeos[0]);
   }
 
   private biomeAt(i: number): Biome {
@@ -118,7 +156,7 @@ export class Era2Life {
     const i = clamp(Math.floor(index), 0, this.road.length - 1);
     const b = this.biomeAt(i);
     this.manageFlocks(i, car);
-    this.stepBirds(dt, car);
+    this.stepBirds(dt, car, cam);
     if (b.family === 'industrial') {
       if (b.night) this.stepSparks(dt, i, cam);
       else this.hideSparks();
@@ -192,7 +230,7 @@ export class Era2Life {
 
   private flock(x: number, y: number, z: number, dx: number, dz: number, hall: boolean, kind: 0 | 1, n: number, rng: () => number): Flock {
     const birds: Bird[] = [];
-    const tints = kind ? [0xf2f2f4, 0xe6e8ec] : [0x8d909a, 0x6e707a, 0xa6a6ae, 0x7a7d86];
+    const tints = kind ? [0xf2f2f4, 0xe6e8ec] : [0xb2b5be, 0x989aa4, 0xc4c4ca, 0xa2a5ae];
     for (let j = 0; j < n; j++) {
       const bx = x + (rng() - 0.5) * 2.6;
       const bz = z + (rng() - 0.5) * 2.6;
@@ -201,7 +239,7 @@ export class Era2Life {
     return { x, z, dx, dz, hall, fired: false, birds };
   }
 
-  private stepBirds(dt: number, car: THREE.Vector3): void {
+  private stepBirds(dt: number, car: THREE.Vector3, cam: THREE.Vector3): void {
     const trig = TRIGGER + Math.min(14, this.speed * 0.45);
     let n = 0;
     const m = new THREE.Matrix4();
@@ -246,12 +284,16 @@ export class Era2Life {
             }
           }
           if (bd.scale <= 0 || n >= BIRDS) continue;
+          // Far off a bird is a speck or two of the picture: it shrinks away before it gets there.
+          const far = Math.hypot(bd.x - cam.x, bd.y - cam.y, bd.z - cam.z);
+          const near = 1 - smoothstep(bd.kind ? 75 : 45, bd.kind ? 110 : 65, far);
+          if (near < 0.05) continue;
           const flying = bd.state === 1 && bd.t > 0;
           const climbing = flying ? Math.min(0.5, Math.max(0, 1 - bd.t / 3.5) * 0.5) : 0;
           e.set(bd.yaw, -climbing, flying ? Math.sin(bd.t * 3 + bd.phase) * 0.12 + bd.turn * 0.3 : 0);
           q.setFromEuler(e);
           p.set(bd.x, bd.y + (flying ? 0 : 0), bd.z);
-          one.setScalar(bd.scale);
+          one.setScalar(bd.scale * near);
           mb.compose(p, q, one);
           this.body.setMatrixAt(n, mb);
           // Wings: beating while it climbs, gliding now and then; folded while it sits.
@@ -266,14 +308,12 @@ export class Era2Life {
             flap = glide ? 0.12 : beat * 0.75;
             span = 1;
           }
-          const s = bd.scale * span;
           mw.makeRotationZ(flap);
           m.copy(mb).multiply(mw).multiply(mw.makeScale(span, span, span));
           this.wingR.setMatrixAt(n, m);
           mw.makeRotationZ(-flap);
-          m.copy(mb).multiply(mw).multiply(mw.makeScale(-span, span, span));
+          m.copy(mb).multiply(mw).multiply(mw.makeScale(span, span, span));
           this.wingL.setMatrixAt(n, m);
-          void s;
           c.setHex(bd.tint);
           this.body.setColorAt(n, c);
           this.wingL.setColorAt(n, c);
@@ -425,10 +465,10 @@ export class Era2Life {
     this.root.removeFromParent();
     this.root.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.geometry && m.geometry !== this.bodyGeo && m.geometry !== this.wingGeo) m.geometry.dispose();
+      if (m.geometry && m.geometry !== this.bodyGeo && !this.wingGeos.includes(m.geometry)) m.geometry.dispose();
     });
     this.bodyGeo.dispose();
-    this.wingGeo.dispose();
+    for (const g of this.wingGeos) g.dispose();
     this.mat.dispose();
     this.sparkMat?.dispose();
     this.machineGeo?.dispose();

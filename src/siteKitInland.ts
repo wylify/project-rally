@@ -7,7 +7,8 @@
 import type { SmokeSource } from './industryParts';
 import { stream } from './noise';
 import { PIC } from './siteArt';
-import { DRAW, HOT, heap, lattice } from './siteInside';
+import { DRAW, HOT, lattice } from './siteInside';
+import { crag, ridge } from './siteMounds';
 import type { Draw, Pen } from './siteInside';
 import { chimney, coolingTower, towerShape } from './siteLandmarks';
 import { shade } from './siteSkin';
@@ -31,26 +32,6 @@ function pitched(sk: Skin, w: number, y: number, rise: number, d: number, tile: 
     sk.set(tile, hex).poly(p, [s * rise, w / 2, 0]);
     if (under) sk.set(ST.WOOD, under).poly(p.map(([a, b, c]): V => [a, b - 0.12, c]), [-s * rise, -w / 2, 0]);
   }
-}
-
-/** A heap as long as it likes: a ridge with a worn top, its ends sloping too. */
-function ridge(sk: Skin, w: number, h: number, d: number, r: () => number, hex: number): void {
-  const n = Math.max(3, Math.round(d / 4.5));
-  const rows: [number, number][] = [[1, 0], [0.62, 0.5], [0.24, 0.9], [0, 1]];
-  const e = Math.min(0.5, (w * 0.5) / d);
-  const at: V[][] = Array.from({ length: n + 1 }, (_, i) => {
-    const t = i / n;
-    const end = Math.min(1, Math.min(t, 1 - t) / e);
-    return rows.map(([k, y]) => [k * (w / 2) * (0.35 + 0.65 * end) * (0.92 + r() * 0.08), y * h * end * (0.86 + r() * 0.16), (t - 0.5) * d]);
-  });
-  const P = (i: number, j: number, s: number): V => [at[i][j][0] * s, at[i][j][1], at[i][j][2]];
-  for (const s of [-1, 1])
-    for (let i = 0; i < n; i++)
-      for (let j = 0; j < 3; j++) {
-        const [a, b, c, q] = [P(i, j, s), P(i + 1, j, s), P(i + 1, j + 1, s), P(i, j + 1, s)];
-        sk.set(ST.RUBBLE, shade(hex, 0.82 + r() * 0.3)).poly([a, b, c], [s, 1, 0]);
-        sk.poly([a, c, q], [s, 1, 0]);
-      }
 }
 
 /** Two axles or two bogies, a frame and buffers: what every wagon stands on. */
@@ -736,45 +717,8 @@ const INLAND: Record<string, Draw> = {
   },
   // ---------------------------------------------------------------- rock
   crag({ sk, env }, i) {
-    // A cut face of rock along the way (front +z), ledges on it, turf and a slope down behind.
-    const [L, h, d] = [i.w, i.h, i.d];
-    const stone = pick([0x9a9082, 0x8a8478, 0xa89478, 0x86807a], (i.seed % 320) / 320);
-    const nu = Math.max(2, Math.round(L / 3));
-    const nv = Math.max(3, Math.round(h / 2.1));
-    const s = i.seed % 977;
-    const end = (u: number) => Math.min(1, 0.32 + Math.min(u, nu - u) * 0.42);
-    const top = (u: number) => h * end(u) * (0.84 + rough(u, 1, s) * 0.2);
-    const face = (u: number, v: number): V => {
-      const t = v / nv;
-      const step = Math.floor(t * 3) * 0.34;
-      return [(u / nu - 0.5) * L + (u > 0 && u < nu ? (rough(u, v, s) - 0.5) * 1.2 : 0), v === 0 ? -0.8 : top(u) * t, d / 2 - 0.25 - step * 1.1 - t * h * 0.13 - rough(u, v, s + 7) * 0.8 - (1 - end(u)) * d * 0.3];
-    };
-    for (let u = 0; u < nu; u++)
-      for (let v = 0; v < nv; v++) {
-        const [a, b, c, e] = [face(u, v), face(u + 1, v), face(u + 1, v + 1), face(u, v + 1)];
-        const tone = (0.74 + rough(u, v, s + 3) * 0.34) * (v % 3 === 2 ? 1.1 : 1);
-        sk.set(ST.RUBBLE, shade(stone, tone));
-        if ((u + v) % 2) sk.poly([a, b, c], [0, 0.3, 1]), sk.poly([a, c, e], [0, 0.3, 1]);
-        else sk.poly([a, b, e], [0, 0.3, 1]), sk.poly([b, c, e], [0, 0.3, 1]);
-      }
-    // Over its edge: turf, then down to the land behind.
     const turf = env.snow ? 0xe6ecf0 : env.bare ? 0x7a6e50 : 0x62703f;
-    const over = (u: number, k: number): V => {
-      const f = face(u, nv);
-      return k === 0 ? f : k === 1 ? [f[0], f[1] + 0.3 + rough(u, 5, s) * 0.9, f[2] - Math.min(4, d * 0.24)] : [f[0], -1, -d / 2];
-    };
-    for (let u = 0; u < nu; u++)
-      for (let k = 0; k < 2; k++) {
-        const [a, b, c, e] = [over(u, k), over(u + 1, k), over(u + 1, k + 1), over(u, k + 1)];
-        sk.set(ST.RUBBLE, shade(turf, 0.82 + rough(u, k, s + 9) * 0.3)).poly([a, b, c], [0, 1, k ? -0.6 : 0]);
-        sk.poly([a, c, e], [0, 1, k ? -0.6 : 0]);
-      }
-    for (const [u, e] of [[0, -1], [nu, 1]] as const) {
-      const p = Array.from({ length: nv + 1 }, (_, v) => face(u, v));
-      sk.set(ST.RUBBLE, shade(stone, 0.8));
-      for (let v = 0; v < nv; v++) sk.poly([p[v], p[v + 1], over(u, 2)], [e, 0.2, 0]);
-      sk.poly([p[nv], over(u, 1), over(u, 2)], [e, 0.2, 0]);
-    }
+    crag(sk, i.w, i.h, i.d, i.seed, pick([0x9a9082, 0x8a8478, 0xa89478, 0x86807a], (i.seed % 320) / 320), turf);
   },
 };
 
@@ -801,5 +745,4 @@ export function firesOf(k: string, d: number): [number, number, number, number][
   return [];
 }
 void stream;
-void heap;
 export type { Pen };

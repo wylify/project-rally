@@ -19,7 +19,7 @@ export const HARBOR_KINDS: Partial<Record<SiteKind, WorksKind>> = {
   // Containers in blocks, wide aprons under the big cranes, a ship alongside.
   terminal: {
     kind: 'terminal', name: 'CONTAINER TERMINAL',
-    spaces: { boxLanes: 5, craneApron: 5, boxGate: 2.4, boxRamp: 3, boxCanyon: 2.6, dockRow: 1, craneBay: 1, longHall: 0.7, pierRun: 2.6, basinRound: 2.6, quayRun: 2.2 },
+    spaces: { boxLanes: 4, boxBack: 3.4, boxSlant: 3, boxTrain: 3, craneApron: 2.6, boxGate: 2.4, boxRamp: 3, boxCanyon: 2.6, dockRow: 1, craneBay: 1, longHall: 0.7, pierRun: 1.7, basinRound: 1.7, quayRun: 2.2 },
     hall: { looks: [['modern', 4], ['steel', 2]], roofs: [['flat', 5], ['gable', 1]], h: [8, 11], floor: [['polished', 2], ['slab', 2]], care: [0.6, 0.9], working: 0.9, types: [['warehouse', 5], ['modern', 1]] },
     yard: [['tarmac', 3], ['slab', 4]],
     fill: [['containers', 7], ['trucks', 2], ['pallets', 0.6]],
@@ -52,7 +52,7 @@ export const HARBOR_KINDS: Partial<Record<SiteKind, WorksKind>> = {
   // On board, over the car deck, off again.
   ship: {
     kind: 'ship', name: 'FERRY PORT',
-    spaces: { checkin: 7, carLanes: 5, craneApron: 1.4, dockRow: 1.6, sway: 2, longHall: 1.6, boxLanes: 1, kicker: 1.4, pierRun: 1.6, basinRound: 2.4, quayRun: 3 },
+    spaces: { checkin: 7, carLanes: 5, craneApron: 1.4, dockRow: 1.6, sway: 2, longHall: 1.6, boxLanes: 1, boxSlant: 1.6, boxBack: 2.4, kicker: 1.4, pierRun: 1.6, basinRound: 1.6, quayRun: 3 },
     hall: { looks: [['modern', 5], ['concrete', 1]], roofs: [['flat', 5], ['saw', 1]], h: [8, 10], floor: [['polished', 3], ['slab', 1]], care: [0.75, 0.95], working: 0.95, types: [['modern', 2], ['warehouse', 2]] },
     yard: [['tarmac', 5], ['slab', 1]],
     fill: [['trucks', 5], ['cars', 5], ['containers', 1.4]],

@@ -336,13 +336,22 @@ const LEAN = 0.028;
 /** What that slope comes to at most from the middle of a works to its corner (m). */
 const RISE = 3.4;
 
-/** How a hilly works lies: on the side of a hill, across a valley or a ridge, in a hollow or on a hill of its own; and the rock face it may stand under. */
-export interface Relief {
+/** The numbers a `Relief` is made of (`reliefOn`). */
+export interface ReliefPlan {
   form: 'slope' | 'valley' | 'ridge' | 'hollow' | 'hill';
-  /** Height over the middle's, at a place on the map. */
-  at(x: number, z: number): number;
+  /** Which way it falls, seen from the works' own frame. */
+  a: number;
+  off: number;
+  wave: number;
+  g: number;
   /** Highest terrace over the lowest (m). */
   range: number;
+}
+
+/** How a hilly works lies: on the side of a hill, across a valley or a ridge, in a hollow or on a hill of its own; and the rock face it may stand under. */
+export interface Relief extends ReliefPlan {
+  /** Height over the middle's, at a place on the map. */
+  at(x: number, z: number): number;
 }
 /** No terrace of a hilly works is cut in or built up by more (m). */
 const CUT = 4.4;
@@ -353,32 +362,43 @@ const CUT = 4.4;
  * again crosses a valley. Null: laid out too level for any.
  */
 export function reliefFor(s: Pick<Parts, 'pads' | 'terraces' | 'ties' | 'digs'>, claim: SiteRect, r: () => number): Relief | null {
-  if (s.terraces < 2) return null;
-  const reach = Math.hypot(claim.hw, claim.hd);
-  const found: { it: Relief; score: number }[] = [];
+  const p = reliefPlan(s, claim, r);
+  return p && { ...p, at: reliefOn(claim, p) };
+}
+
+/** The hills of `p` round a works with this claim: height over the middle's, at a place on the map. */
+export function reliefOn(claim: SiteRect, p: Omit<ReliefPlan, 'range'>): (x: number, z: number) => number {
+  const { form, off, wave, g } = p;
+  const [ux, uz] = [Math.sin(p.a), Math.cos(p.a)];
   // (The land goes on beyond the works for a while, then runs out.)
   const [mx, mz] = [claim.hw + 30, claim.hd + 30];
+  return (x, z) => {
+    const q = toLocal(claim, x, z);
+    const [lx, lz] = [clamp(q.x, -mx, mx), clamp(q.z, -mz, mz)];
+    const along = lx * ux + lz * uz;
+    const across = lx * uz - lz * ux;
+    // (Never quite even: spurs and dips across the slope.)
+    const rough = Math.sin(across / 47 + wave) * Math.min(1.5, g * 16) + Math.sin(along / 38 + wave * 2) * Math.min(0.8, g * 8);
+    const round = (v: number) => Math.sqrt(v * v + 400) - 20;
+    if (form === 'slope') return along * g + rough;
+    if (form === 'valley') return round(along - off) * g + rough;
+    if (form === 'ridge') return -round(along - off) * g + rough;
+    return round(Math.hypot(along - off, across * 0.8)) * (form === 'hollow' ? g : -g) + rough;
+  };
+}
+
+/** `reliefFor`, as plain numbers. */
+export function reliefPlan(s: Pick<Parts, 'pads' | 'terraces' | 'ties' | 'digs'>, claim: SiteRect, r: () => number): ReliefPlan | null {
+  if (s.terraces < 2) return null;
+  const reach = Math.hypot(claim.hw, claim.hd);
+  const found: { it: ReliefPlan; score: number }[] = [];
   for (let t = 0; t < 26; t++) {
     const a = r() * Math.PI * 2;
     const form = (['slope', 'slope', 'valley', 'ridge', 'hollow', 'hill'] as const)[Math.floor(r() * 6)];
-    const [ux, uz] = [Math.sin(a), Math.cos(a)];
     const off = (r() - 0.5) * reach * 0.7;
     const wave = r() * 6.3;
-    const shape = (g: number) => (x: number, z: number): number => {
-      const q = toLocal(claim, x, z);
-      const [lx, lz] = [clamp(q.x, -mx, mx), clamp(q.z, -mz, mz)];
-      const along = lx * ux + lz * uz;
-      const across = lx * uz - lz * ux;
-      // (Never quite even: spurs and dips across the slope.)
-      const rough = Math.sin(across / 47 + wave) * Math.min(1.5, g * 16) + Math.sin(along / 38 + wave * 2) * Math.min(0.8, g * 8);
-      const round = (v: number) => Math.sqrt(v * v + 400) - 20;
-      if (form === 'slope') return along * g + rough;
-      if (form === 'valley') return round(along - off) * g + rough;
-      if (form === 'ridge') return -round(along - off) * g + rough;
-      return round(Math.hypot(along - off, across * 0.8)) * (form === 'hollow' ? g : -g) + rough;
-    };
     for (const g of [0.13, 0.105, 0.085, 0.068, 0.05, 0.036]) {
-      const at = shape(g);
+      const at = reliefOn(claim, { form, a, off, wave, g });
       const H = terraceHeights(s, at, -Infinity, HILL_GRADE);
       let most = 0;
       for (const p of s.pads) {
@@ -390,7 +410,7 @@ export function reliefFor(s: Pick<Parts, 'pads' | 'terraces' | 'ties' | 'digs'>,
       }
       if (most > CUT) continue;
       const range = Math.max(...H) - Math.min(...H);
-      found.push({ it: { form, at, range }, score: range * (form === 'slope' ? 0.8 : 1) - most * 0.4 + r() * 3 });
+      found.push({ it: { form, a, off, wave, g, range }, score: range * (form === 'slope' ? 0.8 : 1) - most * 0.4 + r() * 3 });
       break;
     }
   }

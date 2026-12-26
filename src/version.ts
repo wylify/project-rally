@@ -20,10 +20,12 @@ export const CHANGELOG: Release[] = [
     date: '2026-12-12',
     title: 'Rust Yards and Docklands',
     notes: [
-      'Two new industrial landscapes: Rust Yards, with steelworks, scrapyards and rail yards, and Docklands, with quays, container stacks and dry docks by the sea. Their roads run through brick towns, past blast furnaces and cranes, with ships alongside.',
-      'Roads that follow the town: short stages that are packed from start to finish, and longer ones with busy works and harbors between open farmland and quiet shore.',
-      'New things to drive through: halls you pass straight through, drift pads round the tight corners, rail crossings and raised loading yards with ramps. The co-driver calls them: "into hall", "over rails", "ramp up" and "ramp down".',
-      'Six new ready-made stages, a five-round Iron & Harbor Cup championship, and both lands now show up in new seeds, the stage builder, endless runs and the menu backdrop.',
+      'Two new industrial landscapes: Rust Yards, with quarries, steelworks, power stations and rail yards, and Docklands, with container terminals, dry docks, brick quays and large ferries by the sea.',
+      'Stages lead straight through whole works: in at the gate, through halls and yards, up ramps, along upper floors, over jumps, down into a quarry or aboard a ferry. Every works is laid out anew, some well kept and some falling apart, and the co-driver calls what comes: "into hall", "over rails", "ramp up".',
+      'Cones, tape, crates and barrels fly when you hit them. You may leave the marked way inside a works and find your own line back.',
+      'Six new ready-made stages from 2.8 to 6.5 km: Slag Sprint, Deep Quarry, Powerhouse Night, Dry Dock Dash, Container Alley and The Last Ferry, together in the six-round Iron & Harbor Cup.',
+      'Endless roads run through works too, one after another. In the rally builder, choose how much of the road goes through works and which kind, for a stage or an endless road.',
+      'In the builder, typing just a number as the seed now keeps the choices you have made.',
     ],
   },
   {

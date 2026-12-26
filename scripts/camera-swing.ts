@@ -3,7 +3,7 @@
 // site, as a player would. Printed for halls, below ground and the open yards:
 // how many degrees the camera stands off, and the share of frames where it is over
 // 4 degrees off although its own place was free and had a clear view of the car.
-//   deno run -A --unstable-sloppy-imports scripts/camera-swing.ts [stage=trial-docks] [mode=chase] [show=5]
+//   deno run -A --unstable-sloppy-imports scripts/camera-swing.ts [stage=docks-ferry] [mode=chase] [show=5]
 
 import * as THREE from 'three';
 import { ChaseCamera, type CamMode } from '../src/camera.ts';
@@ -14,7 +14,7 @@ import { TRACKS, TRIAL_TRACKS, biomeById, specFromSeed, withLevels } from '../sr
 const text = (k: string, d: string) => Deno.args.find((a) => a.startsWith(k + '='))?.split('=')[1] ?? d;
 const DT = 1 / 60;
 const only = text('stage', '');
-const list = only ? [only] : ['trial-steelworks', 'trial-docks', 'ironworks#1000', 'ironworks#32676', 'docks#1000', 'docks#72271'];
+const list = only ? [only] : ['ironworks-quarry', 'docks-ferry', 'ironworks#1000', 'ironworks#32676', 'docks#1000', 'docks#72271'];
 const all = new Map<string, { off: number[]; idle: number; at: string[] }>();
 
 for (const id of list) {

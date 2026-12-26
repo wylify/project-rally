@@ -60,8 +60,14 @@ const cache = new WeakMap<SiteWorks['areas'], Spans>();
 export function spansOf(w: SiteWorks, buildings: readonly SiteBuilding[], land?: (x: number, z: number) => number): Spans {
   const had = cache.get(w.areas);
   if (had) return had;
+  for (const _ of spansSteps(w, buildings, land));
+  return cache.get(w.areas)!;
+}
+
+/** The work of `spansOf` bit by bit (a works with many decks takes up to a fifth of a second); it knows the answer afterwards. */
+export function* spansSteps(w: SiteWorks, buildings: readonly SiteBuilding[], land?: (x: number, z: number) => number): Generator<void, void, void> {
+  if (cache.has(w.areas)) return;
   const out: Spans = { decks: [], girders: [], posts: [], tunnels: [] };
-  cache.set(w.areas, out);
   const boxes = w.areas.map((a) => {
     const [xs, zs] = [a.poly.map((p) => p[0]), a.poly.map((p) => p[1])];
     return [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
@@ -92,10 +98,11 @@ export function spansOf(w: SiteWorks, buildings: readonly SiteBuilding[], land?:
     if (buildings.some((b) => inHouse(b, mx, mz) && Math.abs(b.y + b.h - my) < 0.7)) continue;
     out.decks.push(a);
     const turn = a.poly.reduce((s, p, i) => s + p[0] * a.poly[(i + 1) % a.poly.length][1] - a.poly[(i + 1) % a.poly.length][0] * p[1], 0) > 0 ? 1 : -1;
-    a.poly.forEach((p, i) => {
+    for (const [i, p] of a.poly.entries()) {
       const q = a.poly[(i + 1) % a.poly.length];
       const L = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      if (L < 0.2) return;
+      if (L < 0.2) continue;
+      yield;
       const n: P2 = [((q[1] - p[1]) / L) * turn, (-(q[0] - p[0]) / L) * turn];
       const parts = Math.max(1, Math.round(L / 3));
       let run: Girder | null = null;
@@ -122,10 +129,11 @@ export function spansOf(w: SiteWorks, buildings: readonly SiteBuilding[], land?:
           out.girders.push((run = { a: s, b: e, ya: at(a, ...s), yb: at(a, ...e), n, lip }));
         }
       }
-    });
+    }
   }
   // Posts under the girders, some eight metres apart, wherever nothing drives.
   for (const g of out.girders) {
+    yield;
     const L = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]);
     const n = Math.max(1, Math.ceil(L / 2));
     for (let k = 0; k <= n; k++) {
@@ -143,7 +151,7 @@ export function spansOf(w: SiteWorks, buildings: readonly SiteBuilding[], land?:
       out.posts.push({ x, z, y0: foot, y1: y - SPAN, n: [-g.n[0], -g.n[1]] });
     }
   }
-  return out;
+  cache.set(w.areas, out);
 }
 
 export function segment(a: readonly number[], b: readonly number[], x: number, z: number): number {

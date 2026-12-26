@@ -2,7 +2,7 @@
 
 Rust Yards (`ironworks`) and Docklands (`docks`) get factories that are **generated**, each one different, instead of one
 steelworks repeated. v1 (faults, building kit, first steelworks) is done and on dev in 0.28.0-alpha15; it is kept at the
-end. Nothing of 0.28 ships before this is done. **Status (2026-12-24): F1, G1, K1, J1 on dev in 0.28.0-alpha17. T1 and V1 on dev in 0.28.0-alpha18. H1, I2, V2 and V3 (smoother ground building in onsen towns) on dev in 0.28.0-alpha19; E1 is next.**
+end. Nothing of 0.28 ships before this is done. **Status (2026-12-24): F1, G1, K1, J1 on dev in 0.28.0-alpha17. T1 and V1 on dev in 0.28.0-alpha18. H1, I2, V2 and V3 (smoother ground building in onsen towns) on dev in 0.28.0-alpha19, round 3 in 0.28.0-alpha20; E1 is next.**
 Left open by them: a car thrown hard at the dry dock's ramp side can end on its side (2 of about 290), a pillar passes the
 camera in reverse at Rust Yards 32676, a few long harbor works have alike routes, endless may still place people at the foot
 of a cliff, and the land behind the harbor is mostly bare grass.
@@ -74,7 +74,7 @@ Liked: works look nice, are fun and believable in both landscapes; Japan's side 
 | Grass still comes through some sidewalks | To be found | P1 |
 
 **State (2026-12-25): C1, L2, S5 and P1 are merged on `industry/works`, checked and driven by script (8 stages, no hits, resets
-or errors); not on dev yet.** Handovers `l2.md`, `s5.md`, `p1.md`; `scripts/camera-swing.ts` measures the camera. Left over, for E1's
+or errors); on dev in 0.28.0-alpha20.** Handovers `l2.md`, `s5.md`, `p1.md`; `scripts/camera-swing.ts` measures the camera. Left over, for E1's
 round: cars thrown off the dry dock's ramp get stuck beside the ship (6 in `under-check`, Docklands 32676), three pairs of long
 terminals alike in `works-variety` (needs more terminal spaces), two hairline floor faults in `works-look` (ironworks 8919, 16838).
 Long frames of `works-drive.js` in Old Town (up to 500 ms, alpha19 the same) come from drawing faster than the graphics card
@@ -82,6 +82,59 @@ follows: with a `readPixels` after every frame there is none over 25 ms.
 
 L2, S5 and P1 ran side by side with C1; then merge, check, one dev version on the user's word; E1 after it. E1's six
 new stages use the longer works.
+
+## The user on alpha20 (2026-12-25), and round 4
+
+Liked: yards long and interesting enough, indoor camera, look of Docklands, smooth on the phone, also inside buildings.
+
+| Finding | Cause | Package |
+| --- | --- | --- |
+| Piles of earth and rock are very simple and angular, do not fit the graphics | `heap` (`siteInside.ts`) and `ridge` (`siteKitInland.ts`): a cone of 9-15 flat faces, each shaded on its own | N1 |
+| Dark small objects in the air (Docklands) | Pigeons and gulls startled by the car (`era2Life.ts`): from below their unlit side is nearly black, a few pixels with no bird shape | N1 |
+| Pale squares round marker posts and headlights by day (in the user's pictures) | The glow of the final picture takes 8 single samples (`bright` in `retro.ts`), which shows as copies of anything small and white | N1 |
+| Docklands 674115 had no cargo ship | My mistake: S5's list was made before L2's lengths were merged; the seed is a brick works now. Cargo ships now: Docklands 507, 9609. **Seeds given to the user must come from the merged version** | - |
+| Large ferry: hull too blocky and simple from outside; track and look aboard should be more interesting, more arcade and jumps welcome within reason | `worksHarborLiner.ts`, `siteKitHarborLiner.ts` | S6 |
+| Light and weather should show better on the car | Body paint has no reflection at all, only mud shows | V4 |
+
+Decided with the user (2026-12-25):
+
+- **Ferry: sensible stunts.** Two or three jumps a ship: off a ramp over parked cars on the open deck, over the open cargo lift, off the ship on to the
+  quay from a raised ramp. Wide landings, always a safe line, speeds a rally car survives. No leap over open water, no banked bow.
+- **Car paint: satin, glossy when wet.** A soft reflection of sky, horizon and sun when dry, clearer on glass and chrome; rain makes all of it shine, dust
+  and mud dull it. Liveries stay readable, retro look stays.
+- **Car effects, visual only:** rain and water (drops, streaks, soaked lower body, drying, dripping on indoors); dust in the color of the ground, washed
+  off by rain and splashes, mud too; lights passing over the body (street, neon, hall, tunnel, furnace) and shade under roofs and trees. **Not** snow and frost.
+- **Six new ready-made stages: mixed, 2.5 to 7 km.** Two short with one big works each, three medium, one long finale with several works.
+
+**N1 is done** (2026-12-25, `src/siteMounds.ts`, `Skin.blanket`, `era2Life.ts`, `bright` in `retro.ts`; pictures `industry-handover/n1-rock-and-piles.jpg`): checks without new faults.
+
+Packages: N1, S6 (harbor session, with the dry dock's stuck cars and the alike terminals), V4 (car look), E1 (now, with the two
+hairline floor faults). They run side by side; E1 lays out its harbor stages last, on S6's merged ships.
+
+**More from the user, same day (N2):**
+
+| Finding | State |
+| --- | --- |
+| Glow round marker posts should not be there | Done with N1 |
+| Hitting an electric pole costs too much speed | Done: at most 20 % (was 48 %), half of that at the car's corner (`loss` in `knock.ts`), smaller dent |
+| Lamp posts in onsen towns do not fall | Done: `gaslamp` in `looseProps.ts`; no collider any more |
+| Entrance columns in mid air | Done: porch posts stand on stones that reach 1.7 m into the ground (`karahafu` in `onsenHouses.ts`, bath house in `nipponHouses.ts`) |
+| Snow piles low poly and ugly | Done: `heap` in `nipponStreet.ts`, soft shading (`GB.softW`); banks by the open road lay across the verge, now along it. `n2-snow-banks.jpg` |
+| Roads do not join well at some sharp corners | Done (S7): the wedge between a road on a bend and the lane leaving it is paved, creek ends and hairpin noses closed; `corner-check.ts` |
+| Handbrake default | The user's own commit 4f73780 (Firmer, 0.35 g, slider) merged in |
+
+V4 (car look), S6 (ships, jumps, terminals), E1 (endless, builder, six stages) and S7 are merged on `industry/works` (2026-12-26).
+
+After the merge:
+- Endless: a road boxed in by works may cross its own older line. It now meets it level (`overOlder`, `meetOlder` in `endless.ts`; `endless-cross.ts` counts).
+  Other endless roads hash the same as before (7 landscapes, 14 runs).
+- Endless stutter in deep works (213 frames over 25 ms on Rust Yards 7919, 16 km): the land ahead was built asking for the road at the car's height.
+  `EndlessView.update` now asks at none, as `advance` does: 0 such frames. Docklands 245489, 16 km: 12, the longest 56 ms.
+- Driven start to finish on the merge, no hits or resets: docks-ferry, docks-drydock, docks-containers, ironworks-quarry, Docklands 504 and 2516.
+- To do for the release: the 0.28.0 notes in `version.ts` do not mention the Japan landscapes, the car's new look or the handbrake.
+- Open: Docklands endless seed 26 x 7919 is boxed in so tightly that the road runs over an old terminal's ground (1 in about 40 runs). More tries do not help;
+  it needs a look ahead when a works is placed.
+- `works-variety`: two pairs of alike terminal starts, left as they are. `jump-check`: seed 24648, 2 tries stuck at 12 km/h.
 
 ## The generator
 

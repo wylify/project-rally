@@ -531,6 +531,9 @@ function gableRoof(k: Kit, x0: number, x1: number, z0: number, z1: number, y: nu
   }
 }
 
+/** How far the stones under a porch's posts reach down (m). */
+const FOOTING = 1.9;
+
 /** A curved porch roof (karahafu) over the door: bell-shaped to the street, on two posts. */
 function karahafu(k: Kit, u: number, zf: number, w: number, out: number, y: number, wood: number, tile: number, snow: Snow | null, r: () => number): void {
   const { gb: g } = k;
@@ -566,7 +569,8 @@ function karahafu(k: Kit, u: number, zf: number, w: number, out: number, y: numb
   for (const s of [-1, 1]) {
     g.box(u + s * (w / 2 - 0.28), y / 2, zf + out - 0.12, 0.17, y, 0.17, wood);
     g.surf = SURF.STONE;
-    g.box(u + s * (w / 2 - 0.28), 0.12, zf + out - 0.12, 0.34, 0.24, 0.34, 0x9a948a);
+    // (Down into the ground: before the house it may lie lower than its floor.)
+    g.box(u + s * (w / 2 - 0.28), 0.24 - FOOTING / 2, zf + out - 0.12, 0.34, FOOTING, 0.34, 0x9a948a);
     g.surf = SURF.TIMBER;
   }
 }

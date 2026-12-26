@@ -6,6 +6,7 @@ import { ARCH_TOP, CREEK_N, CREEK_STEP, POOL_EDGE, TUNNEL_WALL, channelHalf, cre
 import type { Ford, RoadLike, Span } from './features';
 import { onGround } from './ground';
 import { fbm, lerp, mulberry32, smoothstep } from './noise';
+import { passLamp } from './passLights';
 import { retroMaterial } from './retro';
 
 /** Collects flat-shaded coloured triangles. */
@@ -247,6 +248,8 @@ function tunnel(root: THREE.Object3D, stage: RoadLike, span: Span): void {
     for (const side of [-1, 1]) {
       const w = (stage.halfAt(i) + TUNNEL_WALL - 0.04) * side;
       lamps.quad(at(i, w, 3.15), at(i + 1, w, 3.15), at(i + 1, w, 3.45), at(i, w, 3.45), 0xffd890);
+      const [x, y, z] = at(i, w * 0.94, 3.3);
+      passLamp(x, y, z, 0xffd890, 2.6, 4);
     }
   }
   // The faces: from the vault out to the edge of the cutting.

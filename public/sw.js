@@ -23,7 +23,7 @@ const NESTED = new URL('./dev/', self.registration.scope).href;
 const PRECACHE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 // Build files the page loads from script rather than from index.html (the
-// audio worklet); the build script fills in the list.
+// audio worklet, the works planner); the build script fills in the list.
 const EXTRA = '__EXTRA_ASSETS__'.split(',').filter((u) => u.startsWith('./'));
 
 // Fetch past the HTTP cache, so a new build never precaches stale files.
