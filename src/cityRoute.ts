@@ -6,6 +6,7 @@
 import { layHighway, wayHalf, type Highway, type LaidHighway } from './highway';
 import { severityOf } from './roadgen';
 import type { PaceNote } from './stage';
+import type { HillWish } from './cityHill';
 import type { District, SiteWish } from './cityStreets';
 import { clamp, lerp, smoothstep } from './noise';
 
@@ -40,6 +41,8 @@ export interface CityRoute {
   walk: number;
   /** Ground kept beside the road for landmarks (cityStreets.ts). */
   sites?: SiteWish[];
+  /** A mountain over the city and a harbor before it, trams along the avenue (cityHill.ts). */
+  hill?: HillWish;
 }
 
 /** What laying a route gives: the centreline, 1 m apart, and what is where along it. */
@@ -116,8 +119,9 @@ export function layRoute(route: CityRoute): LaidRoute {
       // (A turn to the right lowers the heading.)
       for (const c of shape) curv.push((-Math.sign(s.turn) * angle * c) / sum);
       const dir = (s.turn > 0 ? 1 : -1) as -1 | 1;
-      const square = R < 24 && Math.abs(s.turn) >= 75;
-      notes.push({ index: from, dir, severity: square ? 1 : severityOf(R), length: n, ...(square ? { shape: 'square' as const } : {}), ...(n > 170 ? { long: true } : {}) });
+      const round = R < 24 && Math.abs(s.turn) >= 140;
+      const square = R < 24 && Math.abs(s.turn) >= 75 && !round;
+      notes.push({ index: from, dir, severity: square ? 1 : severityOf(R), length: n, ...(square ? { shape: 'square' as const } : round ? { shape: 'hairpin' as const } : {}), ...(n > 170 ? { long: true } : {}) });
       if (R < 24) corners.push({ a: from, b: from + n - 1, dir });
     } else for (let k = 0; k < (s.go ?? 0); k++) curv.push(0);
     const to = curv.length;

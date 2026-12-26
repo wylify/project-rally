@@ -9,6 +9,9 @@ import type { LaidRoute } from './cityRoute';
 import { Places, off } from './cityShape';
 import { fitWalls, layStreets, onStreet, toStreet, usualDistrict, type CityLot, type CitySite, type CitySquare, type CityStreet, type District, type SiteWish } from './cityStreets';
 import type { Elevated, RoadWalls } from './expressway';
+import type { Hill } from './cityHill';
+import { type HillDress, inView } from './cityPeak';
+import type { TramPlan } from './cityTram';
 import { clamp, lerp, stream } from './noise';
 
 export type { CityLot, CitySite, CitySquare, CityStreet, District, SiteWish };
@@ -54,6 +57,13 @@ export interface CityPlan {
   shown: ((x: number, z: number) => boolean) | null;
   /** What stands there (cityKit.ts). */
   kit: CityKit | null;
+  /** Building line left and right, where that is not the wall the car meets (trams run between). */
+  front?: [Float32Array, Float32Array] | null;
+  /** Mountain and harbor (cityHill.ts), and the trams (cityTram.ts). */
+  hill?: Hill | null;
+  trams?: TramPlan | null;
+  /** Forest, footbridges, people of a hill city (cityPeak.ts). */
+  dress?: HillDress | null;
   /** Usual pavement width (m), building line to road edge. */
   walk: number;
 }
@@ -76,11 +86,18 @@ const CITY_REACH = 230;
 /** Metres over the lowest street at which green begins, and at which all is green. */
 const GREEN: [number, number] = [9, 52];
 
-export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null, walls: RoadWalls, walk: number, y: number, ground: CityPlan['ground'], seed: number, city: City = 'tokyo', wishes: SiteWish[] = []): CityPlan {
+export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null, walls: RoadWalls, walk: number, y: number, ground: CityPlan['ground'], seed: number, city: City = 'tokyo', wishes: SiteWish[] = [], hill: Hill | null = null): CityPlan {
   const districts: District[] = [];
   for (let i = 0; i < road.length; i++) districts.push(laid.districts[i] ?? usualDistrict(city, road.hw[i]));
   const net = layStreets({ road, deck, walls, walk, districts, wishes, ground, seed });
-  const { streets, lots } = net;
+  // (No street runs on past a lookout at the road's end.)
+  const q = road.length - 1;
+  const streets = hill ? net.streets.filter((s) => Math.hypot(s.pts[0][0] - road.xs[q], s.pts[0][1] - road.zs[q]) > 12) : net.streets;
+  // (Nothing stands in the harbor.)
+  // (Nor before a lookout, or where the road ends high over the harbor.)
+  const open = hill ? [...net.sites.filter((v) => v.kind === 'view'), { x: road.xs[q], z: road.zs[q], y: road.ys[q], fx: -road.dxs[q], fz: -road.dzs[q], half: 26, deep: 6 }] : [];
+  const shut = (x: number, z: number) => open.some((v) => Math.hypot(x - v.x, z - v.z) < 170 && inView(v, x, z) && ground(x, z) + 9 > v.y);
+  const lots = hill ? net.lots.filter((l) => !l.pts.some((c) => shut(c.x, c.z)) && l.pts.every((c) => hill.out(c.x, c.z) < -7 && Math.hypot(c.x - hill.mark[0], c.z - hill.mark[1]) > 52)) : net.lots;
   let lowest = Infinity;
   for (let i = 0; i < road.length; i += 5) if (!deck?.on(i)) lowest = Math.min(lowest, road.ys[i]);
   const green = city === 'tokyo' ? () => 0 : (x: number, z: number) => clamp((ground(x, z) - lowest - GREEN[0]) / (GREEN[1] - GREEN[0]), 0, 1);
@@ -182,7 +199,7 @@ export function planCity(road: CityHost, laid: LaidRoute, deck: Elevated | null,
       if (k % 4 === 0 && clearOver(q.x, q.z, 1.4, 5.3) && wallGap(q.x, q.z) > 1 && !piers.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < o.r + 0.6)) lamps.push({ x: q.x, z: q.z, rot: way + (which * Math.PI) / 2 });
       else if (roll < 0.42 && s.half > 2.3 && clearOver(c.x, c.z, 2.3, 1.5) && wallGap(c.x, c.z) > 3 && !piers.some((o) => Math.hypot(o.x - c.x, o.z - c.z) < o.r + 2.6)) cars.push({ x: c.x, z: c.z, rot: way + (which > 0 ? Math.PI : 0), seed: cs });
     }
-  return { city, y, ground, flat, box: cityBox(road.xs, road.zs), streets, lots: clear, sites: net.sites, squares: net.squares, piers, lamps, cars, barriers, districts, sampleAt, green, shown: null, kit: null, walk };
+  return { city, y, ground, flat, box: cityBox(road.xs, road.zs), streets, lots: clear, sites: net.sites, squares: net.squares, piers, lamps, cars, barriers, districts, sampleAt, green, shown: null, kit: null, walk, front: null, hill, trams: null };
 }
 
 /** The world box the city round a road fills. */

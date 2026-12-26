@@ -276,7 +276,8 @@ export function layStreets(input: NetInput): Net {
   /** Metres out from the driven street's wall line. */
   const offWall = (x: number, z: number) => {
     const m = nearest(x, z, 40, on);
-    return m.i < 0 ? 1e3 : m.d - Math.max(walls.left[m.i], walls.right[m.i]);
+    // (The wall on its own side: a tram strip makes one side much wider.)
+    return m.i < 0 ? 1e3 : m.d - ((x - road.xs[m.i]) * -road.dzs[m.i] + (z - road.zs[m.i]) * road.dxs[m.i] < 0 ? walls.left : walls.right)[m.i];
   };
   /** Room under the deck at (x, z), or Infinity beside it. */
   const headroom = (x: number, z: number, pad: number): number => {

@@ -12,7 +12,7 @@
 import { BIOMES, ORIGINAL, TRIAL_BIOMES, newerBiome } from './biomes';
 import { TRIALS } from './channel';
 import { EXPRESSWAY_TEST } from './cityRoute';
-import { HARBOR_TEST, QUARTER_TEST } from './cityTrials';
+import { HARBOR_TEST, PEAK_TEST, QUARTER_TEST } from './cityTrials';
 import { familySpec, stageFullness } from './districts';
 import { buildSpec, decodeBuild } from './builder';
 import type { Biome, PaceShape, Season } from './biomes';
@@ -108,6 +108,7 @@ export const TRIAL_TRACKS: TrackSpec[] = [
   base({ id: 'trial-expressway', name: 'Expressway Test', biome: 'neonward', season: 'summer', seed: 3501, length: 5900, width: [4, 7.6], farms: 0, puddles: 0, ditch: 0, elevation: 0.2, route: EXPRESSWAY_TEST }),
   base({ id: 'trial-harbor', name: 'Harbor Streets Test', biome: 'harborheights', season: 'autumn', seed: 8522, length: 1390, width: [2.3, 6.2], farms: 0, puddles: 0, ditch: 0, elevation: 0.2, route: HARBOR_TEST }),
   base({ id: 'trial-quarter', name: 'Old Quarter Test', biome: 'neonward', season: 'autumn', seed: 4127, length: 1480, width: [2.3, 5.6], farms: 0, puddles: 0, ditch: 0, elevation: 0.2, route: QUARTER_TEST }),
+  base({ id: 'trial-peak', name: 'Hong Kong Test', biome: 'harborheights', season: 'summer', seed: 6140, length: 3700, width: [2.3, 5.8], farms: 0, puddles: 0, ditch: 0, elevation: 0.8, route: PEAK_TEST }),
   base({ id: 'trial-ferry', name: 'Great Ferry Test', biome: 'docks', season: 'summer', seed: 3062, length: 2600, twist: 0.4, elevation: 0.3, width: [3.4, 3.9], town: -1, farms: 0, puddles: 0.3, ditch: 0.3, coast: { side: 1, cliffs: 0.08 }, sites: 0.6, works: ['ship'], pace: 'core' }),
 ];
 

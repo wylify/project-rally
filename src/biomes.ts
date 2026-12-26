@@ -1517,6 +1517,8 @@ export const TRIAL_BIOMES: Biome[] = [
     mountains: 260,
     baseTemp: 23,
     tropical: true,
+    // (Shown only where a stage has a harbor: cityHill.ts.)
+    water: { color: 0x24505a, ice: false, level: 0 },
     climate: { precip: 1.6, fog: 1.3 },
   },
 ];

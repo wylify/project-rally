@@ -394,7 +394,13 @@ export function planKit(road: KitRoad, plan: CityPlan, seed: number, screens: Sc
     last = kind;
     const near = l.front || by < 45;
     const small = l.district === 'lanes' || l.district === 'old' ? 0.55 : 1;
+    const cap = plan.hill ? plan.hill.cap(l.x, l.z) - lv.y : Infinity;
     const tall = (k: Kind, q: number): number => {
+      const h = free(k, q);
+      const floor = k === 'tonglau' || k === 'mansion' ? 3 : k === 'slab' ? 2.9 : k === 'pencil' ? 3.3 : k === 'office' ? 3.7 : 3.8;
+      return h <= cap ? h : GROUND + floor * Math.max(3, Math.floor((cap - GROUND) / floor));
+    };
+    const free = (k: Kind, q: number): number => {
       switch (k) {
         case 'tonglau': return GROUND + 3 * (4 + Math.floor(q * 4.99));
         case 'pencil': return GROUND + 3.3 * (2 + Math.floor(q * 7.99 * small));
@@ -473,7 +479,9 @@ export function planKit(road: KitRoad, plan: CityPlan, seed: number, screens: Sc
   }
 
   // What nobody can see from the road is not there.
-  plan.shown = look(road, parts, on, plan.box, screens);
+  // (High on the mountain one looks far down over the city: now and then an eye there sees that far.)
+  const hill = plan.hill;
+  plan.shown = look(road, parts, on, plan.box, screens, hill ? (i) => (road.ys[i] - hill.y > 40 && (i - 4) % 32 === 0 ? 1000 : 340) : undefined);
   parts = parts.filter((p) => p.faces.some((f) => f.seen));
   for (const p of parts) for (const f of p.faces) if (!f.seen) f.under = Infinity;
   const solid = new Places<CityPart>();

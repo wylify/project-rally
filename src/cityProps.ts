@@ -34,7 +34,7 @@ function along(gb: GB, a: V3, b: V3, part: (l: number) => void): void {
 }
 
 export function drawClosure(k: Sink, stage: Stage, c: Closure): void {
-  const edge = c.side < 0 ? stage.walls!.left : stage.walls!.right;
+  const edge = stage.city?.front?.[c.side < 0 ? 0 : 1] ?? (c.side < 0 ? stage.walls!.left : stage.walls!.right);
   const g = k.gb;
   const deck = !!stage.express?.on((c.a + c.b) >> 1);
   const p = (i: number): V3 => {

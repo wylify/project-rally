@@ -701,7 +701,7 @@ function terrace(k: Sink, p: CityPart, r: () => number): void {
       const [u0, u1] = [-h + (2 * h * i) / n, -h + (2 * h * (i + 1)) / n];
       g.quadW(at(f, u0, p.lo - 0.4, 0), at(f, u1, p.lo - 0.4, 0), at(f, u1, top, 0), at(f, u0, top, 0), woods ? 0x8a8478 : 0x9c958a, woods ? 0.92 + 0.12 * r() : 1);
     }
-    band(k, f, -h, h, top - 0.1, top + 0.16, -0.4, 0.05, woods ? 0x9a9488 : 0xb4b0a6, SURF.CONCRETE);
+    band(k, f, -h, h, top - 0.1, top + 0.16, -0.4, woods ? 0.02 : 0.05, woods ? 0x9a9488 : 0xb4b0a6, SURF.CONCRETE);
     if (woods) continue;
     if (h > 0.6) {
       for (let u = -h + 0.2; u <= h - 0.15; u += 1.9) solid(k, f, u, 0.06, top + 0.1, top + 1.1, -0.2, -0.14, 0x4a6a5a, SURF.STEEL);

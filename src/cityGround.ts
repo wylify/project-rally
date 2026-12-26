@@ -102,7 +102,7 @@ export function addCityGround(root: THREE.Object3D, stage: Stage, glow: boolean)
   const at = (i: number, side: number, o: number): Pt => [stage.xs[i] - stage.dzs[i] * side * o, stage.zs[i] + stage.dxs[i] * side * o];
   const lifted = (i: number, j: number) => !!stage.decks?.parts.some((e) => j > e.a - 1 && i < e.b + 1);
   for (const side of [-1, 1]) {
-    const edge = side < 0 ? walls.left : walls.right;
+    const edge = plan.front?.[side < 0 ? 0 : 1] ?? (side < 0 ? walls.left : walls.right);
     for (let i = 0; i + 2 < stage.length; i += 2) {
       const j = i + 2;
       if (lifted(i, j)) continue;

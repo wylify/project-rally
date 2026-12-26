@@ -11,6 +11,8 @@ import { addCityGround } from './cityGround';
 import { Sheet, drawPart, drawScreen, drawSign, type Sink } from './cityHouses';
 import type { CityKit, SmallThing } from './cityKit';
 import { SMALL_KNOCK, drawClosure, drawLamp, drawPole, drawSmall } from './cityProps';
+import { addHill } from './cityPeak';
+import { addTramway } from './cityTram';
 import { drawGarden, drawOldHouse, drawSite, oldKit } from './cityOld';
 import { ROAD_LIFT, onGround } from './ground';
 import { HighwayDeck } from './highway';
@@ -48,19 +50,21 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
   const night = lit > 0.3;
   const wet = b.wet ?? 0;
   const { city } = kit;
-  /** Tokyo after dark (cityKit.ts `evening`); Hong Kong is bright enough as it is. */
+  /** Tokyo after dark (cityKit.ts `evening`); Hong Kong's own signs are enough. */
   const neon = night && city === 'tokyo';
+  // Both throw their colours back at walls and pavement.
+  const street = night;
   cityNight.value.set(lit * 1.25, 0.12 + (neon ? 0.42 : 0.34) * Math.min(1, lit * 1.2));
-  streetGlow.value.set(neon ? 0.5 * lit * lit : 0, plan.y, 14);
+  streetGlow.value.set(neon ? 0.5 * lit * lit : night ? HK_GLOW * lit * lit : 0, plan.y, 14);
   selfLit.value = night ? 0.45 + 0.5 * lit : 0.12;
   glowMesh(b); // (leaves none over from somewhere else)
 
-  addCityGround(root, stage, neon);
+  addCityGround(root, stage, street);
 
   const { map, glow } = facadeAtlas();
-  const wallMat = retroMaterial({ atlas: map, city: glow, texGain: 1.6, street: neon });
+  const wallMat = retroMaterial({ atlas: map, city: glow, texGain: 1.6, street });
   const artMat = retroMaterial({ map: artSheet(city), texGain: 1, self: selfLit, selfTop: !night ? 0 : lit * (neon ? 0.5 : 0.72) });
-  const solidMat = retroMaterial({ atlas: surfaceAtlas(), street: neon });
+  const solidMat = retroMaterial({ atlas: surfaceAtlas(), street });
   const groundY = plan.ground;
   const chunks = new Map<string, Chunk>();
   const chunk = (x: number, z: number, size: number): Chunk => {
@@ -83,7 +87,7 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
       else if (p.kind === 'garden') drawGarden(oldKit(c.gb, c.win, stage, b, night), p, plan.sampleAt(p.x, p.z));
       else drawPart(k, p);
     });
-  for (const s of plan.sites) into(s.x, s.z, CHUNK, (c) => drawSite(oldKit(c.gb, c.win, stage, b, night), s));
+  for (const s of plan.sites) if (s.kind !== 'view') into(s.x, s.z, CHUNK, (c) => drawSite(oldKit(c.gb, c.win, stage, b, night), s));
   for (const s of kit.signs) into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, s.over ? stage.ys[s.i] + ROAD_LIFT : null));
   if (neon) {
     for (const s of kit.evening.signs) into(s.wx, s.wz, CHUNK, (_c, k) => drawSign(k, s, null));
@@ -91,7 +95,14 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
   }
   for (const c of kit.closures) into(c.x, c.z, CHUNK, (_c, k) => drawClosure(k, stage, c));
   for (const v of kit.vehicles) into(v.x, v.z, CHUNK, (c) => drawVehicle(c.gb, c.win, night, city, v));
-  for (const l of kit.lamps) into(l.x, l.z, CHUNK, (c, k) => drawLamp(k, c.win, l, night, groundY));
+  // (On a hillside road a pool lies in the road's plane: the land beside it falls away.)
+  const plane = (x: number, z: number) => {
+    const i = plan.hill ? stage.nearestIndex(x, z) : -1;
+    if (i < 3 || i > stage.length - 4 || plan.districts[i] !== 'upper' || stage.distanceToRoad(x, z) > 9) return groundY;
+    const up = (stage.ys[i + 3] - stage.ys[i - 3]) / 6;
+    return (px: number, pz: number) => stage.ys[i] + ((px - stage.xs[i]) * stage.dxs[i] + (pz - stage.zs[i]) * stage.dzs[i]) * up;
+  };
+  for (const l of kit.lamps) into(l.x, l.z, CHUNK, (c, k) => drawLamp(k, c.win, l, night, plane(l.x, l.z)));
   for (const l of plan.lamps) into(l.x, l.z, CHUNK, (c, k) => drawLamp(k, c.win, { x: l.x, y: groundY(l.x, l.z), z: l.z, dx: Math.sin(l.rot), dz: Math.cos(l.rot), arm: 1.2, h: 5.2, wall: false }, night, groundY));
   kit.poles.forEach((p, i) => into(p.x, p.z, CHUNK, (_c, k) => drawPole(k, kit, i)));
   kit.small.forEach((t, i) =>
@@ -138,9 +149,16 @@ export function addCity(root: THREE.Object3D, stage: Stage): void {
   }
   const ends = q.mesh(retroMaterial());
   if (ends) root.add(ends);
+  addTramway(root, stage, night);
+  addHill(root, stage, lit);
+  const own = glowMesh(b);
+  if (own) root.add(own);
   addDeck(root, stage, lit);
   if (stage.express instanceof HighwayDeck) addHighway(root, stage, stage.express, lit, { walls: wallMat, art: artMat, solid: solidMat, bright: lampsInto });
 }
+
+/** Street light thrown back in Hong Kong, before cityLife moves it up the hill with the car (cityLife.ts). */
+export const HK_GLOW = 0.42;
 
 /** How much signs and shop windows shine by themselves. */
 const selfLit = { value: 0 };

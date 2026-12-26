@@ -31,8 +31,8 @@ interface Road {
   length: number;
 }
 
-/** Marks what is seen (`seen`, `under`, `roof` of the parts); returns where ground shows. */
-export function look(road: Road, parts: CityPart[], up: (i: number) => boolean, box: [number, number, number, number], screens: Screen[] = []): (x: number, z: number) => boolean {
+/** Marks what is seen (`seen`, `under`, `roof` of the parts); returns where ground shows. `farAt`: how far each sample looks. */
+export function look(road: Road, parts: CityPart[], up: (i: number) => boolean, box: [number, number, number, number], screens: Screen[] = [], farAt?: (i: number) => number): (x: number, z: number) => boolean {
   interface Side {
     x: number;
     z: number;
@@ -66,11 +66,12 @@ export function look(road: Road, parts: CityPart[], up: (i: number) => boolean, 
   const rz = new Float64Array(RAYS);
   for (let r = 0; r < RAYS; r++) [rx[r], rz[r]] = [Math.sin((r / RAYS) * Math.PI * 2), Math.cos((r / RAYS) * Math.PI * 2)];
   const rays: { d: number; s: Side }[][] = Array.from({ length: RAYS }, () => []);
-  const R = Math.ceil(FAR / S);
   for (let i = 4, k = 0; i < road.length - 2; i += up(i) ? 12 : 8, k++) {
     const o = (k % 2 ? 0.6 : -0.6) * road.hw[i];
     const [ex, ey, ez] = [road.xs[i] - road.dzs[i] * o, road.ys[i] + EYE, road.zs[i] + road.dxs[i] * o];
     for (const l of rays) l.length = 0;
+    const FROM = farAt?.(i) ?? FAR;
+    const R = Math.ceil(FROM / S);
     const [ca, cb] = [Math.floor(ex / S), Math.floor(ez / S)];
     for (let a = -R; a <= R; a++)
       for (let b = -R; b <= R; b++)
@@ -78,7 +79,7 @@ export function look(road: Road, parts: CityPart[], up: (i: number) => boolean, 
           const s = sides[q];
           const [dx, dz] = [s.x - ex, s.z - ez];
           const away = dx * s.nx + dz * s.nz;
-          if (away >= -0.01 || dx * dx + dz * dz > FAR * FAR) continue;
+          if (away >= -0.01 || dx * dx + dz * dz > FROM * FROM) continue;
           const a0 = Math.atan2(dx + s.nz * s.half, dz - s.nx * s.half);
           const a1 = Math.atan2(dx - s.nz * s.half, dz + s.nx * s.half);
           let by = a1 - a0;
