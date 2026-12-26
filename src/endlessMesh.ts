@@ -1568,6 +1568,18 @@ export class EndlessView {
   /** Does streaming work until `deadline` (performance.now() ms). Returns
    *  true when everything wanted around the car is built. */
   update(progress: number, carX: number, carZ: number, camX: number, camZ: number, deadline: number): boolean {
+    // (As in `advance`: what is built asks at no height in particular. At the car's, deep in a works, each question also takes far longer.)
+    const tr = this.track;
+    const { level } = tr;
+    tr.level = NaN;
+    try {
+      return this.build(progress, carX, carZ, camX, camZ, deadline);
+    } finally {
+      tr.level = level;
+    }
+  }
+
+  private build(progress: number, carX: number, carZ: number, camX: number, camZ: number, deadline: number): boolean {
     const tr = this.track;
     let done = tr.advance(progress, this.ahead, deadline);
     // An onsen valley's hills have risen further on (told once a stretch of them stands).

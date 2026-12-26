@@ -120,10 +120,21 @@ hairline floor faults). They run side by side; E1 lays out its harbor stages las
 | Lamp posts in onsen towns do not fall | Done: `gaslamp` in `looseProps.ts`; no collider any more |
 | Entrance columns in mid air | Done: porch posts stand on stones that reach 1.7 m into the ground (`karahafu` in `onsenHouses.ts`, bath house in `nipponHouses.ts`) |
 | Snow piles low poly and ugly | Done: `heap` in `nipponStreet.ts`, soft shading (`GB.softW`); banks by the open road lay across the verge, now along it. `n2-snow-banks.jpg` |
-| Roads do not join well at some sharp corners | S7, with the street session: ground through the paving in hairpin noses and sharp mouths |
+| Roads do not join well at some sharp corners | Done (S7): the wedge between a road on a bend and the lane leaving it is paved, creek ends and hairpin noses closed; `corner-check.ts` |
 | Handbrake default | The user's own commit 4f73780 (Firmer, 0.35 g, slider) merged in |
 
-V4 (car look) is merged on `industry/works`.
+V4 (car look), S6 (ships, jumps, terminals), E1 (endless, builder, six stages) and S7 are merged on `industry/works` (2026-12-26).
+
+After the merge:
+- Endless: a road boxed in by works may cross its own older line. It now meets it level (`overOlder`, `meetOlder` in `endless.ts`; `endless-cross.ts` counts).
+  Other endless roads hash the same as before (7 landscapes, 14 runs).
+- Endless stutter in deep works (213 frames over 25 ms on Rust Yards 7919, 16 km): the land ahead was built asking for the road at the car's height.
+  `EndlessView.update` now asks at none, as `advance` does: 0 such frames. Docklands 245489, 16 km: 12, the longest 56 ms.
+- Driven start to finish on the merge, no hits or resets: docks-ferry, docks-drydock, docks-containers, ironworks-quarry, Docklands 504 and 2516.
+- To do for the release: the 0.28.0 notes in `version.ts` do not mention the Japan landscapes, the car's new look or the handbrake.
+- Open: Docklands endless seed 26 x 7919 is boxed in so tightly that the road runs over an old terminal's ground (1 in about 40 runs). More tries do not help;
+  it needs a look ahead when a works is placed.
+- `works-variety`: two pairs of alike terminal starts, left as they are. `jump-check`: seed 24648, 2 tries stuck at 12 km/h.
 
 ## The generator
 

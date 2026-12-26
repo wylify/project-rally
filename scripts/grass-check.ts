@@ -219,3 +219,4 @@ for (const raw of specs) {
   }
 }
 console.log(`SUM ${JSON.stringify(total)}`);
+Deno.exit(0); // (The works' planner may keep a worker open.)
