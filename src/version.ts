@@ -26,6 +26,7 @@ export const CHANGELOG: Release[] = [
       'Six new ready-made stages from 2.8 to 6.5 km: Slag Sprint, Deep Quarry, Powerhouse Night, Dry Dock Dash, Container Alley and The Last Ferry, together in the six-round Iron & Harbor Cup.',
       'Endless roads run through works too, one after another. In the rally builder, choose how much of the road goes through works and which kind, for a stage or an endless road.',
       'In the builder, typing just a number as the seed now keeps the choices you have made.',
+      'On a phone or tablet, type or paste a seed or a code with ENTER CODE or the SEED row.',
     ],
   },
   {

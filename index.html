@@ -51,6 +51,10 @@
       .stage-name { font-size: 14px; opacity: 0.9; }
       .stage-name .cond { font-size: 11px; opacity: 0.85; color: #cfe3ff; }
       .progress { max-width: 100%; width: 180px; height: 8px; border: 2px solid #fff; margin-top: 6px; margin-left: auto; box-shadow: var(--shadow); position: relative; }
+      /* Full screen while driving. With touch controls it sits with CAM, reset and pause instead. */
+      .hudfs { pointer-events: auto; margin-top: 10px; width: 44px; height: 36px; padding: 0; font: inherit; font-size: 20px; font-weight: 900; color: rgba(255,255,255,0.8); text-shadow: var(--shadow); background: rgba(10, 14, 24, 0.35); border: 2px solid rgba(255,255,255,0.45); cursor: pointer; touch-action: manipulation; }
+      .hudfs:hover, .hudfs.on { border-color: var(--accent); color: var(--accent); }
+      body.touch .hudfs { display: none; }
       .progress > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
       .progress > b { position: absolute; top: -4px; width: 4px; height: 12px; background: #8ad; }
       .speed { font-size: 52px; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -140,9 +144,20 @@
       .bcode { display: flex; flex-direction: column; align-items: center; margin: 4px 0 8px; padding: 6px 8px; border: 2px dashed rgba(255, 210, 58, 0.6); background: rgba(255, 210, 58, 0.06); }
       .bcode span { font-size: clamp(16px, 3vmin, 22px); font-weight: 800; letter-spacing: 1px; color: var(--accent); overflow-wrap: anywhere; text-align: center; user-select: all; }
       .bcode small { font-size: 11px; opacity: 0.7; text-align: center; }
-      .bcodebtns { display: flex; gap: 8px; margin-top: 6px; }
+      .bcodebtns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
       .bcodebtns button { font: inherit; font-size: 12px; font-weight: 800; color: var(--accent); background: rgba(255, 210, 58, 0.08); border: 2px solid rgba(255, 210, 58, 0.6); padding: 5px 12px; cursor: pointer; touch-action: manipulation; }
       .bcodebtns button:hover { background: rgba(255, 210, 58, 0.2); }
+      /* Typing or pasting a seed (src/codeEntry.ts): near the top, clear of a phone's keyboard. */
+      .codeentry { width: min(420px, calc(100% - 24px)); margin: max(12px, var(--safe-t)) auto auto; padding: 14px; color: var(--ink); background: rgb(10, 14, 24); border: 3px solid #fff; box-shadow: 6px 6px 0 #000; font-weight: 800; }
+      .codeentry::backdrop { background: rgba(0, 0, 0, 0.6); }
+      .codeentry label { display: block; font-size: 13px; margin-bottom: 8px; }
+      /* 16px or more, or iOS zooms in on it; selectable and with its paste menu, unlike the rest of the page. */
+      .codeentry input { box-sizing: border-box; width: 100%; font: inherit; font-size: 18px; color: var(--accent); background: rgba(255, 255, 255, 0.08); border: 2px solid rgba(255, 210, 58, 0.6); border-radius: 0; padding: 10px; user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+      .codeentry .codenote { margin: 6px 0 0; font-size: 11px; opacity: 0.75; }
+      .codeentry .codenote:empty { display: none; }
+      .codeentry div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+      .codeentry button { font: inherit; font-size: 13px; color: var(--accent); background: rgba(255, 210, 58, 0.08); border: 2px solid rgba(255, 210, 58, 0.6); padding: 10px 14px; cursor: pointer; touch-action: manipulation; }
+      .codeentry button[data-do=paste] { margin-right: auto; }
       .blist { min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
       .blist .item { font-size: clamp(13px, 2.4vmin, 16px); padding-top: clamp(3px, 0.9vmin, 7px); padding-bottom: clamp(3px, 0.9vmin, 7px); margin: 1px 0; }
       .menuhint { margin: 8px 0 0; min-height: 1.3em; font-size: 12px; opacity: 0.75; }
@@ -257,6 +272,8 @@
       #touch.tilt .t-pedals { width: 240px; }
       #touch .t-top { position: absolute; top: calc(64px + var(--safe-t)); left: var(--safe-mid); transform: translateX(-50%); display: flex; gap: 10px; }
       #touch .t-small { width: 52px; height: 40px; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 14px; color: rgba(255,255,255,0.8); background: rgba(10, 14, 24, 0.25); border: 2px solid rgba(255,255,255,0.35); text-shadow: var(--shadow); touch-action: none; }
+      #touch button.t-small { padding: 0; font-family: inherit; font-size: 20px; }
+      #touch .t-small.on { border-color: var(--accent); color: var(--accent); }
       /* HUD moves out of the way of the pedals in touch mode */
       body.touch .hud .br { bottom: auto; top: 70px; right: 22px; }
       body.touch .hud .br .speed { font-size: 36px; }
@@ -396,6 +413,7 @@
       <div class="tr">
         <div class="stage-name" id="stageName"></div>
         <div class="progress" id="progress"><i></i></div>
+        <button type="button" class="drivefs hudfs hidden" tabindex="-1">⛶</button>
       </div>
       <canvas class="minimap" id="minimap"></canvas>
       <div class="bl" id="noteBox" data-pos="bottom-left"><div class="note" id="note"></div></div>
@@ -463,7 +481,7 @@
         <div class="bgrid">
           <aside class="bside">
             <div class="pbox"><canvas class="preview"></canvas></div>
-            <div class="bcode"><span id="builderCode"></span><small id="builderCodeNote"></small><div class="bcodebtns"><button type="button" id="builderCopy">COPY CODE</button><button type="button" id="builderSave">SAVE</button></div></div>
+            <div class="bcode"><span id="builderCode"></span><small id="builderCodeNote"></small><div class="bcodebtns"><button type="button" id="builderEnter">ENTER CODE</button><button type="button" id="builderCopy">COPY CODE</button><button type="button" id="builderSave">SAVE</button></div></div>
             <div class="results bsum" id="builderSum"></div>
             <div class="results rating"></div>
           </aside>

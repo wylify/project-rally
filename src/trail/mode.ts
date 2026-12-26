@@ -22,6 +22,7 @@ import type { CarModel } from '../cars/model';
 import { Wreck } from '../cars/wreck';
 import type { BestRun } from '../ghost';
 import { settings, saveSettings } from '../settings';
+import { askCode } from '../codeEntry';
 import { BUGGY_LAYOUT, BuggyModel, buggyLivery } from './buggy';
 import { BuggyWreck } from './buggyGlass';
 import { TRAIL_BIOMES, TRAIL_ERA, trailBiomeById } from './biomes';
@@ -844,8 +845,8 @@ export function openTrailBuilder<Item>(h: TrailMenuHost<Item>, sel: number | str
     items.push(
       h.item('START', () => h.start(builderSpec(), () => openTrailBuilder(h, 'START')), trailSub(spec, h.fmt)),
       modeRow,
-      h.stepper('SEED', String(settings.trailSeed), (d) => set(() => (settings.trailSeed = (settings.trailSeed + d + 2 ** 31) % 2 ** 31), 'SEED'), () => {
-        const v = prompt('Seed (or a TRAIL- share code):', String(settings.trailSeed));
+      h.stepper('SEED', String(settings.trailSeed), (d) => set(() => (settings.trailSeed = (settings.trailSeed + d + 2 ** 31) % 2 ** 31), 'SEED'), async () => {
+        const v = await askCode('Seed or a TRAIL- share code', String(settings.trailSeed));
         if (v === null) return;
         const c = parseTrailCode(v);
         if (c) applyTrailCode(c);
@@ -857,7 +858,7 @@ export function openTrailBuilder<Item>(h: TrailMenuHost<Item>, sel: number | str
         }
         saveSettings();
         reopen('SEED');
-      }, 'press to type a seed or a code'),
+      }, 'press to type or paste a seed or a code'),
       h.item('RANDOM SEED', () => set(() => (settings.trailSeed = (Math.random() * 2 ** 31) | 0), 'RANDOM SEED'), 'keeps your choices'),
       h.item('RESET ALL', () => set(() => {
         settings.trailOpts = '';

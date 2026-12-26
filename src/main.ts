@@ -86,6 +86,7 @@ import { initBackGuard, warnBeforeLeaving } from './back';
 import { isSaved, loadSaved, removeEntry, renameEntry, saveEntry } from './library';
 import { ERA_CODE, MAX_KM, PARAMS, buildSpec, choicesOf, decodeBuild, encodeBuild, findSeed, parseShareCode, randomBuild, shareCode, trimBuild, withEra, worksCode, worksWishOf } from './builder';
 import type { Build, Param } from './builder';
+import { askCode } from './codeEntry';
 import type { Saved, SavedRoute } from './library';
 import { TIRES, TIRE_SPECS, rateTires, recommendTire } from './tires';
 import { MenuBackdrop, PARK_Y } from './menuScene';
@@ -949,8 +950,12 @@ function fullscreenLabel(): string {
   return 'OFF';
 }
 
+/** Set while the player leaves full screen with a button: that is no reason to pause. */
+let leavingFullscreen = false;
+
 function toggleFullscreen(): void {
   if (inFullscreen()) {
+    leavingFullscreen = true;
     settings.fullscreen = 'off';
     saveSettings();
     exitFullscreen();
@@ -985,6 +990,38 @@ function orientationLabel(): string {
   if (isIOS() || !o?.lock) return `${name} · this device turns freely, hold it ${pref === 'landscape' ? 'sideways' : 'upright'}`;
   if (!inFullscreen() && !installedApp()) return `${name} · held in full screen`;
   return `${name} · this browser won't hold it`;
+}
+
+/** FULL SCREEN at a menu panel's top right, opposite BACK; left out where
+ *  there is nothing to switch (Settings says why). */
+function placeFullscreenButton(list: HTMLElement): void {
+  const panel = list.closest('.panel');
+  panel?.querySelector('.fsbtn')?.remove();
+  if (!panel || !canFullscreen() || shownFullscreen()) return;
+  const fs = document.createElement('button');
+  fs.type = 'button';
+  fs.className = 'fsbtn';
+  fs.textContent = inFullscreen() ? 'EXIT FULL SCREEN' : '⛶ FULL SCREEN';
+  fs.onclick = () => toggleFullscreen();
+  panel.prepend(fs);
+}
+
+/** The ⛶ buttons on the driving screen: in the HUD, and among the touch buttons. */
+const driveFsButtons = [...document.querySelectorAll<HTMLButtonElement>('.drivefs')];
+for (const b of driveFsButtons) {
+  // Never focused: Space and Enter belong to the car.
+  b.onpointerdown = (e) => e.preventDefault();
+  // On the click itself: browsers grant full screen only from the tap.
+  b.onclick = () => toggleFullscreen();
+}
+function syncDriveFsButtons(): void {
+  const offered = canFullscreen() && !shownFullscreen();
+  for (const b of driveFsButtons) {
+    b.classList.toggle('hidden', !offered);
+    b.classList.toggle('on', inFullscreen());
+    b.setAttribute('aria-label', inFullscreen() ? 'Exit full screen' : 'Full screen');
+    b.title = b.getAttribute('aria-label')!;
+  }
 }
 
 /** Menus that show the full screen state are drawn again when it changes. */
@@ -1349,19 +1386,7 @@ function openMainMenu(sel: number | string = 0): void {
   showOverlay('menu');
   updateHelp();
   showCapWarning();
-  // FULL SCREEN is a button at the panel's top right, opposite BACK; left out
-  // where there is nothing to switch (Settings says why).
-  const mainPanel = $('stageList').closest('.panel');
-  mainPanel?.querySelector('.fsbtn')?.remove();
-  if (mainPanel && canFullscreen() && !shownFullscreen()) {
-    const fs = document.createElement('button');
-    fs.type = 'button';
-    fs.className = 'fsbtn';
-    fs.textContent = inFullscreen() ? 'EXIT FULL SCREEN' : '⛶ FULL SCREEN';
-    fs.setAttribute('aria-label', inFullscreen() ? 'Exit full screen' : 'Full screen');
-    fs.onclick = () => toggleFullscreen();
-    mainPanel.prepend(fs);
-  }
+  placeFullscreenButton($('stageList'));
   const isTrail = settings.menuMode === 'trail';
   const modeRow: MenuItem = {
     label: 'GAME',
@@ -1941,6 +1966,18 @@ function renderBuilder(sel: number | string = 0): void {
     renderEndlessBuilder(sel, modeItem, paramItem, reopen);
     return;
   }
+  const typeCode = async () => {
+    const v = await askCode('Seed or stage code (e.g. 1234 or 1234+L65J4)', code);
+    // (Cancelled, or the builder was left while the box was open.)
+    if (v === null || $('builder').classList.contains('hidden')) return;
+    if (enterCode(v, true)) return reopen('START');
+    // (A TRAIL- code: the game switches to TRAIL and opens it there.)
+    if (!trail.parseTrailCode(v)) return toast('Not a seed or a stage code');
+    switchMenuMode('trail');
+    trail.openTrailCode(trailHost, v);
+    toast('A trail code: switched to TRAIL');
+  };
+  $('builderEnter').onclick = () => void typeCode();
   const items: MenuItem[] = [
     { label: 'START', sub: `${forecast(seasoned(spec))}${bst ? ` · best ${fmt(bst.time)}` : ''}`, hint: 'drive this stage', action: () => startStage(spec, undefined, () => openBuilder('START')) },
     modeItem,
@@ -1954,16 +1991,9 @@ function renderBuilder(sel: number | string = 0): void {
         setChoices(b, 'NEW STAGE', true);
       }),
     },
-    { label: 'SEED', sub: String(seed), hint: '◀ ▶ step through seeds · press to type a seed or a code', step: seedStep, action: () => {
-      if (padMode()) return toast('◀ ▶ steps through seeds · typing a code needs a keyboard');
-      const v = prompt('Seed or stage code (e.g. 1234 or 1234+L65J4):', code);
-      if (v === null) return;
-      if (enterCode(v, true)) return reopen('START');
-      // (A TRAIL- code: the game switches to TRAIL and opens it there.)
-      if (!trail.parseTrailCode(v)) return toast('Not a seed or a stage code');
-      switchMenuMode('trail');
-      trail.openTrailCode(trailHost, v);
-      toast('A trail code: switched to TRAIL');
+    { label: 'SEED', sub: String(seed), hint: '◀ ▶ step through seeds · press to type or paste a seed or a code', step: seedStep, action: () => {
+      if (padMode()) return toast('◀ ▶ steps through seeds · typing a code needs a keyboard or the screen');
+      void typeCode();
     } },
     {
       label: 'SURPRISE ME',
@@ -2672,6 +2702,7 @@ function openPause(): void {
   if (endless && !Number.isFinite(endless.track.finishIndex) && pausedFrom === 'running') items.push({ label: 'END RUN', sub: 'see your distance', action: () => finishRun() });
   items.push({ label: 'SETTINGS', action: () => openSettings(openPause) }, { label: 'QUIT TO MENU', action: () => (endless?.trail ? trailBack() : endless ? openBuilder() : champRun ? openChampMenu(champRun.champ) : openMainMenu()) });
   setMenu($('pauseList'), items);
+  placeFullscreenButton($('pauseList'));
 }
 
 let pausedFrom: State = 'running';
@@ -4462,8 +4493,12 @@ onInstallChange(() => {
 void applyOrientation(settings.orientation);
 onFullscreenChange((active) => {
   if (active) void applyOrientation(settings.orientation).then(redrawFullscreenRow);
+  const chosen = leavingFullscreen;
+  leavingFullscreen = false;
+  syncDriveFsButtons();
+  if (state === 'paused') placeFullscreenButton($('pauseList'));
   // Dropped out mid-run (Esc, back gesture, swipe): pause, don't drive on.
-  if (!active && !shownFullscreen() && (state === 'running' || state === 'countdown')) {
+  if (!active && !chosen && !shownFullscreen() && (state === 'running' || state === 'countdown')) {
     input.consume('Escape'); // the same press must not resume
     pausedFrom = state;
     openPause();
