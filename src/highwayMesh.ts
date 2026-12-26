@@ -23,7 +23,7 @@ import { GB } from './structures';
 type V = [number, number, number];
 
 /** Length of a stretch drawn as one mesh (m of the axis). */
-const STRETCH = 240;
+const STRETCH = 400;
 /** Heights over the road: the concrete foot of a sound barrier, its top, how far that leans in; a parapet with a view; the barrier in the middle; one across closed lanes. */
 const FOOT = 0.9;
 const WALL = 4.2;
@@ -483,7 +483,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
       }
       if (seen) glowPiece([spot(s - 9, 0.3), spot(s + 9, 0.3), spot(s + 9, 7), spot(s - 9, 7)], [[-1, -0.6], [1, -0.6], [1, 1], [-1, 1]], 0xffb866, 0.42);
       if (seen && wet > 0.15) streak(...spot(s, 2.6), 0.6, 16, 0xffbe70, 0.6 * wet);
-      if (cards > 260) shine(), (cards = 0);
+      if (cards > 640) shine(), (cards = 0);
     }
   // A loop's ramp has lamps of its own, on the outside of its bend.
   for (let k = 0, next = 0; k < L.marks.length; k++) {
@@ -532,7 +532,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
     }
     const turn = Math.abs(ax.heads[Math.min(ax.n - 1, s + 12)] - ax.heads[s]);
     s += turn > 0.03 ? 10 : 20;
-    if (n % 60 === 59) shine();
+    if (n % 160 === 159) shine();
   }
   shine();
   // Plates against dazzle along the middle barrier.
@@ -571,7 +571,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
   if (!sides) return;
 
   // ------------------------------------------------------------------ the city beside it
-  const CHUNK = 340;
+  const CHUNK = 600;
   const chunks = new Map<string, { sink: Sink; list: (() => void)[] }>();
   const into = (x: number, z: number, draw: (k: Sink) => void) => {
     const key = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
