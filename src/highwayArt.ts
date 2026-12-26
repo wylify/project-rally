@@ -60,8 +60,8 @@ export function roadSheet(): THREE.Texture {
         g.fillStyle = q;
         g.fillRect(x + w * (u - 0.14), 0, w * 0.28, H);
       }
-    specks(k, n, 'rgba(24,24,28,0.4)', 'rgba(150,150,158,0.26)');
-    g.fillStyle = 'rgba(16,16,18,0.75)';
+    specks(k, n, 'rgba(24,24,28,0.26)', 'rgba(150,150,158,0.16)');
+    g.fillStyle = 'rgba(16,16,18,0.5)';
     g.fillRect(x, 0, w, 3);
     g.fillStyle = 'rgba(150,152,156,0.5)';
     g.fillRect(x, 3, w, 2);
@@ -233,6 +233,64 @@ export function signSheet(): THREE.Texture {
   at(SIGN.WORKS, warn, ink, () => (arrow([[30, 96], [84, 66]], 14), text('工事中', 172, 46, 40, 'center', 150), text('RAMP AHEAD', 172, 90, 24, 'center', 150)));
   PLACES.forEach(([a, b], i) => at(SIGN.GUIDE + i, '#1d6b46', '#f0f2ec', () => (text(a, 142, 44, 34, 'center', 190), text(b, 142, 88, 26, 'center', 190), arrow([[28, 108], [28, 44]], 11))));
   return (boards = toTexture(c, false));
+}
+
+// ------------------------------------------------------------------ the city's floor
+/** The floor's picture covers this many metres each way. */
+export const FLOOR = 240;
+const floors = new Map<boolean, THREE.Texture>();
+/** Blocks of low roofs between streets, from above: all there is below an expressway with no streets of its own. */
+export function floorSheet(night: boolean): THREE.Texture {
+  const had = floors.get(night);
+  if (had) return had;
+  const S = 512;
+  const [c, g] = makeCanvas(S, S);
+  const r = mulberry32(431);
+  g.fillStyle = night ? '#15161b' : '#63656a';
+  g.fillRect(0, 0, S, S);
+  const cut = (from: number, to: number, least: number, most: number, gap: number): [number, number][] => {
+    const out: [number, number][] = [];
+    for (let a = from; a < to - least / 2; ) {
+      const w = Math.min(to - a, least + Math.floor(r() * (most - least)));
+      out.push([a, to - a - w < least ? to : a + w]);
+      a = out[out.length - 1][1] + gap;
+    }
+    return out;
+  };
+  const roofs = night ? ['#1b1c22', '#202127', '#191b22', '#23221f'] : ['#8d8b86', '#9b9790', '#7b7f83', '#a69c8c', '#86796e', '#757c78', '#b0aca4'];
+  for (const [z0, z1] of cut(4, S - 4, 44, 78, 11))
+    for (const [x0, x1] of cut(4, S - 4, 50, 96, 9)) {
+      if (r() < 0.07) {
+        // A small park.
+        g.fillStyle = night ? '#121a14' : '#5a6e48';
+        g.fillRect(x0, z0, x1 - x0, z1 - z0);
+        for (let i = 0; i < 40; i++) (g.fillStyle = night ? '#172019' : r() < 0.5 ? '#4a6038' : '#6c8050'), g.fillRect(x0 + r() * (x1 - x0 - 6), z0 + r() * (z1 - z0 - 6), 6, 6);
+        continue;
+      }
+      for (const [a, e] of cut(z0, z1, 15, 26, 1))
+        for (const [i, o] of cut(x0, x1, 10, 24, 1)) {
+          g.fillStyle = night ? '#0e0f13' : '#4c4e52';
+          g.fillRect(i, a, o - i, e - a);
+          g.fillStyle = roofs[Math.floor(r() * roofs.length)];
+          g.fillRect(i, a, o - i - 2, e - a - 2);
+          g.fillStyle = night ? '#2a2b31' : 'rgba(225,225,220,0.5)';
+          if (r() < 0.7) g.fillRect(i + 2 + r() * 4, a + 2 + r() * 5, 4, 3);
+          if (night && r() < 0.4) (g.fillStyle = r() < 0.7 ? '#e0a850' : '#b8c8e8'), g.fillRect(i + r() * (o - i - 4), e - 3, 3, 2);
+        }
+    }
+  if (night)
+    for (let i = 0; i < 300; i++) {
+      // Street lamps, on whatever is still street.
+      const [x, y] = [Math.floor(r() * S), Math.floor(r() * S)];
+      if (g.getImageData(x, y, 1, 1).data[2] !== 0x1b) continue;
+      g.fillStyle = 'rgba(255,170,80,0.35)';
+      g.fillRect(x - 3, y - 3, 7, 7);
+      g.fillStyle = '#ffcf90';
+      g.fillRect(x - 1, y - 1, 2, 2);
+    }
+  const t = toTexture(c, true);
+  floors.set(night, t);
+  return t;
 }
 
 // ------------------------------------------------------------------ skyline

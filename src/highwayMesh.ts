@@ -10,7 +10,7 @@ import { drawVehicle } from './cityCars';
 import { Sheet, drawPart, drawScreen, type Sink } from './cityHouses';
 import { GIRDER } from './cityDeck';
 import { EDGE, HighwayDeck, LANE, NOSE, RAMP_HALF, ROOF, SIGN, SIGN_LOW, headAt, spurLine, toWorld, wayAt, type Dir, type Side } from './highway';
-import { PERIOD, column, roadSheet, signRect, signSheet, skylineSheet, type Column } from './highwayArt';
+import { FLOOR, PERIOD, column, floorSheet, roadSheet, signRect, signSheet, skylineSheet, type Column } from './highwayArt';
 import { clamp, lerp } from './noise';
 import { ROAD_LIFT } from './ground';
 import { Fuji, snowLineFor } from './nipponFuji';
@@ -251,9 +251,15 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
     for (let k = 0; k + 1 < list.length; k++) {
       const [p, q] = [list[k], list[k + 1]];
       const [s, t] = [p.along, q.along];
-      lay(s, t, [p.l, p.r], [q.l, q.r], 'plain', pale, UP);
       const cross: V = [p.r[0] - p.l[0], 0, p.r[2] - p.l[2]];
       const w = Math.hypot(cross[0], cross[2]) || 1;
+      // Lines along the edges that are the ramp's own.
+      const over = (r: Row, k1: number): V => [lerp(r.l[0], r.r[0], k1), lerp(r.l[1], r.r[1], k1), lerp(r.l[2], r.r[2], k1)];
+      const e = w > 3 * EDGE ? EDGE / w : 0;
+      const [k0, k9] = [p.rail[0] ? e : 0, p.rail[1] ? 1 - e : 1];
+      lay(s, t, [over(p, k0), over(p, k9)], [over(q, k0), over(q, k9)], 'plain', pale, UP);
+      if (k0 > 0) lay(s, t, [p.l, over(p, k0)], [q.l, over(q, k0)], 'shoulder', pale, UP);
+      if (k9 < 1) lay(s, t, [over(p, k9), p.r], [over(q, k9), q.r], 'shoulder', pale, UP, [1, 0]);
       ([[p.l, q.l, 1, 0], [p.r, q.r, -1, 1]] as const).forEach(([a, e, k1, side]) => {
         const to: V = [cross[0] * k1, 0, cross[2] * k1];
         const from: V = [-to[0], 0, -to[2]];
@@ -477,6 +483,25 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
       if (seen && wet > 0.15) streak(...spot(s, 2.6), 0.6, 16, 0xffbe70, 0.6 * wet);
       if (cards > 260) shine(), (cards = 0);
     }
+  // A loop's ramp has lamps of its own, on the outside of its bend.
+  for (let k = 0, next = 0; k < L.marks.length; k++) {
+    if (!L.ramp[k] || k < next) continue;
+    next = k + 34;
+    const i = deck.first + k;
+    const l = L.loops.reduce((p, q) => (Math.abs(q.at - L.marks[k]) < Math.abs(p.at - L.marks[k]) ? q : p));
+    const mid = toWorld(L, ax.place(l.at, L.offs[k] * 0.2));
+    const side = (mid.x - stage.xs[i]) * -stage.dzs[i] + (mid.z - stage.zs[i]) * stage.dxs[i] > 0 ? -1 : 1;
+    const spot = (n: number, q: number, h: number): V => {
+      const j = clamp(n, deck.first, deck.first + L.marks.length - 1);
+      return [stage.xs[j] - stage.dzs[j] * q, stage.ys[j] - stage.bank[j] * q + ROAD_LIFT + h, stage.zs[j] + stage.dxs[j] * q];
+    };
+    const m = pose(spot(i, side * (RAMP_HALF + 0.2), 0), Math.atan2(stage.dxs[i], stage.dzs[i]) + (side > 0 ? 0 : Math.PI));
+    posts.push(m);
+    heads.push(m);
+    if (!night) continue;
+    passLamp(...spot(i, side * 2.6, 8.4), SODIUM, 1.15, 26);
+    for (let q = -20; q < 20; q += 8) glowPiece([spot(i + q, -RAMP_HALF + 0.1, 0.03), spot(i + q + 8, -RAMP_HALF + 0.1, 0.03), spot(i + q + 8, RAMP_HALF - 0.1, 0.03), spot(i + q, RAMP_HALF - 0.1, 0.03)], [[q / 20, -0.5], [(q + 8) / 20, -0.5], [(q + 8) / 20, 0.5], [q / 20, 0.5]], SODIUM, 0.42);
+  }
   for (let s = 6; s < ax.n - 6; s += 8)
     if (roofed(s) && roofed(s - 3) && roofed(s + 3))
       for (const side of [-1, 1] as const) {
@@ -489,6 +514,7 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
         if (!night || (s - 6) % 16) continue;
         const e = (q: number, o: number, y = 0.03) => at(q, side * (ax.gapAt(q) + o), side, y);
         glowPiece([e(s - 12, 0.1), e(s + 12, 0.1), e(s + 12, W - 0.1), e(s - 12, W - 0.1)], [[-1, -0.55], [1, -0.55], [1, 0.55], [-1, 0.55]], 0xffc070, 0.5);
+        glowPiece([e(s - 12, 0.1, ROOF - 0.05), e(s + 12, 0.1, ROOF - 0.05), e(s + 12, W - 0.1, ROOF - 0.05), e(s - 12, W - 0.1, ROOF - 0.05)], [[-1, -0.7], [1, -0.7], [1, 0.7], [-1, 0.7]], 0xffc070, 0.3, false);
         for (const o of [0.04, W - 0.04]) glowPiece([e(s - 12, o, 0.2), e(s + 12, o, 0.2), e(s + 12, o, ROOF - 0.3), e(s - 12, o, ROOF - 0.3)], [[-1, -0.6], [1, -0.6], [1, 0.6], [-1, 0.6]], 0xffc070, 0.42, false);
       }
   shine();
@@ -573,6 +599,21 @@ export function addHighway(root: THREE.Object3D, stage: Stage, deck: HighwayDeck
     put(meshOf(sink.art.geometry(false), mats.art));
     put(meshOf(sink.gb.geometry(), mats.solid));
     shine();
+  }
+  // No streets anywhere: one floor for the whole city, out into the haze.
+  if (!stage.city!.streets.length) {
+    const [bx0, bx1, bz0, bz1] = stage.city!.box;
+    const out = b.fogFar * 1.6;
+    const [x0, z0, x1, z1] = [bx0 - out, bz0 - out, bx1 + out, bz1 + out];
+    const floor = new Faces();
+    const N = 14;
+    for (let i = 0; i < N; i++)
+      for (let k = 0; k < N; k++) {
+        const [a, e, p, q] = [lerp(x0, x1, i / N), lerp(x0, x1, (i + 1) / N), lerp(z0, z1, k / N), lerp(z0, z1, (k + 1) / N)];
+        const y = deck.streetY;
+        floor.quad([[a, y, p], [e, y, p], [e, y, q], [a, y, q]], [[a / FLOOR, p / FLOOR], [e / FLOOR, p / FLOOR], [e / FLOOR, q / FLOOR], [a / FLOOR, q / FLOOR]], 1, UP);
+      }
+    put(floor.mesh(retroMaterial({ map: floorSheet(night), texGain: 1, self: { value: night ? 0.7 : 0 } })));
   }
   // Far off: cards.
   const far = new Faces();
