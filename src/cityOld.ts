@@ -42,7 +42,9 @@ export function drawOldHouse(k: Kit, p: CityPart, i: number): void {
   const full = p.lod === 0;
   gb.at(p.x, p.y + STEP, p.z, rot);
   win.at(p.x, p.y + STEP, p.z, rot);
+  const from = gb.pos.length;
   if (!drawOld(k, plotOf(p.x, p.y, p.z, rot, i), bp, full)) drawJapanese(k, bp, full);
+  bothGables(gb, from, p.x, p.z);
   if (!p.yard || p.lod === 2) return;
   for (const e of edges(p.yard)) {
     if (e.t !== 1) continue;
@@ -53,6 +55,24 @@ export function drawOldHouse(k: Kit, p: CityPart, i: number): void {
       gb.at(e.x + e.nz * u - e.nx * 0.85, p.y, e.z - e.nx * u - e.nz * 0.85, Math.atan2(e.nx, e.nz));
       drawOldProp(k, plotOf(p.x, p.y, p.z, rot, i), prop('bukewall', b - a, 0.5, 2.1));
     }
+  }
+}
+
+/** `gable` in nipponHouses.ts turns the triangle under one end of its roof inwards, where it does not show: in the
+ *  towns the next house hides that end, here a street may run past it. So it gets its outside here. */
+function bothGables(gb: GB, from: number, x: number, z: number): void {
+  const { pos, col, cell } = gb;
+  for (let k = from, end = pos.length; k < end; k += 9) {
+    const [ax, ay, az, bx, by, bz, cx, cy, cz] = pos.slice(k, k + 9);
+    // A level foot over 2 m wide, its tip upright over the middle.
+    if (Math.abs(ay - by) > 1e-4 || cy < ay + 0.3 || Math.hypot(bx - ax, bz - az) < 2 || Math.hypot((ax + bx) / 2 - cx, (az + bz) / 2 - cz) > 0.02) continue;
+    const [nx, nz] = [-(bz - az), bx - ax];
+    if ((cx - x) * nx + (cz - z) * nz > -0.1) continue; // (looks outward as it is)
+    const c = col.slice(k, k + 3);
+    gb.surf = (cell[k / 3] % 16) as typeof gb.surf;
+    const at = col.length;
+    gb.triW([bx, by, bz], [ax, ay, az], [cx, cy, cz], 0xffffff);
+    for (let v = 0; v < 9; v++) col[at + v] = c[v % 3];
   }
 }
 

@@ -951,7 +951,8 @@ export class Stage implements Track {
     // (The walls stop the car first: these are for the camera, and for whatever asks what stands here.)
     for (const l of this.city.lots) {
       if (!l.front) continue;
-      const box: ObstacleBox = { cx: l.x, cz: l.z, ux: l.fz, uz: -l.fx, hw: l.hx, hd: l.hz };
+      // (A little smaller: fronts stand at small angles to each other, and one ahead must not pull the camera into the next.)
+      const box: ObstacleBox = { cx: l.x, cz: l.z, ux: l.fz, uz: -l.fx, hw: Math.max(0.5, l.hx - 0.4), hd: Math.max(0.5, l.hz - 0.4) };
       for (let u = -l.hx + 4; u < l.hx + 4; u += 8)
         for (let v = -l.hz + 4; v < l.hz + 4; v += 8) {
           const [a, c] = [Math.min(u, l.hx), Math.min(v, l.hz)];
