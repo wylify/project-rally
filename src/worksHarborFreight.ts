@@ -39,7 +39,9 @@ function freighter(F: Front, wreck: boolean): boolean {
   // ---- how long she is, and what lies along her
   const big = wreck && L.r() < 0.5;
   /** Wreck: the hold, open to the sky; the hole in the deck. Cargo ship: all her holds. */
-  const hold = wreck ? L.n(53, 60) : L.n(88, 104);
+  // (How far the breakers are with her: 0 begun, 1 half gone, 2 little more than her frames. The further, the longer the open hold.)
+  const gone = wreck ? Math.min(2, Math.floor(B - 33)) : 0;
+  const hold = wreck ? L.n(53, 60) + gone * 7 : L.n(88, 104);
   const gap = big ? L.n(15.5, 19.5) : L.n(8.5, 11);
   const air = big ? 40 : 24;
   const foot = wreck ? hold : 7 + climb;
@@ -78,7 +80,8 @@ function freighter(F: Front, wreck: boolean): boolean {
   const pts = (l: [number, number][]) => { const q = l.map(([u, w]): [number, number] => [u, v(w)]); return up ? q : q.reverse(); };
   const line = (kind: 'rail' | 'concrete' | 'chain', l: [number, number][], y: number | number[] = 0) => L.line(kind, l.map(([u, w]) => [u, v(w)]), y);
   const between = (a: number, b: number): [number, number] => [Math.min(a, b), Math.max(a, b)];
-  const paint = L.seed();
+  const drawn = L.seed();
+  const paint = wreck ? drawn - (drawn % 3) + gone : drawn;
   const raw = (k: string, u: number, w: number, W_: number, H: number, D: number, y = 0, solid = false, turn = 0) => L.good(k, u, v(w), W_, H, D, rot + turn, y, solid);
   const good = (...a: Parameters<typeof raw>) => (raw(...a), void (L.goods[L.goods.length - 1].seed = paint));
 
@@ -217,14 +220,16 @@ leads.push([uc + s * (wall - 0.1), u, s], [u - s * (DOOR + 3), u, -s]);
     const [t0, t1] = [(long * i) / n, (long * (i + 1)) / n];
     const k = wreck ? 'wreckside' : i === n >> 1 ? 'shipname' : 'shipside';
     // (Wreck, `w`: how much of the side is left there. Aft it is cut down to a bulwark.)
-    const left = !wreck ? 2 : t1 < hold + 6 ? 1 : i < n - 1 && L.r() < 0.55 ? 1.5 : 2;
+    let left = !wreck ? 2 : t1 < hold + 6 ? 1 : i < n - 1 && L.r() < 0.55 ? 1.5 : 2;
+    // (1.35: no plates left but a strip along the deck.)
+    if (gone && left > 1 && i < n - 1) left = gone > 1 || (i + (q > 0 ? 1 : 0)) % 3 === 0 ? 1.35 : 1.5;
     L.good(k, uc + q * (B / 2 - left / 2), v(s0 + (t0 + t1) / 2), left, top, t1 - t0, L.s === q ? Math.PI : 0, 0, false);
-    L.goods[L.goods.length - 1].seed = paint;
-    if (wreck && left < 2) holes.push({ w: 0.5, d: left < 1.2 ? t1 - t0 : 9, y: LOW, drop: false, ...inside(uc + q * (B / 2), s0 + (t0 + t1) / 2) });
+    L.goods[L.goods.length - 1].seed = wreck ? paint + 3 * 7919 * (i * 2 + (q > 0 ? 1 : 0)) : paint;
+    if (wreck && left < 2) holes.push({ w: 0.5, d: left < 1.4 ? t1 - t0 : 9, y: LOW, drop: false, ...inside(uc + q * (B / 2), s0 + (t0 + t1) / 2) });
   }
   if (!wreck) good('shiptrim', uc, (s0 + s1) / 2, B, top, long);
   good(wreck ? 'wreckstern' : 'shipstern', uc, s0 + 0.5, B, top, 1);
-  good('shipbow', uc, s1 - 0.5, B, top, BOW);
+  good(gone ? 'wreckbow' : 'shipbow', uc, s1 - 0.5, B, top, BOW);
 
   // ---- the quay beside her
   const [c0, c1] = [s0 - ends[0].e, s1 + ends[1].e];
@@ -234,7 +239,7 @@ leads.push([uc + s * (wall - 0.1), u, s], [u - s * (DOOR + 3), u, -s]);
     if (!wreck) return carsOn(F, u0, a, u1, c);
     // The breaker's: plates, girders and what else came out of her, in rows.
     for (let u = u0 + 4; u < u1 - 3; u += 9) for (let q = a + 3; q < c - 6; ) {
-      const [k, w, h, d] = pick([['slabpile', 7.4, 1.5, 2.4], ['beams', 11.4, 1.3, 2.4], ['skip', 2.4, 1.9, 5.4], ['slabpile', 7.4, 1.5, 2.4]] as const, L.r());
+      const [k, w, h, d] = pick([['slabpile', 7.4, 1.5, 2.4], ['beams', 11.4, 1.3, 2.4], ['skip', 2.4, 1.9, 5.4], [gone ? 'hullblock' : 'slabpile', 7.4, gone ? 4.4 : 1.5, gone ? 4 : 2.4]] as const, L.r());
       const long_ = w > d;
       if (u - 4 + (long_ ? d : w) < u1) L.good(k, u, q + (long_ ? w : d) / 2, w, h, d, long_ ? Math.PI / 2 : 0);
       q += (long_ ? w : d) + L.n(2.5, 9);
@@ -383,7 +388,7 @@ leads.push([uc + s * (wall - 0.1), u, s], [u - s * (DOOR + 3), u, -s]);
     wetSpot('oil', (lanes[0] + lanes[1]) / 2, (x0 + x1) / 2, 2.6);
     // What is left of her house, on the side the way does not go; the burners at work.
     const [t0, deep] = [hold + 9, Math.min(climb - 10, L.n(20, 28))];
-    good('wreckhouse', uc - s * (wall - CASE) / 2, s0 + t0 + deep / 2, wall + CASE - 1, 11, deep, top, true);
+    good('wreckhouse', uc - s * (wall - CASE) / 2, s0 + t0 + deep / 2, wall + CASE - 1, [11, 5.6, 2.6][gone], deep, top, true);
     line('rail', [[uc + s * CASE, s0 + t1 + 0.5], [uc + s * CASE, Math.min(n0, n1)]], top);
     line('rail', [[uc + s * CASE, Math.max(n0, n1)], [uc + s * CASE, x0 - 1]], top);
     for (const [u, e, y] of [[uc - s * (wall - 1), s0 + hold - 6, LOW + 3], [uc - s * 9, s0 + t1 + 12, top + 0.4], [uc + s * (wall - 0.5), s0 + hold * 0.3, LOW + 2]] as const) L.machine('sparks', u, v(e), 1, 1, 2, y);

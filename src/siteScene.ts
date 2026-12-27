@@ -18,7 +18,7 @@ import { GOODS, slabStack } from './siteGoods';
 import type { Draw } from './siteInside';
 import { lattice } from './siteInside';
 import { heap } from './siteMounds';
-import { addSkins, drawSite, envOf } from './siteKit';
+import { addFlat, addSkins, drawSite, envOf } from './siteKit';
 import type { SiteEnv, SiteMesh } from './siteKit';
 import { blastFurnace, chimney, gasHolder } from './siteLandmarks';
 import { lampPools } from './sitePaving';
@@ -52,6 +52,8 @@ interface Patch {
   dec: Skin;
   fine: Skin;
   fdec: Skin;
+  /** What lies almost flush on the paving: rails. */
+  flat: Skin;
   near: THREE.Group;
   signs: THREE.Group;
 }
@@ -195,6 +197,7 @@ export class Drawer {
         addSkins(mesh.group, env, p.sk, new Skin());
         addSkins(p.signs, env, new Skin(), p.dec);
         addSkins(p.near, env, p.fine, p.fdec);
+        addFlat(mesh.group, env, p.flat);
         mesh.group.add(p.near, p.signs);
         this.out.patches.push(p);
       }, 2);
@@ -213,7 +216,7 @@ export class Drawer {
     let q = this.patches.get(k);
     if (!q) {
       const c = toWorldAt(this.s.claim, (i + 0.5) * PATCH, (j + 0.5) * PATCH);
-      this.patches.set(k, (q = { ...c, sk: new Skin(), dec: new Skin(), fine: new Skin(), fdec: new Skin(), near: new THREE.Group(), signs: new THREE.Group() }));
+      this.patches.set(k, (q = { ...c, sk: new Skin(), dec: new Skin(), fine: new Skin(), fdec: new Skin(), flat: new Skin(), near: new THREE.Group(), signs: new THREE.Group() }));
     }
     return q;
   }
@@ -490,7 +493,7 @@ export class Drawer {
     if (!f) return;
     // What stands low is only drawn from near.
     const low = g.h < 2.8 && g.k !== 'wagon' && !FAR_GOODS.has(g.k);
-    const [sk, dec] = low ? [p.fine, p.fdec] : [p.sk, p.dec];
+    const [sk, dec] = g.k === 'track' ? [p.flat, p.dec] : low ? [p.fine, p.fdec] : [p.sk, p.dec];
     this.at = g.y + 0.5;
     this.lit(g.x, g.z, sk, dec);
     const i = g;

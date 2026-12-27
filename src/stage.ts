@@ -56,7 +56,7 @@ import { crowd } from './cityLandmarks';
 import type { CityPlan } from './cityBlocks';
 import { Elevated, PARAPET_IN, RoadWalls, UNDER } from './expressway';
 import type { DeckLayer } from './expressway';
-import { OPEN, SITE_KINDS, spareKind, boundsOf, fromSite, layOn, outside, overAt, placeSite, planSite, scheduleSites, settleSite, shiftSite, siteAt, toLocal, toWorldAt } from './sites';
+import { OPEN, SITE_KINDS, spareKind, boundsOf, fromSite, layOn, outside, overAt, placeSite, planSite, scheduleSites, settleSite, shiftSite, siteAt, toLocal, toWorldAt, settleGoods } from './sites';
 import type { SiteOptions, SitePlan, SiteRect, SiteSchedule } from './sites';
 import { awayFromAll, cliffFor, dryPitRows, easeRoom, floorSurface, floorUnder, pitSurface, pitUnder, siteObstacles } from './worksTrack';
 import type { SiteKind } from './siteTypes';
@@ -1220,6 +1220,7 @@ export class Stage implements Track {
     this.obstacles = this.obstacles.filter((o) => !gone(o));
     for (const [k, list] of this.obsGrid) if (list.some(gone)) this.obsGrid.set(k, list.filter((o) => !gone(o)));
     this.tapes = this.tapes.filter(([x, z, u, v]) => !off({ x, z }) && !off({ x: u, z: v }));
+    for (const s of this.sites) settleGoods(s, (x, z) => this.groundAt(x, z));
     for (const s of this.sites) for (const o of siteObstacles(s, (x, z) => this.groundAt(x, z))) this.addObstacle(o);
     this.floorKinds = new FloorSurfaces(this.biome);
   }

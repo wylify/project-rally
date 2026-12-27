@@ -447,7 +447,7 @@ export function drawCar(g: GB, win: GB, night: boolean, c: CarPick): void {
       cabin(g, body, [[1.02, 0], [0.4, 1.64], [-0.12, 1.64], [-0.34, 0.97]], 'ggp', 'gpp', 0.72, p);
       // The open bed: a dark floor inside the rims, a tailgate seam.
       g.surf = SURF.GRAIN;
-      prism(g, [[-(w - 0.13), -1.88], [w - 0.13, -1.88], [w - 0.13, -0.42], [-(w - 0.13), -0.42]], 0.93, 0.975, 0x3a3c40);
+      prism(g, [[-(w - 0.13), -1.88], [w - 0.13, -1.88], [w - 0.13, -0.42], [-(w - 0.13), -0.42]], 0.93, 1.0, 0x3a3c40);
       g.box(0, 0.7, -2.03, 2 * w - 0.2, 0.01, 0.01, SILL);
       wheels(g, w, 0.36, [1.32, -1.32], 0.36, rich ? 8 : 6, true);
       ends(g, win, night, w, 0.36, 0.97, 0xf0f0ec, true, 2.02);

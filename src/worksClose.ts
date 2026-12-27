@@ -24,7 +24,7 @@ import type { LaidPit } from './worksPitLay';
 import { wayTime } from './worksRoute';
 import type { Way } from './worksRoute';
 import { LANE, fill, stock } from './worksSpaces';
-import { tidyMarkers } from './worksTidy';
+import { BESIDE, tidyMarkers } from './worksTidy';
 import { harborSolids } from './worksHarborGoods';
 
 /** Seconds a way past the markers may save before it is shut. */
@@ -640,7 +640,7 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
   }
   now = lift(parts(), H);
   const things = new Solids().add(siteColliders({ ...now, steps: [], fence: [], buildings: [], markers: [], goods: now.goods.filter((g) => g.solid) }, true));
-  L.markers = tidyMarkers(L.markers, now.markers, (x, y, z) => things.hit(x, z, y + 0.35, y + 0.8, 0));
+  L.markers = tidyMarkers(L.markers, now.markers, (x, y, z) => things.hit(x, z, y + 0.35, y + 0.8, BESIDE));
   now = lift(parts(), H);
   takenIn(L, now);
   const solid = new Solids().add(siteColliders(now, false));

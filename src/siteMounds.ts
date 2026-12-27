@@ -22,6 +22,27 @@ const slope = (k: number): number => {
   return y * (1 - 0.22 * smoothstep(0.55, 1, k));
 };
 
+/** How far out a pile `h` high at its middle still stands bumper-high, as a part of the way to its foot: what lies outside is run through. */
+export function stopsAt(h: number): number {
+  for (let k = 1; k > 0; k -= 0.02) if (slope(k) * h > 0.6) return k;
+  return 0;
+}
+
+/** Where a ridge stops a car: half its width there, along its length in pieces [middle, half length, half width]. */
+export function ridgeStops(w: number, h: number, d: number): [number, number, number][] {
+  const n = Math.max(3, Math.round(d / 3));
+  const e = Math.min(d / 2, w * 0.62);
+  const out: [number, number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const z = ((i + 0.5) / n - 0.5) * d;
+    const q = Math.min(1, (d / 2 - Math.abs(z)) / e);
+    const end = Math.sqrt(Math.max(0, 1 - (1 - q) * (1 - q)));
+    const hw = (w / 2) * (0.12 + 0.88 * end) * 0.94 * stopsAt(h * (0.1 + 0.9 * end) * 0.93);
+    if (hw > 0.25) out.push([z, d / n / 2, hw]);
+  }
+  return out;
+}
+
 /** What fell and rolled to the foot of it: a few blunt stones within the ellipse a x b. */
 function stones(sk: Skin, a: number, b: number, n: number, size: number, r: () => number, hex: number): void {
   for (let i = 0; i < n; i++) {

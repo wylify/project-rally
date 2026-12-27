@@ -4,6 +4,7 @@
 // Small stores (coils, drums, crates, weeds...) are the buildings' own (siteInside.ts).
 
 import { DRAW, HOT } from './siteInside';
+import { parkedCar } from './siteCars';
 import { heap } from './siteMounds';
 import { INLAND_GOODS } from './siteKitInland';
 import type { Draw } from './siteInside';
@@ -18,12 +19,12 @@ const pick = <T>(a: readonly T[], q: number): T => a[Math.min(a.length - 1, Math
 const box = (sk: Skin, t: number, hex: number, x: number, y: number, z: number, w: number, h: number, d: number, skip = 8) => sk.set(t, hex).box(x, y, z, w, h, d, skip);
 const RUST = [0x8a5a42, 0x7a5444, 0x96664a, 0x6e5a50, 0x5f5a58];
 const LORRY = [0xb8402e, 0x2f6a9a, 0xe0ddd4, 0x3f7a58, 0xd89a28, 0x4a5258];
-const CARS = [0x9a2f2a, 0x2e4a72, 0xc8c8c2, 0x3a3e42, 0x5a7a62, 0xc0a052, 0x7a8a96];
 
 /** Wheels along x = ±w/2 at the given z. */
 function wheels(sk: Skin, w: number, R: number, at: number[]): void {
   for (const z of at)
     for (const sd of [-1, 1]) {
+      sk.set(ST.STEEL, 0x0e0f10).disc([sd * (w * 0.5 - 0.03), R + 0.03, z], [sd, 0, 0], [0, 0, 1], R * 1.2, 10);
       sk.set(ST.STEEL, 0x1c1d1f);
       sk.tube([sd * (w / 2 - 0.3), R, z], [sd * w * 0.5, R, z], R, R, 9, 1);
       sk.set(ST.STEEL, 0x9a9c9c);
@@ -215,7 +216,7 @@ const OWN: Record<string, Draw> = {
   truck({ sk, env }, i, r) {
     const hex = pick(LORRY, r());
     const L = i.d;
-    wheels(sk, 2.5, 0.5, [L / 2 - 1.4, -L / 2 + 1.4, -L / 2 + 2.6]);
+    wheels(sk, 2.66, 0.5, [L / 2 - 1.4, -L / 2 + 1.4, -L / 2 + 2.6]);
     cab(sk, L / 2 - 0.05, hex, env.night);
     box(sk, ST.STEEL, 0x2a2c2e, 0, 0.85, -0.9, 0.9, 0.3, L - 2.4, 0);
     const b = pick([hex, 0xd8d6cc, 0x8a9498], r());
@@ -225,7 +226,7 @@ const OWN: Record<string, Draw> = {
   flatbed({ sk, env }, i, r) {
     const hex = pick(LORRY, r());
     const L = i.d;
-    wheels(sk, 2.5, 0.5, [L / 2 - 1.4, -L / 2 + 1.4, -L / 2 + 2.6]);
+    wheels(sk, 2.66, 0.5, [L / 2 - 1.4, -L / 2 + 1.4, -L / 2 + 2.6]);
     cab(sk, L / 2 - 0.05, hex, env.night);
     box(sk, ST.WOOD, 0x8a7458, 0, 1.12, -1.15, 2.5, 0.22, L - 2.4, 0);
     box(sk, ST.STEEL, shade(hex, 0.7), 0, 1.75, L / 2 - 2.4, 2.4, 1.1, 0.1, 0);
@@ -238,26 +239,7 @@ const OWN: Record<string, Draw> = {
     } else for (let k = 0; k < 3; k++) box(sk, ST.STEEL, shade(pick(RUST, r()), 1), (r() - 0.5) * 0.2, 1.4 + k * 0.3, -1.2, 2.1, 0.24, L - 3.2, 0);
   },
   car({ sk, env }, i, r) {
-    const hex = pick(CARS, r());
-    const L = i.d;
-    wheels(sk, i.w, 0.31, [L * 0.31, -L * 0.31]);
-    box(sk, ST.PANEL, hex, 0, 0.6, 0, i.w, 0.58, L, 0);
-    const van = r() < 0.2;
-    const [z0, z1] = van ? [-L * 0.48, L * 0.2] : [-L * 0.34, L * 0.16];
-    // Glass all round under a roof.
-    const c = (k: number, y: number, z: number): V => [k * (y > 1 ? i.w * 0.4 : i.w * 0.48), y, z];
-    sk.set(ST.STEEL, 0x18222a);
-    const [lo, hi] = [0.88, van ? 1.7 : i.h];
-    const [a0, a1] = [z0 + (van ? 0.1 : 0.45), z1 - 0.5];
-    sk.poly([c(-1, lo, z1), c(1, lo, z1), c(1, hi, a1), c(-1, hi, a1)], [0, 0.4, 1]);
-    sk.poly([c(-1, lo, z0), c(1, lo, z0), c(1, hi, a0), c(-1, hi, a0)], [0, 0.4, -1]);
-    for (const sd of [-1, 1]) sk.poly([c(sd, lo, z0), c(sd, lo, z1), c(sd, hi, a1), c(sd, hi, a0)], [sd, 0.1, 0]);
-    sk.set(ST.PANEL, env.snow ? 0xf2f6fa : hex);
-    sk.poly([c(-1, hi, a0), c(1, hi, a0), c(1, hi, a1), c(-1, hi, a1)], [0, 1, 0]);
-    for (const sd of [-0.62, 0.62]) {
-      box(sk, ST.PANEL, 0xe8e6d8, sd * i.w * 0.55, 0.68, L / 2 + 0.01, 0.3, 0.16, 0.04, 0);
-      box(sk, ST.PANEL, 0xa02a22, sd * i.w * 0.55, 0.7, -L / 2 - 0.01, 0.28, 0.14, 0.04, 0);
-    }
+    parkedCar(sk, r, env.snow, { size: [1, 1, Math.min(1.06, i.d / 4.1)] });
   },
   farm({ sk }, i, r) {
     // Three upright tanks in a walled basin, joined by pipes.

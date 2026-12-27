@@ -563,14 +563,17 @@ const INLAND: Record<string, Draw> = {
     // Rails sunk almost flush, sleepers showing between them.
     const [L, G] = [i.d, 0.72];
     const n = Math.round(L / 1.3);
+    // (A dark bed, so that it reads as a track from afar as well.)
+    const m = Math.max(1, Math.ceil(L / 24));
+    for (let k = 0; k < m; k++) sk.set(ST.RUBBLE, 0x6e6860).poly([[-1.45, 0.045, (k / m - 0.5) * L], [1.45, 0.045, (k / m - 0.5) * L], [1.45, 0.045, ((k + 1) / m - 0.5) * L], [-1.45, 0.045, ((k + 1) / m - 0.5) * L]], [0, 1, 0]);
     sk.set(ST.WOOD, 0x4e4238);
     for (let k = 0; k < n; k++) {
       const z = ((k + 0.5) / n - 0.5) * L;
-      sk.poly([[-1.3, 0.055, z - 0.14], [1.3, 0.055, z - 0.14], [1.3, 0.055, z + 0.14], [-1.3, 0.055, z + 0.14]], [0, 1, 0]);
+      sk.poly([[-1.3, 0.07, z - 0.14], [1.3, 0.07, z - 0.14], [1.3, 0.07, z + 0.14], [-1.3, 0.07, z + 0.14]], [0, 1, 0]);
     }
     for (const s of [-1, 1]) {
-      sk.set(ST.STEEL, 0xa8a49c).poly([[s * G - 0.05, 0.1, -L / 2], [s * G + 0.05, 0.1, -L / 2], [s * G + 0.05, 0.1, L / 2], [s * G - 0.05, 0.1, L / 2]], [0, 1, 0]);
-      for (const o of [-1, 1]) sk.set(ST.STEEL, 0x6a4a3a).poly([[s * G + o * 0.05, 0.02, -L / 2], [s * G + o * 0.05, 0.02, L / 2], [s * G + o * 0.05, 0.1, L / 2], [s * G + o * 0.05, 0.1, -L / 2]], [o, 0, 0]);
+      sk.set(ST.STEEL, 0xb8b4ac).poly([[s * G - 0.07, 0.11, -L / 2], [s * G + 0.07, 0.11, -L / 2], [s * G + 0.07, 0.11, L / 2], [s * G - 0.07, 0.11, L / 2]], [0, 1, 0]);
+      for (const o of [-1, 1]) sk.set(ST.STEEL, 0x6a4a3a).poly([[s * G + o * 0.07, 0.02, -L / 2], [s * G + o * 0.07, 0.02, L / 2], [s * G + o * 0.07, 0.11, L / 2], [s * G + o * 0.07, 0.11, -L / 2]], [o, 0, 0]);
     }
   },
   buffer({ sk }, i) {
@@ -634,7 +637,7 @@ const INLAND: Record<string, Draw> = {
     // A round pit with a bridge across it that turns the engines (one stands on it).
     const R = i.w / 2;
     sk.set(ST.CONC, 0xa8a296).turned(0, 0, [[R, -0.3], [R, 0.75], [R - 0.7, 0.75], [R - 0.7, 0.04]], 24);
-    sk.set(ST.RUBBLE, 0x3e3c3a).disc([0, 0.05, 0], [0, 1, 0], [1, 0, 0], R - 0.6, 22);
+    sk.set(ST.RUBBLE, 0x3e3c3a).disc([0, 0.2, 0], [0, 1, 0], [1, 0, 0], R - 0.6, 22);
     for (let k = 0; k < 24; k += 2) sk.set(ST.STEEL, 0xe0b428).turned(0, 0, [[R + 0.02, 0.3], [R + 0.02, 0.74]], 1, false, (k / 24) * TAU, ((k + 1) / 24) * TAU);
     for (const s of [-1, 1]) {
       box(sk, ST.STEEL, 0x4e5a60, s * 1.5, 0.55, 0, 0.4, 1, i.w - 1.6, 0);

@@ -220,6 +220,9 @@ function alpine(o: Biome, s: Season): Biome {
   const b = { ...o };
   if (s === 'winter') {
     o.snowbanks = 1;
+    // (Its fields lie under snow like all the rest.)
+    o.fieldColor = 0xe2e8ee;
+    o.fieldColor2 = 0xccd2d8;
     return o;
   }
   // Snow melts off the valleys: gravel roads through meadows, white peaks.
