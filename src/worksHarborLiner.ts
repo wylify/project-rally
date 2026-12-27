@@ -34,6 +34,8 @@ export const OFF = 1.55;
 /** Room to come down on the pier and to brake for the corner there (m). */
 export const LAND = 46;
 /** How far below the deck the cargo lift has stopped. */
+/** Half a stern door is this wide between its lead-in rails, as src/worksClose.ts cuts it. */
+export const DOOR = 4.05;
 const PIT = 0.7;
 
 /** Way points at the lip of a leap over water: whoever falls short is set back far enough to try again (sites.ts `runups`). */
@@ -558,8 +560,8 @@ function liner(F: Front, decks: 2 | 3, cargo = false): boolean {
       for (const q of [-1, 1]) line('rail', off2.map(([t]): [number, number] => [uA + q * (half - 0.2), s0 + 0.2 + (lipLow + 1.2 - s0) * t]), off2.map(([, t]) => LOW + (lipY - LOW) * t));
       endOf(lipLow, 1);
       put(uA, s0, LOW);
-      // (Led to the door: nobody runs into the corner beside it.)
-      for (const [u0, u1] of [[uc + s * (wall - 0.1), uA + s * half], [uc + s * (CASE + 0.2), uA - s * half]]) if (Math.abs(u0 - u1) > 0.5) line('rail', [[u0, s0 + 9], [u1, s0 + 0.4]], LOW);
+      // (Led to the door, which is narrower than the ramp: nobody runs into the corner beside it.)
+      for (const [u0, u1] of [[uc + s * (wall - 0.1), uA + s * DOOR], [uc + s * (CASE + 0.2), uA - s * DOOR]]) if (Math.abs(u0 - u1) > 0.5) line('rail', [[u0, s0 + 10], [u1, s0 + 1.4], [u1, s0 - 0.3]], LOW);
     } else {
       ramp(uA - half, p1, uA + half, s0, 0, LOW);
       for (const q of [-1, 1]) line3(L, uA + q * (half - 0.2), v(p1 - 0.4), v(s0 + 0.2), 0, LOW);

@@ -11,7 +11,7 @@
 import { inPoly } from './worksFloors';
 import type { Front, HarborSpace } from './worksHarbor';
 import { CASE, DEEP, KICK, LANE, LOW, STERN, UNDER, WRECK } from './worksHarborGoods';
-import { BOW, GRADE, LAND, OFF, emit, stowed } from './worksHarborLiner';
+import { BOW, GRADE, LAND, OFF, emit, stowed, DOOR } from './worksHarborLiner';
 import type { Pt } from './worksHarborLiner';
 import { carsOn } from './worksHarborShip';
 import { line3 } from './worksHarborSpaces';
@@ -178,7 +178,7 @@ function freighter(F: Front, wreck: boolean): boolean {
       list.push(() => put(u, at(0), LOW), () => (put(u, at(q.foot), 0).call = ['ramp', 'INTO CUT-OPEN SHIP', 24, q.foot]));
     } else {
       list.push(() => put(u, at(0), LOW));
-      line('rail', [[uc + s * (wall - 0.1), at(-9)], [u + s * half, at(-0.4)]], LOW);
+      for (const [m, e] of [[uc + s * (wall - 0.1), s], [u - s * (DOOR + 3), -s]]) line('rail', [[m, at(-10)], [u + e * DOOR, at(-1.4)], [u + e * DOOR, at(0.3)]], LOW);
     }
     if (q.jumps) {
       if (from) list.push(() => put(u, at(from), y));

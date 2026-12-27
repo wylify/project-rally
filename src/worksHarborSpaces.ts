@@ -110,9 +110,9 @@ export function apronThings(F: Front, v0: number, v1: number): void {
     const k = pick(['truck', 'boxtruck', 'straddle', 'boxtruck', 'reach'], L.r());
     const [w, h, d] = k === 'straddle' ? [5, 11.5, 9.4] : k === 'reach' ? [3.4, 4.2, 9] : k === 'truck' ? [2.6, 3.5, 9.4] : [2.6, 3.9, 13];
     const [u, rot] = [F.W - F.apron + L.n(3.5, 5), L.r() < 0.5 ? 0 : Math.PI];
-    // (On a narrow quay the way itself may run there.)
+    // (On a narrow quay the way itself may run there. A reach stacker holds its box crosswise, and nobody drives below that where the quay ends.)
     const p = L.at(u, v);
-    if (offWay(L, p.x, p.z) > w / 2 + 6) L.good(k, u, v, w, h, d, rot);
+    if (offWay(L, p.x, p.z) > (k === 'reach' ? 14 : w / 2 + 6) && !(k === 'reach' && (v < v0 + 22 || v > v1 - 26))) L.good(k, u, v, w, h, d, rot);
   }
 }
 

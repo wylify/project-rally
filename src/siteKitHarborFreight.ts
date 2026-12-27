@@ -102,7 +102,7 @@ export const FREIGHT_GOODS: Record<string, Draw> = {
       sk.set(ST.STEEL, 0x3a4a42).poly([[s * a, 0, -b], [s * a, h, -m], [s * a, h, m], [s * a, 0, b]], [s, 0, 0]);
     }
   },
-  oilspill: spill(0x17131a),
+  oilspill: spill(0x4a4038),
   wetspill: spill(0xc8d8e4),
 
   /** The winding ramp of a ferry, `d` telling which way round it goes; its foot at y = 0. */
