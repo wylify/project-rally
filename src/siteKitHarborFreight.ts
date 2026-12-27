@@ -49,6 +49,15 @@ const wall = (sk: Skin, hex: number, w: number, y0: number, y1: number, d: numbe
   box(sk, ST.PANEL, hex, 0, (y0 + y1) / 2, 0, w, y1 - y0, d, 0);
 };
 
+/** A film on the plates, oil or water. */
+const spill = (hex: number): Draw => ({ dec, light }, i) => {
+  dec.light = light;
+  const q = PIC.PUDDLE;
+  const [x, z] = [i.w / 2, i.d / 2];
+  dec.set(0, hex).poly([[-x, 0.035, z], [x, 0.035, z], [x, 0.035, -z], [-x, 0.035, -z]], [0, 1, 0], [[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]]);
+  dec.light = null;
+};
+
 export const FREIGHT_GOODS: Record<string, Draw> = {
   /** A steel wall aboard: across her or along, ribs on both faces. */
   bulkhead({ sk }, i) {
@@ -93,16 +102,8 @@ export const FREIGHT_GOODS: Record<string, Draw> = {
       sk.set(ST.STEEL, 0x3a4a42).poly([[s * a, 0, -b], [s * a, h, -m], [s * a, h, m], [s * a, 0, b]], [s, 0, 0]);
     }
   },
-  oilspill({ sk }, i, r) {
-    const n = 11;
-    for (const [k, y, hex] of [[1, 0.032, 0x1c1814], [0.55, 0.04, 0x2c2830]] as const) sk.set(ST.STEEL, hex).poly(Array.from({ length: n }, (_, q): V => { const [a, e] = [(q / n) * 6.283, (0.74 + r() * 0.26) * k]; return [Math.cos(a) * i.w * 0.5 * e, y, Math.sin(a) * i.d * 0.5 * e]; }), [0, 1, 0]);
-  },
-  wetspill({ dec, light }, i) {
-    dec.light = light;
-    const q = PIC.PUDDLE;
-    dec.set(0, 0xc8d8e4).poly([[-i.w / 2, 0.035, i.d / 2], [i.w / 2, 0.035, i.d / 2], [i.w / 2, 0.035, -i.d / 2], [-i.w / 2, 0.035, -i.d / 2]], [0, 1, 0], [[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]]);
-    dec.light = null;
-  },
+  oilspill: spill(0x17131a),
+  wetspill: spill(0xc8d8e4),
 
   /** The winding ramp of a ferry, `d` telling which way round it goes; its foot at y = 0. */
   shipwind({ sk, env }, i) {

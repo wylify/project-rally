@@ -554,6 +554,8 @@ function liner(F: Front, decks: 2 | 3, cargo = false): boolean {
       for (const q of [-1, 1]) line('rail', off2.map(([t]): [number, number] => [uA + q * (half - 0.2), s0 + 0.2 + (lipLow + 1.2 - s0) * t]), off2.map(([, t]) => LOW + (lipY - LOW) * t));
       endOf(lipLow, 1);
       put(uA, s0, LOW);
+      // (Led to the door: nobody runs into the corner beside it.)
+      for (const [u0, u1] of [[uc + s * (wall - 0.1), uA + s * half], [uc + s * (CASE + 0.2), uA - s * half]]) if (Math.abs(u0 - u1) > 0.5) line('rail', [[u0, s0 + 9], [u1, s0 + 0.4]], LOW);
     } else {
       ramp(uA - half, p1, uA + half, s0, 0, LOW);
       for (const q of [-1, 1]) line3(L, uA + q * (half - 0.2), v(p1 - 0.4), v(s0 + 0.2), 0, LOW);
@@ -566,7 +568,8 @@ function liner(F: Front, decks: 2 | 3, cargo = false): boolean {
   /** What stands about clear of a stretch of the way `l`, between it and the ship's sides. */
   const stow = (k: 'cars' | 'cargo', l: [number, number][], u0: number, w0: number, u1: number, w1: number, y: number) => stowed(L, k, l, u0, w0, u1, w1, (g, u, w, W_, H, D) => good(g, u, w, W_, H, D, y, true, L.r() < 0.9 ? 0 : Math.PI));
   if (swings) {
-    const [t0, t1] = [s0 + 5, s0 + r1 - 5];
+    // (Straight for the last metres before she is left by a leap.)
+    const [t0, t1] = [s0 + (offLow ? 12 : 5), s0 + r1 - 5];
     const uX = uc - s * (X - 1.4);
     // Ferry: in one swing right across her, round a block of what is parked, and back. Cargo: by the gaps in the walls between her holds.
     const [b1_, b2_] = [t0 + 19, t0 + 43];
@@ -713,9 +716,10 @@ export const LINER_SPACES: Record<string, HarborSpace> = {
 /** Which ship a port has: a ferry, a cargo ship or an old one being scrapped, the large ones where there is way enough for them. */
 export const shipFor = (r: () => number, len: number): string => {
   const [q, p] = [r(), r()];
-  if (len < 700) return q < 0.6 ? 'aboard' : 'wreck';
-  if (len < 880) return q < 0.24 ? 'aboard' : q < 0.62 ? 'wreck' : 'cargoDeep';
-  if (q < 0.33) return 'wreck';
-  if (q < 0.64) return p < 0.5 ? 'cargoDeep' : 'cargoShip';
+  if (len < 700) return q < 0.7 ? 'aboard' : 'wreck';
+  if (len < 880) return q < 0.24 ? 'aboard' : q < 0.5 ? 'wreck' : 'cargoDeep';
+  // (The old one is the shortest and finds a place where others do not: the rarer here.)
+  if (q < 0.17) return 'wreck';
+  if (q < 0.55) return p < 0.5 ? 'cargoDeep' : 'cargoShip';
   return p < 0.1 ? 'aboard' : len < 1040 || p < 0.55 ? 'linerTwo' : 'linerThree';
 };

@@ -39,7 +39,7 @@ function freighter(F: Front, wreck: boolean): boolean {
   // ---- how long she is, and what lies along her
   const big = wreck && L.r() < 0.5;
   /** Wreck: the hold, open to the sky; the hole in the deck. Cargo ship: all her holds. */
-  const hold = wreck ? L.n(46, 53) : L.n(88, 104);
+  const hold = wreck ? L.n(53, 60) : L.n(88, 104);
   const gap = big ? L.n(15.5, 19.5) : L.n(8.5, 11);
   const air = big ? 40 : 24;
   const foot = wreck ? hold : 7 + climb;
@@ -176,7 +176,10 @@ function freighter(F: Front, wreck: boolean): boolean {
       L.ramp(u - half, v(at(q.foot)), u + half, v(at(0)), 0, LOW, kind);
       for (const e of [-1, 1]) line3(L, u + e * (half - 0.2), v(at(q.foot - 0.4)), v(at(0.2)), 0, LOW);
       list.push(() => put(u, at(0), LOW), () => (put(u, at(q.foot), 0).call = ['ramp', 'INTO CUT-OPEN SHIP', 24, q.foot]));
-    } else list.push(() => put(u, at(0), LOW));
+    } else {
+      list.push(() => put(u, at(0), LOW));
+      line('rail', [[uc + s * (wall - 0.1), at(-9)], [u + s * half, at(-0.4)]], LOW);
+    }
     if (q.jumps) {
       if (from) list.push(() => put(u, at(from), y));
       slant(u - half, u + half, at(from), at(q.lip), y, lipY, rise, -1);
@@ -331,9 +334,9 @@ function freighter(F: Front, wreck: boolean): boolean {
     hole(uc, 0, hold, B - 2), hole(uc + s * 8, z0, z1, 7.6);
 
     // In between what has been cut out of her.
-    const mid = uc - s * L.n(0, 4);
+    const mid = uc + s * L.n(0, 3);
     const l: [number, number][] = [[lanes[0], s0 + 6], [mid, s0 + hold / 2 - 4], [mid, s0 + hold / 2 + 4], [lanes[0], s0 + hold - 6]];
-    for (const [u, w] of l) put(u, w, LOW, 17, 3.5);
+    for (const [u, w] of l) put(u, w, LOW, 22, 3.5);
     stowed(L, 'cargo', l, uc - wall + 0.4, s0 + 2, uc + wall - 0.4, s0 + hold - 1, (_, u, w, W_, H, D) => {
       if (D > 5) raw(L.r() < 0.5 ? 'beams' : 'slabpile', u, w, D * 0.9, 1.5, 2.4, LOW, true, Math.PI / 2);
       else raw(L.r() < 0.5 ? 'drums' : 'crates', u, w, W_, H, D, LOW, true);

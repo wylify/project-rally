@@ -159,8 +159,8 @@ export function siteColliders(s: Lifted, inner = true): Obstacle[] {
     }
   }
   for (const b of s.buildings) {
-    if (!b.lane || b.doors.every((d) => !d.road || d.y < -0.5)) {
-      // Solid. (Over a basement, only what stands above it.)
+    if (!b.lane || (b.type !== 'ferry' && b.doors.every((d) => !d.road || d.y < -0.5))) {
+      // Solid. (Over a basement, only what stands above it. A ship may be driven into over her open deck, by no door.)
       const ux = Math.cos(b.rot);
       const uz = -Math.sin(b.rot);
       const box: ObstacleBox = { cx: b.x, cz: b.z, ux, uz, hw: b.w / 2, hd: b.d / 2 };
