@@ -334,3 +334,13 @@ the seed, so stages differ. Two sites of a kind never follow each other.
 
 R1 and L1 run side by side and meet only in `src/siteTypes.ts`. Either may add optional fields to it, noted in its handover.
 S2 and S3 can also run side by side. Endless keeps the old yards until S4.
+
+## Round 6 (after the user drove alpha23, 2026-12-27)
+
+- Piles stop a car only where they stand bumper-high (`stopsAt`, `ridgeStops` in siteMounds.ts); long ridges used to be solid boxes, corners and ends included.
+- Loose plastic barriers give way to walls, a wall's end that sticks out through them is trimmed, and every line keeps clear of what stands there (`BESIDE`, `GAP`, `PAST` in worksTidy.ts).
+- Quarry machines are set on the finished ground, or left out where it is not level (`settleGoods` in sites.ts).
+- Rails lie in a layer of their own (`addFlat` in siteKit.ts): paving is drawn as if nearer than it is and covered them from afar.
+- Fields in alpine winter are snow. Released stages change in color there, not in shape.
+- Parked cars are the towns' models (siteCars.ts); lorries' wheels stand clear of the body.
+- The old freighter comes in three stages of being scrapped, told by `seed % 3`: begun, half gone (frames, bow cut open, low house), little more than frames. Stage 0: Docklands 78, 151; 1: 56; 2: 60, 77.

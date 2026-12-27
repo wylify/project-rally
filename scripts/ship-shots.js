@@ -6,7 +6,7 @@ const G = (k) => ship().goods.find((g) => g.k === k);
 /** Her two ends; the small ferry is one piece. */
 function ends() {
   const f = G('ferry');
-  if (!f) return [(G('shipstern') ?? G('wreckstern')), G('shipbow')];
+  if (!f) return [(G('shipstern') ?? G('wreckstern')), G('shipbow') ?? G('wreckbow')];
   const at = (k) => ({ ...f, x: f.x + (Math.sin(f.rot) * k * f.d) / 2, z: f.z + (Math.cos(f.rot) * k * f.d) / 2 });
   return [at(-1), at(1)];
 }

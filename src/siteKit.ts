@@ -115,6 +115,12 @@ export function addSkins(g: THREE.Object3D, env: SiteEnv, skin: Skin, decals: Sk
   return skin.triangles + decals.triangles;
 }
 
+/** Adds what lies almost flush on the paving, which is drawn as if nearer than it is and would cover it from afar. */
+export function addFlat(g: THREE.Object3D, env: SiteEnv, skin: Skin): void {
+  const geo = skin.geometry();
+  if (geo) g.add(new THREE.Mesh(geo, aisleMaterial(env)));
+}
+
 // ------------------------------------------------------------------ light indoors
 
 export interface Lamp {

@@ -13,6 +13,7 @@ import { FREIGHT_GOODS, RUST } from './siteKitHarborFreight';
 import { LAMPS } from './siteKitHarborShell';
 import { shade } from './siteSkin';
 import type { Skin, V } from './siteSkin';
+import { parkedCar } from './siteCars';
 import { ST } from './siteTiles';
 import { AFT, CASE, KICK, LANE, LEAP, LOW, ROOFS, STERN, UNDER, profile } from './worksHarborGoods';
 import { DEEP, WRECK } from './worksHarborGoods';
@@ -480,13 +481,8 @@ export const LINER_GOODS: Record<string, Draw> = {
   overcars({ sk }, i, r) {
     const n = Math.max(1, Math.round(i.d / 2.2));
     for (let k = 0; k < n; k++) for (const s of [-1, 1]) {
-      const [x, z, w] = [s * i.w * 0.25, ((k + 0.5) / n - 0.5) * i.d, i.w * 0.44];
-      const hex = pick([0xb8322c, 0x2a5a9a, 0xe0ddd0, 0x3a3f44, 0xd8a428, 0x4f7a5c, 0x8a9498], r());
-      const e = r() < 0.5 ? 1 : -1;
-      box(sk, ST.PANEL, hex, x, 0.6, z, w, 0.56, 1.76, 0);
-      box(sk, ST.STEEL, 0x18222a, x - e * w * 0.06, 1.1, z, w * 0.56, 0.5, 1.6, 8);
-      box(sk, ST.PANEL, hex, x - e * w * 0.06, 1.38, z, w * 0.5, 0.08, 1.6, 0);
-      for (const q of [-0.32, 0.32]) sk.set(ST.STEEL, 0x1c1d1f).tube([x + q * w, 0.31, z - 0.92], [x + q * w, 0.31, z + 0.92], 0.31, 0.31, 7, 3);
+      const [x, z, w] = [s * i.w * 0.25, ((k + 0.5) / n - 0.5) * i.d, i.w * 0.47];
+      parkedCar(sk, r, false, { x, z, across: r() < 0.5 ? 1 : -1, size: [0.97, 0.97, w / 4.05] }, 'hatch');
     }
     planks(sk, i);
   },

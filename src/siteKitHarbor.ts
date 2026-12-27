@@ -315,7 +315,11 @@ export const HARBOR_GOODS: Record<string, Draw> = {
   /** A lorry with a container on its trailer. */
   boxtruck({ sk, env }, i, r) {
     const L = i.d;
-    for (const z of [L / 2 - 1.4, L / 2 - 4.2, -L / 2 + 1.2, -L / 2 + 2.5]) for (const s of [-1, 1]) sk.set(ST.STEEL, 0x1c1d1f).tube([s * 0.85, 0.52, z], [s * 1.25, 0.52, z], 0.52, 0.52, 9, 3);
+    for (const z of [L / 2 - 1.4, L / 2 - 4.2, -L / 2 + 1.2, -L / 2 + 2.5]) for (const s of [-1, 1]) {
+      sk.set(ST.STEEL, 0x0e0f10).disc([s * 1.27, 0.55, z], [s, 0, 0], [0, 0, 1], 0.62, 10);
+      sk.set(ST.STEEL, 0x1c1d1f).tube([s * 0.9, 0.52, z], [s * 1.33, 0.52, z], 0.52, 0.52, 9, 3);
+      sk.set(ST.STEEL, 0x9a9c9c).disc([s * 1.34, 0.52, z], [s, 0, 0], [0, 0, 1], 0.24, 7);
+    }
     const hex = pick([0xe0ddd0, 0xb8402e, 0x2f6a9a, 0x3f7a58, 0xd89a28], r());
     box(sk, ST.PANEL, hex, 0, 1.85, L / 2 - 1.05, 2.45, 2.5, 2.1);
     sk.set(ST.STEEL, 0x18222a).poly([[-1.05, 1.85, L / 2 + 0.02], [1.05, 1.85, L / 2 + 0.02], [1.05, 2.8, L / 2 + 0.02], [-1.05, 2.8, L / 2 + 0.02]], [0, 0, 1]);

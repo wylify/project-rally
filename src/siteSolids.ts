@@ -10,6 +10,7 @@ import type { SiteBuilding, SiteDoor, SiteMarker } from './siteTypes';
 import type { Lifted } from './worksGround';
 import { harborSolids } from './worksHarborGoods';
 import { partsOf } from './worksInlandShapes';
+import { ridgeStops, stopsAt } from './siteMounds';
 
 /** Goods of the yard that are round heaps or drums. */
 const ROUND = new Set(['heap', 'sand', 'holder']);
@@ -76,10 +77,21 @@ export function siteColliders(s: Lifted, inner = true): Obstacle[] {
     const f = hw > hd ? toWorldAt(o, -hw, 0) : toWorldAt(o, 0, -hd);
     wall(out, f.x, f.z, e.x, e.z, Math.min(hw, hd), y0, y1);
   };
+  /** A tipped pile: round, or a row of circles along its longer side; no wider than it stands bumper-high. */
+  const pile = (o: { x: number; z: number; rot: number; w: number; d: number; h: number }, y0: number, y1: number) => {
+    const k = 0.9 * stopsAt(o.h * 0.94);
+    const [a, b] = [Math.max(o.w, o.d) / 2, Math.min(o.w, o.d) / 2];
+    if (k * b < 0.2) return;
+    for (const t of a > b * 1.25 ? [-1, 0, 1] : [0]) {
+      const m = t * (a - b) * k;
+      out.push({ ...(o.w > o.d ? toWorldAt(o, m, 0) : toWorldAt(o, 0, m)), r: (t || a > b * 1.25 ? b : (a + b) / 2) * k, kind: 'house', scale: 1, y0, y1 });
+    }
+  };
   for (const p of s.props) {
     if (p.kind === 'pipe') continue; // overhead
     const [y0, y1] = [p.y - (p.kind === 'bridge' ? 0 : ROOTS), p.y + p.h];
-    if (p.kind === 'heap' || p.kind === 'stack' || p.kind === 'tank' || p.kind === 'mast') out.push({ x: p.x, z: p.z, r: (Math.max(p.w, p.d) / 2) * (p.kind === 'heap' ? 0.85 : 1), kind: 'house', scale: 1, y0, y1 });
+    if (p.kind === 'heap') pile(p, y0, y1);
+    else if ( p.kind === 'stack' || p.kind === 'tank' || p.kind === 'mast') out.push({ x: p.x, z: p.z, r: Math.max(p.w, p.d) / 2, kind: 'house', scale: 1, y0, y1 });
     else boxed(p, p.w / 2, p.d / 2, y0, y1);
   }
   for (const g of s.goods) {
@@ -88,6 +100,10 @@ export function siteColliders(s: Lifted, inner = true): Obstacle[] {
     const own = harborSolids(g);
     if (own) {
       for (const q of own) boxed({ ...toWorldAt(g, q.u, q.v), rot: g.rot }, q.hw, q.hd, y0 + q.y0, g.y + q.y1);
+      continue;
+    }
+    if (g.k.endsWith('ridge') && g.k !== 'beltbridge' && g.k !== 'skybridge') {
+      for (const [z, hd, hw] of ridgeStops(g.w, g.h, g.d)) boxed({ ...toWorldAt(g, 0, z), rot: g.rot }, hw, hd, y0, y1);
       continue;
     }
     const parts = partsOf(g);
@@ -100,7 +116,8 @@ export function siteColliders(s: Lifted, inner = true): Obstacle[] {
       }
       continue;
     }
-    if (ROUND.has(g.k)) out.push({ x: g.x, z: g.z, r: (Math.max(g.w, g.d) / 2) * (g.k === 'holder' ? 1 : 0.85), kind: 'house', scale: 1, y0, y1 });
+    if (g.k === 'heap' || g.k === 'sand') pile(g, y0, y1);
+    else if (ROUND.has(g.k)) out.push({ x: g.x, z: g.z, r: Math.max(g.w, g.d) / 2, kind: 'house', scale: 1, y0, y1 });
     else if (g.k === 'gantry') {
       // Only its two pairs of legs stand on the ground.
       for (const u of [-1, 1]) boxed({ ...toWorldAt(g, (u * g.w) / 2, 0), rot: g.rot }, 0.6, g.d / 2, y0, y1);

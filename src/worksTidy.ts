@@ -7,6 +7,10 @@ import type { SiteMarker } from './siteTypes';
 type P3 = [number, number, number];
 /** Finest step along a line, shortest piece worth keeping, longest end trimmed back to a line it crosses (m). */
 const [STEP, SHORT, STUB] = [0.25, 0.9, 1.6];
+/** How near a line comes to what stands there: both are as thick as they are (m). */
+export const BESIDE = 0.32;
+/** How far a wall may stick out past a line of loose barriers, and the gap those leave where it runs on (m). */
+const [PAST, GAP] = [6, 0.55];
 /** How near a line lies on another of its direction (m). */
 const ON = 1.1;
 
@@ -23,6 +27,11 @@ const segsOf = (pts: readonly P3[], m: number): Seg[] => {
   }
   return out;
 };
+const reach = (p: P3, s: Seg): number => {
+  const [dx, dz] = [p[0] - s.a[0], p[2] - s.a[2]];
+  const t = Math.max(0, Math.min(s.L, dx * s.ux + dz * s.uz));
+  return Math.hypot(dx - s.ux * t, dz - s.uz * t);
+};
 const mix = (a: P3, b: P3, t: number): P3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 /** `real`: the same markers at their real heights. `taken`: does something solid stand at (x, z), at height y? */
@@ -32,7 +41,10 @@ export function tidyMarkers<M extends SiteMarker>(markers: readonly M[], real: r
   const outUp: (readonly P3[])[] = [];
   const kept: Seg[] = [];
   const hard = real.map((m, i) => (m.solid ? segsOf(m.pts, i) : [])).flat();
-  markers.forEach((m, k) => {
+  const loose = real.map((m, i) => (m.kind === 'plastic' && !m.solid ? segsOf(m.pts, i) : [])).flat();
+  const order = markers.map((_, k) => k).sort((a, b) => Number(markers[a].kind === 'plastic' && !markers[a].solid) - Number(markers[b].kind === 'plastic' && !markers[b].solid));
+  order.forEach((k) => {
+    const m = markers[k];
     const up = real[k].pts;
     if (m.kind === 'board') {
       const c = mix(up[0], up[up.length - 1], 0.5);
@@ -54,6 +66,12 @@ export function tidyMarkers<M extends SiteMarker>(markers: readonly M[], real: r
           const t = dx * s.ux + dz * s.uz;
           if (t >= 0 && t <= s.L && Math.abs(dx * s.uz - dz * s.ux) < ON && Math.abs(p[1] - s.a[1]) < 0.4) return false;
         }
+      if (m.kind === 'plastic' && !m.solid)
+        for (const s of kept) {
+          const [dx, dz] = [p[0] - s.a[0], p[2] - s.a[2]];
+          const t = Math.max(0, Math.min(s.L, dx * s.ux + dz * s.uz));
+          if (Math.hypot(dx - s.ux * t, dz - s.uz * t) < GAP && Math.abs(p[1] - s.a[1]) < 0.6) return false;
+        }
       return true;
     };
     // How much of its first and last length sticks out past a line across it.
@@ -67,6 +85,15 @@ export function tidyMarkers<M extends SiteMarker>(markers: readonly M[], real: r
           const [dx, dz] = [o.a[0] - from[0], o.a[2] - from[2]];
           const [t, u] = [(dx * o.uz - dz * o.ux) / det, (dx * s.uz - dz * s.ux) / det];
           if (t > 0.1 && t < Math.min(STUB, s.L - SHORT) && u > 0.3 && u < o.L - 0.3) cut = Math.max(cut, t);
+        }
+      // (Loose barriers bound the way: what of a wall sticks out through them bars nothing, unless it meets something there.)
+      if (m.solid && s && !hard.some((o) => o.m !== k && Math.abs(o.a[1] - from[1]) < 0.6 && reach(from, o) < 0.8) && ![0, 1, 2, 3, 4, 5, 6, 7].some((q) => taken(from[0] + Math.cos(q * 0.785) * 0.8, from[1], from[2] + Math.sin(q * 0.785) * 0.8)))
+        for (const o of loose) {
+          const det = s.ux * o.uz - s.uz * o.ux;
+          if (Math.abs(det) < 0.35 || Math.abs(o.a[1] - from[1]) > 0.6) continue;
+          const [dx, dz] = [o.a[0] - from[0], o.a[2] - from[2]];
+          const [t, u] = [(dx * o.uz - dz * o.ux) / det, (dx * s.uz - dz * s.ux) / det];
+          if (t > 0.1 && t < Math.min(PAST, s.L * 0.6) && u > 0 && u < o.L) cut = Math.max(cut, t + GAP);
         }
       return cut;
     };

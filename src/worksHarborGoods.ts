@@ -70,7 +70,7 @@ const PARTS: Record<string, (g: Sized) => SolidPart[]> = {
 export const harborSolids = (g: Sized): SolidPart[] | null => PARTS[g.k]?.(g) ?? null;
 
 /** Lying low, but seen from afar all the same. */
-export const FAR_GOODS = new Set(['boxes', 'barge', 'craneway', 'dockgate', 'ferry', 'ferryin', 'dinghy', 'shipdeck', 'shiphead', 'shipramp', 'shiprise', 'shiptop', 'holddeck', 'cargotop', 'shipleap', 'kicker', 'liftwell', 'overcars', 'overcargo', 'offramp', 'shipside', 'shipopen', 'shiptrim', 'shipname', 'shipdoor', 'shipstern', 'shipbow', 'hatch', 'shipwind', 'openhatch', 'bulkhead', 'coaming', 'hatchlid', 'lostdeck', 'wreckside', 'wreckstern', 'wreckhouse']);
+export const FAR_GOODS = new Set(['track', 'pool', 'boxes', 'barge', 'craneway', 'dockgate', 'ferry', 'ferryin', 'dinghy', 'shipdeck', 'shiphead', 'shipramp', 'shiprise', 'shiptop', 'holddeck', 'cargotop', 'shipleap', 'kicker', 'liftwell', 'overcars', 'overcargo', 'offramp', 'shipside', 'shipopen', 'shiptrim', 'shipname', 'shipdoor', 'shipstern', 'shipbow', 'hatch', 'shipwind', 'openhatch', 'bulkhead', 'coaming', 'hatchlid', 'lostdeck', 'wreckside', 'wreckstern', 'wreckhouse', 'wreckbow', 'hullblock']);
 
 /** Pools of light under it at night: u, v, how wide (m), how bright. */
 export function floodOf(g: Sized): [number, number, number, number][] {

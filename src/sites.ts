@@ -665,3 +665,22 @@ export function overAt(s: SitePlan, x: number, z: number, level: number): number
   }
   return top;
 }
+
+/** What works on the bare rock of a pit. */
+const DIGGERS = new Set(['digger', 'dumper', 'drill', 'loader']);
+/** Sets the machines of a pit on the ground as it has come out in the end; one that would hang over an edge or stand on a slope goes. */
+export function settleGoods(s: SitePlan, ground: (x: number, z: number) => number): void {
+  if (s.kind !== 'quarry' || !s.goods) return;
+  s.goods = s.goods.filter((g) => {
+    if (!DIGGERS.has(g.k)) return true;
+    const spots = [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => {
+      const p = toWorldAt(g, (a * g.w) / 2, (b * g.d) / 2);
+      return ground(p.x, p.z);
+    });
+    const [lo, hi] = [Math.min(...spots), Math.max(...spots)];
+    if (!(hi - lo < 0.5)) return false;
+    // (So that no wheel or track hangs in the air.)
+    g.y = lo + (hi - lo) * 0.3;
+    return true;
+  });
+}
