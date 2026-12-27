@@ -155,6 +155,11 @@ Smooth on the phone (60 fps), corners good, car look good. To do:
 | 12 | Halls beside the road have no inner walls | M |
 | 13 | Windows in halls all alike | M |
 
+**All 13 done and joined on `industry/round5` (2026-12-27)**, not yet on dev. Ships: `docs/industry-handover/s8.md`.
+Known and left: harbor outlines much alike more often than before (68 of 900 works, before 32); about 1 % of cars that take a large
+jump crooked end on their roof or stuck, and a leap over water at about 60 km/h can fall short: the game sets the car back 75 m before it;
+a few inland works under water level (Rust Yards seeds 1323473, 2638027), older than this round.
+
 H: the session that built the ships, branch from `industry/round5`. M: the main session, on `industry/round5`.
 
 ## The generator
