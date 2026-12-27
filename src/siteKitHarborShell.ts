@@ -21,6 +21,9 @@ class Shell {
   /** One to every deck, from the lowest up: none is lit by the lamps of another. */
   private readonly light: ((p: V, n: V) => V)[] = [];
 
+  /** (No sun falls in through a roof.) */
+  readonly shafts: readonly never[] = [];
+
   constructor(readonly b: SiteBuilding, env: SiteEnv) {
     // (The highest of several lies in the open.)
     const decks = b.type === 'ferry' && b.floors!.length > 1 ? b.floors!.slice(0, -1) : null;

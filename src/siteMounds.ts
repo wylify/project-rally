@@ -192,3 +192,147 @@ export function crag(sk: Skin, L: number, h: number, d: number, seed: number, st
     for (let m = 0; m < 5; m++) sk.set(ST.RUBBLE, shade(stone, 0.8 + 0.06 * m)).poly([c((m / 5) * TAU + u * 6), c(((m + 1) / 5) * TAU + u * 6), tip], [Math.cos(((m + 0.5) / 5) * TAU + u * 6), 0.4, Math.sin(((m + 0.5) / 5) * TAU + u * 6)]);
   }
 }
+
+/** What a joint of two pieces in a row looks like from one of them: how far the cut runs along it for every metre across, or a free end. */
+export type Joint = number | null;
+
+/**
+ * A length of a bank thrown up along a way (its +x), as wide as `d`: rounded, uneven, its foot running out. Its shape
+ * comes from its place alone (`X`, `Z`: where it stands, `rot`: how it is turned), so that the next length goes on where
+ * this one ends; free ends run out round.
+ */
+export function bank(sk: Skin, L: number, h: number, d: number, X: number, Z: number, rot: number, climb: number, j0: Joint, j1: Joint, hex: number, near = true): void {
+  const n = near ? Math.max(2, Math.round(L / 1.1)) : 1;
+  const across = near ? [-1, -0.62, -0.24, 0.1, 0.5, 1] : [-1, 0, 1];
+  const [c, s] = [Math.cos(rot), Math.sin(rot)];
+  const P: V[][] = [];
+  const C: number[][] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const x0 = (t - 0.5) * L;
+    // (Both cuts lie on the line that halves the bend.)
+    const skew = (j0 ?? 0) * (1 - t) + (j1 ?? 0) * t;
+    const end = (j0 === null ? smoothstep(-0.12, 1, (t * L) / 2.2) : 1) * (j1 === null ? smoothstep(-0.12, 1, ((1 - t) * L) / 2.2) : 1);
+    const [mx, mz] = [X + x0 * c, Z - x0 * s];
+    const tall = h * (0.78 + 0.42 * valueNoise(mx / 3.1 + 400, mz / 3.1 + 400, 5)) * (0.15 + 0.85 * end);
+    const sway = (valueNoise(mx / 4.3 + 400, mz / 4.3 + 400, 11) - 0.5) * 0.24 * d;
+    P.push([]);
+    C.push([]);
+    for (const k of across) {
+      const a = Math.abs(k);
+      const z = k * (d / 2) * (0.55 + 0.45 * end) * (0.88 + 0.2 * valueNoise(mx / 1.9 + 400, mz / 1.9 + 400, k > 0 ? 17 : 23)) + sway * (1 - a);
+      const x = x0 + z * skew;
+      const [wx, wz] = [X + x * c + z * s, Z - x * s + z * c];
+      const lump = valueNoise(wx / 1.15 + 400, wz / 1.15 + 400, 31) - 0.5;
+      P[i].push([x, climb * (t - 0.5) + (a === 1 ? -0.16 : Math.max(0.04, tall * slope(a) * (1 + lump * 0.5))), z]);
+      C[i].push(shade(hex, (0.8 + 0.26 * smoothstep(0, 0.7, 1 - a)) * (1 + lump * 0.42)));
+    }
+  }
+  sk.set(ST.RUBBLE, hex).blanket(P, C, true);
+  if (!near) return;
+  // A few stones that show in it and at its foot.
+  const q = valueNoise(X * 3.7 + 400, Z * 3.7 + 400, 41);
+  if (q > 0.42) boulder(sk, (q - 0.7) * L * 0.9, climb * (q - 0.7) + h * 0.3 * q, (q > 0.6 ? 0.3 : -0.32) * d, 0.24 + 0.3 * q, X + Z, shade(hex, 0.84 + 0.2 * q));
+}
+
+/** A blunt stone with a rounded back, half sunk where it lies. */
+export function boulder(sk: Skin, x: number, y: number, z: number, r: number, seed: number, hex: number): void {
+  const P: V[][] = [];
+  const C: number[][] = [];
+  const s = Math.abs(Math.floor(seed * 13)) % 9973;
+  [[-0.35, 0.92], [0.3, 1], [0.72, 0.66], [0.92, 0.05]].forEach(([up, out], j) => {
+    P.push([]);
+    C.push([]);
+    for (let i = 0; i <= 6; i++) {
+      const a = ((i % 6) / 6) * TAU + s;
+      const k = r * out * (0.78 + 0.44 * valueNoise((i % 6) * 1.7 + 9, j * 0.8 + 9, s));
+      P[j].push([x + Math.cos(a) * k * 1.15, y + r * up * (0.85 + 0.3 * valueNoise((i % 6) * 2.3 + 9, 5, s)), z + Math.sin(a) * k]);
+      C[j].push(shade(hex, 0.74 + 0.1 * j + 0.12 * valueNoise(i % 6, j, s + 3)));
+    }
+  });
+  sk.set(ST.RUBBLE, hex).blanket(P, C, true);
+}
+
+export interface Face {
+  /** Its two ends on the ground plan, and which way it looks. */
+  a: [number, number];
+  b: [number, number];
+  n: [number, number];
+  /** The way it looks at each end, halfway to that of the face it meets there; null: it ends there. */
+  n0: [number, number] | null;
+  n1: [number, number] | null;
+  top: (t: number) => number;
+  foot: (t: number) => number;
+  /** A floor lies on top of it. */
+  level: boolean;
+}
+
+/**
+ * A broken rock face between two heights of ground: beds of stone that go on from one face to the next, each standing out
+ * or lying back, rubble run out at its foot, and a top that goes back into the slope behind. Free ends come down and turn
+ * into the slope, so that nobody looks behind it.
+ */
+export function rockFace(sk: Skin, f: Face, near: boolean, stone: number): void {
+  const L = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]);
+  const deep = Math.max(f.top(0) - f.foot(0), f.top(1) - f.foot(1));
+  const nu = Math.max(2, Math.round(L / (near ? 1.25 : 3.4)));
+  const nv = Math.max(2, Math.min(near ? 10 : 4, Math.round(deep / (near ? 0.68 : 2.4))));
+  // (A frame of its own: x along it, z the way it looks.)
+  const rot = Math.atan2(f.n[0], f.n[1]);
+  const [c, s] = [Math.cos(rot), Math.sin(rot)];
+  const local = (x: number, y: number, z: number): V => [(x - f.a[0]) * c - (z - f.a[1]) * s, y, (x - f.a[0]) * s + (z - f.a[1]) * c];
+  const P: V[][] = [];
+  const C: number[][] = [];
+  const rows = nv + 5;
+  for (let j = 0; j < rows; j++) (P.push([]), C.push([]));
+  for (let i = 0; i <= nu; i++) {
+    const t = i / nu;
+    const [x, z] = [f.a[0] + (f.b[0] - f.a[0]) * t, f.a[1] + (f.b[1] - f.a[1]) * t];
+    // How much of a free end this is.
+    const q = Math.min(f.n0 ? 1 : (t * L) / 3.2, f.n1 ? 1 : ((1 - t) * L) / 3.2, 1);
+    const stand = smoothstep(-0.1, 1, q);
+    const [w0, w1] = [Math.max(0, 1 - t * 2), Math.max(0, t * 2 - 1)];
+    const [e0, e1] = [f.n0 ?? f.n, f.n1 ?? f.n];
+    const N = [f.n[0] * (1 - w0 - w1) + e0[0] * w0 + e1[0] * w1, f.n[1] * (1 - w0 - w1) + e0[1] * w0 + e1[1] * w1];
+    // (A free top, on a face that nothing stands on, is as uneven as the rock; else it meets the floor up there.)
+    const worn = f.level ? 0 : (valueNoise(x / 3.3 + 400, z / 3.3 + 400, 66) - 0.6) * Math.min(1.7, deep * 0.3);
+    const [F, T] = [f.foot(t), f.foot(t) + (f.top(t) - f.foot(t)) * (0.22 + 0.78 * stand) + worn * stand];
+    const out = (y: number, o: number): V => local(x + N[0] * o, y, z + N[1] * o);
+    const back = (1 - stand) * 1.5;
+    const put = (j: number, y: number, o: number, tone: number) => {
+      P[j].push(out(y, o - back));
+      C[j].push(shade(stone, tone));
+    };
+    const crumbs = valueNoise(x / 1.7 + 400, z / 1.7 + 400, 61);
+    put(0, F - 0.35, 0.95 + crumbs * 0.45, 0.8 + crumbs * 0.1);
+    put(1, F + 0.12 + Math.min(0.5, (T - F) * 0.16) * (0.5 + crumbs), 0.62 + crumbs * 0.2, 0.9 + crumbs * 0.16);
+    for (let v = 1; v <= nv; v++) {
+      const k = v / nv;
+      const y = F + (T - F) * k + (v < nv ? (valueNoise(x / 2 + 400, z / 2 + 400, 70 + v) - 0.5) * 0.35 : 0);
+      const bed = Math.floor((y + 500) / 1.35);
+      // (Whole blocks stand out or lie back, with steep sides between them.)
+      const block = smoothstep(0.34, 0.6, valueNoise(x / 1.9 + bed * 17.3 + 400, z / 1.9 - bed * 9.1 + 900, 81));
+      const rough = valueNoise(x / 0.9 + 400, z / 0.9 + y * 1.1 + 900, 83) - 0.5;
+      const o = v === nv ? 0.05 + block * 0.3 : 0.06 + (1 - k) * 0.35 + block * 0.8 + rough * 0.34;
+      put(v + 1, y, o, (0.7 + 0.28 * valueNoise(bed * 3.7 + 9, 4, 85)) * (0.68 + 0.36 * block) * (1 + rough * 0.4) * (0.94 + 0.12 * k));
+    }
+    // Over the edge and back into the slope.
+    const lump = valueNoise(x / 1.6 + 400, z / 1.6 + 400, 91);
+    put(nv + 2, T + 0.02, -0.55 - lump * 0.3, 0.98 + lump * 0.12);
+    put(nv + 3, T - 0.25 - lump * 0.2, -1.7, 0.92 + lump * 0.12);
+    put(nv + 4, T - 1.9, -3.1, 0.86);
+  }
+  sk.at(f.a[0], 0, f.a[1], rot);
+  sk.set(ST.RUBBLE, stone).blanket(P, C, false, 'xy');
+  // What broke off it lies at its foot.
+  if (near)
+    for (let u = 1.2; u < L - 0.8; u += 2.7) {
+      const t = u / L;
+      const [x, z] = [f.a[0] + (f.b[0] - f.a[0]) * t, f.a[1] + (f.b[1] - f.a[1]) * t];
+      const g = valueNoise(x * 2.1 + 400, z * 2.1 + 400, 97);
+      if (g < 0.42) continue;
+      const p = local(x + f.n[0] * (0.75 + g * 0.35), f.foot(t), z + f.n[1] * (0.75 + g * 0.35));
+      boulder(sk, p[0], p[1] + 0.08, p[2], 0.16 + 0.42 * (g - 0.3), x + z, shade(stone, 0.8 + 0.3 * g));
+    }
+  sk.at();
+}

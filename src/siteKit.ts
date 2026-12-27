@@ -33,6 +33,8 @@ import type { Inlay } from './siteStoreys';
 import './siteTypeItems';
 import type { SiteArea, SiteBuilding } from './siteTypes';
 import { areaOf } from './sunPatches';
+import { shaftsOf } from './sunShafts';
+import type { Shaft } from './sunShafts';
 
 export type { SiteEnv };
 export { siteSolids, sitePlan } from './siteKitPlan';
@@ -354,6 +356,8 @@ export class SiteMesh {
   private readonly levels: (THREE.Group | null)[] = [null, null, null];
   private readonly light: LightAt;
   private readonly beams: THREE.Mesh[];
+  /** Where the sun falls in, in the world. */
+  readonly shafts: Shaft[];
 
   private readonly inlays: Inlay[];
 
@@ -363,6 +367,7 @@ export class SiteMesh {
     const p = sitePlan(b);
     const { beams, patches } = b.lane || b.look === 'ruin' || b.doors.some((d) => d.road) ? beamsOf(p, env, b.rot) : { beams: [], patches: [] };
     this.light = indoorLight(p, env, patches);
+    this.shafts = env.night || env.dull ? [] : shaftsOf(beams, b.x, b.y, b.z, b.rot);
     this.beams = beamMeshes(beams, patches, { o: [0, 0, 0], a: [0, 0, 1], hw: b.w / 2 - TH * 0.5, hl: b.d / 2 - TH * 0.5, h: b.h });
     this.beams.unshift(...laneShade(p, env, this.light!));
     this.group.position.set(b.x, b.y, b.z);

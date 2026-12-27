@@ -9,6 +9,8 @@ import { lightProbe } from './siteKit';
 import type { SiteScene } from './siteScene';
 import type { V } from './siteSkin';
 import type { Stage } from './stage';
+import { outOf, roadShafts } from './sunShafts';
+import type { Shaft } from './sunShafts';
 import { ROOFED } from './worksInlandShapes';
 import { spansOf } from './worksSpans';
 import { HALL_ROOF, HALL_WALL } from './yards';
@@ -20,7 +22,7 @@ export class HallCover {
   private readonly boxes: DryBox[] = [];
   private readonly own = new Map<SitePlan, DryBox[]>();
 
-  constructor(private readonly stage: CoveredRoad, private readonly scene: Pick<SiteScene, 'lightAt'> | null) {
+  constructor(private readonly stage: CoveredRoad, private readonly scene: Pick<SiteScene, 'lightAt' | 'shaftsNear'> | null) {
     for (const s of stage.sites ?? []) this.add(s);
     this.halls();
   }
@@ -81,6 +83,17 @@ export class HallCover {
       }
     return { box: [left, lit(p, [-1, 0, 0]), lit(p, [0, 1, 0]), lit(p, [0, -1, 0]), lit(p, [0, 0, 1]), lit(p, [0, 0, -1])], lamps };
   }
+
+  /** The sun's shafts near a spot on `road`, the nearest first. */
+  shafts(road: object, x: number, y: number, z: number, most: number): Shaft[] {
+    const all = this.found;
+    all.length = 0;
+    this.scene?.shaftsNear(x, z, all);
+    all.push(...roadShafts(road));
+    const near = all.map((s) => ({ s, d: outOf(s, x, y, z) })).filter((q) => q.d < 5);
+    return near.sort((a, b) => a.d - b.d).slice(0, most).map((q) => q.s);
+  }
+  private readonly found: Shaft[] = [];
 
   /** In one of the plain halls over the road (industryHall.ts), which have no light worked out? */
   plainHall(x: number, z: number): boolean {

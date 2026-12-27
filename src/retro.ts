@@ -680,7 +680,13 @@ ${carCoat}    #ifdef ROAD_EDGE
       #else
         vec3 light = hemi + uSunColor * diff;
         #ifdef CARQ
+          float carIn = carShaft();
           light = hemi * uCarOpen.y + uSunColor * (diff * uCarOpen.x) + carBox(N);
+          if (carIn > 0.0) {
+            // (Indoors it falls no flatter than this, siteBeams.ts sunFor; the bright floor round the car lights the rest of it.)
+            vec3 L = normalize(vec3(uSunDir.x, max(uSunDir.y, 0.36), uSunDir.z));
+            light += uSunColor * carIn * (0.32 + 1.5 * max(dot(N, L), 0.0));
+          }
         #endif
         #ifdef SITE
           if (vLight.x > -0.5) light = vLight;

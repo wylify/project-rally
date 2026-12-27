@@ -26,6 +26,7 @@ import { firesOf, smokeOf } from './siteKitInland';
 import { drawBelts } from './sitePitMesh';
 import { Skin, shade } from './siteSkin';
 import type { LightAt, V } from './siteSkin';
+import type { Shaft } from './sunShafts';
 import { GATE_H, OPEN, gatesOf, outside, toLocal, toWorldAt } from './sites';
 import type { SitePlan, SiteProp } from './sites';
 import { FENCE_H } from './siteSolids';
@@ -90,6 +91,14 @@ export class SiteScene {
       const d = Math.hypot(camera.x - p.x, camera.z - p.z) - PATCH * 0.7;
       p.near.visible = d < FINE;
       p.signs.visible = d < SIGNS;
+    }
+  }
+
+  /** The sun's shafts in the halls around a spot. */
+  shaftsNear(x: number, z: number, out: Shaft[]): void {
+    for (const { s, mesh } of this.works) {
+      if (outside(s.claim, x, z) > 40) continue;
+      for (const h of mesh.halls) if (h.shafts.length && Math.hypot(x - h.b.x, z - h.b.z) < Math.hypot(h.b.w, h.b.d) / 2 + 12) out.push(...h.shafts);
     }
   }
 

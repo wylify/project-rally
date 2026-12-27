@@ -31,6 +31,7 @@ import { districtLandmarks } from './industryDistricts';
 import type { CellOwners } from './industryHarbour';
 import { roadClear, skyline, smokeFor } from './industrySky';
 import type { Landmark } from './industrySky';
+import { addRoadShafts, shaftsOf } from './sunShafts';
 
 /** Salt of this module's stretch seeds. Never change it once shipped. */
 const SALT = 0x1d0f4e7a;
@@ -168,6 +169,7 @@ export class Industry extends SetPieces<IndustryBuilt> {
     yield;
     addSkins(g, pen.env, far, new Skin());
     yield;
+    addRoadShafts(road, shaftsOf(halls.beams));
     s.light = [...halls.shade, ...beamMeshes(halls.beams, halls.patches)].map((mesh) => {
       g.add(mesh);
       const c = mesh.geometry.boundingSphere!;
