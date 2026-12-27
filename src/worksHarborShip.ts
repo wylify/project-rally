@@ -5,6 +5,7 @@
 import type { Front, HarborPlan, HarborSpace } from './worksHarbor';
 import { odds, pick } from './worksLay';
 import { afloat, line3, offing, seaward, wOf } from './worksHarborSpaces';
+import { FREIGHT_SPACES } from './worksHarborFreight';
 import { LINER_SPACES, shipFor } from './worksHarborLiner';
 import { fill } from './worksSpaces';
 
@@ -235,6 +236,7 @@ export const SHIP_SPACES: Record<string, HarborSpace> = {
   checkin: { len: 56, W: 26, I: 9, put: checkin },
   carLanes: { len: 92, W: 30, I: 14, put: carLanes },
   ...LINER_SPACES,
+  ...FREIGHT_SPACES,
 };
 
 export const shipFront: HarborPlan = {

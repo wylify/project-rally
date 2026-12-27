@@ -588,6 +588,8 @@ export interface Track {
   distanceToRoad(x: number, z: number): number;
   surfaceAt(x: number, z: number): SurfaceSample;
   nearestIndex(x: number, z: number): number;
+  /** Where a car belongs that is to be set down at sample `i` (not right before a leap over water). */
+  runUp?(i: number): number;
   /** Road half width at sample i. */
   halfAt(i: number): number;
   obstaclesNear(x: number, z: number, out: Obstacle[]): Obstacle[];
@@ -4762,6 +4764,12 @@ export class Stage implements Track {
     if (n >= 0) return this.siteOf(n);
     for (const s of this.sites) if (outside(s.claim, x, z) < 1) return s;
     return null;
+  }
+
+  /** Where to set a car down that belongs at sample `i`: before a leap over water, far enough back to try it again. */
+  runUp(i: number): number {
+    for (const s of this.sites) for (const k of s.harbor?.leaps ?? []) if (i > s.a + k - 75 && i < s.a + k + 24) return s.a + k - 75;
+    return i;
   }
 
   /** Nearest centreline sample index, or -1 if far from the road. */

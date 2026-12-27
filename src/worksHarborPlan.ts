@@ -8,6 +8,7 @@ import { layHarbor } from './worksHarbor';
 import type { HarborTools } from './worksHarbor';
 import { HARBOR_KINDS, ONCE } from './worksHarborKinds';
 import { GUESTS_HARBOR, LONG } from './worksParts';
+import { OVER_WATER } from './worksHarborLiner';
 import { Lay } from './worksLay';
 import type { WorksKind } from './worksLay';
 import { sampleWay } from './worksRoute';
@@ -43,7 +44,7 @@ export function planHarbor(k: WorksKind, b: WorksBrief, known: ReadonlySet<strin
     // (Never the same thing twice running, if there is another.)
     if (names.some((n, i) => n === names[i + 1])) score -= 12;
     score -= names.filter((n) => known.has(n)).length * 0.5;
-    if (!best || score > best.score) best = { L, way, levels: names.includes(plan.great) && !ONCE.has(b.kind) ? 'under' : 'up', score, harbor: { quay: L.quay!, side: -L.s as 1 | -1, wets: L.wets, docks: L.docks } };
+    if (!best || score > best.score) best = { L, way, levels: names.includes(plan.great) && !ONCE.has(b.kind) ? 'under' : 'up', score, harbor: { quay: L.quay!, side: -L.s as 1 | -1, wets: L.wets, docks: L.docks, leaps: (OVER_WATER.get(L) ?? []).map((i) => way.at[i]) } };
   }
   return best;
 }
