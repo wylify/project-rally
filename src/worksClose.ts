@@ -24,6 +24,7 @@ import type { LaidPit } from './worksPitLay';
 import { wayTime } from './worksRoute';
 import type { Way } from './worksRoute';
 import { LANE, fill, stock } from './worksSpaces';
+import { tidyMarkers } from './worksTidy';
 import { harborSolids } from './worksHarborGoods';
 
 /** Seconds a way past the markers may save before it is shut. */
@@ -330,7 +331,9 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
   });
   // Two or three kinds of marker, the works' own.
   L.hard = [pick(k.hard, r())];
-  if (r() < 0.45) L.hard.push(k.hard.find((q) => q !== L.hard[0])!);
+  // (A works with only one kind has no other: it once got lines of nothing at all.)
+  const other = k.hard.find((q) => q !== L.hard[0]);
+  if (r() < 0.45 && other) L.hard.push(other);
   L.soft = [pick(k.soft, r())];
   const hard = () => pick(L.hard, r());
   // From here on things are put down where the frame `at` says.
@@ -635,6 +638,9 @@ export function close(L: Lay, way: Way, k: WorksKind, seed: number, pit?: LaidPi
       i++;
     }
   }
+  now = lift(parts(), H);
+  const things = new Solids().add(siteColliders({ ...now, steps: [], fence: [], buildings: [], markers: [], goods: now.goods.filter((g) => g.solid) }, true));
+  L.markers = tidyMarkers(L.markers, now.markers, (x, y, z) => things.hit(x, z, y + 0.35, y + 0.8, 0));
   now = lift(parts(), H);
   takenIn(L, now);
   const solid = new Solids().add(siteColliders(now, false));
