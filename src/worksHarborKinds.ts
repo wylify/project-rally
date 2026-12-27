@@ -55,7 +55,7 @@ export const HARBOR_KINDS: Partial<Record<SiteKind, WorksKind>> = {
     spaces: { checkin: 7, carLanes: 5, craneApron: 1.4, dockRow: 1.6, sway: 2, longHall: 1.6, boxLanes: 1, boxSlant: 1.6, boxBack: 2.4, kicker: 1.4, pierRun: 1.6, basinRound: 1.6, quayRun: 3, wideYard: 2.6, craneSlalom: 1.8, boxCurve: 1.6, boxSkew: 1.4 },
     hall: { looks: [['modern', 5], ['concrete', 1]], roofs: [['flat', 5], ['saw', 1]], h: [8, 10], floor: [['polished', 3], ['slab', 1]], care: [0.75, 0.95], working: 0.95, types: [['modern', 2], ['warehouse', 2]] },
     yard: [['tarmac', 5], ['slab', 1]],
-    fill: [['trucks', 5], ['cars', 5], ['containers', 1.4]],
+    fill: [['trucks', 4], ['cars', 3], ['containers', 3]],
     strew: [['car', 4], ['truck', 2]],
     hard: ['rail', 'concrete'], soft: ['cones', 'plastic'],
     size: 1.05, width: 1.08, dense: 0.35, indoors: 0.2, fence: ['mesh'],

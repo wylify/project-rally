@@ -40,7 +40,13 @@ export function yardOf(L: Lay, u0: number, v0: number, u1: number, v1: number, h
 
 /** Nobody goes on along the apron here: a row of blocks from the stacks to the water. */
 export function shut(F: Front, v: number): void {
-  F.L.line('concrete', [[F.W - F.apron, v], [F.W - 0.5, v]]);
+  // (On a narrow quay the way itself runs there: from beside it.)
+  let u = F.W - F.apron;
+  for (; u < F.W - 3; u += 0.5) {
+    const p = F.L.at(u, v);
+    if (offWay(F.L, p.x, p.z) > 5.8) break;
+  }
+  if (u < F.W - 3) F.L.line('concrete', [[u, v], [F.W - 0.5, v]]);
 }
 
 export const quayEdge = (F: Front): 'chain' | 'kerb' | 'concrete' => odds([['chain', 3], ['kerb', 3], ['concrete', 1]] as ['chain' | 'kerb' | 'concrete', number][], F.L.r());

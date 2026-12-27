@@ -11,8 +11,8 @@
 import { inPoly } from './worksFloors';
 import type { Front, HarborSpace } from './worksHarbor';
 import { CASE, DEEP, KICK, LANE, LOW, STERN, UNDER, WRECK } from './worksHarborGoods';
-import { BOW, GRADE, LAND, OFF, emit, stowed, DOOR } from './worksHarborLiner';
-import type { Pt } from './worksHarborLiner';
+import { BOW, GRADE, LAND, OFF, emit, stowed, DOOR, leadIn } from './worksHarborLiner';
+import type { Lead, Pt } from './worksHarborLiner';
 import { carsOn } from './worksHarborShip';
 import { line3 } from './worksHarborSpaces';
 import { EASE, pick, tilt } from './worksLay';
@@ -142,6 +142,7 @@ function freighter(F: Front, wreck: boolean): boolean {
 
   // ---- the way, from her stern to her bow
   const way: Pt[] = [];
+  const leads: Lead[] = [];
   const put = (u: number, w: number, y: number, r = 14, hw = 3.7) => (way.push({ u, w, r, hw, y }), way[way.length - 1]);
   const lipAt = (u: number, w: number, y: number, text: string, hw = 3.7) => (put(u, w, y, 14, hw).lip = text);
   const dry = wet ? 'JUMP OVER WATER ON TO PIER' : 'JUMP OFF SHIP ON TO PIER';
@@ -178,7 +179,7 @@ function freighter(F: Front, wreck: boolean): boolean {
       list.push(() => put(u, at(0), LOW), () => (put(u, at(q.foot), 0).call = ['ramp', 'INTO CUT-OPEN SHIP', 24, q.foot]));
     } else {
       list.push(() => put(u, at(0), LOW));
-      for (const [m, e] of [[uc + s * (wall - 0.1), s], [u - s * (DOOR + 3), -s]]) line('rail', [[m, at(-10)], [u + e * DOOR, at(-1.4)], [u + e * DOOR, at(0.3)]], LOW);
+leads.push([uc + s * (wall - 0.1), u, s], [u - s * (DOOR + 3), u, -s]);
     }
     if (q.jumps) {
       if (from) list.push(() => put(u, at(from), y));
@@ -203,6 +204,7 @@ function freighter(F: Front, wreck: boolean): boolean {
   else holds();
   outward(1);
   emit(L, way, up, v, wet ? dry : '');
+  leadIn(L, leads, (m) => v(s0 + m));
   // (Rails along her sides and across her ends, but for the lanes on and off.)
   for (const q of [-1, 1]) line('rail', [[uc + q * rim, s0 + (wreck ? hold + 1 : 0.4)], [uc + q * rim, s1 - 0.4]], top);
   for (const k of wreck ? [1] : [0, 1]) for (const [m0, m1] of [[uc - rim, lanes[k] - half], [lanes[k] + half, uc + rim]]) if (m1 - m0 > 0.5) line('rail', [[m0, k ? s1 - 0.4 : s0 + 0.4], [m1, k ? s1 - 0.4 : s0 + 0.4]], top);
