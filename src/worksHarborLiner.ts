@@ -233,7 +233,8 @@ function liner(F: Front, decks: 2 | 3, cargo = false): boolean {
       if (leaps.length >= most || at + n + q.air > room) continue;
       const spare = Math.min(8, room - at - n - q.air) * L.r();
       const [x, y] = [from + d * (at + spare), from + d * (at + spare + n)];
-      const [c0, c1] = [x + d * (q.on - 5), y + d * 12];
+      // (Off a high ramp a car is near the ceiling sooner.)
+      const [c0, c1] = [x + d * (q.on - (big ? 14 : 5)), y + d * 12];
       leaps.push({ k, w0: x, w1: y, c0: Math.min(c0, c1), c1: Math.max(c0, c1), len: n });
       at += spare + n + q.air + 4;
     }
@@ -501,7 +502,9 @@ function liner(F: Front, decks: 2 | 3, cargo = false): boolean {
     } else {
       const [m0, m1] = [z.on, z.on + z.over];
       deckOf(at(m0), at(m1 - 5.4), top - PIT);
-      slant(uc + s * k0, uc + s * k1, at(m1 - 5.4), at(m1), top - PIT, top, [[0, 0], [1, 1]], b.id);
+      slant(uc + s * (k0 - 0.1), uc + s * (k1 + 0.1), at(m1 - 5.4), at(m1), top - PIT, top, [[0, 0], [1, 1]], b.id);
+      // (Its sides hold a car that fell short: the only way out is up the slope ahead.)
+      for (const k of [k0 - 0.1, k1 + 0.1]) L.wall([[uc + s * k, v(at(m0))], [uc + s * k, v(at(m1))]], [top - 0.03, top - 0.03], [top - PIT - 0.3, top - PIT - 0.3]);
       good(cargo ? 'openhatch' : 'liftwell', u, at((m0 + m1) / 2), W_, PIT, m1 - m0, top, false, turn);
       lay(m0 + 1, top - PIT), lay(m1 - 5.4, top - PIT), lay(m1, top), lay(m1 + 7, top, 3.4);
     }
@@ -518,7 +521,8 @@ function liner(F: Front, decks: 2 | 3, cargo = false): boolean {
     L.drops.push(L.rect(uc + s * CASE - (s < 0 ? 12 : 0), Math.min(v(at(z.on)), v(at(q.len + z.air))), uc + s * CASE + (s > 0 ? 12 : 0), Math.max(v(at(z.on)), v(at(q.len + z.air)))));
   }
   function deckOf(w0: number, w1: number, y: number): void {
-    deck(uc + s * k0, w0, uc + s * k1, w1, y, b.id);
+    // (Right to the edges of the opening: no slit beside it.)
+    deck(uc + s * (k0 - 0.1), w0, uc + s * (k1 + 0.1), w1, y, b.id);
   }
   /** The end of a ramp over the pier: a wall under its lip, lights, and room to come down. */
   function endOf(w: number, to: 1 | -1): void {
