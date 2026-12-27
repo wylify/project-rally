@@ -1,19 +1,36 @@
 // Harbor works from above as an SVG, several of a kind side by side, and how laying them out went.
 //   deno run -A --unstable-sloppy-imports scripts/harbor-plan.ts out.svg [kind=terminal] [n=6] [from=0] [len=900]
+//   … out.svg stage=504,8552: the harbor works of these seeds as the stage has them (black figures: stage metres)
 import { harborSolids } from '../src/worksHarborGoods.ts';
+import './headless-dom.ts';
 import { planSite } from '../src/sites.ts';
+import { applySeason } from '../src/seasons.ts';
+import { Stage } from '../src/stage.ts';
+import { biomeById, specFromSeed, withLevels } from '../src/tracks.ts';
+import { HARBOR } from '../src/worksHarborKinds.ts';
 import type { SiteKind } from '../src/siteTypes.ts';
 
 const text = (k: string, d: string) => Deno.args.find((a) => a.startsWith(k + '='))?.split('=')[1] ?? d;
 const kind = text('kind', 'terminal') as SiteKind;
 const [N, FROM, LEN] = [Number(text('n', '6')), Number(text('from', '0')), Number(text('len', '900'))];
 const FLOOR: Record<string, string> = { slab: '#c8c4b8', polished: '#d8d6d0', broken: '#b0a898', gravel: '#b8ac94', cinder: '#8a8078', dirt: '#a08a68', plate: '#8fa0b0', grating: '#9aa8b0', cobbles: '#b0a49a', tarmac: '#9a9a9c', sand: '#d8c898', coal: '#444' };
+const STAGES = text('stage', '').split(',').filter(Boolean).map(Number);
+/** The first harbor works of a seed's stage, as it was asked for. */
+const inStage = (seed: number) => {
+  const spec = withLevels(specFromSeed(seed, { biome: 'docks' }));
+  // deno-lint-ignore no-explicit-any
+  const s = new Stage(applySeason(biomeById('docks'), spec.season), spec).sites.find((e) => HARBOR.has(e.kind)) as any;
+  if (!s) return null;
+  const P = s.works.areas.flatMap((a: { poly: [number, number][] }) => a.poly);
+  const [x0, x1, z0, z1] = [0, 1].flatMap((k) => [Math.min(...P.map((p: number[]) => p[k])), Math.max(...P.map((p: number[]) => p[k]))]);
+  return { ...s, claim: { x: (x0 + x1) / 2, z: (z0 + z1) / 2, hw: (x1 - x0) / 2, hd: (z1 - z0) / 2 }, parts: { floors: s.works.areas, markers: s.works.markers } };
+};
 let out = '';
 let x = 0;
 let high = 0;
-for (let q = 0; q < N; q++) {
+for (let q = 0; q < (STAGES.length || N); q++) {
   const t = performance.now();
-  const s = planSite(kind, { seed: 1000 + (q + FROM) * 7919, len: LEN, mirror: q % 2 === 1 });
+  const s = STAGES.length ? inStage(STAGES[q]) : planSite(kind, { seed: 1000 + (q + FROM) * 7919, len: LEN, mirror: q % 2 === 1 });
   const ms = performance.now() - t;
   if (!s) {
     console.log(`${q + FROM}: none (${ms.toFixed(0)} ms)`);
@@ -41,10 +58,11 @@ for (let q = 0; q < N; q++) {
   }
   for (const m of s.parts.markers) out += `<polyline points="${m.pts.map((p) => `${X(p[0])},${Y(p[2])}`).join(' ')}" fill="none" stroke="${m.kind === 'chain' ? '#111' : m.kind === 'kerb' ? '#a80' : m.kind === 'rail' ? '#fff' : m.solid ? '#e22' : '#f80'}" stroke-width="${m.solid ? 0.8 : 0.5}"/>`;
   for (const f of s.fence) out += `<line x1="${X(f.x0)}" y1="${Y(f.z0)}" x2="${X(f.x1)}" y2="${Y(f.z1)}" stroke="#080" stroke-width=".6"/>`;
-  s.xs.forEach((u, i) => {
+  s.xs.forEach((u: number, i: number) => {
     if (i % 3) return;
     out += `<circle cx="${X(u)}" cy="${Y(s.zs[i])}" r="${s.hw[i].toFixed(1)}" fill="#ffd80030"/>${i % 6 ? '' : `<circle cx="${X(u)}" cy="${Y(s.zs[i])}" r="${i % 60 ? 0.7 : 1.6}" fill="#000"/>`}`;
   });
+  if (STAGES.length) s.xs.forEach((u: number, i: number) => { if (i % 60 === 0) out += `<text x="${X(u - 4)}" y="${Y(s.zs[i])}" font-size="6">${i + s.a}</text>`; });
   out += `<text x="${x + 4}" y="14" font-size="9">${kind} ${q + FROM}  ${s.xs.length} m</text>`;
   x += w;
   high = Math.max(high, h);

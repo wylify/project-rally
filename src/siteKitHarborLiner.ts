@@ -9,11 +9,13 @@ import type { Draw } from './siteInside';
 import { box, rail } from './siteKitHarbor';
 import { KEEL, RED, boat, bow, crew, outline, quarter, radar, rafts, stack, stern, storey, vent } from './siteKitHarborHull';
 import type { Band, BowLook } from './siteKitHarborHull';
+import { FREIGHT_GOODS, RUST } from './siteKitHarborFreight';
 import { LAMPS } from './siteKitHarborShell';
 import { shade } from './siteSkin';
 import type { Skin, V } from './siteSkin';
 import { ST } from './siteTiles';
 import { AFT, CASE, KICK, LANE, LEAP, LOW, ROOFS, STERN, UNDER, profile } from './worksHarborGoods';
+import { DEEP, WRECK } from './worksHarborGoods';
 import { EASE } from './worksLay';
 
 type R = () => number;
@@ -31,10 +33,14 @@ interface Look { hex: number; white: number; band: number; deck: number; wall: n
  * 2 a plain working ship in one bright color; a cargo ship has its paint and its house from it.
  */
 function look(r: R, top: number, seed: number): Look {
-  const cargo = Math.abs(top - LOW - 6.1) < 0.05;
+  // (By the height of her open deck: worksHarborLiner.ts, worksHarborFreight.ts.)
+  const is = (h: number) => Math.abs(top - LOW - h) < 0.05;
+  const wreck = is(WRECK);
+  const cargo = is(6.1) || is(DEEP) || wreck;
   const [q, w, d, n] = [r(), r(), r(), r()];
   const decks = top > 10 ? 3 : 2;
   const ch = (seed % 3) as 0 | 1 | 2;
+  if (wreck) return { cargo, decks, S: WRECK, ch, hex: pick(RUST.slice(0, 3), q), white: 0xa89a80, band: 0x8a7a5c, deck: 0x6a4a3c, wall: 0x7a6a5a, name: pick(LINES, n) };
   return {
     cargo, decks, S: (top - LOW) / (decks - 1), ch,
     hex: cargo ? pick([[0x26282c, 0x33465a], [0x7a2e28, 0x5a3a34], [0x2f5a4a, 0x35688a]][ch], q) : pick([[0x24508a, 0x2a6e62, 0x9a2f2a], [0x223350, 0x262a2e, 0x2a4a3c], [0xc06428, 0x2a62a0, 0xb8322c, 0x2f8a78]][ch], q),
@@ -59,7 +65,7 @@ const bands = (l: Look, top: number): Band[] => {
   const foot: Band[] = [[KEEL, -2.5, ST.STEEL, l.ch === 2 && l.cargo ? 0x3f6a50 : RED], [-2.5, -2.2, ST.PANEL, l.white]];
   if (l.cargo) return [...foot, [-2.2, top - 1.2, ST.STEEL, l.hex], [top - 1.2, top - 0.9, ST.PANEL, l.white], [top - 0.9, top, ST.STEEL, l.hex]];
   if (l.ch === 0) return [...foot, [-2.2, LOW + 0.5, ST.STEEL, l.hex], [LOW + 0.5, LOW + 0.8, ST.PANEL, l.band], [LOW + 0.8, top, ST.PANEL, l.white]];
-  if (l.ch === 1) return [...foot, [-2.2, top - 1.1, ST.STEEL, l.hex], [top - 1.1, top - 0.75, ST.PANEL, l.band], [top - 0.75, top, ST.PANEL, l.white]];
+  if (l.ch === 1) return [...foot, [-2.2, LOW + 2.6, ST.STEEL, l.hex], [LOW + 2.6, LOW + 2.95, ST.PANEL, l.band], [LOW + 2.95, top, ST.PANEL, l.white]];
   return [...foot, [-2.2, top - 0.5, ST.STEEL, l.hex], [top - 0.5, top, ST.PANEL, l.white]];
 };
 /** The openings to a ferry's upper closed deck: from the middle of a piece, and between which heights over that deck. */
@@ -244,6 +250,7 @@ function planks(sk: Skin, i: { w: number; d: number }): void {
 const LIFT_FLAP = 5.4;
 
 export const LINER_GOODS: Record<string, Draw> = {
+  ...FREIGHT_GOODS,
   shipside({ sk }, i, r) {
     side(sk, i, look(r, i.h, i.seed), 'shut');
   },
@@ -404,7 +411,7 @@ export const LINER_GOODS: Record<string, Draw> = {
 
   /** The underside of a deck: beams, pipes, lamps; and its edges, where a ramp comes up beside it. */
   shiphead({ sk, env }, i) {
-    const cargo = Math.abs(i.h - 6.1) < 0.05;
+    const cargo = i.h > 5.9;
     const [a, b, h] = [i.w / 2, i.d / 2, i.h - 0.5];
     const cut = sk.cut;
     sk.cut = 4.5;

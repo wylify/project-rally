@@ -18,6 +18,9 @@ export const CASE = 4.4;
 export const LANE = 7;
 /** Room under a ship's upper works where the way goes through beneath them. */
 export const UNDER = 5.7;
+/** From the lowest deck to the open one of a cargo ship with deep holds, and of an old one being scrapped: the drawing knows them by it. */
+export const DEEP = 7.4;
+export const WRECK = 6.4;
 /** How far the stern reaches out behind the decks: with the way in through it, and closed. */
 export const AFT = 4.4;
 export const STERN = 7.8;
@@ -67,7 +70,7 @@ const PARTS: Record<string, (g: Sized) => SolidPart[]> = {
 export const harborSolids = (g: Sized): SolidPart[] | null => PARTS[g.k]?.(g) ?? null;
 
 /** Lying low, but seen from afar all the same. */
-export const FAR_GOODS = new Set(['boxes', 'barge', 'craneway', 'dockgate', 'ferry', 'ferryin', 'dinghy', 'shipdeck', 'shiphead', 'shipramp', 'shiprise', 'shiptop', 'holddeck', 'cargotop', 'shipleap', 'kicker', 'liftwell', 'overcars', 'overcargo', 'offramp', 'shipside', 'shipopen', 'shiptrim', 'shipname', 'shipdoor', 'shipstern', 'shipbow', 'hatch']);
+export const FAR_GOODS = new Set(['boxes', 'barge', 'craneway', 'dockgate', 'ferry', 'ferryin', 'dinghy', 'shipdeck', 'shiphead', 'shipramp', 'shiprise', 'shiptop', 'holddeck', 'cargotop', 'shipleap', 'kicker', 'liftwell', 'overcars', 'overcargo', 'offramp', 'shipside', 'shipopen', 'shiptrim', 'shipname', 'shipdoor', 'shipstern', 'shipbow', 'hatch', 'shipwind', 'openhatch', 'bulkhead', 'coaming', 'hatchlid', 'lostdeck', 'wreckside', 'wreckstern', 'wreckhouse']);
 
 /** Pools of light under it at night: u, v, how wide (m), how bright. */
 export function floodOf(g: Sized): [number, number, number, number][] {

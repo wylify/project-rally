@@ -5,6 +5,7 @@
 import type { Front, HarborPlan, HarborSpace } from './worksHarbor';
 import { odds, pick } from './worksLay';
 import { afloat, line3, offing, seaward, wOf } from './worksHarborSpaces';
+import { FREIGHT_SPACES } from './worksHarborFreight';
 import { LINER_SPACES, shipFor } from './worksHarborLiner';
 import { fill } from './worksSpaces';
 
@@ -175,7 +176,7 @@ export function carsOn(F: Front, u0: number, v0: number, u1: number, v1: number)
     carsOn(F, u0, m + 1.5, u1, v1);
     return;
   }
-  const k = odds([['cars', 4], ['trucks', 4], ['containers', 0.6], ['house', 1.4]] as [string, number][], L.r());
+  const k = odds([['cars', 2.2], ['trucks', 3], ['containers', 2.2], ['house', 1.8]] as [string, number][], L.r());
   if (k === 'house' && u1 - u0 > 12) L.building(u0, v0, Math.min(u1, u0 + L.n(14, 26)), v1, L.n(6, 10), { plain: true });
   else fill(L, u0, v0, Math.min(u1, u0 + 34), v1, k);
 }
@@ -235,6 +236,7 @@ export const SHIP_SPACES: Record<string, HarborSpace> = {
   checkin: { len: 56, W: 26, I: 9, put: checkin },
   carLanes: { len: 92, W: 30, I: 14, put: carLanes },
   ...LINER_SPACES,
+  ...FREIGHT_SPACES,
 };
 
 export const shipFront: HarborPlan = {
