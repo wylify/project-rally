@@ -52,7 +52,8 @@ function freighter(F: Front, wreck: boolean): boolean {
   // ---- both ends: how one gets on and off
   const leap = !wreck || L.r() < 0.6;
   const wet = leap && L.r() < (wreck ? 0.34 : 0.45);
-  const gulf = wet ? L.n(11, 13.5) : 0;
+  // (Narrower off the old one: her hold is no run-up like the others have.)
+  const gulf = wet ? (wreck ? L.n(8.5, 10) : L.n(11, 13.5)) : 0;
   const [land, lipY, kick, dip] = wet ? [62, 2.9, 15, 1.3] : [LAND, OFF, 8, OFF - 0.2];
   /** Distances out from the ship's end: of the bridge's end, the long ramp's foot, the lip, the pier's edge toward her, the corner on it. */
   const end = (k: 0 | 1) => {
