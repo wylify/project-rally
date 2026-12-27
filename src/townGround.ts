@@ -213,6 +213,28 @@ function frontFloor(p: Plot, road: FabricRoad): Floor | null {
   };
 }
 
+/** Round 5: land that rises behind a plot comes no higher than its pad, out to a cell past its edges (it came up through the paving). */
+function padFloor(p: Plot, f: Fabric, road: FabricRoad): Floor {
+  const [hw, hd] = [p.w / 2 + CELL_REACH, p.d / 2 + CELL_REACH];
+  const box = boxOf([-1, 1].flatMap((a) => [-1, 1].map((b) => toWorld(p.x, p.z, p.rot, a * hw, b * hd))), 0);
+  const top = p.y - 0.04;
+  // (A higher neighbour stands on its own land: that stays.)
+  const over = f.plots.filter((q) => q !== p && q.y > p.y && Math.hypot(q.x - p.x, q.z - p.z) < Math.hypot(q.w, q.d) / 2 + Math.hypot(hw, hd));
+  return {
+    ...box,
+    at(x: number, z: number): number {
+      const { lx, lz } = toLocal(p, x, z);
+      if (Math.abs(lx) > hw || Math.abs(lz) > hd || !(road.heightAt(x, z) > top)) return NaN;
+      if (Math.abs(lx) > p.w / 2 || Math.abs(lz) > p.d / 2)
+        for (const q of over) {
+          const l = toLocal(q, x, z);
+          if (Math.abs(l.lx) <= q.w / 2 && Math.abs(l.lz) <= q.d / 2) return NaN;
+        }
+      return top;
+    },
+  };
+}
+
 /** Every set surface of a fabric (streets first: they win where they meet a forecourt). */
 export function townFloors(f: Fabric, road: FabricRoad, fam: Family): Floor[] {
   const out: Floor[] = [];
@@ -231,6 +253,7 @@ export function townFloors(f: Fabric, road: FabricRoad, fam: Family): Floor[] {
   }
   out.push(...kerbFloors(f, road));
   for (const s of f.streets) if (s.mouth) out.push(plannedFloor(s, road, true));
+  if (fam === 'industrial') for (const p of f.plots) if (p.kind !== 'field') out.push(padFloor(p, f, road));
   return out;
 }
 
