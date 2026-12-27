@@ -422,7 +422,7 @@ export class Vehicle {
   }
 
   reset(stage: Stage, index: number): void {
-    const i = clamp(index, 0, stage.length - 2);
+    const i = clamp(stage.runUp?.(index) ?? index, 0, stage.length - 2);
     const x = stage.xs[i];
     const z = stage.zs[i];
     const yaw = Math.atan2(stage.dxs[i], stage.dzs[i]);

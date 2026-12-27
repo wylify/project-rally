@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import type { Biome } from './biomes';
-import { LAMPS, carUniforms, setCarQuality } from './carSkin';
+import { LAMPS, SHAFTS, carUniforms, setCarQuality } from './carSkin';
 import { Drips } from './drips';
 import type { HallCover, Indoors } from './hallCover';
 import type { MudFx } from './mudMesh';
@@ -14,6 +14,7 @@ import { dropLamps, lampsNear } from './passLights';
 import type { PassLamp } from './passLights';
 import { mudUniforms, retroUniforms, streetGlow } from './retro';
 import type { Obstacle, Track } from './stage';
+import { outOf } from './sunShafts';
 
 interface Car {
   speed: number;
@@ -51,6 +52,7 @@ const one = new THREE.Vector3(1, 1, 1);
 const tmpC = new THREE.Color();
 const white = new THREE.Color(1, 1, 1);
 const at = new THREE.Vector3();
+const back = new THREE.Quaternion();
 
 export class CarLook {
   /** Water film all over it, drops on it, and soaked from below; dust; 0..1 each. */
@@ -59,6 +61,7 @@ export class CarLook {
   soak = 0;
   dust = 0;
   private lean = 0;
+  private side = 0;
   private readonly dustCol = new THREE.Color(0xa89478);
   private fresh = true;
   private open = 1;
@@ -120,6 +123,7 @@ export class CarLook {
     this.signs = 0;
     for (const v of [...this.box, ...this.mid]) v.set(0, 0, 0);
     for (const c of carUniforms.uLampCol.value) c.set(0, 0, 0);
+    carUniforms.uShaftK.value.set(0, 0, 0, 0);
     this.fresh = true;
   }
 
@@ -146,9 +150,13 @@ export class CarLook {
     // The streaks run down by their weight, and back with the wind.
     const run = carUniforms.uCarRun.value;
     run.x = (run.x + dt * (0.16 + Math.min(0.3, car.speed * 0.008))) % 620;
-    run.y = (run.y + dt * Math.min(1.1, car.speed * 0.04)) % 620;
+    // (The wind as the car feels it: ahead when it drives, from behind when it backs up, from the side when it slides.)
+    at.copy(car.v).applyQuaternion(back.copy(q).invert());
+    run.y = (run.y + dt * Math.max(-1.1, Math.min(1.1, at.z * 0.04)) + 620) % 620;
+    const side = Math.max(-1.1, Math.min(1.1, -at.x / Math.max(5, Math.abs(at.z)))) * Math.sign(at.z || 1);
+    this.side += (side - this.side) * (1 - Math.exp(-dt * 2.5));
     run.z = (run.z + dt) % 3600;
-    this.lean += (Math.min(1.5, car.speed / 16) - this.lean) * (1 - Math.exp(-dt * 1.5));
+    this.lean += (Math.max(-1.5, Math.min(1.5, at.z / 16)) - this.lean) * (1 - Math.exp(-dt * 1.5));
     this.fresh = false;
     this.write();
     if (this.time > this.sweep) {
@@ -161,6 +169,7 @@ export class CarLook {
     const u = carUniforms;
     u.uCarWet.value.set(this.film, this.drops, this.soak, this.lean);
     u.uCarDust.value.set(this.dustCol.r, this.dustCol.g, this.dustCol.b, this.dust);
+    u.uCarSide.value = this.side;
     u.uCarOpen.value.set(this.sun, this.open, this.signs);
     this.box.forEach((v, i) => u.uCarBox.value[i].copy(v));
   }
@@ -192,6 +201,16 @@ export class CarLook {
       sun = this.shadeAt;
       sky = 0.72 + 0.28 * this.shadeAt;
     }
+    // Under a roof the sun comes in by single shafts.
+    const shafts = (inside || plain || under) && hall && !bored ? hall.shafts(stage, p.x, y, p.z, SHAFTS) : [];
+    const lit = Math.min(1, (s.look.shadow ?? 1) * 1.05);
+    for (let i = 0; i < SHAFTS; i++) {
+      const b = shafts[i];
+      if (b) b.rows.forEach((r, j) => carUniforms.uShaft.value[i * 3 + j].set(r[0], r[1], r[2], r[3]));
+      carUniforms.uShaftK.value.setComponent(i, b ? Math.min(1, b.k * 1.15) * lit : 0);
+    }
+    // (With the least graphics all of the car is in one or not.)
+    if (!this.lamps && shafts.some((b) => outOf(b, p.x, y, p.z) === 0)) sun = Math.max(sun, 0.7 * lit);
     const all = inside ? inside.lamps : lampsNear(p.x, p.z, this.near);
     // (High over a hill city no signs stand about the car: cityLife.ts moves the street light's level.)
     const among = (stage as { city?: { hill?: unknown } }).city?.hill ? Math.exp(-Math.max(0, y - streetGlow.value.y) / streetGlow.value.z) : 1;

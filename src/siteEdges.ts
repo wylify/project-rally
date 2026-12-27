@@ -10,6 +10,7 @@ import { areaY } from './siteGround';
 import type { Ground } from './siteGround';
 import { LOOSE, MORE, layerOf } from './siteGroundArt';
 import { insideOf } from './siteLevels';
+import { rockFace } from './siteMounds';
 import { ST } from './siteTiles';
 import { shade } from './siteSkin';
 import type { LightAt, Skin, V } from './siteSkin';
@@ -33,12 +34,6 @@ export interface Edge {
   /** A quay's, down into the water. */
   quay?: boolean;
 }
-
-/** A steady random number (0-1) for a spot. */
-const hash2 = (x: number, y: number, k: number): number => {
-  const q = Math.sin(x * 127.1 + y * 311.7 + k * 74.7) * 43758.5453;
-  return q - Math.floor(q);
-};
 
 /** Room about a flight of stairs that nothing drives through (m). */
 const STAIR_W = 1.3;
@@ -168,17 +163,22 @@ export function drawEdges(sk: Skin, dec: Skin, ground: Ground, w: SiteWorks, nea
     const r = stream(e.seed, 0x91c);
     sk.light = dec.light = light;
     if (e.kind === 'bank') bank(sk, dec, ground, e, P, T, F, r, near, heapOf(w, e));
-    else if (e.kind === 'rock') rock(sk, e, T, F, near, w.style.stone);
+    else if (e.kind === 'rock') rock(sk, e, edgesOf(w), !!floorOn(w, e), near, w.style.stone);
     else if (e.quay) quayWall(sk, dec, e, P, r, near);
     else wall(sk, dec, e, way, P, T, F, r, near);
   }
   sk.light = dec.light = null;
 }
 
+/** The floor at the top of an edge, if there is one. */
+function floorOn(w: SiteWorks, e: Edge): SiteWorks['areas'][number] | undefined {
+  const [x, z, y] = [(e.a[0] + e.b[0]) / 2 - e.n[0] * e.low * 0.4, (e.a[1] + e.b[1]) / 2 - e.n[1] * e.low * 0.4, (e.top[0] + e.top[1]) / 2];
+  return w.areas.find((q) => insideOf(q.poly, x, z) && Math.abs(areaY(q, x, z) - y) < 0.4);
+}
+
 /** What a bank is thrown up of: the loose stuff that lies on it, else it is grown over. */
 function heapOf(w: SiteWorks, e: Edge): number {
-  const [x, z, y] = [(e.a[0] + e.b[0]) / 2 - e.n[0] * e.low * 0.4, (e.a[1] + e.b[1]) / 2 - e.n[1] * e.low * 0.4, (e.top[0] + e.top[1]) / 2];
-  const a = w.areas.find((q) => insideOf(q.poly, x, z) && Math.abs(areaY(q, x, z) - y) < 0.4);
+  const a = floorOn(w, e);
   return a && LOOSE[layerOf(a.kind)] ? layerOf(a.kind) : MORE.GRASS;
 }
 
@@ -266,32 +266,24 @@ function bank(sk: Skin, dec: Skin, ground: Ground, e: Edge, P: At, T: Run, F: Ru
   }
 }
 
-function rock(sk: Skin, e: Edge, T: Run, F: Run, near: boolean, stone = 0xa89c88): void {
-  const step = near ? 2 : 6;
-  const n = Math.max(1, Math.round(e.L / step));
-  const deep = Math.max(heightAt(e, 0), heightAt(e, e.L));
+function rock(sk: Skin, e: Edge, all: readonly Edge[], level: boolean, near: boolean, stone = 0xa89c88): void {
   // (Hardly a step: the floors themselves show it.)
-  if (deep < 0.45) return;
-  const m = Math.max(1, Math.min(6, Math.round(deep / (near ? 1.4 : 3.5))));
+  if (Math.max(heightAt(e, 0), heightAt(e, e.L)) < 0.45) return;
+  const line = (q: readonly [number, number]) => (t: number) => q[0] + (q[1] - q[0]) * t;
   for (const s of e.low ? [e.low] : [1, -1]) {
-    // Broken in ledges: every corner stands out a little of its own (the same for the stretch next to it).
-    const at = (i: number, j: number): V => {
-      const u = (i * e.L) / n;
-      const y = T(u) - ((heightAt(e, u) + 0.4) * j) / m;
-      const [x, z] = [e.a[0] + e.d[0] * u, e.a[1] + e.d[1] * u];
-      const q = hash2(Math.round(x * 4) + j * 131, Math.round(z * 4), 0x39);
-      const o = (j === 0 ? 0.02 : 0.1 + q * 0.75) * s;
-      return [x + e.n[0] * o, j === 0 ? y + 0.03 : Math.min(y + (q - 0.5) * 0.4, T(u)), z + e.n[1] * o];
-    };
-    for (let i = 0; i < n; i++)
-      for (let j = 0; j < m; j++) {
-        const [a, b, c, d] = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
-        const tone = 0.82 + hash2(i + e.seed, j, 0x51) * 0.3;
-        sk.set(ST.RUBBLE, shade(stone, j % 2 ? tone * 0.89 : tone));
-        const N: V = [e.n[0] * s, 0.35, e.n[1] * s];
-        if ((i + j) % 2) sk.poly([a, b, c], N), sk.poly([a, c, d], N);
-        else sk.poly([a, b, d], N), sk.poly([b, c, d], N);
+    const n: [number, number] = [e.n[0] * s, e.n[1] * s];
+    // The way it looks where it meets the next one: halfway between the two.
+    const joint = (p: [number, number], end: 0 | 1): [number, number] | null => {
+      for (const o of all) {
+        if (o === e || o.kind !== 'rock' || (e.low !== 0 && o.low !== e.low)) continue;
+        const [q, h] = end ? [o.a, o.top[0]] : [o.b, o.top[1]];
+        if (Math.hypot(q[0] - p[0], q[1] - p[1]) > 0.05 || Math.abs(h - e.top[end]) > 0.3) continue;
+        const [x, z] = [n[0] + o.n[0] * s, n[1] + o.n[1] * s];
+        const l = Math.hypot(x, z);
+        if (l > 0.5) return [x / l, z / l];
       }
+      return null;
+    };
+    rockFace(sk, { a: e.a, b: e.b, n, n0: joint(e.a, 0), n1: joint(e.b, 1), top: line(e.top), foot: line(e.foot), level }, near, stone);
   }
 }
-

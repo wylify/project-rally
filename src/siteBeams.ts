@@ -152,7 +152,7 @@ export function beamsOf(p: SitePlan, env: SiteEnv, rot: number): { beams: Beam[]
   for (const w of p.walls) {
     const f = wallFrame(b.w, b.d, w.side);
     const open = (u0: number, u1: number, y0: number, y1: number, k: number) => cast(f.at((u0 + u1) / 2, (y0 + y1) / 2, -TH), add([0, 0, 0], f.r, ((u1 - u0) / 2) * 0.9), [0, ((y1 - y0) / 2) * 0.9, 0], f.n, k);
-    for (const q2 of w.cells) if (q2.y1 > 3 && !(works && w.cells.length > 40 && (q2.u0 + q2.y0) % 3 < 1.4)) open(q2.u0, q2.u1, q2.y0, q2.y1, 0.6);
+    for (const q2 of w.cells) if (q2.fill === undefined && q2.y1 > 3 && !(works && w.cells.length > 40 && (q2.u0 + q2.y0) % 3 < 1.4)) open(q2.u0, q2.u1, q2.y0, q2.y1, 0.6);
     for (const h of w.holes) if (!h.door || h.door.road) open(h.u0, h.u1, Math.max(0.2, h.y0), h.y1, h.door ? 0.5 : 0.8);
   }
   // Only the strongest when there are too many, spread over the hall.

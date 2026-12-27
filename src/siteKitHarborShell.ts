@@ -21,6 +21,9 @@ class Shell {
   /** One to every deck, from the lowest up: none is lit by the lamps of another. */
   private readonly light: ((p: V, n: V) => V)[] = [];
 
+  /** (No sun falls in through a roof.) */
+  readonly shafts: readonly never[] = [];
+
   constructor(readonly b: SiteBuilding, env: SiteEnv) {
     // (The highest of several lies in the open.)
     const decks = b.type === 'ferry' && b.floors!.length > 1 ? b.floors!.slice(0, -1) : null;
@@ -41,6 +44,14 @@ class Shell {
       const n = Math.max(1, Math.round(b.d / LAMPS));
       const k = (env.night ? 0.95 : env.dull ? 0.6 : 0.55) * (b.floors!.length > 1 ? 1.3 : 1);
       for (let i = 0; i < n; i++) for (const s of [-1, 1]) L.push({ p: [s * u, top, ((i + 0.5) / n - 0.5) * b.d], d: [0, -1, 0], c: [40 * k, 38 * k, 31 * k], r2: 7 });
+    }
+    // Open hatches and holes cut into her sides: daylight, from above or from outside, a lamp to every ten metres.
+    for (const h of b.holes ?? []) {
+      const beside = Math.abs(h.x) > b.w / 2 - 1.5;
+      if (beside ? Math.abs(h.y - y0) > 1 : h.y < y0 + 1 || h.y > top + 2) continue;
+      const n = Math.max(1, Math.round(h.d / 10));
+      const area = beside ? (h.d / n) * 3 * 0.5 : ((h.w * h.d) / n) * 0.62;
+      for (let i = 0; i < n; i++) L.push({ p: [h.x, beside ? y0 + 2.6 : top + 0.4, h.z + ((i + 0.5) / n - 0.5) * h.d], d: beside ? [-Math.sign(h.x), 0, 0] : [0, -1, 0], c: [sky[0] * area, sky[1] * area, sky[2] * area], r2: area * 0.5 + 3 });
     }
     return lightOf(env, L, b.type === 'ferry' ? 1 : 1.25);
   }

@@ -123,7 +123,9 @@ if (PART === 'ground') {
         if (o && o.a - s.b < 40) twin.add(`${seed} only ${o.a - s.b} m between ${s.kind} and ${o.kind}`);
       });
       const jumps = st.sites.flatMap((s) => s.jumps);
-      const jumping = (i: number) => jumps.some((j) => i >= j - 2 && i <= j + 9);
+      // (Over water a leap is longer: nothing under it as far as the quay.)
+      const wet = st.sites.flatMap((s) => (s.harbor?.leaps ?? []).map((k) => s.a + k));
+      const jumping = (i: number) => jumps.some((j) => i >= j - 2 && i <= j + (wet.some((w) => Math.abs(w - j) < 3) ? 16 : 9));
       for (let i = 2; i < st.length - 2; i++) {
         const d = Math.hypot(st.xs[i + 1] - st.xs[i], st.zs[i + 1] - st.zs[i]);
         if (Math.abs(d - 1) > 0.12) joint.add(`${at(i)} step of ${d.toFixed(2)} m`);

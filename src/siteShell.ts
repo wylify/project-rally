@@ -4,6 +4,7 @@
 // to wall, so they cannot float. Three levels of detail: 0 near, 1 a street
 // away, 2 far.
 
+import { fillHex } from './siteWindows';
 import { CELL, inLane, lanesOf, roofPoint, roofY } from './siteKitPlan';
 import type { P2, SitePlan, WallPlan } from './siteKitPlan';
 import { LETTERS, PIC, ST, letterRect, markRect } from './siteArt';
@@ -125,9 +126,11 @@ export function drawWalls(p: SitePlan, sk: Skin, dec: Skin, env: SiteEnv, lod: n
       // Whole numbers name a window, so each has a light of its own.
       const [i, j] = [Math.round((c.u0 + 200) * 3), Math.round(c.y0 * 5) + w.side * 31];
       const uv: P2[] = [[i, j], [i + c.nu, j], [i + c.nu, j + c.nv], [i, j + c.nv]];
-      sk.set(c.tile, c.tile === ST.WORKS || c.tile === ST.CURTAIN ? 0xffffff : style.wall);
+      const pane = () => (c.fill === undefined ? sk.set(c.tile, c.tile === ST.WORKS || c.tile === ST.CURTAIN ? (c.hex ?? 0xffffff) : style.wall) : sk.set(c.fill, fillHex(c, style.wall)));
+      const on = c.fill === undefined ? uv : undefined;
+      pane();
       sk.light = null;
-      sk.poly(q, f.n, uv);
+      sk.poly(q, f.n, on);
       if (c.recess && lod < 1) {
         sk.set(ST.STEEL, shade(style.trim, 0.8));
         for (const [u, n] of [[c.u0, f.r], [c.u1, neg(f.r)]] as [number, V][]) sk.poly([f.at(u, c.y0, o), f.at(u, c.y0, 0), f.at(u, c.y1, 0), f.at(u, c.y1, o)], n);
@@ -135,11 +138,11 @@ export function drawWalls(p: SitePlan, sk: Skin, dec: Skin, env: SiteEnv, lod: n
         sk.poly([f.at(c.u0, c.y1, o), f.at(c.u1, c.y1, o), f.at(c.u1, c.y1, 0), f.at(c.u0, c.y1, 0)], [0, -1, 0]);
       }
       if (lod < 2 && light) {
-        sk.set(c.tile, c.tile === ST.WORKS || c.tile === ST.CURTAIN ? 0xffffff : style.wall);
+        pane();
         sk.light = light;
         const old = sk.cut;
         sk.cut = 9;
-        sk.poly([f.at(c.u0, c.y0, -TH), f.at(c.u1, c.y0, -TH), f.at(c.u1, c.y1, -TH), f.at(c.u0, c.y1, -TH)], neg(f.n), uv);
+        sk.poly([f.at(c.u0, c.y0, -TH), f.at(c.u1, c.y0, -TH), f.at(c.u1, c.y1, -TH), f.at(c.u0, c.y1, -TH)], neg(f.n), on);
         sk.cut = old;
       }
     }

@@ -17,7 +17,7 @@ import type { Level } from './levels';
 import type { Championship } from './tracks';
 import { SEASONS, SEASON_LABEL, applySeason, nativeSeason, snowedIn } from './seasons';
 import type { Season } from './biomes';
-import { afterPaint, isBusy, whileBusy } from './busy';
+import { afterPaint, isBusy, isSettling, settle, whileBusy } from './busy';
 import { buildSky, buildStageScene, TerrainStream } from './stageMesh';
 import { BIOME_MIN_SECTORS, EndlessTrack, biomeCanChange, biomeEvery } from './endless';
 import { Highland } from './highland';
@@ -744,7 +744,10 @@ function seasoned(spec: TrackSpec): Biome {
 /** The conditions a stage run will have (rolling any RANDOM menu choices). */
 function stageConditions(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }): Conditions {
   const base = seasoned(spec);
-  return fixed ? conditionsFor(base, fixed.time, fixed.weather) : spec.time && spec.weather ? conditionsFor(base, spec.time, spec.weather) : pickConditions(base);
+  if (fixed) return conditionsFor(base, fixed.time, fixed.weather);
+  if (!spec.time || !spec.weather) return pickConditions(base);
+  // A stage with a time and weather of its own keeps them where the menu leaves them open.
+  return conditionsFor(base, settings.stageTime === 'random' ? spec.time : (settings.stageTime as TimeOfDay), settings.stageWeather === 'random' ? spec.weather : (settings.stageWeather as Weather));
 }
 
 function loadTrack(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather }, pre?: Conditions): void {
@@ -1092,7 +1095,7 @@ function startRun(): void {
 function retry(): void {
   if (!endless || maxProgress <= endless.track.startIndex + 400) return startRun();
   askTilt(); // first, while still inside the tap (iOS requirement)
-  whileBusy('REBUILDING THE ROAD…', startRun);
+  whileBusy('REBUILDING THE ROAD…', startRun, true);
 }
 
 // ------------------------------------------------------------------ menus
@@ -1373,9 +1376,11 @@ function reopenMain(label: string): void {
 }
 
 /** Forecast shown under each stage in the menu. */
-function forecast(b: Biome): string {
-  if (settings.stageTime === 'random' || settings.stageWeather === 'random') return 'random weather';
-  const c = conditionsFor(b, settings.stageTime as TimeOfDay, settings.stageWeather as Weather);
+function forecast(spec: TrackSpec): string {
+  const own = !!spec.time && !!spec.weather;
+  if (!own && (settings.stageTime === 'random' || settings.stageWeather === 'random')) return 'random weather';
+  const c = stageConditions(spec);
+  if (own) return `${c.label} · ${c.grip}`;
   return `${c.tempC}°C ${c.precip ? c.precip.toUpperCase() : ''} · ${c.grip}`.replace('  ', ' ');
 }
 
@@ -1574,7 +1579,7 @@ function startStage(spec: TrackSpec, fixed?: { time: TimeOfDay; weather: Weather
     whileBusy('BUILDING THE STAGE…', () => {
       loadTrack(spec, fixed, c);
       startRun();
-    });
+    }, true);
   }, back);
 }
 
@@ -1595,7 +1600,8 @@ function startEndless(cfg: EndlessConfig, back: () => void = () => openBuilder('
     openTireMenu(`${tr.base.name.toUpperCase()}${lands}`, what, sectors, () => {
       askTilt();
       void requestPersistence();
-      retry();
+      // (The road is there, but nothing of it has been drawn yet.)
+      whileBusy('GETTING READY…', startRun, true);
     }, back);
   });
 }
@@ -1715,7 +1721,7 @@ function openStageList(sel: number | string = 0): void {
     const bst = loadBest(t.id);
     return {
       label: t.name.toUpperCase(),
-      sub: `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : forecast(seasoned(t))}`,
+      sub: `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : forecast(t)}`,
       action: () => openStagePage(t),
     };
   });
@@ -1793,7 +1799,7 @@ function openStagePage(t: TrackSpec, sel: number | string = 0): void {
   const bst = isTrial(t) ? null : loadBest(t.id);
   const back = () => openStageList(t.name.toUpperCase());
   openStartPage(t.name.toUpperCase(), `${biomeById(t.biome).name} · ${describeSpec(t)} · ${bst ? `best ${fmt(bst.time)}` : isTrial(t) ? 'no times kept' : 'no record yet'}`, ratingSlot,
-    { sub: forecast(seasoned(t)), action: () => startStage(t, undefined, () => openStagePage(t)) },
+    { sub: forecast(t), action: () => startStage(t, undefined, () => openStagePage(t)) },
     isTrial(t) ? [] : [resetTimeItem(t, () => openStagePage(t, 'RESET TIME'))], back, sel);
   showPreview(t);
 }
@@ -1979,7 +1985,7 @@ function renderBuilder(sel: number | string = 0): void {
   };
   $('builderEnter').onclick = () => void typeCode();
   const items: MenuItem[] = [
-    { label: 'START', sub: `${forecast(seasoned(spec))}${bst ? ` · best ${fmt(bst.time)}` : ''}`, hint: 'drive this stage', action: () => startStage(spec, undefined, () => openBuilder('START')) },
+    { label: 'START', sub: `${forecast(spec)}${bst ? ` · best ${fmt(bst.time)}` : ''}`, hint: 'drive this stage', action: () => startStage(spec, undefined, () => openBuilder('START')) },
     modeItem,
     {
       label: 'NEW STAGE',
@@ -2256,7 +2262,7 @@ function openSavedPage(s: Saved, sel: number | string = 0): void {
   const spec = s.kind === 'seed' ? savedSpecOf(s) : null;
   const start: MenuItem =
     s.kind === 'seed'
-      ? { label: 'START', sub: forecast(seasoned(spec!)), action: () => startStage(spec!) }
+      ? { label: 'START', sub: forecast(spec!), action: () => startStage(spec!) }
       : {
           label: 'START',
           sub: 'the same route as when you saved it',
@@ -3362,7 +3368,7 @@ function startTrail(spec: TrailSpec, back: () => void, picked?: { time: TimeOfDa
   whileBusy('BUILDING THE TRAIL…', () => {
     loadEndless(spec);
     startRun();
-  });
+  }, true);
 }
 
 function nextStageItem(): MenuItem {
@@ -3927,6 +3933,7 @@ function frame(now: number): void {
     if (now - lastDraw < interval - 3) return;
     lastDraw = Math.max(lastDraw + interval, now - interval);
   }
+  settle(now - last);
   const dt = Math.min(0.1, (now - last) / 1000);
   retroUniforms.uTime.value = (now / 1000) % 3600;
   last = now;
@@ -3940,7 +3947,10 @@ function frame(now: number): void {
   }
 
   // Behind the loading cover: nothing moves, and presses are dropped.
-  if (isBusy()) return input.endFrame();
+  if (isBusy()) {
+    input.endFrame();
+    if (!isSettling()) return;
+  }
 
   const inp = input.update(dt);
   if (state !== 'menu') {
@@ -3989,7 +3999,7 @@ function frame(now: number): void {
   if (simulating && stage) {
     if (state === 'countdown') {
       const before = Math.ceil(countdown - 0.2);
-      countdown -= dt;
+      if (!isSettling()) countdown -= dt;
       const after = Math.ceil(countdown - 0.2);
       $('center').textContent = countdown > 0.2 ? String(after) : 'GO!';
       if (after !== before && after > 0) speak(String(after));

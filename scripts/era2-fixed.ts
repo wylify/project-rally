@@ -17,7 +17,7 @@ export const PICKS: [string, string, string, Season, number, Partial<TrackSpec>?
   ['ironworks-power', 'Powerhouse Night', 'ironworks', 'winter', 1333, { length: 4700, sites: 0.72, works: ['railyard', 'power', 'mill'] }],
   ['docks-drydock', 'Dry Dock Dash', 'docks', 'spring', 1185, { length: 2700, sites: 0.66, works: ['drydock'] }],
   ['docks-containers', 'Container Alley', 'docks', 'autumn', 1074, { length: 4300, sites: 0.68, works: ['terminal', 'brickquay'] }],
-  ['docks-ferry', 'The Last Ferry', 'docks', 'summer', 1444, { length: 6400, sites: 0.76, works: ['terminal', 'brickworks', 'drydock', 'ship'] }],
+  ['docks-ferry', 'The Last Ferry', 'docks', 'summer', 1416, { length: 6400, sites: 0.76, works: ['terminal', 'brickworks', 'drydock', 'ship'] }],
   ['touge-momiji', 'Momiji Sprint', 'touge', 'autumn', 2007966],
   ['touge-shrine', 'Shrine Gate Pass', 'touge', 'spring', 2000936],
   ['touge-snow', 'Snow Country Touge', 'touge', 'winter', 2016735],

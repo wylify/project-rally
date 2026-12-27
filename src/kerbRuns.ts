@@ -235,6 +235,8 @@ export function pavedBoxes(f: Fabric, road: FabricRoad): { x0: number; z0: numbe
     if (!(Math.max(setbackAt(p, road, -w), setbackAt(p, road, w)) < 60)) continue;
     add([-w, w].flatMap((lx) => [p.d / 2, p.d / 2 + setbackAt(p, road, lx)].map((lz) => toWorld(p.x, p.z, p.rot, lx, lz))));
   }
+  // The yards themselves too: their paving lies only a little over the ground.
+  for (const p of f.plots) if (p.kind !== 'field' && p.kind !== 'garden') add([-1, 1].flatMap((a) => [-1, 1].map((b) => toWorld(p.x, p.z, p.rot, a * (p.w / 2 + 1), b * (p.d / 2 + 1)))));
   // (Not the houses along a side street, which come last.)
   for (const s of f.streets) if (s.mouth && !s.run?.drop) for (const q of streetBoxes(s).slice(0, -(s.homes?.length ?? 0) || undefined)) add([-1, 1].flatMap((a) => [-1, 1].map((b) => toWorld(q.x, q.z, q.rot, a * q.hw, b * q.hd))));
   boxesOf.set(f, l);

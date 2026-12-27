@@ -18,7 +18,7 @@ for (let q = 0; q < num('n', 100); q++) {
   if (!s) continue;
   const has = (k: string) => s.goods!.some((g) => g.k === k);
   const b = s.buildings.find((o) => o.type === 'ferry');
-  const kind = has('holddeck') ? 'cargo ship' : b && b.floors!.length > 1 ? `ferry, ${b.floors!.length} levels` : 'small ferry';
+  const kind = has('wreckstern') ? 'old freighter' : has('coaming') ? 'cargo ship, deep holds' : has('holddeck') ? 'cargo ship, hold and deck' : has('shipwind') ? `ferry with a spiral, ${b!.floors!.length} levels` : b && b.floors!.length > 1 ? `ferry, ${b.floors!.length} levels` : 'small ferry';
   const jumps = s.notes.filter((o) => o.kind === 'jump').map((o) => o.extra);
   (count[kind] ??= []).push(seed);
   console.log(`${seed}: ${kind}, ${s.b - s.a} m, from ${s.a} m${jumps.length ? `; ${jumps.join(' / ')}` : ''}`);

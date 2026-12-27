@@ -31,6 +31,8 @@ export interface HarborPlace {
   wets: SiteRect[];
   /** Docks pumped dry. */
   docks: SiteRect[];
+  /** Lips of leaps over water (m along the works' way): whoever falls short begins again well before them (stage.ts `runUp`). */
+  leaps?: number[];
 }
 
 export function moveHarbor(h: HarborPlace, f: { x: number; z: number; rot: number }): HarborPlace {

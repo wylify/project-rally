@@ -13,6 +13,7 @@ import type { SiteEnv } from './siteKit';
 import { addPonds } from './sitePitMesh';
 import { Drawer, SiteScene } from './siteScene';
 import type { LightAt } from './siteSkin';
+import type { Shaft } from './sunShafts';
 import { SITE_KINDS } from './sites';
 import type { SitePlan } from './sites';
 import { worksSample } from './siteWorksMesh';
@@ -118,6 +119,10 @@ export class EndlessSites {
     const until = performance.now() + ms;
     const left = !this.update(this.track.focus, { ...at, y: 0 }, ms);
     return this.prepare(at, until - performance.now()) || left;
+  }
+
+  shaftsNear(x: number, z: number, out: Shaft[]): void {
+    for (const d of this.drawn) d.scene.shaftsNear(x, z, out);
   }
 
   lightAt(x: number, y: number, z: number): LightAt {

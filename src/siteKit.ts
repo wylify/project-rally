@@ -33,6 +33,8 @@ import type { Inlay } from './siteStoreys';
 import './siteTypeItems';
 import type { SiteArea, SiteBuilding } from './siteTypes';
 import { areaOf } from './sunPatches';
+import { shaftsOf } from './sunShafts';
+import type { Shaft } from './sunShafts';
 
 export type { SiteEnv };
 export { siteSolids, sitePlan } from './siteKitPlan';
@@ -150,8 +152,11 @@ export function indoorLight(p: SitePlan, env: SiteEnv, patches: Patch[]): LightA
     const f = wallFrame(b.w, b.d, w.side);
     const into: V = [-f.n[0], 0, -f.n[2]];
     // Windows of a wall in groups of three.
-    for (let i = 0; i < w.cells.length; i += 3) {
-      const q = w.cells.slice(i, i + 3);
+    // (Of a wall with many small ones, in larger groups: every light costs.)
+    const glass = w.cells.filter((c) => c.fill === undefined);
+    const many = glass.length > 18 ? 6 : 3;
+    for (let i = 0; i < glass.length; i += many) {
+      const q = glass.slice(i, i + many);
       const area = q.reduce((s, c) => s + (c.u1 - c.u0) * (c.y1 - c.y0), 0);
       push(f.at(q.reduce((s, c) => s + c.u0 + c.u1, 0) / (2 * q.length), q.reduce((s, c) => s + c.y0 + c.y1, 0) / (2 * q.length), -TH), into, area, sky, 0.38);
     }
@@ -315,7 +320,9 @@ function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Sk
   const p = sitePlan(b);
   // Buildings nobody drives through are not looked into: no inside at all.
   const open = b.lane !== null || b.doors.some((d) => d.road) || b.look === 'ruin';
-  const inner = open ? light : null;
+  // (Unless one sees in from outside, between the posts of an open side: then walls, roof, floor and structure, bare.)
+  const seen = !open && p.walls.some((w) => w.holes.some((h) => !h.door));
+  const inner = open || seen ? light : null;
   const pen = { p, sk, dec, env, light: inner, smoke };
   const steps = [() => drawWalls(p, sk, dec, env, lod, inner), () => drawRoof(p, sk, env, lod, inner)];
   const items = (list: Item[]) => {
@@ -327,14 +334,14 @@ function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Sk
     if (lod === 0) {
       for (let i = 0; i < p.ts.length; i += 12) steps.push(() => drawStructure(pen, i, i + 12));
       steps.push(() => drawHung(pen));
-      items(p.inside);
-    } else items(p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low));
+      items(seen ? p.inside.filter((i) => i.solid && i.h > 1.2) : p.inside);
+    } else if (open) items(p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low));
   } else if (inner && lod < 2) {
     steps.push(() => (drawFloor(p, sk, inner, lod), over && drawAisle({ ...pen, sk: over }), drawDecks(pen, lod === 0)));
     if (lod === 0) {
       steps.push(() => (drawStructure(pen), drawLamps(pen)));
-      items(p.inside);
-    } else items(p.inside.filter((i) => i.solid && i.h > 2 && !env.low));
+      items(seen ? p.inside.filter((i) => i.solid && i.h > 1.2) : p.inside);
+    } else if (open) items(p.inside.filter((i) => i.solid && i.h > 2 && !env.low));
   }
   // Far off only what makes the outline.
   steps.push(() => drawItems(pen, lod === 0 ? p.outside : p.outside.filter((i) => (lod === 1 ? i.h > 2.4 : TALL.has(i.k) || (i.k === 'tree' && i.seed % 2 === 0))), false));
@@ -354,6 +361,8 @@ export class SiteMesh {
   private readonly levels: (THREE.Group | null)[] = [null, null, null];
   private readonly light: LightAt;
   private readonly beams: THREE.Mesh[];
+  /** Where the sun falls in, in the world. */
+  readonly shafts: Shaft[];
 
   private readonly inlays: Inlay[];
 
@@ -363,6 +372,7 @@ export class SiteMesh {
     const p = sitePlan(b);
     const { beams, patches } = b.lane || b.look === 'ruin' || b.doors.some((d) => d.road) ? beamsOf(p, env, b.rot) : { beams: [], patches: [] };
     this.light = indoorLight(p, env, patches);
+    this.shafts = env.night || env.dull ? [] : shaftsOf(beams, b.x, b.y, b.z, b.rot);
     this.beams = beamMeshes(beams, patches, { o: [0, 0, 0], a: [0, 0, 1], hw: b.w / 2 - TH * 0.5, hl: b.d / 2 - TH * 0.5, h: b.h });
     this.beams.unshift(...laneShade(p, env, this.light!));
     this.group.position.set(b.x, b.y, b.z);

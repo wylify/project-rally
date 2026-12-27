@@ -12,6 +12,9 @@ const PART: Record<CarPart, string> = { paint: '0', glass: '1', metal: '2', unde
 /** Lamps that are mirrored one by one (the nearest ones; all others only light the car as a whole). */
 export const LAMPS = 4;
 
+/** Shafts of sun in a hall that fall across the car one by one. */
+export const SHAFTS = 4;
+
 export const carUniforms = {
   /** From the world to the car: x to its left, y up, z ahead. */
   uCarInv: { value: new THREE.Matrix4() },
@@ -30,6 +33,11 @@ export const carUniforms = {
   /** The nearest lamps: place and softness, and their light. */
   uLampAt: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4(0, 1e4, 0, 1)) },
   uLampCol: { value: Array.from({ length: LAMPS }, () => new THREE.Vector3()) },
+  /** The nearest shafts of sun under a roof, three rows each (sunShafts.ts), and how strong each is (0: none). */
+  uShaft: { value: Array.from({ length: SHAFTS * 3 }, () => new THREE.Vector4()) },
+  uShaftK: { value: new THREE.Vector4() },
+  /** Sideways lean of what runs over the faces that look up (across per length), by the way the car really goes. */
+  uCarSide: { value: 0 },
 };
 
 const materials = new Set<THREE.ShaderMaterial>();
@@ -74,6 +82,7 @@ export const carVertex = /* glsl */ `
 export const carHead = /* glsl */ `
   #ifdef CARQ
     uniform vec4 uCarWet;
+    uniform float uCarSide;
     uniform vec3 uCarRun;
     uniform vec4 uCarDust;
     uniform vec3 uCarOpen;
@@ -87,10 +96,35 @@ export const carHead = /* glsl */ `
       #endif
       uniform vec4 uLampAt[${LAMPS}];
       uniform vec3 uLampCol[${LAMPS}];
+      #if CARQ > 2
+        #define CAR_SHAFTS ${SHAFTS}
+      #else
+        #define CAR_SHAFTS 2
+      #endif
+      uniform vec4 uShaft[${SHAFTS * 3}];
+      uniform vec4 uShaftK;
     #endif
     varying vec3 vCarAt;
     varying vec3 vCarN;
     varying vec3 vCarP;
+
+    // The shafts of sun that fall in through a roof or window and slide over the car as it drives through: how much of
+    // them reaches this spot.
+    float carShaft() {
+      float s = 0.0;
+      #if CARQ > 1
+        for (int i = 0; i < CAR_SHAFTS; i++) {
+          float k = uShaftK[i];
+          if (k <= 0.0) continue;
+          vec4 p = vec4(vWorld, 1.0);
+          vec2 a = abs(vec2(dot(uShaft[i * 3], p), dot(uShaft[i * 3 + 1], p)));
+          float t = dot(uShaft[i * 3 + 2], p);
+          float w = (1.0 - smoothstep(0.86, 1.06, a.x)) * (1.0 - smoothstep(0.86, 1.06, a.y)) * step(0.0, t) * (1.0 - smoothstep(1.0, 1.12, t));
+          s = max(s, k * w);
+        }
+      #endif
+      return s;
+    }
 
     // Light that falls on the car from around it, for a face looking along n.
     vec3 carBox(vec3 n) {
@@ -142,9 +176,12 @@ export const carHead = /* glsl */ `
       vec2 carRain(vec3 at, vec3 n) {
         vec3 an = abs(n);
         bool flat_ = an.y > max(an.x, an.z) * 0.9;
-        // Across and along the way the water runs: back over the flat faces, down the sides.
-        vec2 q = flat_ ? vec2(at.x, at.z) : an.x > an.z ? vec2(at.z + at.y * uCarWet.w, at.y) : vec2(at.x, at.y);
-        float run = flat_ ? uCarRun.y : uCarRun.x;
+        // Across and along the way the water runs: down the sides and with the wind; over the faces that look up with the
+        // wind, and by its own weight down the slope of the windows. A car that slides or turns has the wind from the
+        // side. (Leaning is counted from the middle of each window, so that a change of it moves little there.)
+        float slope = n.z > 0.22 ? -1.0 : n.z < -0.22 ? 1.0 : 0.0;
+        vec2 q = flat_ ? vec2(at.x + (at.z - slope * -0.9) * uCarSide, at.z) : an.x > an.z ? vec2(at.z - at.y * uCarWet.w, at.y) : vec2(at.x + at.y * uCarSide * sign(n.z) * -0.6, at.y);
+        float run = flat_ ? uCarRun.y + slope * uCarRun.x : uCarRun.x;
         float px = max(length(vec2(dFdx(q.x), dFdy(q.x))), 1e-4);
         float py = max(length(vec2(dFdx(q.y), dFdy(q.y))), 1e-4);
         // Streaks: one to a lane, a head with a tail thinning out behind it.
@@ -247,7 +284,9 @@ export const carShine = /* glsl */ `
         #else
           float glint = mix(pow(sr, uGloss) * uSpec * 1.6, pow(sr, 110.0) * 1.1 + pow(sr, 22.0) * 0.16, wet);
         #endif
-        c += uSunColor * (glint * shine * uCarOpen.x);
+        c += uSunColor * (glint * shine * max(uCarOpen.x, carIn));
+        // (A shaft of sun shows on any colour: the clear coat over it catches the light, most where it faces up.)
+        c += uSunColor * (carIn * shine * (0.07 + 0.2 * max(N.y, 0.0) + 0.25 * edge));
         #if CARQ > 1
           // Lamps slide over it as it passes them.
           for (int i = 0; i < CAR_LAMPS; i++) {

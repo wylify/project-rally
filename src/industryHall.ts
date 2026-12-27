@@ -190,8 +190,13 @@ export function* roadHall(pen: KitPen, road: FeatRoad, h: CoveredSpan, lo: numbe
       face(t0, u0, at(TH, w0), at(TH, w1), outn, undefined, v);
       face(u1, t1, at(TH, w0), at(TH, w1), outn, undefined, v);
       face(t0, t1, at(TH, w1), at(TH, EAVE), outn, undefined, v + w1 - w0);
-      sk.set(L.win, arch ? L.wall : 0xffffff);
-      face(u0, u1, at(TH - (arch ? 0 : 0.12), w0), at(TH - (arch ? 0 : 0.12), w1), outn, uv);
+      // (Some bays of a hall boarded over, the panes of each hall in a colour of their own.)
+      const shut = !arch && stream(h.a * 131 + num * 53, HALL_SALT ^ 0x77)() < 0.16;
+      const tint = [0xffffff, 0xffffff, 0xc4e2d0, 0xc2d8f4, 0xf4dcae][(h.a * 7 + 3) % 5];
+      const glass = () => (shut ? sk.set(num % 3 ? ST.WOOD : ST.SHEET, num % 3 ? 0x9a7c58 : 0x8a9296) : sk.set(L.win, tint));
+      if (arch) sk.set(L.win, L.wall);
+      else glass();
+      face(u0, u1, at(TH - (arch ? 0 : 0.12), w0), at(TH - (arch ? 0 : 0.12), w1), outn, shut ? undefined : uv);
       sk.set(ST.CONC, 0x9a968c);
       face(t0, t1, at(TH + 0.12, g), at(TH + 0.12, 0.7), outn);
       face(t0, t1, at(TH + 0.12, 0.7), at(TH, 0.7), [0, 1, 0]);
@@ -209,8 +214,9 @@ export function* roadHall(pen: KitPen, road: FeatRoad, h: CoveredSpan, lo: numbe
       face(t0, u0, at(0, w0), at(0, w1), inn);
       face(u1, t1, at(0, w0), at(0, w1), inn);
       face(t0, t1, at(0, w1), at(0, EAVE), inn);
-      sk.set(L.win, arch ? 0xcbb8a0 : 0xffffff);
-      face(u0, u1, at(0, w0), at(0, w1), inn, uv);
+      if (arch) sk.set(L.win, 0xcbb8a0);
+      else glass();
+      face(u0, u1, at(0, w0), at(0, w1), inn, shut ? undefined : uv);
       sk.set(ST.CONC, 0xa09c92);
       for (let e = 0; e < 4; e++) {
         // It lies on the ground there, wherever that is.
