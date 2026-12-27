@@ -330,7 +330,7 @@ function strip(F: Front, v0: number, v1: number): void {
 function storeLane(F: Front): boolean {
   const { L } = F;
   if (!F.street) return false;
-  const V = L.n(48, 82);
+  const V = L.n(58, 96);
   if (!F.claim(V)) return false;
   F.ground(V, F.kind, [], 'chain');
   L.to(0, 3, 14, { hw: 3.7 });
@@ -427,7 +427,7 @@ function through(F: Front, store: boolean): boolean {
 function waterfront(F: Front): boolean {
   const { L } = F;
   if (F.street) return false;
-  const V = L.n(62, 104);
+  const V = L.n(76, 112);
   if (!F.claim(V)) return false;
   F.ground(V, F.kind, [], 'chain');
   const back = F.W - STRIP;

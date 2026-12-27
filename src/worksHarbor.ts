@@ -265,7 +265,83 @@ export const offWay = (L: Lay, x: number, z: number): number => L.pts.reduce((le
 /** Spaces to go flat out in. */
 const FAST = new Set(['quayRun', 'boxCanyon']);
 /** Spaces that take the way far off its line. */
-const TURNS = new Set(['pierRun', 'basinRound', 'boxLanes', 'boxBack', 'boxTrain', 'boxSlant', 'plateYard']);
+const TURNS = new Set(['pierRun', 'basinRound', 'boxLanes', 'boxBack', 'boxTrain', 'boxSlant', 'plateYard', 'boxCurve', 'boxSkew', 'wideYard']);
+/** Spaces one takes in long bends, or flat out: what follows on a few sharp turns. */
+const FLOW = new Set([...FAST, 'basinRound', 'boxCurve', 'boxSkew', 'boxSlant', 'boxTrain', 'craneSlalom', 'craneApron', 'wideYard']);
+/** Spaces with corners to brake for: what follows on a long easy stretch. */
+const TIGHT = new Set(['boxLanes', 'boxBack', 'pierRun', 'plateYard']);
+/** A sharp turn: over so many degrees, tighter than so many metres. So much way between two of them parts them. */
+const SHARP = { deg: 50, r: 20, apart: 70 };
+/** No more of them than this follow each other. */
+const IN_A_ROW = 3;
+
+/** The sharp turns that follow each other: the longest run of them from way point `from` on, and how many there are at the end so far. */
+function sharpRuns(L: Lay, from: number): { most: number; last: number; since: number } {
+  let [run, most, gone, turned, was] = [0, 0, Infinity, 0, 0];
+  const P = L.pts;
+  for (let i = 1; i < P.length; i++) {
+    const [a, b, c] = [P[i - 1], P[i], P[i + 1]];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    gone += len;
+    if (!c) break;
+    const d = Math.atan2(c.x - b.x, c.z - b.z) - Math.atan2(b.x - a.x, b.z - a.z);
+    const deg = (Math.atan2(Math.sin(d), Math.cos(d)) * 180) / Math.PI;
+    if (Math.abs(deg) < SHARP.deg || b.r >= SHARP.r) continue;
+    const cut = b.r * Math.tan((Math.abs(deg) * Math.PI) / 360);
+    // (Two quarters of one half circle are one turn.)
+    const on = gone - cut - turned < 3 && run > 0 && Math.sign(deg) === was;
+    if (!on) run = gone - cut - turned < SHARP.apart ? run + 1 : 1;
+    [gone, turned, was] = [0, cut, Math.sign(deg)];
+    if (i >= from) most = Math.max(most, run);
+  }
+  return { most, last: gone - turned < SHARP.apart ? run : 0, since: gone };
+}
+
+/** How far from (x, z) to a box on the ground (m). */
+const toBox = (x: number, z: number, o: { x: number; z: number; rot: number }, hw: number, hd: number): number => {
+  const [dx, dz, c, n] = [x - o.x, z - o.z, Math.cos(o.rot), Math.sin(o.rot)];
+  return Math.hypot(Math.max(0, Math.abs(dx * c - dz * n) - hw), Math.max(0, Math.abs(dx * n + dz * c) - hd));
+};
+const toLine = (x: number, z: number, a: readonly number[], b: readonly number[]): number => {
+  const [p, q] = [b[0] - a[0], b[2] - a[2]];
+  const t = Math.max(0, Math.min(1, ((x - a[0]) * p + (z - a[2]) * q) / (p * p + q * q || 1)));
+  return Math.hypot(x - a[0] - p * t, z - a[2] - q * t);
+};
+
+/**
+ * The rows of blocks across the yard (`from` this marker on): each reaches from one solid thing to another. One
+ * that ends in the open is led on to whatever stands ahead of it, cut off where it meets another, or taken away.
+ * (What is needed to shut a way past is found out later: worksClose.ts.)
+ */
+function tidyRows(L: Lay, from: number): void {
+  const row = (m: SiteMarker) => m.solid && (m.kind === 'concrete' || m.kind === 'rail') && m.pts.length === 2 && m.pts.every((e) => Math.abs(e[1]) < 0.05);
+  const list = L.markers.slice(from).filter((m) => row(m) && m.pts.every((e) => offWay(L, e[0], e[2]) > 9) && Math.hypot(m.pts[0][0] - m.pts[1][0], m.pts[0][2] - m.pts[1][2]) > 2.5);
+  const gone = new Set<SiteMarker>();
+  const stands = (x: number, z: number, own: SiteMarker, within: number): boolean =>
+    L.buildings.some((b) => toBox(x, z, b, b.w / 2, b.d / 2) < within) ||
+    L.goods.some((g) => g.solid && Math.abs(g.y) < 0.5 && Math.abs(g.x - x) + Math.abs(g.z - z) < g.w + g.d + 4 && toBox(x, z, g, g.w / 2, g.d / 2) < within) ||
+    L.markers.some((m) => m !== own && m.solid && !gone.has(m) && m.pts.some((e, i) => i > 0 && Math.abs(e[1]) < 0.9 && toLine(x, z, m.pts[i - 1], e) < within));
+  for (const m of list) {
+    for (const [k, o] of [[0, 1], [1, 0]]) {
+      const [e, f] = [m.pts[k], m.pts[o]];
+      const l = Math.hypot(e[0] - f[0], e[2] - f[2]);
+      const [dx, dz] = [(e[0] - f[0]) / l, (e[2] - f[2]) / l];
+      if (stands(e[0], e[2], m, 1.2)) continue;
+      let led = -1;
+      for (let d = 0.6; d < 12 && led < 0; d += 0.6) {
+        const [x, z] = [e[0] + dx * d, e[2] + dz * d];
+        if (offWay(L, x, z) < 8.5) break;
+        if (stands(x, z, m, 0.5)) led = d;
+      }
+      if (led < 0) {
+        gone.add(m);
+        break;
+      }
+      m.pts[k] = [e[0] + dx * led, e[1], e[2] + dz * led];
+    }
+  }
+  if (gone.size) L.markers = L.markers.filter((m) => !gone.has(m));
+}
 
 /** One try at a harbor works; null: stuck. `shore`: metres from the road to the shoreline there. */
 export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record<string, HarborSpace>, len: number, shore: number, known: ReadonlySet<string>, t: HarborTools, guests: { k: WorksKind; plan: HarborPlan }[] = []): Lay | null {
@@ -275,6 +351,7 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
   const F = new Front(L, W, L.n(plan.I[0], plan.I[1]));
   F.store = (...a) => plan.store(F, ...a);
   const first = L.used.length;
+  const lines = L.markers.length;
   // (Where among the others its great one comes; two of them in a very long one.)
   const want = len * 0.92 - 40;
   const greats = [done + (want - done) * (len > 1500 ? L.n(0, 0.36) : L.n(0, 0.7)), ...(len > 1500 && !ONCE.has(k.kind) ? [done + (want - done) * L.n(0.5, 0.86)] : [])];
@@ -290,24 +367,30 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
     F.store = (...a) => (who?.plan ?? plan).store(F, ...a);
   };
   let fails = 0;
+  /** The great one has to wait for a space to be fast in. */
+  let held = false;
+  let heldFor = 0;
   const way = (from: number): number => {
     let s = 0;
     for (let i = Math.max(1, from); i < L.pts.length; i++) s += Math.hypot(L.pts[i].x - L.pts[i - 1].x, L.pts[i].z - L.pts[i - 1].z);
     return s;
   };
   while (done < want || greats.length) {
-    if (fails > 24) return null;
+    if (fails > 40) return null;
     while (quarters.length && done >= quarters[0].at) enter(quarters.shift()!.who);
     const last = L.used[L.used.length - 1];
-    const great = greats.length > 0 && (done >= greats[0] || want - done < spaces[plan.great].len + 60);
+    const great = greats.length > 0 && !held && (done >= greats[0] || want - done < spaces[plan.great].len + 60);
     // (A long one is fast somewhere, but for the old quay.)
-    const rush = len > 760 && (long || k.kind !== 'brickquay') && !(long ? L.used.slice(-9) : L.used).some((n) => FAST.has(n));
+    const rush = len > 760 && (long || k.kind !== 'brickquay') && !(long ? L.used.slice(-4) : L.used).some((n) => FAST.has(n));
     // (And every one leaves the straight line along the water somewhere.)
     const plain = !(long ? L.used.slice(-2) : L.used).some((n) => TURNS.has(n));
+    // (After a few sharp turns something that flows.)
+    const { last: tight, since } = sharpRuns(L, 0);
+    const easy = Math.min(since, done) > 320;
     const list = Object.entries(L.k.spaces).filter(([n]) => {
       const q = spaces[n];
       return q && n !== last && !(long && L.used.slice(-3).includes(n)) && (q.W ?? 0) <= F.W && (q.I ?? 0) <= F.I && (greats.length ? q.len < want - done - (spaces[plan.great].len > 500 ? spaces[plan.great].len - 60 : 40) : q.len < want - done + 90);
-    }).map(([n, w]) => [n, (w * (rush && FAST.has(n) ? 16 : 1) * (plain && TURNS.has(n) ? (long ? 14 : 3) : 1)) / (1 + (long && TURNS.has(n) ? 1 : 3.4) * L.used.filter((u) => u === n).length) / (known.has(n) ? 3 : 1)] as [string, number]);
+    }).map(([n, w]) => [n, (w * (rush && FAST.has(n) ? 16 : 1) * (plain && TURNS.has(n) ? (long ? 14 : 3) : 1) * ((tight >= 2 || held) && FLOW.has(n) ? (held ? 60 : 8) : 1) * (easy && TIGHT.has(n) ? 6 : 1)) / (1 + (long && TURNS.has(n) ? 1 : 3.4) * L.used.filter((u) => u === n).length) / (known.has(n) ? 3 : 1)] as [string, number]);
     if (!great && !list.length) {
       if (greats.length) return null;
       break;
@@ -318,7 +401,11 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
     const cur = { ...L.cur };
     const before = L.pts.length;
     L.used.push(name);
-    if (!spaces[name].put(F) || tightest(L.pts.slice(Math.max(0, before - 4))) < 7.4) {
+    const laid = spaces[name].put(F) && tightest(L.pts.slice(Math.max(0, before - 4))) >= 7.4;
+    const crowd = laid && sharpRuns(L, before).most > IN_A_ROW;
+    if (!laid || (crowd && !(great && heldFor > 5))) {
+      // (Not one's fault but what came before it: first a fast stretch, then the great one.)
+      if (crowd && great) (held = true), heldFor++;
       undo();
       L.cur = cur;
       F.W = was.W;
@@ -332,6 +419,7 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
       continue;
     }
     if (great) greats.shift();
+    held = false;
     done += way(before);
   }
   if (L.k !== k) {
@@ -339,7 +427,15 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
     F.store = (...a) => plan.store(F, ...a);
   }
   // Off the quay again: the road goes on some way inland.
-  if (plan.home && !plan.home(F)) return null;
+  if (plan.home) {
+    if (!F.street && sharpRuns(L, 0).last >= 2) {
+      const undo = L.mark_();
+      const [v, cur] = [F.v, { ...L.cur }];
+      L.used.push('waterfront');
+      if (!spaces.waterfront.put(F)) undo(), (F.v = v), (L.cur = cur);
+    }
+    if (!plan.home(F)) return null;
+  }
   L.used.push('~leave');
   if (!leaving(F)) return null;
   const V = F.v;
@@ -351,6 +447,9 @@ export function layHarbor(L: Lay, k: WorksKind, plan: HarborPlan, spaces: Record
     plan.dress(F, V);
   });
   if (!t.freeOut(L) || !t.wayOut(L, k)) return null;
+  // (The ground before the gate belongs to the yard as well: no stubs of a fence between the two.)
+  for (const p of L.pads) if (p.space > first) p.space = first;
+  tidyRows(L, lines);
   // No buffer stands where the way crosses the end of a crane's rail.
   for (const g of L.goods) if (g.k === 'craneway' && g.h > 0.115) {
     const [x, z] = [g.x - (Math.sin(g.rot) * g.d) / 2, g.z - (Math.cos(g.rot) * g.d) / 2];
