@@ -8,6 +8,7 @@
 // its ground floor. `SiteDoor.at` runs along +x on front and back and along
 // +z on the two sides.
 
+import { varyWindows } from './siteWindows';
 import { stream } from './noise';
 import { HEAD, isWorks, levelAt, levelsOf, overHole } from './siteLevels';
 import { basementWalls, nearSpiral, openingRails, spiralSides, storeyPlan } from './siteStoreyPlan';
@@ -165,6 +166,10 @@ export interface WinCell {
   nv: number;
   /** Set back into the wall (m). */
   recess: number;
+  /** The colour of its panes (left out: clear). */
+  hex?: number;
+  /** Boarded up, bricked in or sheeted over: with which surface. */
+  fill?: number;
 }
 
 export interface WallPlan {
@@ -483,6 +488,7 @@ function walls(p: SitePlan, r: Rng): void {
     const n = Math.max(1, Math.round((length - 0.6) / style.bay));
     for (let i = 0; i <= n; i++) w.bays.push(-length / 2 + (length * i) / n);
     windows(p, w, r);
+    varyWindows(p, w);
     void P;
     p.walls.push(w);
   }

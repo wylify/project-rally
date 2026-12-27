@@ -152,8 +152,11 @@ export function indoorLight(p: SitePlan, env: SiteEnv, patches: Patch[]): LightA
     const f = wallFrame(b.w, b.d, w.side);
     const into: V = [-f.n[0], 0, -f.n[2]];
     // Windows of a wall in groups of three.
-    for (let i = 0; i < w.cells.length; i += 3) {
-      const q = w.cells.slice(i, i + 3);
+    // (Of a wall with many small ones, in larger groups: every light costs.)
+    const glass = w.cells.filter((c) => c.fill === undefined);
+    const many = glass.length > 18 ? 6 : 3;
+    for (let i = 0; i < glass.length; i += many) {
+      const q = glass.slice(i, i + many);
       const area = q.reduce((s, c) => s + (c.u1 - c.u0) * (c.y1 - c.y0), 0);
       push(f.at(q.reduce((s, c) => s + c.u0 + c.u1, 0) / (2 * q.length), q.reduce((s, c) => s + c.y0 + c.y1, 0) / (2 * q.length), -TH), into, area, sky, 0.38);
     }
@@ -317,7 +320,9 @@ function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Sk
   const p = sitePlan(b);
   // Buildings nobody drives through are not looked into: no inside at all.
   const open = b.lane !== null || b.doors.some((d) => d.road) || b.look === 'ruin';
-  const inner = open ? light : null;
+  // (Unless one sees in from outside, between the posts of an open side: then walls, roof, floor and structure, bare.)
+  const seen = !open && p.walls.some((w) => w.holes.some((h) => !h.door));
+  const inner = open || seen ? light : null;
   const pen = { p, sk, dec, env, light: inner, smoke };
   const steps = [() => drawWalls(p, sk, dec, env, lod, inner), () => drawRoof(p, sk, env, lod, inner)];
   const items = (list: Item[]) => {
@@ -329,14 +334,14 @@ function siteSteps(b: SiteBuilding, env: SiteEnv, lod: number, sk: Skin, dec: Sk
     if (lod === 0) {
       for (let i = 0; i < p.ts.length; i += 12) steps.push(() => drawStructure(pen, i, i + 12));
       steps.push(() => drawHung(pen));
-      items(p.inside);
-    } else items(p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low));
+      items(seen ? p.inside.filter((i) => i.solid && i.h > 1.2) : p.inside);
+    } else if (open) items(p.inside.filter((i) => i.solid && i.h > 2.4 && i.w * i.h > 9 && !env.low));
   } else if (inner && lod < 2) {
     steps.push(() => (drawFloor(p, sk, inner, lod), over && drawAisle({ ...pen, sk: over }), drawDecks(pen, lod === 0)));
     if (lod === 0) {
       steps.push(() => (drawStructure(pen), drawLamps(pen)));
-      items(p.inside);
-    } else items(p.inside.filter((i) => i.solid && i.h > 2 && !env.low));
+      items(seen ? p.inside.filter((i) => i.solid && i.h > 1.2) : p.inside);
+    } else if (open) items(p.inside.filter((i) => i.solid && i.h > 2 && !env.low));
   }
   // Far off only what makes the outline.
   steps.push(() => drawItems(pen, lod === 0 ? p.outside : p.outside.filter((i) => (lod === 1 ? i.h > 2.4 : TALL.has(i.k) || (i.k === 'tree' && i.seed % 2 === 0))), false));
