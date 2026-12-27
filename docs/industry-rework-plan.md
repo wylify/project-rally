@@ -136,6 +136,27 @@ After the merge:
   it needs a look ahead when a works is placed.
 - `works-variety`: two pairs of alike terminal starts, left as they are. `jump-check`: seed 24648, 2 tries stuck at 12 km/h.
 
+## The user on alpha22 (2026-12-27), and round 5
+Smooth on the phone (60 fps), corners good, car look good. To do:
+
+| # | What | Who |
+|---|---|---|
+| 1 | Ferry and cargo ship too alike: an own way for each type, several layouts each, **a third ship type** (an old freighter being scrapped: cut-open sides, missing deck plates) | H |
+| 2 | **A large jump (15-25 m) on about every third ship**, with a long run-up, a wide landing and a slower way round it; **on a few ships over the water on to the quay** (falling short costs a reset: this lifts the earlier rule) | H |
+| 3 | Turns aboard less easy to foresee; obstacles aboard and in the harbor: parked vehicles to weave past, loose cargo that flies, ramps and height changes, wet and oily patches | H |
+| 4 | Harbor ground too repetitive: at most 2-3 sharp turns in a row, then a fast quay run, a long bend round a basin, a slalom between cranes or a wide yard; stacks also at an angle or in curves | H |
+| 5 | TIME OF DAY and WEATHER have no effect on the six ready-made industrial stages | M |
+| 6 | No loading cover (frozen or black) while an endless industrial road is built | M |
+| 7 | Drops on the rear window run one way whatever way the car faces | M |
+| 8 | Sun patches in halls do not light the car | M |
+| 9 | Solid barriers stand in each other or in the way without sense | M |
+| 10 | Rock and spoil along quarry ways: angular, sides missing | M |
+| 11 | Docklands: grass shows through the sidewalk far off | M |
+| 12 | Halls beside the road have no inner walls | M |
+| 13 | Windows in halls all alike | M |
+
+H: the session that built the ships, branch from `industry/round5`. M: the main session, on `industry/round5`.
+
 ## The generator
 
 Works in this order, all from the seed, on its own random stream:
