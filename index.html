@@ -124,9 +124,28 @@
       /* Menu groups and ◀ ▶ steppers. */
       .group { margin: clamp(8px, 2vmin, 14px) 0 2px; padding: 0 clamp(8px, 1.5vmin, 12px); font-size: 11px; letter-spacing: 2px; color: var(--accent); opacity: 0.85; border-bottom: 1px solid rgba(255, 210, 58, 0.35); }
       .item small.stepper { display: flex; align-items: center; gap: 6px; }
-      .item small.stepper .val { min-width: 7em; text-align: center; }
-      .item small.stepper button { font: inherit; font-size: 11px; line-height: 1; color: #fff; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.35); padding: 5px 7px; cursor: pointer; touch-action: manipulation; }
-      .item small.stepper button:hover { border-color: var(--accent); color: var(--accent); }
+      /* The value has one width, wrapping inside it, so the arrows never move with its length. */
+      .item { outline: none; }
+      .item.stepped { flex-wrap: nowrap; }
+      .item small.stepper { flex: none; }
+      .item small.stepper .val { display: flex; align-items: center; justify-content: center; width: clamp(9em, 22vw, 15em); min-height: 2.6em; line-height: 1.3; text-align: center; }
+      .item small.stepper .val > span { min-width: 0; overflow-wrap: anywhere; }
+      .item small.stepper button, .item small.choices button { font: inherit; font-size: 11px; line-height: 1; color: #fff; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.35); padding: 5px 7px; cursor: pointer; touch-action: manipulation; }
+      .item small.stepper > button { flex: none; width: 36px; height: 30px; padding: 0; }
+      .item small.stepper button:hover, .item small.choices button:hover { border-color: var(--accent); color: var(--accent); }
+      .item small.stepper .extras { display: flex; gap: 6px; margin-right: 6px; }
+      .item small.stepper .extras button { min-width: 30px; height: 30px; }
+      .item small.choices { display: flex; gap: 6px; opacity: 1; }
+      .item small.choices button { min-width: 6.5em; height: 30px; font-size: 13px; font-weight: 800; }
+      .item small.choices button[aria-pressed='true'] { color: #000; text-shadow: none; background: var(--accent); border-color: var(--accent); }
+      /* The button that confirms a screen's choice. */
+      /* The button that starts or confirms: solid, with a checkered flag at each end. */
+      .item.primary { justify-content: center; column-gap: 12px; min-height: 48px; margin-top: 10px; margin-bottom: 10px; padding-left: 48px; padding-right: 48px; color: #000; text-shadow: none; letter-spacing: 2px; border-color: #000; box-shadow: 4px 4px 0 #000;
+        --flag: conic-gradient(#000 25%, transparent 0 50%, #000 0 75%, transparent 0);
+        background: var(--flag) left top / 12px 12px repeat-y, var(--flag) right top / 12px 12px repeat-y, var(--accent); }
+      .item.primary > small { margin: 0; opacity: 0.75; color: #000; letter-spacing: 0; }
+      .item.primary > small:empty { display: none; }
+      .item.primary.sel { border-color: #fff; outline: 2px solid var(--accent); outline-offset: 2px; filter: brightness(1.12); }
       .item.chosen > span::before { content: '●'; color: var(--accent); margin-right: 6px; font-size: 0.7em; vertical-align: middle; }
       .item.chosen small { opacity: 1; color: var(--accent); }
       /* Stage builder: the stage on one side, the choices on the other. */
@@ -178,9 +197,9 @@
         .bside .results div { font-size: 12px; padding: 1px 0; }
         .bcode span { font-size: 15px; }
       }
-      .item small.stepper button.reset { color: #ff9a8a; border-color: rgba(255, 140, 120, 0.5); margin-left: 2px; }
+      .item small.stepper button.reset { color: #ff9a8a; border-color: rgba(255, 140, 120, 0.5); }
       .item small.stepper button.reset.off { visibility: hidden; }
-      .item small.stepper button.act { color: var(--accent); border-color: rgba(255, 210, 58, 0.6); padding: 5px 8px; }
+      .item small.stepper button.act { color: var(--accent); border-color: rgba(255, 210, 58, 0.6); padding: 0 8px; }
       .standings div { font-size: 14px; padding: 2px 0; gap: 18px; }
       .standings .me { color: var(--accent); }
       .standings .head { opacity: 0.6; font-size: 12px; }
@@ -198,15 +217,12 @@
       #cars h2 { margin-bottom: 2px; font-size: 24px; font-style: italic; color: var(--accent); }
       @media (orientation: portrait) { #cars { justify-content: center; } }
       /* One width, and room for the longest description, so nothing moves
-         while stepping through. Both rows are label | ◀ value ▶,
-         the arrows in the same places (NUMBER's extra buttons sit before them). */
-      #cars .panel { width: min(460px, 100%); min-width: 0; }
+         while stepping through. CAR and NUMBER are label | ◀ value ▶,
+         the arrows in the same places. */
+      #cars .panel { width: min(540px, 100%); min-width: 0; }
       #cars .sub { line-height: 1.35; min-height: 2.7em; }
       #cars .item { position: relative; flex-wrap: nowrap; column-gap: 8px; }
       #cars .item small.stepper .val { width: 8.4em; min-width: 0; flex: none; white-space: nowrap; }
-      #cars .item small.stepper > button:not(.act, .reset) { width: 36px; height: 30px; flex: none; padding: 0; }
-      #cars .item small.stepper button.act, #cars .item small.stepper button.reset { order: -1; height: 30px; }
-      #cars .item small.stepper button.reset { order: -2; margin: 0; }
       #cars .item.chosen > span::before { content: none; }
       #cars .item.chosen small { opacity: 0.7; color: inherit; }
       /* Menu backdrop (src/menuScene.ts): a parked car in a landscape. The menus dim it less, and on
@@ -372,7 +388,8 @@
         .panel > h2 { position: sticky; top: 0; z-index: 3; margin-left: calc(-1 * clamp(12px, 3.5vmin, 34px)); margin-right: calc(-1 * clamp(12px, 3.5vmin, 34px)); padding: 10px clamp(12px, 3.5vmin, 34px) 8px; background: rgb(10, 14, 24); border-bottom: 1px solid rgba(255, 255, 255, 0.15); }
         .backbtn, .fsbtn { padding: 8px 12px; margin-bottom: 0; }
         .item { scroll-margin-top: 64px; scroll-margin-bottom: 8px; }
-        .item small.stepper button { padding: 9px 12px; font-size: 12px; }
+        .item small.stepper button { font-size: 12px; }
+        .item small.stepper > button, .item small.stepper .extras button { height: 36px; }
       }
       @media (max-width: 560px) {
         .panel { width: 100%; border-width: 2px; }
@@ -381,23 +398,64 @@
         .item > small { display: block; margin: 3px 0 0; text-align: left; font-size: 12px; line-height: 1.35; }
         .item > small.stepper, .item > small.slider { display: flex; }
         .item small.stepper { justify-content: space-between; }
-        .item small.stepper .val { flex: 1; min-width: 0; }
+        .item small.stepper .val { flex: 1; width: auto; min-width: 0; }
+        /* The extra buttons stay up on the label's line, leaving the arrows the two edges. */
+        .item.has-extras { position: relative; }
+        .item.has-extras > span { min-height: 42px; line-height: 36px; }
+        .item small.stepper .extras { position: absolute; top: clamp(5px, 1.4vmin, 10px); right: 8px; margin: 0; }
+        .item.primary { display: flex; padding-left: 36px; padding-right: 36px; text-align: center; }
+        .item.primary > span, .item.primary > small { margin: 0; text-align: center; }
+        .item small.choices { display: flex; }
+        .item small.choices button { flex: 1; height: 40px; }
         .item small.slider input { flex: 1; width: auto; }
         .group { margin-top: 12px; }
       }
       /* Very short screens (landscape phones, letterboxed windows): the long key help would only push the menu off screen. */
-      /* Narrow: each row's arrows go under its label, to the panel's two edges,
-         and NUMBER's extra buttons stay up on the label's line. */
+      /* Narrow: the arrows go under the label, to the panel's two edges. */
       @media (max-width: 560px) {
-        #cars .item > span { height: 30px; line-height: 30px; }
         #cars .item small.stepper .val { flex: 1; width: auto; }
-        #cars .item small.stepper button.act, #cars .item small.stepper button.reset { position: absolute; top: clamp(5px, 1.4vmin, 10px); }
-        #cars .item small.stepper button.act { right: 8px; }
-        #cars .item small.stepper button.reset { right: 64px; }
+      }
+      /* Fingers need more than a mouse does. */
+      @media (pointer: coarse) {
+        .backbtn, .fsbtn { min-height: 40px; }
+        .item { min-height: 44px; }
+        .item small.stepper > button { width: 44px; height: 40px; }
+        .item small.stepper .extras button { min-width: 40px; height: 40px; }
+        .item small.choices button { height: 40px; }
       }
       @media (max-height: 380px) { .controls { display: none; } .panel .sub { margin-bottom: 4px; } }
       #fps { position: fixed; left: calc(8px + var(--safe-l)); bottom: calc(8px + var(--safe-b)); z-index: 30; font-size: 12px; font-weight: 800; padding: 2px 6px; background: rgba(0, 0, 0, 0.55); text-shadow: 1px 1px 0 #000; pointer-events: none; }
       #debug { position: fixed; left: calc(8px + var(--safe-l)); top: calc(110px + var(--safe-t)); font-size: 11px; line-height: 1.4; white-space: pre; text-shadow: 1px 1px 0 #000; pointer-events: none; }
+
+      /* ---------------- menu dress: a rally livery ----------------
+         One stripe in three colors runs along the top of every panel and under
+         its title; the rest stays white lines and hard shadows. */
+      :root { --navy: #0a0e18; --orange: #ff8a2a; --red: #e23b2e;
+        --livery: linear-gradient(var(--accent) 0 3px, var(--orange) 3px 6px, var(--red) 6px 9px); }
+      .panel { background: var(--livery) top / 100% 9px no-repeat, rgba(10, 14, 24, 0.9); }
+      .panel h1 { line-height: 1; margin: 6px 0 10px; text-shadow: 2px 2px 0 var(--red), 4px 4px 0 #000; }
+      .panel h2 { font-style: italic; font-size: clamp(18px, 3.6vmin, 24px); letter-spacing: 3px; line-height: 1.4; padding-bottom: 8px; background: linear-gradient(90deg, var(--accent) 0 40px, var(--orange) 40px 64px, var(--red) 64px 80px, rgba(255, 255, 255, 0.18) 80px) bottom / 100% 3px no-repeat; }
+      .panel h2 .backbtn { font-style: normal; }
+      .backbtn, .fsbtn, .bcodebtns button, .codeentry button, .item small.stepper button, .item small.choices button { box-shadow: 2px 2px 0 #000; }
+      .backbtn:active, .fsbtn:active, .bcodebtns button:active, .item small.stepper button:active, .item small.choices button:active { transform: translate(2px, 2px); box-shadow: none; }
+      .item { position: relative; }
+      .item:not(.primary) { border-bottom-color: rgba(255, 255, 255, 0.07); }
+      /* The picked row: a lit bar with a solid edge, like a co-driver's marker. */
+      .item.sel:not(.primary) { border-color: var(--accent); background: linear-gradient(90deg, rgba(255, 210, 58, 0.3), rgba(255, 210, 58, 0.07)); box-shadow: inset 5px 0 0 var(--accent), 3px 3px 0 rgba(0, 0, 0, 0.7); }
+      .item.sel:not(.primary) > span { color: var(--accent); }
+      .item.sel:not(.primary) small { opacity: 1; }
+      .group { display: flex; align-items: center; gap: 8px; border-bottom: 0; opacity: 1; }
+      .group::before { content: ''; width: 12px; height: 8px; flex: none; background: conic-gradient(var(--accent) 25%, transparent 0 50%, var(--accent) 0 75%, transparent 0) 0 0 / 8px 8px; }
+      .group::after { content: ''; height: 2px; flex: 1; background: rgba(255, 210, 58, 0.25); }
+      .results div { border-bottom: 1px dotted rgba(255, 255, 255, 0.18); }
+      .record { letter-spacing: 2px; font-style: italic; }
+      .toast { border-color: var(--accent); box-shadow: 4px 4px 0 #000; }
+      .panel, .blist, .bside { scrollbar-width: thin; scrollbar-color: rgba(255, 210, 58, 0.55) transparent; }
+      @media (max-width: 560px), (max-height: 500px) {
+        /* (The stuck title covers the panel's stripe, so it carries its own.) */
+        .panel > h2 { padding-top: 16px; background: linear-gradient(90deg, var(--accent) 0 40px, var(--orange) 40px 64px, var(--red) 64px 80px, rgba(255, 255, 255, 0.18) 80px) bottom / 100% 3px no-repeat, var(--livery) top / 100% 9px no-repeat, var(--navy); }
+        .panel h1 { font-size: 28px; }
+      }
     </style>
   </head>
   <body>

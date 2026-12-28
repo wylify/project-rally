@@ -1121,6 +1121,10 @@ interface MenuItem {
   buttons?: { label: string; title: string; action: () => void }[];
   /** A stepper that keeps stepping while left / right or its ◀ ▶ are held. */
   hold?: boolean;
+  /** Every value as its own button, in place of a stepper's ◀ ▶. */
+  choices?: { labels: string[]; at: number; pick: (i: number) => void };
+  /** The screen's confirm button (also the pad's START). */
+  primary?: boolean;
 }
 let menuItems: MenuItem[] = [];
 let menuSel = 0;
@@ -1156,6 +1160,10 @@ function setMenu(container: HTMLElement, items: MenuItem[], sel = 0): void {
     if (sel > cornerAt) sel--;
   }
   menuCorner = corner ? corner.action : null;
+  // The same menu drawn again (a value changed): its row stays where it was on screen.
+  const oldRow = menuEl === container ? container.querySelectorAll<HTMLElement>('.item')[menuSel] : undefined;
+  const oldLabel = menuItems[menuSel]?.label;
+  const oldTop = oldRow?.offsetParent ? oldRow.getBoundingClientRect().top : null;
   menuItems = items;
   menuSel = Math.max(0, Math.min(sel, items.length - 1));
   menuEl = container;
@@ -1191,7 +1199,8 @@ function setMenu(container: HTMLElement, items: MenuItem[], sel = 0): void {
   // read first (a controller scrolls on down to them); else to the row.
   const sc = menuScroller();
   const row = menuEl.querySelectorAll<HTMLElement>('.item')[menuSel];
-  if (sc && menuSel === 0) sc.scrollTop = 0;
+  if (sc && row && oldTop !== null && items[menuSel]?.label === oldLabel) sc.scrollTop += row.getBoundingClientRect().top - oldTop;
+  else if (sc && menuSel === 0) sc.scrollTop = 0;
   else row?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -1208,15 +1217,27 @@ function renderMenu(scroll = true): void {
     }
     group = it.group;
     const d = document.createElement('div');
-    d.className = `item${it.chosen ? ' chosen' : ''}`;
+    d.className = `item${it.chosen ? ' chosen' : ''}${it.primary ? ' primary' : ''}`;
     d.innerHTML = `<span>${it.label}</span><small>${it.sub ?? ''}</small>`;
-    d.onmouseenter = () => {
+    // A row with a value is changed by its own controls: a click or tap on the
+    // rest of it only selects it. (Enter and the pad's A still step it on.)
+    const holds = !!(it.step || it.slider || it.choices);
+    d.tabIndex = 0;
+    d.setAttribute('role', holds ? 'group' : 'button');
+    if (holds) d.setAttribute('aria-label', `${it.label}: ${d.querySelector('small')!.textContent}`);
+    const select = () => {
+      if (menuSel === i) return;
       menuSel = i;
-      highlightMenu();
+      highlightMenu(false);
     };
-    d.onclick = () => it.action();
+    // (Movement, not mouseenter: a menu redrawn under a resting pointer must not take the selection.)
+    d.onpointermove = select;
+    d.onpointerdown = select;
+    d.onfocus = select;
+    d.onclick = () => (holds ? select() : it.action());
     if (it.slider) addSlider(d, it.label, it.slider);
-    if (it.step) addStepper(d, it);
+    if (it.choices) addChoices(d, it.label, it.choices);
+    else if (it.step) addStepper(d, it);
     menuEl!.appendChild(d);
   });
   highlightMenu(scroll);
@@ -1227,9 +1248,10 @@ function addStepper(row: HTMLElement, it: MenuItem): void {
   const { label, step } = it as MenuItem & { step: (dir: -1 | 1) => void };
   const box = row.querySelector('small')!;
   box.classList.add('stepper');
+  row.classList.add('stepped');
   const value = document.createElement('span');
   value.className = 'val';
-  value.innerHTML = box.innerHTML;
+  value.innerHTML = `<span>${box.innerHTML}</span>`;
   box.innerHTML = '';
   const arrow = (dir: -1 | 1) => {
     const b = document.createElement('button');
@@ -1262,8 +1284,34 @@ function addStepper(row: HTMLElement, it: MenuItem): void {
     };
     return b;
   };
-  for (const x of it.buttons ?? []) box.append(button(x.label, x.title, 'act', x.action));
-  if (it.reset) box.append(button('✕', 'back to AUTO', `reset${it.chosen ? '' : ' off'}`, it.reset));
+  // Extra buttons go before the arrows, so every row's arrows line up.
+  const extras = document.createElement('span');
+  extras.className = 'extras';
+  if (it.reset) extras.append(button('✕', 'back to AUTO', `reset${it.chosen ? '' : ' off'}`, it.reset));
+  for (const x of it.buttons ?? []) extras.append(button(x.label, x.title, 'act', x.action));
+  if (!extras.childElementCount) return;
+  row.classList.add('has-extras');
+  box.prepend(extras);
+}
+
+/** One button per value, the current one marked. */
+function addChoices(row: HTMLElement, label: string, choices: NonNullable<MenuItem['choices']>): void {
+  const box = row.querySelector('small')!;
+  box.className = 'choices';
+  box.innerHTML = '';
+  choices.labels.forEach((text, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.tabIndex = -1;
+    b.textContent = text;
+    b.setAttribute('aria-label', `${label}: ${text}`);
+    b.setAttribute('aria-pressed', String(i === choices.at));
+    b.onclick = (e) => {
+      e.stopPropagation();
+      if (i !== choices.at) choices.pick(i);
+    };
+    box.append(b);
+  });
 }
 
 /** A ◀ or ▶ held down on a `hold` row: after a moment it steps on its own,
@@ -1350,6 +1398,9 @@ function highlightMenu(scroll = true): void {
   menuEl?.querySelectorAll('.item').forEach((e, i) => {
     e.classList.toggle('sel', i === menuSel);
     if (scroll && i === menuSel) e.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // Keyboard focus follows the selection (never taken from a button or a text box).
+    const at = document.activeElement;
+    if (i === menuSel && (!at || at === document.body || at.classList.contains('item'))) (e as HTMLElement).focus({ preventScroll: true });
   });
   const hint = menuEl?.closest('.panel')?.querySelector<HTMLElement>('.menuhint');
   if (hint) {
@@ -1395,7 +1446,7 @@ function openMainMenu(sel: number | string = 0): void {
   const isTrail = settings.menuMode === 'trail';
   const modeRow: MenuItem = {
     label: 'GAME',
-    sub: isTrail ? 'RALLY · <b>▸ TRAIL ◂</b>' : '<b>▸ RALLY ◂</b> · TRAIL',
+    choices: { labels: ['RALLY', 'TRAIL'], at: isTrail ? 1 : 0, pick: (i) => setMenuMode(i ? 'trail' : 'rally') },
     step: () => setMenuMode(isTrail ? 'rally' : 'trail'),
     action: () => setMenuMode(isTrail ? 'rally' : 'trail'),
     hint: isTrail ? 'off-road in the buggy: smoke gates, jumps and open ground' : 'stages, championships and endless roads',
@@ -1538,18 +1589,14 @@ function openBrowserInfo(back: () => void, sel: string = 'BACK'): void {
       ? 'the game runs here; ULTRA LOW graphics will help it run smoothly'
       : 'everything the game needs is here';
   const items: MenuItem[] = [
-    {
-      label: 'GRAPHICS',
-      sub: GFX[settings.graphics].label,
-      action: () => {
-        settings.graphics = cycle<Settings['graphics']>([...GFX_ORDER], settings.graphics);
-        saveSettings();
-        whileBusy('APPLYING GRAPHICS…', () => {
-          applyGraphics(true);
-          openBrowserInfo(back, 'GRAPHICS');
-        });
-      },
-    },
+    optionItem('GRAPHICS', GFX[settings.graphics].label, GFX_ORDER, settings.graphics, (v) => {
+      settings.graphics = v;
+      saveSettings();
+      whileBusy('APPLYING GRAPHICS…', () => {
+        applyGraphics(true);
+        openBrowserInfo(back, 'GRAPHICS');
+      });
+    }),
     { label: 'BACK', action: back },
   ];
   const prev = state; // may be opened from the pause menu
@@ -1615,16 +1662,27 @@ function openTireMenu(title: string, conditions: string, dressed: Biome[], go: (
   const pct = (v: number) => { const p = Math.round((v - 1) * 100); return p === 0 ? '±0%' : `${p > 0 ? '+' : ''}${p}%`; };
   const surfaces = [...new Set(dressed.flatMap((b) => [b.road.name, ...(b.ice && b.ice.amount > 0 ? ['ice patches'] : [])]))].join(', ');
   const body = `<p class="sub">${conditions}</p><p class="sub">surface: ${surfaces}</p>`;
-  const items: MenuItem[] = TIRES.map((id) => ({
-    label: `${TIRE_SPECS[id].name}${id === rec ? ' ★ RECOMMENDED' : ''}`,
-    sub: `${pct(ratings[id])} grip here · ${TIRE_SPECS[id].blurb}`,
-    action: () => {
-      tire = id;
-      go();
-    },
-  }));
-  items.push({ label: 'BACK', action: back });
-  openList(`${title} · TIRES`, 'pick tires for these conditions · ★ = best match', body, items, back, TIRES.indexOf(rec));
+  // Picking a set only marks it: START drives off.
+  const show = (picked: TireId, sel: number) => {
+    const items: MenuItem[] = TIRES.map((id, i) => ({
+      label: `${TIRE_SPECS[id].name}${id === rec ? ' ★ RECOMMENDED' : ''}`,
+      sub: `${pct(ratings[id])} grip here · ${TIRE_SPECS[id].blurb}`,
+      chosen: id === picked,
+      action: () => show(id, i),
+    }));
+    items.push({
+      label: 'START',
+      sub: `on ${TIRE_SPECS[picked].name}`,
+      primary: true,
+      action: () => {
+        tire = picked;
+        go();
+      },
+    });
+    items.push({ label: 'BACK', action: back });
+    openList(`${title} · TIRES`, 'pick tires for these conditions · ★ = best match', body, items, back, sel);
+  };
+  show(rec, TIRES.length); // (START is ready under the thumb, on the best match)
 }
 
 // ------------------------------------------------------------------ road levels
@@ -1791,7 +1849,7 @@ function resetTimeItem(spec: TrackSpec, after: () => void): MenuItem {
 /** The screen before a stage starts, rally or trail: what it is like, its
  *  map, and START. */
 function openStartPage(title: string, sub: string, body: string, start: { sub: string; action: () => void }, more: MenuItem[], back: () => void, sel: number | string = 0): void {
-  openList(title, sub, body + previewCanvas, [{ label: 'START', sub: start.sub, action: start.action }, ...more, { label: 'BACK', action: back }], back, sel);
+  openList(title, sub, body + previewCanvas, [{ label: 'START', sub: start.sub, primary: true, action: start.action }, ...more, { label: 'BACK', action: back }], back, sel);
 }
 
 /** One stage before starting it: what it is like, and its map. */
@@ -1985,7 +2043,7 @@ function renderBuilder(sel: number | string = 0): void {
   };
   $('builderEnter').onclick = () => void typeCode();
   const items: MenuItem[] = [
-    { label: 'START', sub: `${forecast(spec)}${bst ? ` · best ${fmt(bst.time)}` : ''}`, hint: 'drive this stage', action: () => startStage(spec, undefined, () => openBuilder('START')) },
+    { label: 'START', primary: true, sub: `${forecast(spec)}${bst ? ` · best ${fmt(bst.time)}` : ''}`, hint: 'drive this stage', action: () => startStage(spec, undefined, () => openBuilder('START')) },
     modeItem,
     {
       label: 'NEW STAGE',
@@ -1997,7 +2055,7 @@ function renderBuilder(sel: number | string = 0): void {
         setChoices(b, 'NEW STAGE', true);
       }),
     },
-    { label: 'SEED', sub: String(seed), hint: '◀ ▶ step through seeds · press to type or paste a seed or a code', step: seedStep, action: () => {
+    { label: 'SEED', sub: String(seed), hint: '◀ ▶ step through seeds · TYPE to enter or paste a seed or a code', step: seedStep, buttons: padMode() ? [] : [{ label: 'TYPE', title: 'type or paste a seed or a code', action: () => void typeCode() }], action: () => {
       if (padMode()) return toast('◀ ▶ steps through seeds · typing a code needs a keyboard or the screen');
       void typeCode();
     } },
@@ -2076,7 +2134,7 @@ function renderEndlessBuilder(sel: number | string, modeItem: MenuItem, paramIte
     return it.chosen ? it : { ...it, sub: auto };
   };
   const items: MenuItem[] = [
-    { label: 'START', sub: `a new road · ${record}`, hint: 'drive a new endless road with these settings', action: () => startEndless(endlessConfig((Math.random() * 2 ** 31) | 0)) },
+    { label: 'START', primary: true, sub: `a new road · ${record}`, hint: 'drive a new endless road with these settings', action: () => startEndless(endlessConfig((Math.random() * 2 ** 31) | 0)) },
     modeItem,
     {
       label: 'RESET ALL',
@@ -2262,9 +2320,10 @@ function openSavedPage(s: Saved, sel: number | string = 0): void {
   const spec = s.kind === 'seed' ? savedSpecOf(s) : null;
   const start: MenuItem =
     s.kind === 'seed'
-      ? { label: 'START', sub: forecast(spec!), action: () => startStage(spec!) }
+      ? { label: 'START', primary: true, sub: forecast(spec!), action: () => startStage(spec!) }
       : {
           label: 'START',
+          primary: true,
           sub: 'the same route as when you saved it',
           action: () => startEndless(routeConfig(s), () => openSavedPage(s)),
         };
@@ -2381,9 +2440,9 @@ function previewCar(index: number): void {
   $('carBlurb').textContent = `${garage.index + 1}/${CARS.length} · ${spec.blurb} · ${spec.driver}`;
 }
 
-/** The picker's two rows, for rally's cars and the trail buggy alike: ◀ ▶ step
- *  through what there is (pressing the row keeps what is shown), and the racing
- *  number on it. */
+/** The picker's rows, for rally's cars and the trail buggy alike: ◀ ▶ step
+ *  through what there is, the racing number on it, and the button that keeps
+ *  what is shown. */
 function setPickerMenu(p: {
   label: 'CAR' | 'COLOR';
   name: string;
@@ -2398,26 +2457,28 @@ function setPickerMenu(p: {
 }, sel: number): void {
   const shown = () => validNumber(p.pick()) ?? p.own;
   const random = () => p.setPick((shown() + 1 + Math.floor(Math.random() * 99)) % 100);
+  const type = () => {
+    const v = prompt('Racing number (0-99):', String(shown()));
+    if (v === null) return;
+    const n = validNumber(Number(v.trim()));
+    if (v.trim() && n !== null) p.setPick(n);
+    else toast('A number from 0 to 99');
+  };
   setMenu($('carList'), [
-    { label: p.label, sub: p.name, step: p.step, action: p.keep },
+    { label: p.label, sub: p.name, step: p.step, action: () => p.step(1) },
     {
-      // Hold ◀ ▶ to run, press to type one.
+      // Hold ◀ ▶ to run.
       label: 'NUMBER',
       sub: String(shown()),
       hold: true,
       chosen: p.pick() !== null,
       step: (d) => p.setPick((shown() + d + 100) % 100),
-      buttons: [{ label: 'RND', title: 'a random number', action: random }],
+      // (A controller cannot type: there A rolls one.)
+      buttons: [...(padMode() ? [] : [{ label: 'TYPE', title: 'type a number', action: type }]), { label: 'RND', title: 'a random number', action: random }],
       reset: () => p.setPick(null),
-      action: () => {
-        if (padMode()) return random();
-        const v = prompt('Racing number (0-99):', String(shown()));
-        if (v === null) return;
-        const n = validNumber(Number(v.trim()));
-        if (v.trim() && n !== null) p.setPick(n);
-        else toast('A number from 0 to 99');
-      },
+      action: () => (padMode() ? random() : type()),
     },
+    { label: p.label === 'CAR' ? 'SELECT CAR' : 'SELECT COLOR', sub: padMode() ? 'or press START' : '', primary: true, action: p.keep },
     { label: 'BACK', action: p.back },
   ], sel);
 }
@@ -2652,7 +2713,7 @@ function openChampMenu(c: Championship, sel: number | string = 0): void {
   if (!done) {
     const r = c.stages[next];
     const spec = champSpec(r.spec);
-    items.push({ label: cs.times.length ? `ROUND ${next + 1}: ${r.title}` : 'START CHAMPIONSHIP', sub: `${spec.name} · ${describeSpec(spec)}`, action: () => startChampRound(c, next) });
+    items.push({ primary: true, label: cs.times.length ? `ROUND ${next + 1}: ${r.title}` : 'START CHAMPIONSHIP', sub: `${spec.name} · ${describeSpec(spec)}`, action: () => startChampRound(c, next) });
     // The record of the stage on the map; the championship's own round times stay.
     items.push(resetTimeItem(spec, () => openChampMenu(c, 'RESET TIME')));
   }
@@ -2752,6 +2813,11 @@ function openSound(back: () => void, sel = 0): void {
   setMenu($('settingsList'), items, sel);
 }
 const cycle = <T,>(list: T[], cur: T): T => list[(list.indexOf(cur) + 1) % list.length];
+/** A setting with ◀ ▶ through its values (Enter and the pad's A: the next one). */
+function optionItem<T>(label: string, sub: string, values: readonly T[], cur: T, set: (v: T) => void): MenuItem {
+  const step = (dir: -1 | 1) => set(stepIn(values, cur, dir));
+  return { label, sub, step, action: () => step(1) };
+}
 /** The next (or previous) one in a list, going round. */
 function stepIn<T>(list: readonly T[], cur: T, dir: -1 | 1): T {
   return list[(list.indexOf(cur) + dir + list.length) % list.length];
@@ -2821,27 +2887,18 @@ function openNoteSettings(back: () => void, sel: number | string = 0): void {
   menuBack = toSettings;
   showOverlay('settings');
   const items: MenuItem[] = [
-    {
-      label: 'TEXT SIZE',
-      sub: noteSizeLabel(),
-      action: () => {
-        const sizes = NOTE_SIZES.map(([v]) => v);
-        settings.noteSize = sizes[(sizes.indexOf(settings.noteSize) + 1) % sizes.length];
-        saveSettings();
-        applyNoteStyle();
-        reopen('TEXT SIZE')();
-      },
-    },
-    {
-      label: 'POSITION',
-      sub: notePosLabel(),
-      action: () => {
-        settings.notePos = cycle(NOTE_POS.map(([v]) => v), settings.notePos);
-        saveSettings();
-        applyNoteStyle();
-        reopen('POSITION')();
-      },
-    },
+    optionItem('TEXT SIZE', noteSizeLabel(), NOTE_SIZES.map(([v]) => v), settings.noteSize, (v) => {
+      settings.noteSize = v;
+      saveSettings();
+      applyNoteStyle();
+      reopen('TEXT SIZE')();
+    }),
+    optionItem('POSITION', notePosLabel(), NOTE_POS.map(([v]) => v), settings.notePos, (v) => {
+      settings.notePos = v;
+      saveSettings();
+      applyNoteStyle();
+      reopen('POSITION')();
+    }),
     { label: 'BACK', action: toSettings },
   ];
   setMenu($('settingsList'), items, typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel);
@@ -2859,27 +2916,18 @@ function openMinimapSettings(back: () => void, sel: number | string = 0): void {
   };
   const items: MenuItem[] = [];
   items.push(
-    {
-      label: 'SIZE',
-      sub: sizeLabel(),
-      action: () => {
-        const sizes = MINIMAP_SIZES.map(([v]) => v);
-        settings.minimapSize = sizes[(sizes.indexOf(settings.minimapSize) + 1) % sizes.length];
-        saveSettings();
-        applyMinimap();
-        reopen('SIZE')();
-      },
-    },
-    {
-      label: 'POSITION',
-      sub: posLabel(),
-      action: () => {
-        settings.minimapPos = cycle(MINIMAP_POS.map(([v]) => v), settings.minimapPos);
-        saveSettings();
-        applyMinimap();
-        reopen('POSITION')();
-      },
-    },
+    optionItem('SIZE', sizeLabel(), MINIMAP_SIZES.map(([v]) => v), settings.minimapSize, (v) => {
+      settings.minimapSize = v;
+      saveSettings();
+      applyMinimap();
+      reopen('SIZE')();
+    }),
+    optionItem('POSITION', posLabel(), MINIMAP_POS.map(([v]) => v), settings.minimapPos, (v) => {
+      settings.minimapPos = v;
+      saveSettings();
+      applyMinimap();
+      reopen('POSITION')();
+    }),
     {
       label: 'OPACITY',
       slider: { get: () => settings.minimapOpacity, set: setOpacity },
@@ -2903,23 +2951,21 @@ function openNavSettings(back: () => void, sel: number | string = 0): void {
   const toSettings = () => openSettings(back, 'NAVIGATION');
   menuBack = toSettings;
   showOverlay('settings');
-  const row = (label: string, sub: string, change: () => void): MenuItem => ({
-    label,
-    sub,
-    action: () => {
-      change();
+  const row = <T,>(label: string, sub: string, values: readonly T[], cur: T, set: (v: T) => void) =>
+    optionItem(label, sub, values, cur, (v) => {
+      set(v);
       saveSettings();
       trailHud?.applyNav();
       applyMinimap();
       openNavSettings(back, label);
-    },
-  });
+    });
+  const onOff = [false, true];
   const items: MenuItem[] = [
-    row('ARROW', settings.trailArrow ? 'ON' : 'OFF', () => (settings.trailArrow = !settings.trailArrow)),
-    row('ARROW POSITION', arrowPosLabel(), () => (settings.trailArrowPos = cycle(ARROW_POS.map(([v]) => v), settings.trailArrowPos))),
-    row('ARROW SIZE', arrowSizeLabel(), () => (settings.trailArrowSize = cycle(NOTE_SIZES.map(([v]) => v), settings.trailArrowSize))),
-    row('DISTANCE', settings.trailDistance ? 'ON' : 'OFF', () => (settings.trailDistance = !settings.trailDistance)),
-    row('MINIMAP IN TRAIL', settings.trailMinimap ? 'ON' : 'OFF', () => (settings.trailMinimap = !settings.trailMinimap)),
+    row('ARROW', settings.trailArrow ? 'ON' : 'OFF', onOff, settings.trailArrow, (v) => (settings.trailArrow = v)),
+    row('ARROW POSITION', arrowPosLabel(), ARROW_POS.map(([v]) => v), settings.trailArrowPos, (v) => (settings.trailArrowPos = v)),
+    row('ARROW SIZE', arrowSizeLabel(), NOTE_SIZES.map(([v]) => v), settings.trailArrowSize, (v) => (settings.trailArrowSize = v)),
+    row('DISTANCE', settings.trailDistance ? 'ON' : 'OFF', onOff, settings.trailDistance, (v) => (settings.trailDistance = v)),
+    row('MINIMAP IN TRAIL', settings.trailMinimap ? 'ON' : 'OFF', onOff, settings.trailMinimap, (v) => (settings.trailMinimap = v)),
     { label: 'BACK', action: toSettings },
   ];
   setMenu($('settingsList'), items, typeof sel === 'string' ? Math.max(0, items.findIndex((i) => i.label === sel)) : sel);
@@ -2951,156 +2997,96 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       sub: `${noteSizeLabel()} · ${notePosLabel()}`,
       action: () => openNoteSettings(back),
     },
-    {
-      label: 'CO-DRIVER VOICE',
-      sub: settings.voice ? 'ON' : 'OFF · CALLS ON SCREEN ONLY',
-      action: () => {
-        setVoice(!settings.voice);
-        reopen('CO-DRIVER VOICE')();
-      },
-    },
-    {
-      label: 'CAMERA',
-      sub: CAM_LABEL[chase.mode],
-      action: () => {
-        setCamera(CAM_MODES[(CAM_MODES.indexOf(chase.mode) + 1) % CAM_MODES.length], false);
-        reopen('CAMERA')();
-      },
-    },
-    { label: 'FULL SCREEN', sub: fullscreenLabel(), action: toggleFullscreen },
-    {
-      label: 'ORIENTATION',
-      sub: orientationLabel(),
-      action: () => {
-        settings.orientation = cycle<Settings['orientation']>(['auto', 'landscape', 'portrait'], settings.orientation);
-        saveSettings();
-        void applyOrientation(settings.orientation).then(reopen('ORIENTATION'));
-      },
-    },
-    {
-      label: 'GRAPHICS',
-      sub: GFX[settings.graphics].label,
-      action: () => {
-        settings.graphics = cycle<Settings['graphics']>([...GFX_ORDER], settings.graphics);
-        saveSettings();
-        whileBusy('APPLYING GRAPHICS…', () => {
-          applyGraphics(true);
-          reopen('GRAPHICS')();
-        });
-      },
-    },
-    {
-      label: 'RESOLUTION',
-      sub: resolutionLabel(),
-      action: () => {
-        settings.resolution = cycle<Settings['resolution']>(['auto', '320', '240', '200'], settings.resolution);
-        saveSettings();
-        applyGraphics(false);
-        reopen('RESOLUTION')();
-      },
-    },
-    {
-      label: 'MENU BACKGROUND',
-      sub: menuSceneLabel(),
-      action: () => {
-        settings.menuScene = cycle<Settings['menuScene']>(['auto', 'live', 'static'], settings.menuScene);
-        saveSettings();
-        reopen('MENU BACKGROUND')();
-      },
-    },
-    {
-      label: 'FPS LIMIT',
-      sub: FPS_LIMIT_LABEL[settings.fpsLimit],
-      action: () => {
-        settings.fpsLimit = cycle<Settings['fpsLimit']>(['auto', 'off', '60', '30'], settings.fpsLimit);
-        saveSettings();
-        reopen('FPS LIMIT')();
-      },
-    },
-    {
-      label: 'SHOW FPS',
-      sub: settings.showFps ? 'ON' : 'OFF',
-      action: () => {
-        settings.showFps = !settings.showFps;
-        saveSettings();
-        applyFps();
-        reopen('SHOW FPS')();
-      },
-    },
+    optionItem('CO-DRIVER VOICE', settings.voice ? 'ON' : 'OFF · CALLS ON SCREEN ONLY', [false, true], settings.voice, (v) => {
+      setVoice(v);
+      reopen('CO-DRIVER VOICE')();
+    }),
+    optionItem('CAMERA', CAM_LABEL[chase.mode], CAM_MODES, chase.mode, (v) => {
+      setCamera(v, false);
+      reopen('CAMERA')();
+    }),
+    optionItem('FULL SCREEN', fullscreenLabel(), [0], 0, toggleFullscreen),
+    optionItem<Settings['orientation']>('ORIENTATION', orientationLabel(), ['auto', 'landscape', 'portrait'], settings.orientation, (v) => {
+      settings.orientation = v;
+      saveSettings();
+      void applyOrientation(settings.orientation).then(reopen('ORIENTATION'));
+    }),
+    optionItem('GRAPHICS', GFX[settings.graphics].label, GFX_ORDER, settings.graphics, (v) => {
+      settings.graphics = v;
+      saveSettings();
+      whileBusy('APPLYING GRAPHICS…', () => {
+        applyGraphics(true);
+        reopen('GRAPHICS')();
+      });
+    }),
+    optionItem<Settings['resolution']>('RESOLUTION', resolutionLabel(), ['auto', '320', '240', '200'], settings.resolution, (v) => {
+      settings.resolution = v;
+      saveSettings();
+      applyGraphics(false);
+      reopen('RESOLUTION')();
+    }),
+    optionItem<Settings['menuScene']>('MENU BACKGROUND', menuSceneLabel(), ['auto', 'live', 'static'], settings.menuScene, (v) => {
+      settings.menuScene = v;
+      saveSettings();
+      reopen('MENU BACKGROUND')();
+    }),
+    optionItem<Settings['fpsLimit']>('FPS LIMIT', FPS_LIMIT_LABEL[settings.fpsLimit], ['auto', 'off', '60', '30'], settings.fpsLimit, (v) => {
+      settings.fpsLimit = v;
+      saveSettings();
+      reopen('FPS LIMIT')();
+    }),
+    optionItem('SHOW FPS', settings.showFps ? 'ON' : 'OFF', [false, true], settings.showFps, (v) => {
+      settings.showFps = v;
+      saveSettings();
+      applyFps();
+      reopen('SHOW FPS')();
+    }),
     {
       label: 'BROWSER INFO',
       sub: 'what your device and browser support',
       action: () => openBrowserInfo(reopen('BROWSER INFO')),
     },
-    {
-      label: 'OVERSTEER ASSIST',
-      sub: settings.driftAssist ? 'ON (arcade)' : 'OFF (sim)',
-      action: () => {
-        settings.driftAssist = !settings.driftAssist;
-        applyDriftSetting();
-        saveSettings();
-        reopen('OVERSTEER ASSIST')();
-      },
-    },
-    {
-      label: 'AUTO RESET',
-      sub: settings.autoReset ? 'ON (back to the road when far off it)' : 'OFF',
-      action: () => {
-        settings.autoReset = !settings.autoReset;
-        saveSettings();
-        reopen('AUTO RESET')();
-      },
-    },
-    {
-      label: 'DAMAGE',
-      sub: DAMAGE_LABEL[settings.damage],
-      action: () => {
-        settings.damage = cycle<DamageMode>(['full', 'visual', 'off'], settings.damage);
-        saveSettings();
-        if (settings.damage === 'off') repairCar();
-        else updateDamageHud();
-        reopen('DAMAGE')();
-      },
-    },
-    {
-      label: 'TOUCH STEERING',
-      sub: STEER_LABEL[settings.touchSteer],
-      action: async () => {
-        settings.touchSteer = cycle<TouchSteer>(['drag', 'buttons', 'tilt'], settings.touchSteer);
-        if (settings.touchSteer === 'tilt') await input.touch.requestTilt();
-        input.touch.applyMode();
-        saveSettings();
-        reopen('TOUCH STEERING')();
-      },
-    },
-    {
-      label: 'AUTO ACCELERATE',
-      sub: settings.autoAccelerate ? 'ON (touch)' : 'OFF',
-      action: () => {
-        settings.autoAccelerate = !settings.autoAccelerate;
-        saveSettings();
-        reopen('AUTO ACCELERATE')();
-      },
-    },
-    {
-      label: 'TOUCH SENSITIVITY',
-      sub: `${Math.round(settings.touchSensitivity * 100)}%`,
-      action: () => {
-        settings.touchSensitivity = cycle([0.7, 0.85, 1, 1.15, 1.3], settings.touchSensitivity);
-        saveSettings();
-        reopen('TOUCH SENSITIVITY')();
-      },
-    },
-    {
-      label: 'TOUCH MENU BUTTONS',
-      sub: settings.touchButtons === 'bottom' ? 'BOTTOM (top if no room)' : 'TOP',
-      action: () => {
-        settings.touchButtons = cycle<Settings['touchButtons']>(['bottom', 'top'], settings.touchButtons);
-        saveSettings();
-        hudLayout.schedule();
-        reopen('TOUCH MENU BUTTONS')();
-      },
-    },
+    optionItem('OVERSTEER ASSIST', settings.driftAssist ? 'ON (arcade)' : 'OFF (sim)', [false, true], settings.driftAssist, (v) => {
+      settings.driftAssist = v;
+      applyDriftSetting();
+      saveSettings();
+      reopen('OVERSTEER ASSIST')();
+    }),
+    optionItem('AUTO RESET', settings.autoReset ? 'ON (back to the road when far off it)' : 'OFF', [false, true], settings.autoReset, (v) => {
+      settings.autoReset = v;
+      saveSettings();
+      reopen('AUTO RESET')();
+    }),
+    optionItem<DamageMode>('DAMAGE', DAMAGE_LABEL[settings.damage], ['full', 'visual', 'off'], settings.damage, (v) => {
+      settings.damage = v;
+      saveSettings();
+      if (settings.damage === 'off') repairCar();
+      else updateDamageHud();
+      reopen('DAMAGE')();
+    }),
+    optionItem<TouchSteer>('TOUCH STEERING', STEER_LABEL[settings.touchSteer], ['drag', 'buttons', 'tilt'], settings.touchSteer, async (v) => {
+      settings.touchSteer = v;
+      if (settings.touchSteer === 'tilt') await input.touch.requestTilt();
+      input.touch.applyMode();
+      saveSettings();
+      reopen('TOUCH STEERING')();
+    }),
+    optionItem('AUTO ACCELERATE', settings.autoAccelerate ? 'ON (touch)' : 'OFF', [false, true], settings.autoAccelerate, (v) => {
+      settings.autoAccelerate = v;
+      saveSettings();
+      reopen('AUTO ACCELERATE')();
+    }),
+    optionItem('TOUCH SENSITIVITY', `${Math.round(settings.touchSensitivity * 100)}%`, [0.7, 0.85, 1, 1.15, 1.3], settings.touchSensitivity, (v) => {
+      settings.touchSensitivity = v;
+      saveSettings();
+      reopen('TOUCH SENSITIVITY')();
+    }),
+    optionItem<Settings['touchButtons']>('TOUCH MENU BUTTONS', settings.touchButtons === 'bottom' ? 'BOTTOM (top if no room)' : 'TOP', ['bottom', 'top'], settings.touchButtons, (v) => {
+      settings.touchButtons = v;
+      saveSettings();
+      hudLayout.schedule();
+      reopen('TOUCH MENU BUTTONS')();
+    }),
     {
       label: 'CONTROLLER',
       sub: pad ? `${padName(pad)} · bindings, sticks, camera` : 'bindings, sticks, camera, vibration',
@@ -3346,6 +3332,7 @@ const trailHost: trail.TrailMenuHost<MenuItem> = {
   askName,
   copy: copyText,
   confirm: confirmAction,
+  padMode,
   fmt,
   rallyCode: (text) => {
     if (!enterCode(text)) return false;
@@ -3425,6 +3412,8 @@ function menuScroller(): HTMLElement | null {
  * last row it scrolls on to the end before wrapping round.
  */
 function menuMove(dir: -1 | 1): void {
+  // Tabbed to BACK or the like: moving on goes back to the rows.
+  if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
   const sc = menuScroller();
   const rows = menuEl ? [...menuEl.querySelectorAll<HTMLElement>('.item')] : [];
   const n = menuItems.length;
@@ -3493,8 +3482,14 @@ function menuInput(): void {
     if (input.consume('pad:4')) $('builderSave').click();
   }
   if (menuCorner && input.consume('KeyR', 'pad:3')) menuCorner();
-  if (input.consume('Enter', 'Space', 'pad:0', 'pad:9')) menuItems[menuSel]?.action();
-  else if (input.consume('Escape', 'KeyP', 'pad:1', 'touch:pause', ...(state === 'paused' ? ['act:pause'] : [])) && menuBack) menuBack();
+  const primary = menuItems.find((it) => it.primary);
+  if (primary && input.consume('pad:9')) primary.action();
+  else if (input.consume('Enter', 'Space', 'pad:0', 'pad:9')) menuItems[menuSel]?.action();
+  else if (input.consume('Escape', 'KeyP', 'pad:1', 'touch:pause', ...(state === 'paused' ? ['act:pause'] : []))) {
+    // (The results have no back of their own: it is the last row, as the system "back" does.)
+    if (state === 'finished') goBack();
+    else menuBack?.();
+  }
 }
 
 /** The system or browser "back": up one level in menus, pause while driving. */

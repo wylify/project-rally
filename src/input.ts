@@ -36,6 +36,8 @@ export class Input {
 
   constructor() {
     addEventListener('keydown', (e) => {
+      // Enter or Space on a menu button tabbed to presses that button alone.
+      if ((e.code === 'Enter' || e.code === 'Space') && e.target instanceof HTMLButtonElement && e.target.closest('.overlay')) return this.setSource('keyboard');
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
       this.keys.add(e.code);

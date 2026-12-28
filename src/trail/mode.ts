@@ -652,6 +652,10 @@ export interface RowExtra {
   group?: string;
   chosen?: boolean;
   reset?: () => void;
+  /** The screen's start button. */
+  primary?: boolean;
+  /** Small buttons beside the value. */
+  buttons?: { label: string; title: string; action: () => void }[];
 }
 
 /** What the trail menus need of the game. */
@@ -664,6 +668,8 @@ export interface TrailMenuHost<Item> {
   askName(current: string): string | null;
   copy(text: string): Promise<boolean>;
   confirm(key: string, question: string): boolean;
+  /** Playing with a controller: nothing can be typed. */
+  padMode(): boolean;
   fmt(t: number): string;
   /** The rally's TIME OF DAY and WEATHER rows. */
   conditionItems(reopen: (label: string) => void, group?: string): Item[];
@@ -834,6 +840,21 @@ export function openTrailBuilder<Item>(h: TrailMenuHost<Item>, sel: number | str
   const seedMode = settings.trailBuilder === 'seed';
   const modeRow = h.stepper('MODE', seedMode ? 'TRAIL FROM A SEED' : 'ENDLESS RUN', () => set(() => (settings.trailBuilder = seedMode ? 'endless' : 'seed'), 'MODE'));
   const made = choicesMade();
+  const typeSeed = async () => {
+    if (h.padMode()) return h.toast('◀ ▶ steps through seeds · typing a code needs a keyboard or the screen');
+    const v = await askCode('Seed or a TRAIL- share code', String(settings.trailSeed));
+    if (v === null) return;
+    const c = parseTrailCode(v);
+    if (c) applyTrailCode(c);
+    else if (/^\d+$/.test(v.trim())) settings.trailSeed = Number(v.trim()) % 2 ** 31;
+    else {
+      // (A rally code: the game switches to RALLY and opens it there.)
+      if (!h.rallyCode(v)) h.toast('Not a seed or trail code');
+      return;
+    }
+    saveSettings();
+    reopen('SEED');
+  };
   const items: Item[] = [];
   let body = '';
   if (seedMode) {
@@ -843,22 +864,9 @@ export function openTrailBuilder<Item>(h: TrailMenuHost<Item>, sel: number | str
     body = `<p>${spec.name.toUpperCase()} · ${kmText(spec.lengthKm)} · ${trailStyleName(spec)}${what ? ` · ${what}` : ''}</p><p>Share code: <b>${code}</b></p>`;
     const chosen = made + (settings.trailBiome !== 'auto' ? 1 : 0) + (settings.trailKm ? 1 : 0);
     items.push(
-      h.item('START', () => h.start(builderSpec(), () => openTrailBuilder(h, 'START')), trailSub(spec, h.fmt)),
+      h.item('START', () => h.start(builderSpec(), () => openTrailBuilder(h, 'START')), trailSub(spec, h.fmt), { primary: true }),
       modeRow,
-      h.stepper('SEED', String(settings.trailSeed), (d) => set(() => (settings.trailSeed = (settings.trailSeed + d + 2 ** 31) % 2 ** 31), 'SEED'), async () => {
-        const v = await askCode('Seed or a TRAIL- share code', String(settings.trailSeed));
-        if (v === null) return;
-        const c = parseTrailCode(v);
-        if (c) applyTrailCode(c);
-        else if (/^\d+$/.test(v.trim())) settings.trailSeed = Number(v.trim()) % 2 ** 31;
-        else {
-          // (A rally code: the game switches to RALLY and opens it there.)
-          if (!h.rallyCode(v)) h.toast('Not a seed or trail code');
-          return;
-        }
-        saveSettings();
-        reopen('SEED');
-      }, 'press to type or paste a seed or a code'),
+      h.stepper('SEED', String(settings.trailSeed), (d) => set(() => (settings.trailSeed = (settings.trailSeed + d + 2 ** 31) % 2 ** 31), 'SEED'), typeSeed, '◀ ▶ step through seeds · TYPE to enter or paste a seed or a code', { buttons: h.padMode() ? [] : [{ label: 'TYPE', title: 'type or paste a seed or a code', action: () => void typeSeed() }] }),
       h.item('RANDOM SEED', () => set(() => (settings.trailSeed = (Math.random() * 2 ** 31) | 0), 'RANDOM SEED'), 'keeps your choices'),
       h.item('RESET ALL', () => set(() => {
         settings.trailOpts = '';
@@ -880,7 +888,7 @@ export function openTrailBuilder<Item>(h: TrailMenuHost<Item>, sel: number | str
     const what = buildText(builderOpts().build);
     body = `<p>A trail that goes on: a new route every start.${what ? ` ${what}.` : ''}</p>`;
     items.push(
-      h.item('START', () => h.start(endlessSpec(), () => openTrailBuilder(h, 'START')), trailSub(endlessSpec(0), h.fmt)),
+      h.item('START', () => h.start(endlessSpec(), () => openTrailBuilder(h, 'START')), trailSub(endlessSpec(0), h.fmt), { primary: true }),
       modeRow,
       h.item('RESET ALL', () => set(() => (settings.trailOpts = ''), 'RESET ALL'), made ? `${made} chosen · all back to AUTO` : 'everything on AUTO'),
       h.stepper('LANDSCAPE', trailBiomeById(settings.trailEndlessBiome).name, (d) => set(() => (settings.trailEndlessBiome = stepIn(biomeIds, settings.trailEndlessBiome, d)), 'LANDSCAPE'), undefined, undefined, { group: 'TRAIL' }),
@@ -940,7 +948,7 @@ function openSavedTrail<Item>(h: TrailMenuHost<Item>, s: SavedTrail, sel: number
   const back = () => openSavedTrails(h, s.name.toUpperCase());
   const code = s.key;
   h.openList(s.name.toUpperCase(), trailSub(s.spec, h.fmt), `<p>Share code: <b>${code}</b></p>`, [
-    h.item('START', () => h.start(s.spec, () => openSavedTrail(h, s))),
+    h.item('START', () => h.start(s.spec, () => openSavedTrail(h, s)), undefined, { primary: true }),
     h.item('COPY CODE', () => void h.copy(code).then((ok) => h.toast(ok ? `Copied ${code}` : code)), code),
     h.item('RENAME', () => {
       const name = h.askName(s.name);

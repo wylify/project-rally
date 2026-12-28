@@ -11,6 +11,8 @@ export interface MenuRow {
   label: string;
   sub?: string;
   action: () => void;
+  /** ◀ ▶ through the row's values. */
+  step?: (dir: -1 | 1) => void;
 }
 
 /** What the screen needs from the game's menu system. */
@@ -50,8 +52,8 @@ const CURVES: [number, string][] = [[1, 'LINEAR'], [1.35, 'SMOOTH'], [1.8, 'VERY
 const el = (id: string) => document.getElementById(id)!;
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-function next<T>(list: T[], v: T): T {
-  return list[(list.indexOf(v) + 1) % list.length];
+function next<T>(list: T[], v: T, dir: -1 | 1): T {
+  return list[(list.indexOf(v) + dir + list.length) % list.length];
 }
 
 export class ControllerMenu {
@@ -96,15 +98,14 @@ export class ControllerMenu {
     const back = this.back;
     const here = (label: string) => this.open(back, this.page, label);
     const go = (page: Page) => () => this.open(back, page);
-    const option = (label: string, sub: string, change: () => void): MenuRow => ({
-      label,
-      sub,
-      action: () => {
-        change();
+    const option = (label: string, sub: string, change: (dir: -1 | 1) => void): MenuRow => {
+      const step = (dir: -1 | 1) => {
+        change(dir);
         saveSettings();
         here(label);
-      },
-    });
+      };
+      return { label, sub, step, action: () => step(1) };
+    };
     const done: MenuRow = { label: 'BACK', action: this.page === 'home' ? back : () => this.open(back, 'home', PAGE_ROW[this.page]) };
 
     if (this.page === 'home')
@@ -142,19 +143,19 @@ export class ControllerMenu {
 
     if (this.page === 'sticks')
       return [
-        option('STICK LAYOUT', LAYOUT[settings.padLayout], () => (settings.padLayout = next<StickLayout>(['default', 'southpaw', 'pedals'], settings.padLayout))),
-        option('STICK DEADZONE', pct(settings.padDeadzone), () => (settings.padDeadzone = next([0.03, 0.06, 0.08, 0.12, 0.16, 0.22], settings.padDeadzone))),
-        option('STEERING RESPONSE', (CURVES.find((c) => c[0] === settings.padCurve) ?? CURVES[1])[1], () => (settings.padCurve = next(CURVES.map((c) => c[0]), settings.padCurve))),
-        option('STEERING SENSITIVITY', pct(settings.padSteerSens), () => (settings.padSteerSens = next([0.7, 0.85, 1, 1.15, 1.3, 1.5], settings.padSteerSens))),
-        option('TRIGGER DEADZONE', pct(settings.padTriggerDeadzone), () => (settings.padTriggerDeadzone = next([0.01, 0.04, 0.08, 0.15, 0.25], settings.padTriggerDeadzone))),
+        option('STICK LAYOUT', LAYOUT[settings.padLayout], (d) => (settings.padLayout = next<StickLayout>(['default', 'southpaw', 'pedals'], settings.padLayout, d))),
+        option('STICK DEADZONE', pct(settings.padDeadzone), (d) => (settings.padDeadzone = next([0.03, 0.06, 0.08, 0.12, 0.16, 0.22], settings.padDeadzone, d))),
+        option('STEERING RESPONSE', (CURVES.find((c) => c[0] === settings.padCurve) ?? CURVES[1])[1], (d) => (settings.padCurve = next(CURVES.map((c) => c[0]), settings.padCurve, d))),
+        option('STEERING SENSITIVITY', pct(settings.padSteerSens), (d) => (settings.padSteerSens = next([0.7, 0.85, 1, 1.15, 1.3, 1.5], settings.padSteerSens, d))),
+        option('TRIGGER DEADZONE', pct(settings.padTriggerDeadzone), (d) => (settings.padTriggerDeadzone = next([0.01, 0.04, 0.08, 0.15, 0.25], settings.padTriggerDeadzone, d))),
         done,
       ];
 
     if (this.page === 'camera')
       return [
-        option('CAMERA STICK MODE', CAM_STICK[settings.padCamStick], () => (settings.padCamStick = next<CamStick>(['hold', 'orbit', 'off'], settings.padCamStick))),
-        option('CAMERA SPEED', pct(settings.padLookSpeed), () => (settings.padLookSpeed = next([0.5, 0.75, 1, 1.5, 2], settings.padLookSpeed))),
-        option('CAMERA DEADZONE', pct(settings.padLookDeadzone), () => (settings.padLookDeadzone = next([0.08, 0.15, 0.22, 0.3], settings.padLookDeadzone))),
+        option('CAMERA STICK MODE', CAM_STICK[settings.padCamStick], (d) => (settings.padCamStick = next<CamStick>(['hold', 'orbit', 'off'], settings.padCamStick, d))),
+        option('CAMERA SPEED', pct(settings.padLookSpeed), (d) => (settings.padLookSpeed = next([0.5, 0.75, 1, 1.5, 2], settings.padLookSpeed, d))),
+        option('CAMERA DEADZONE', pct(settings.padLookDeadzone), (d) => (settings.padLookDeadzone = next([0.08, 0.15, 0.22, 0.3], settings.padLookDeadzone, d))),
         option('INVERT LEFT / RIGHT', settings.padInvertX ? 'ON' : 'OFF', () => (settings.padInvertX = !settings.padInvertX)),
         option('INVERT UP / DOWN', settings.padInvertY ? 'ON' : 'OFF', () => (settings.padInvertY = !settings.padInvertY)),
         { label: 'SET UP CAMERA STICK', sub: 'if the camera stick does nothing', action: () => this.start(CONTROLS.filter((c) => c.key === 'lookX' || c.key === 'lookY'), false) },
@@ -166,11 +167,11 @@ export class ControllerMenu {
         settings.rumble = !settings.rumble;
         this.host.rumble(0.6, 0.6, 200);
       }),
-      option('VIBRATION STRENGTH', pct(settings.rumbleLevel), () => {
-        settings.rumbleLevel = next([0.25, 0.5, 0.75, 1], settings.rumbleLevel);
+      option('VIBRATION STRENGTH', pct(settings.rumbleLevel), (d) => {
+        settings.rumbleLevel = next([0.25, 0.5, 0.75, 1], settings.rumbleLevel, d);
         this.host.rumble(0.8, 0.8, 200);
       }),
-      option('BUTTON ICONS', settings.padIcons === 'auto' ? `AUTO (${ICONS[padStyle(pad)]})` : ICONS[settings.padIcons], () => (settings.padIcons = next<PadIcons>(['auto', 'xbox', 'playstation', 'nintendo'], settings.padIcons))),
+      option('BUTTON ICONS', settings.padIcons === 'auto' ? `AUTO (${ICONS[padStyle(pad)]})` : ICONS[settings.padIcons], (d) => (settings.padIcons = next<PadIcons>(['auto', 'xbox', 'playstation', 'nintendo'], settings.padIcons, d))),
       done,
     ];
   }
