@@ -25,7 +25,7 @@ interface Base {
 }
 
 /** Meshes that bend. The crew and cage stay put. */
-const SOFT: PartName[] = ['shell', 'bonnet', 'bumperF', 'bumperR', 'innerF', 'innerR', 'innerB', 'fitF', 'fitR', 'wing', 'trim', 'under', 'lensF', 'lensR', 'flaps', 'windscreen', 'rearGlass', 'glassL', 'glassR', 'mirrorL', 'mirrorR', 'headL', 'headR', 'tailL', 'tailR'];
+const SOFT: PartName[] = ['shell', 'bonnet', 'bumperF', 'bumperR', 'innerF', 'innerR', 'innerB', 'fitF', 'fitR', 'wing', 'trim', 'under', 'lensF', 'lensR', 'flaps', 'windscreen', 'rearGlass', 'glassL', 'glassR', 'mirrorL', 'mirrorR', 'headL', 'headR', 'popL', 'popR', 'tailL', 'tailR'];
 const BREAKABLE: Breakable[] = ['bumperF', 'bumperR', 'bonnet', 'wing', 'mirrorL', 'mirrorR', 'flaps', 'windscreen', 'rearGlass', 'glassL', 'glassR'];
 /** Panels that lamps, grilles and plates are laid on. */
 const PAINT: PartName[] = ['shell', 'bonnet', 'bumperF', 'bumperR', 'mirrorL', 'mirrorR'];

@@ -2330,7 +2330,8 @@ function syncParkedCar(): void {
     // (The buggy stands taller: lift it onto the road.)
     model.root.position.y = buggy ? trail.buggyLift(PARK_Y) : 0;
     model.restShadow(buggy ? PARK_Y - model.root.position.y : PARK_Y);
-    model.lightsOn = false;
+    // Flip-up lamps are shown open while the car is on show.
+    model.lightsOn = !buggy && !!(model as CarModel).spec.coach;
     model.braking = false;
     model.root.visible = true;
     backdrop.setCar(model);
