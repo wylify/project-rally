@@ -1,4 +1,4 @@
-// The garage: seven rally cars with the proportions and faces of the classic
+// The garage: eight rally cars with the proportions and faces of the classic
 // late-90s / 80s rally machines, under original names, liveries and sponsors.
 // A spec is pure data. Physics is identical for all cars today; `tuning` is
 // where a car will get its own handling later.
@@ -36,7 +36,7 @@ export interface CarColors {
   rearBumper?: number;
 }
 
-export type LiveryStyle = 'ribbons' | 'shards' | 'swoosh' | 'split' | 'slash' | 'twinStripe' | 'arrow' | 'wave' | 'heritage';
+export type LiveryStyle = 'ribbons' | 'shards' | 'swoosh' | 'split' | 'slash' | 'twinStripe' | 'arrow' | 'wave' | 'heritage' | 'mono';
 export type WingStyle = 'tall' | 'focus' | 'hatch' | 'ducktail' | 'giant' | 'double' | 'none';
 export type RimStyle = 'rally' | 'six' | 'five' | 'steel' | 'mesh' | 'ten' | 'twinFive';
 
@@ -115,6 +115,10 @@ export interface CarSpec {
   frontWings?: number;
   /** Modelled oval headlamps lying back on the front wings, at [x, z]. They replace face.head. */
   headPods?: [number, number];
+  /** A body sculpted on its own (hayate.ts) instead of the shared loft. Its
+   *  profile and cabin then only describe it to the underside, crew and cage,
+   *  and are taken as written. */
+  coach?: 'hayate';
   /** Raises the whole body over the wheels. */
   lift?: number;
   /** Sets each wheel further out, under a wider body. */
@@ -500,6 +504,48 @@ const DESIGNS: CarSpec[] = [
     crown: 0.04,
     tuning: {},
   },
+  {
+    id: 'hayate',
+    name: 'HAYATE RS',
+    blurb: 'mid-engine restomod coupe · RWD',
+    coach: 'hayate',
+    rearDrive: true,
+    engine: 'mid',
+    number: 27,
+    driver: 'Y. KONDO',
+    codriver: 'S. LARSEN',
+    sponsor: 'ZEPHYR',
+    sponsor2: 'LUMA',
+    colors: { body: 0xa4abb6, second: 0xa4abb6, third: 0x0b0c10, roof: 0x14161d, wheel: 0x565b66, flap: 0x0b0c10 },
+    livery: 'mono',
+    profile: [
+      [-2.17, 0.36, 0.26, 0.86, -0.27],
+      [-1.55, 0.33, 0.29, 0.95, -0.37],
+      [-0.6, 0.29, 0.29, 0.87, -0.37],
+      [0.3, 0.25, 0.25, 0.86, -0.37],
+      [1.02, 0.23, 0.22, 0.91, -0.37],
+      [1.55, 0.18, 0.135, 0.91, -0.37],
+      [2.06, -0.04, -0.045, 0.74, -0.34],
+    ],
+    cabin: {
+      line: [[-1.5, 0.3], [-1.0, 0.5], [-0.5, 0.63], [-0.1, 0.66], [0.3, 0.61], [0.7, 0.45], [1.02, 0.23]],
+      roofHalfW: 0.51,
+      windows: [[-1.08, -0.6], [-0.44, 0.82]],
+      backlight: [-1.45, -0.46],
+      screen: [0.22, 0.96],
+    },
+    face: { head: [], bowls: [], headSide: [], grille: [], fogs: [], tail: [], tailSide: [] },
+    flare: 0,
+    wing: 'none',
+    rim: 'five',
+    bumperF: -0.06,
+    bumperR: 0.04,
+    plateF: -0.2,
+    plateR: 0,
+    archR: 0.385,
+    track: 0.035,
+    tuning: {},
+  },
 ];
 
 const SPARE_DESIGNS: CarSpec[] = [
@@ -627,6 +673,7 @@ const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const raise = (y: number) => y + 0.095 * clamp01((y + 0.28) / 0.2) * (1 - 0.4 * clamp01((y - 0.3) / 0.25));
 
 function proportion(s: CarSpec): CarSpec {
+  if (s.coach) return s;
   const lift = (z: number) => BELT_LIFT + (NOSE_LIFT - BELT_LIFT) * clamp01((z - 1.0) / 0.9);
   const beltAt = (z: number) => {
     const p = s.profile;

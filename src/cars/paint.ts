@@ -7,6 +7,7 @@ import { halfTextures } from '../textures';
 import type { CarSpec, P2 } from './specs';
 import { ARCH_R, WHEEL_Y, WHEEL_Z, cabinRange, roofLine, section } from './shape';
 import type { Extents } from './shape';
+import { hayateGaps } from './hayate';
 
 export const ATLAS_W = 256;
 export const ATLAS_H = 384;
@@ -597,6 +598,48 @@ function paintRear(ctx: Ctx, to: ToPx, s: CarSpec): void {
   }
 }
 
+/** One colour all over, for a car that wears no livery: only its baked light,
+ *  its badge (on the flap patch) and its number (on the sun strip's). */
+function paintMono(ctx: Ctx, to: Record<Region, ToPx>, s: CarSpec): void {
+  for (const r of [RECT.sideL, RECT.sideR, RECT.top, RECT.front, RECT.rear]) {
+    ctx.fillStyle = css(s.colors.body);
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+  }
+  for (const side of ['sideL', 'sideR'] as const) {
+    const r = RECT[side];
+    clipped(ctx, r, () => {
+      const [, yTop] = to[side](0, 0.4);
+      const [, yBot] = to[side](0, -0.37);
+      const shade = ctx.createLinearGradient(0, yTop, 0, yBot);
+      // No highlight painted in: it would stop short where the top view takes over.
+      shade.addColorStop(0, 'rgba(0,0,0,0)');
+      shade.addColorStop(0.6, 'rgba(0,0,0,0.04)');
+      shade.addColorStop(1, 'rgba(0,0,0,0.4)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(r.x, yTop, r.w, yBot - yTop);
+    });
+  }
+  const gaps = hayateGaps();
+  const gap = (map: ToPx, pts: P2[]) => {
+    line(ctx, map, pts, 'rgba(0,0,0,0.62)', 0.75);
+    line(ctx, map, pts.map(([a, b]) => [a - 0.014, b] as P2), 'rgba(255,255,255,0.2)', 0.4);
+  };
+  for (const side of ['sideL', 'sideR'] as const) clipped(ctx, RECT[side], () => gaps.side.forEach((pts, i) => (i < 3 || side === 'sideL') && gap(to[side], pts)));
+  clipped(ctx, RECT.top, () => gaps.top.forEach((pts) => gap(to.top, pts)));
+}
+
+/** The badge and number patches of a car without stickers. */
+function paintMonoExtras(ctx: Ctx, s: CarSpec): void {
+  const f = RECT.flap;
+  ctx.fillStyle = DARK;
+  ctx.fillRect(f.x, f.y, f.w, f.h);
+  label(ctx, f.x + f.w / 2, f.y + f.h / 2, s.name.split(' ')[0], 17, '#e6e9f0', f.w - 3, 0, false);
+  const sc = RECT.screen;
+  ctx.fillStyle = css(s.colors.roof);
+  ctx.fillRect(sc.x, sc.y, sc.w, sc.h);
+  label(ctx, sc.x + sc.w / 8, sc.y + sc.h / 2, String(s.number), 9, PAPER, sc.w / 4 - 3, 0, true);
+}
+
 function paintExtras(ctx: Ctx, s: CarSpec): void {
   const { third, second, body, flap } = s.colors;
   // Sun strip.
@@ -793,13 +836,21 @@ export function carTexture(spec: CarSpec, ext: Extents): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.scale(k, k);
   const to = mapping(ext);
-  clipped(ctx, RECT.sideL, () => paintSide(ctx, to.sideL, spec, ext, RECT.sideL));
-  clipped(ctx, RECT.sideR, () => paintSide(ctx, to.sideR, spec, ext, RECT.sideR));
-  clipped(ctx, RECT.top, () => paintTop(ctx, to.top, spec, ext));
-  clipped(ctx, RECT.front, () => paintFront(ctx, to.front, spec));
-  clipped(ctx, RECT.rear, () => paintRear(ctx, to.rear, spec));
+  const mono = spec.livery === 'mono';
+  if (mono) paintMono(ctx, to, spec);
+  else {
+    clipped(ctx, RECT.sideL, () => paintSide(ctx, to.sideL, spec, ext, RECT.sideL));
+    clipped(ctx, RECT.sideR, () => paintSide(ctx, to.sideR, spec, ext, RECT.sideR));
+    clipped(ctx, RECT.top, () => paintTop(ctx, to.top, spec, ext));
+    clipped(ctx, RECT.front, () => paintFront(ctx, to.front, spec));
+    clipped(ctx, RECT.rear, () => paintRear(ctx, to.rear, spec));
+  }
   paintExtras(ctx, spec);
+  if (mono) paintMonoExtras(ctx, spec);
+  // A show finish takes only a light film of the road.
+  ctx.globalAlpha = mono ? 0.16 : 1;
   weather(ctx, spec, ext, to);
+  ctx.globalAlpha = 1;
   return toTexture(canvas);
 }
 

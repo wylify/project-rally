@@ -19,7 +19,7 @@ export interface Extents {
 export const extentsOf = (s: CarSpec): Extents => ({ zMin: s.profile[0][0], zMax: s.profile[s.profile.length - 1][0] });
 
 /** Monotone cubic interpolation: smooth curves that never overshoot the keys. */
-function pchip(keys: readonly number[][], col: number, z: number): number {
+export function pchip(keys: readonly number[][], col: number, z: number): number {
   const n = keys.length;
   if (z <= keys[0][0]) return keys[0][col];
   if (z >= keys[n - 1][0]) return keys[n - 1][col];

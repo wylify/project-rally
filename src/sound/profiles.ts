@@ -129,6 +129,24 @@ const PROFILES: Record<string, EngineProfile> = {
     crackle: 0.85,
     antiLag: 0.4,
   },
+  // High-revving atmospheric V6 behind the seats: clean, sharp, no turbo.
+  hayate: {
+    ...turboFour,
+    firing: even(6),
+    header: [0, 0.01, 0.001, 0.011, 0.002, 0.009],
+    cylGain: [1, 0.9, 0.97, 0.88, 0.95, 0.9],
+    rpmScale: 1.12,
+    headerMs: 1.8,
+    pipeMs: 7.4,
+    formants: [[170, 1.5, 0.95], [720, 2.4, 0.9], [2200, 2.8, 0.55]],
+    drive: 1.9,
+    rasp: 0.45,
+    intake: 1,
+    turbo: 0,
+    bang: 0.45,
+    crackle: 0.6,
+    antiLag: 0,
+  },
   // Small, high-strung 1.6.
   pika: { ...turboFour, rpmScale: 1.13, headerMs: 1.7, pipeMs: 6.6, formants: [[175, 1.6, 0.95], [640, 2.4, 0.9], [1750, 2.8, 0.5]], turbo: 0.9, bang: 0.75, rasp: 0.6 },
   // Five cylinders, huge turbo, no manners.

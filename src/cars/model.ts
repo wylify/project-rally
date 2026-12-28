@@ -12,6 +12,8 @@
 import * as THREE from 'three';
 import { retroMaterial } from '../retro';
 import { CarShadow } from './shadow';
+import { buildHayate, hayateWheel } from './hayate';
+import type { Built } from './hayate';
 import { ARM_REACH, ARM_X, ARM_Y, buildArm, buildFlatUnderside, buildUnderside, flatUndersideTexture } from './underside';
 import { halfTextures } from '../textures';
 import type { ShadowGround } from './shadow';
@@ -57,6 +59,9 @@ export type PartName =
   | 'lensR'
   | 'headL'
   | 'headR'
+  // Flip-up headlamp pods.
+  | 'popL'
+  | 'popR'
   | 'tailL'
   | 'tailR';
 
@@ -71,7 +76,7 @@ const uvPx = (x: number, y: number): UV => [x / ATLAS_W, 1 - y / ATLAS_H];
 const BLANK = uvPx(RECT.white.x + 4, RECT.white.y + 4);
 const rectUv = (r: { x: number; y: number; w: number; h: number }, u: number, t: number): UV => uvPx(r.x + u * r.w, r.y + t * r.h);
 
-interface Ctx {
+export interface Ctx {
   spec: CarSpec;
   ext: Extents;
   to: Record<Region, ToPx>;
@@ -333,7 +338,7 @@ function buildBody(c: Ctx): void {
         if (k < 5 && zm > ext.zMax - 0.55 && y < spec.bumperF + 0.005) part = 'bumperF';
         else if (k < 5 && zm < ext.zMin + 0.55 && y < spec.bumperR + 0.005) part = 'bumperR';
         else if (k >= 9 && zm > cab1 && zm < ext.zMax - 0.1) part = 'bonnet';
-        // Between the rear wings the deck itself carries the tail's blue lip and,
+        // Between the rear wings the deck itself carries the tail's painted lip and,
         // ahead of it, the dark engine grille. Nothing is layered, so nothing flickers.
         const back = zm - ext.zMin;
         if (spec.haunch && k >= 9 && back < 0.22) {
@@ -1272,7 +1277,8 @@ export class CarModel {
     // Satin paint: a soft likeness of sky and ground on it, sharp only when wet (carSkin.ts).
     this.number = spec.number;
     this.paint = carTexture(spec, ext);
-    const mat = retroMaterial({ map: this.paint, texGain: 1, spec: 0.12, gloss: 24, car: 'paint' });
+    // A single deep colour wants a harder shine than a stickered rally car.
+    const mat = retroMaterial({ map: this.paint, texGain: 1, spec: spec.coach ? 0.32 : 0.12, gloss: spec.coach ? 34 : 24, car: 'paint' });
     // Nearly opaque smoked glass: the crew are only a hint behind it.
     const glassMat = retroMaterial({ map: glassTexture(), texGain: 1, opacity: 0.9, car: 'glass' });
 
@@ -1298,9 +1304,14 @@ export class CarModel {
       this.body.add(mesh);
     };
 
-    buildBody(ctx);
-    buildGreenhouse(ctx, glass);
-    for (const [name, m] of meshers) attach(name, m, mat, 0.6);
+    let coach: Built | null = null;
+    if (spec.coach) coach = buildHayate({ c: ctx, glass, painted });
+    else {
+      buildBody(ctx);
+      buildGreenhouse(ctx, glass);
+    }
+    // (A sculpted body keeps its creases sharper.)
+    for (const [name, m] of meshers) attach(name, m, mat, coach ? 0.72 : 0.6);
     for (const name of INNER) if (this.parts[name]) this.parts[name]!.visible = false;
     const panelled = new Map(meshers);
     for (const [name, m] of glassers) {
@@ -1320,11 +1331,13 @@ export class CarModel {
     };
 
     buildInterior(ctx);
-    buildWing(ctx);
-    buildMirror(ctx, 1);
-    buildMirror(ctx, -1);
-    buildTrim(ctx, surface);
-    buildFlaps(ctx);
+    if (!coach) {
+      buildWing(ctx);
+      buildMirror(ctx, 1);
+      buildMirror(ctx, -1);
+      buildTrim(ctx, surface);
+      buildFlaps(ctx);
+    }
     // ULTRA LOW: one flat painted panel instead of the modelled gear (and no swinging arms).
     if (low) {
       const m = new Mesher(BLANK);
@@ -1339,7 +1352,7 @@ export class CarModel {
       decals(ctx.get(low ? 'fitF' : 'lensF'), ctx, [opening], 1, surface);
     }
     if (spec.tailBand) buildTailBand(ctx, surface);
-    else decals(ctx.get('lensR'), ctx, both(spec.face.tail), -1, surface);
+    else if (!coach) decals(ctx.get('lensR'), ctx, both(spec.face.tail), -1, surface);
     for (const [name, m] of meshers) attach(name, m, mat, 0.75);
     // The lenses lie on the paint: fine enough to crumple with it.
     for (const name of ['lensF', 'lensR'] as const) {
@@ -1357,15 +1370,16 @@ export class CarModel {
       this.body.add(mesh);
       return mesh;
     };
-    const headGlow = (s: number) => (spec.headPods ? tint(lampSkin(spec.headPods, s, 0, 0.85, 0.042, surface), 0xfff4c8) : lampGlow(spec.face.head, s, 1, 0xfff4c8, surface));
+    const headGlow = (s: number) => (coach ? coach.head[s > 0 ? 0 : 1] : spec.headPods ? tint(lampSkin(spec.headPods, s, 0, 0.85, 0.042, surface), 0xfff4c8) : lampGlow(spec.face.head, s, 1, 0xfff4c8, surface));
     const fine = (g: THREE.BufferGeometry | null) => g && refine(g, LAMP_EDGE);
     this.head = [glow('headL', fine(headGlow(1))), glow('headR', fine(headGlow(-1)))];
     const tailGlow = (s: number, hex: number) => {
+      if (coach) return (hex === bright ? coach.tailBright : coach.tailDim)[s > 0 ? 0 : 1];
       const band = spec.tailBand;
       return band ? tint(tailBand(ctx, s, band.y0, band.y1, 0.027, surface), hex) : lampGlow([spec.face.tail], s, -1, hex, surface);
     };
     // A wraparound strip stays clearly lit with the lights on, not only under braking.
-    const [bright, dim] = spec.tailBand ? [0xff4330, 0xd8201a] : [0xff3020, 0x8a1208];
+    const [bright, dim] = spec.tailBand || coach ? [0xff4330, 0xd8201a] : [0xff3020, 0x8a1208];
     this.tailBright = [fine(tailGlow(1, bright)), fine(tailGlow(-1, bright))];
     this.tailDim = [fine(tailGlow(1, dim)), fine(tailGlow(-1, dim))];
     // One shape in two colours: a crash that bends one bends the other.
@@ -1399,10 +1413,18 @@ export class CarModel {
     for (const part of this.body.children) part.position.y += lift;
     this.exhaust.y += lift;
     if (spec.engine) this.smokeVent.y += lift;
+    if (coach) {
+      this.exhaust.copy(coach.exhaust);
+      this.popAngle = coach.popAngle;
+      for (const { name, hinge } of coach.pops) {
+        const mesh = this.parts[name];
+        if (mesh) this.pops.push({ mesh, at: mesh.position.clone(), hinge });
+      }
+    }
     this.root.add(this.body);
 
     // Wheels: one geometry, turned round for the right-hand side.
-    const left = wheelGeometry(spec, low);
+    const left = coach ? hayateWheel(low, spec.colors.wheel) : wheelGeometry(spec, low);
     const right = left.clone().rotateY(Math.PI);
     const wheelMat = retroMaterial({ spec: 0.14, gloss: 30, car: 'metal' });
     for (let i = 0; i < 4; i++) {
@@ -1435,6 +1457,12 @@ export class CarModel {
     });
   }
   private contact: CarShadow | null = null;
+  /** Flip-up lamp pods: where each sits closed, and the line it swings about. */
+  private pops: { mesh: THREE.Mesh; at: THREE.Vector3; hinge: THREE.Vector3 }[] = [];
+  private popAngle = 0;
+  /** Where the pods are now, and when `update` last ran (they only swing while it does). */
+  private popNow = 0;
+  private popTick = 0;
   private arms: THREE.Mesh[] = [];
   private hub = new THREE.Vector3();
   private invQ = new THREE.Quaternion();
@@ -1467,7 +1495,19 @@ export class CarModel {
     return n;
   }
 
+  /** Moves the pods on towards open or shut, in about a third of a second. */
+  private swingPops(): void {
+    const now = performance.now();
+    const step = (Math.min(50, now - this.popTick) / 350) * Math.abs(this.popAngle);
+    this.popTick = now;
+    const goal = this.lit ? this.popAngle : 0;
+    if (this.popNow === goal) return;
+    this.popNow = Math.abs(goal - this.popNow) <= step ? goal : this.popNow + Math.sign(goal - this.popNow) * step;
+    this.glowState();
+  }
+
   update(car: { p: THREE.Vector3; q: THREE.Quaternion }, wheels?: Vehicle['wheels']): void {
+    if (this.pops.length) this.swingPops();
     this.body.position.copy(car.p);
     this.body.quaternion.copy(car.q);
     if (!wheels) return;
@@ -1536,7 +1576,16 @@ export class CarModel {
   }
 
   private glowState(): void {
-    this.head.forEach((m, i) => m && (m.visible = this.lit && this.working[i]));
+    const goal = this.lit ? this.popAngle : 0;
+    // A car nobody is animating (the showroom) has them there at once.
+    if (performance.now() - this.popTick > 250) this.popNow = goal;
+    const open = this.popNow;
+    for (const { mesh, at, hinge } of this.pops) {
+      mesh.position.copy(at).sub(hinge).applyAxisAngle(this.axisX, open).add(hinge);
+      mesh.rotation.x = open;
+    }
+    // The glow is shaped for open pods, so it waits for them.
+    this.head.forEach((m, i) => m && (m.visible = this.lit && this.working[i] && open === goal));
     // Tail lamps: dim whenever the lights are on, bright under braking.
     this.tail.forEach((m, i) => {
       if (!m) return;
