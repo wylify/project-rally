@@ -10,6 +10,7 @@ import { v } from './geom';
 import type { Extents } from './shape';
 import { FLOOR, WHEEL_Z } from './shape';
 import type { CarSpec } from './specs';
+import { PIPE_X, PIPE_Y } from './hayate';
 
 const ALLOY = 0xe2e6ee;
 const ALLOY_DARK = 0xaab0ba;
@@ -41,6 +42,10 @@ const drum = (m: Mesher, r: number, len: number, x: number, y: number, z: number
 
 /** Everything fixed to the body. */
 export function buildUnderside(m: Mesher, spec: CarSpec, ext: Extents): void {
+  if (spec.coach) {
+    midEngineUnderside(m, ext);
+    return;
+  }
   const [front, rear] = WHEEL_Z;
   const nose = ext.zMax;
   const tail = ext.zMin;
@@ -98,6 +103,11 @@ export function buildUnderside(m: Mesher, spec: CarSpec, ext: Extents): void {
   // The rear-engined car has its exhaust, tank and tail guard elsewhere.
   if (rearEngined) return;
 
+  // Fuel tank in front of the rear axle, under its own guard.
+  m.box(0.52, 0.065, 0.42, 0.14, FLOOR - 0.025, rear + 0.52, ALLOY);
+  for (const x of [0.0, 0.14, 0.28]) m.box(0.025, 0.012, 0.36, x, FLOOR - 0.062, rear + 0.52, ALLOY_DARK);
+  for (const x of [-0.09, 0.37]) for (const z of [rear + 0.34, rear + 0.7]) bolt(m, x, FLOOR - 0.062, z);
+
   // Exhaust: down from the engine, through a silencer, up to the tailpipe.
   const pipeY = FLOOR - 0.035;
   const run: [number, number, number][] = [
@@ -113,13 +123,101 @@ export function buildUnderside(m: Mesher, spec: CarSpec, ext: Extents): void {
   drum(m, 0.095, 0.34, -0.39, FLOOR - 0.035, -0.62, ALLOY_DARK, 0.62);
   for (const z of [-0.5, -0.74]) drum(m, 0.1, 0.025, -0.39, FLOOR - 0.035, z, BLACK, 0.64);
 
-  // Fuel tank in front of the rear axle, under its own guard.
-  m.box(0.52, 0.065, 0.42, 0.14, FLOOR - 0.025, rear + 0.52, ALLOY);
-  for (const x of [0.0, 0.14, 0.28]) m.box(0.025, 0.012, 0.36, x, FLOOR - 0.062, rear + 0.52, ALLOY_DARK);
-  for (const x of [-0.09, 0.37]) for (const z of [rear + 0.34, rear + 0.7]) bolt(m, x, FLOOR - 0.062, z);
-
   // Rear skid plate sweeping up under the back bumper.
   plate(m, [[rear - 0.27, FLOOR - 0.012], [rear - 0.4, FLOOR - 0.03], [tail + 0.1, FLOOR + 0.025]], 0.27, 0.016, ALLOY);
+}
+
+/** Panel colour of the flat floor, and the heat tint on stainless pipes. */
+const PANEL = 0x3b3f49;
+const BLUED = 0x8f86c4;
+
+/**
+ * The underside of a mid-engined road car: a flat panelled floor, the engine
+ * and gearbox ahead of the rear axle, and a mirrored stainless exhaust that
+ * ends in two pipes a side. Everything is laid out symmetrically.
+ */
+function midEngineUnderside(m: Mesher, ext: Extents): void {
+  const [front, rear] = WHEEL_Z;
+  const nose = ext.zMax;
+  const tail = ext.zMin;
+  const flush = FLOOR - 0.012;
+
+  // Front tray: an alloy guard tapering back from the splitter, with two ducts.
+  plate(m, [[nose - 0.14, FLOOR + 0.02], [nose - 0.36, FLOOR - 0.04], [front + 0.3, FLOOR - 0.04]], 0.46, 0.014, ALLOY_DARK);
+  for (const s of [1, -1]) {
+    m.prism([[nose - 0.46, FLOOR - 0.04], [nose - 0.62, FLOOR - 0.046], [front + 0.36, FLOOR - 0.046], [front + 0.36, FLOOR - 0.04]], 0.14 * s, 0.3 * s, BLACK);
+    for (const z of [nose - 0.4, front + 0.34]) bolt(m, 0.4 * s, FLOOR - 0.046, z);
+  }
+
+  // Flat floor: two panels each side of a ribbed spine, with their fixings.
+  const cabin = front - 0.42;
+  const bay = rear + 0.78;
+  for (const s of [1, -1]) {
+    m.box(0.4, 0.012, cabin - bay, 0.31 * s, flush, (cabin + bay) / 2, PANEL);
+    for (const x of [0.135, 0.485]) for (let k = 0; k <= 4; k++) bolt(m, x * s, flush - 0.008, bay + 0.06 + (k * (cabin - bay - 0.12)) / 4);
+    for (const x of [0.24, 0.33, 0.42]) m.box(0.022, 0.012, (cabin - bay) * 0.72, x * s, flush - 0.008, (cabin + bay) / 2, 0x5a5f6b);
+    // Carbon edge along the sill, and the jacking points.
+    m.box(0.07, 0.035, front - rear - 0.62, 0.55 * s, flush, (front + rear) / 2, BLACK);
+    for (const z of [0.6, -0.55]) m.box(0.08, 0.02, 0.1, 0.55 * s, FLOOR - 0.035, z, 0xe0a41c);
+  }
+  m.box(0.16, 0.03, cabin - bay, 0, FLOOR - 0.016, (cabin + bay) / 2, ALLOY_DARK);
+  for (let k = 0; k < 7; k++) m.box(0.11, 0.008, 0.03, 0, FLOOR - 0.035, bay + 0.1 + (k * (cabin - bay - 0.2)) / 6, BLACK);
+
+  // Steering rack and subframes.
+  m.tube(v(-0.5, FLOOR - 0.025, front + 0.13), v(0.5, FLOOR - 0.025, front + 0.13), 0.022, ALLOY, 8);
+  for (const wz of WHEEL_Z) for (const d of [-0.22, 0.22]) m.box(0.62, 0.035, 0.055, 0, FLOOR - 0.012, wz + d, BLACK);
+
+  // Engine sump, finned, then the gearbox back to the differential.
+  m.box(0.34, 0.075, 0.34, 0, FLOOR - 0.035, rear + 0.56, ALLOY);
+  for (let k = 0; k < 6; k++) m.box(0.3, 0.014, 0.022, 0, FLOOR - 0.078, rear + 0.43 + k * 0.052, ALLOY_DARK);
+  m.prism([[rear + 0.39, FLOOR], [rear + 0.36, FLOOR - 0.07], [rear + 0.06, FLOOR - 0.05], [rear + 0.06, FLOOR]], -0.12, 0.12, ALLOY_DARK);
+  m.ball(0.16, 0.065, 0.14, 0, FLOOR - 0.035, rear, STEEL, 16);
+  for (const x of [-0.06, 0, 0.06]) m.box(0.012, 0.025, 0.18, x, FLOOR - 0.085, rear, ALLOY_DARK);
+
+  quadExhaust(m, tail);
+}
+
+/** One pipe swept smoothly through its corners. */
+function swept(m: Mesher, pts: [number, number, number][], r: number, hex: number): void {
+  const curve = new THREE.CatmullRomCurve3(pts.map((p) => v(...p)), false, 'catmullrom', 0.35);
+  const at = curve.getPoints((pts.length - 1) * 6);
+  for (let i = 0; i < at.length - 1; i++) {
+    m.tube(at[i], at[i + 1], r, hex, 12);
+    if (i) m.ball(r, r, r, at[i].x, at[i].y, at[i].z, hex, 12);
+  }
+}
+
+/** A raised ring round a pipe that runs along the car. */
+const collar = (m: Mesher, r: number, len: number, x: number, y: number, z: number, hex: number) => drum(m, r, len, x, y, z, hex);
+
+/** Headers, a collector and one big pipe a bank, a silencer across the tail and four pipes out of it. */
+function quadExhaust(m: Mesher, tail: number): void {
+  const rear = WHEEL_Z[1];
+  const low = FLOOR - 0.045;
+  const box = tail + 0.33;
+  for (const s of [1, -1]) {
+    // Three headers from the bank into a collector.
+    for (const z of [rear + 0.68, rear + 0.56, rear + 0.44]) swept(m, [[0.17 * s, FLOOR - 0.04, z], [0.25 * s, low, z - 0.04], [0.3 * s, low, rear + 0.28]], 0.022, PIPE);
+    collar(m, 0.056, 0.09, 0.3 * s, low, rear + 0.25, STEEL);
+    swept(m, [[0.3 * s, low, rear + 0.24], [0.3 * s, low, rear - 0.2], [0.28 * s, low, box]], 0.044, ALLOY);
+    // Heat tint behind the collector, and two clamps.
+    collar(m, 0.047, 0.11, 0.3 * s, low, rear + 0.14, BLUED);
+    for (const z of [rear - 0.02, rear - 0.34]) collar(m, 0.054, 0.032, 0.298 * s, low, z, BLACK);
+  }
+  // Crossover between the two sides.
+  swept(m, [[-0.3, low, rear - 0.13], [0, low - 0.012, rear - 0.2], [0.3, low, rear - 0.13]], 0.026, ALLOY_DARK);
+  // Silencer: polished drum, domed ends, two straps.
+  m.add(new THREE.CylinderGeometry(0.085, 0.085, 0.84, 20).rotateZ(Math.PI / 2).translate(0, low, box), ALLOY);
+  for (const x of [-0.42, 0.42]) m.ball(0.04, 0.085, 0.085, x, low, box, ALLOY_DARK, 20);
+  for (const x of [-0.17, 0.17]) m.add(new THREE.CylinderGeometry(0.092, 0.092, 0.035, 20).rotateZ(Math.PI / 2).translate(x, low, box), BLACK);
+  // Two pipes a side sweep out of it, side by side, up into their tips.
+  for (const x of PIPE_X) {
+    const inner = Math.abs(x) < 0.55;
+    const out = Math.sign(x) * (inner ? 0.34 : 0.4);
+    swept(m, [[out, low, box - 0.04], [(out + x) / 2, low, tail + 0.21], [x, low + 0.05, tail + 0.14], [x, PIPE_Y, tail + 0.07]], 0.034, ALLOY);
+    const tint = v((out + x) / 2, low, tail + 0.21);
+    m.ball(0.036, 0.036, 0.036, tint.x, tint.y, tint.z, BLUED, 12);
+  }
 }
 
 /** Where a rear engine's crankcase sits along the car, behind the rear axle. */
@@ -277,6 +375,21 @@ export function flatUndersideTexture(spec: CarSpec, ext: Extents): THREE.CanvasT
   // Floor pan, rails and the ribs pressed into it.
   g.fillStyle = '#2a2c32';
   g.fillRect(0, 0, W, H);
+  if (spec.coach) {
+    rect(0, nose - 0.3, 0.92, nose - front - 0.3, ALLOY_DARK);
+    for (const s of [1, -1]) {
+      rect(0.31 * s, 0.17, 0.4, 1.3, PANEL);
+      rect(0.55 * s, 0, 0.07, front - rear - 0.62, BLACK);
+      line(0.3 * s, rear + 0.5, 0.3 * s, tail + 0.33, 0.088, ALLOY);
+    }
+    rect(0, 0.17, 0.16, 1.3, ALLOY_DARK);
+    rect(0, rear + 0.56, 0.34, 0.34, ALLOY);
+    oval(0, rear, 0.16, 0.14, STEEL);
+    rect(0, tail + 0.33, 0.9, 0.17, ALLOY);
+    for (const x of PIPE_X) line(x * 0.7, tail + 0.3, x, tail, 0.068, ALLOY);
+    for (const wz of WHEEL_Z) for (const s of [1, -1]) line(0.2 * s, wz, 0.56 * s, wz, 0.05, 0x6a707c);
+    return underTexture(c);
+  }
   for (const s of [1, -1]) {
     rect(0.5 * s, (front + rear) / 2, 0.065, front - rear - 0.5, BLACK);
     for (let k = 0; k < 3; k++) rect((0.17 + k * 0.075) * s, -0.02, 0.022, 1.05, 0x34363d);

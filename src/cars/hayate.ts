@@ -243,8 +243,15 @@ export interface Built {
   head: THREE.BufferGeometry[];
   tailBright: THREE.BufferGeometry[];
   tailDim: THREE.BufferGeometry[];
+  /** The middle of the tail pipes (for the light their fire throws) and each mouth. */
   exhaust: V;
+  pipes: V[];
 }
+
+/** Where the four tail pipes end, side by side in pairs. */
+export const PIPE_X = [-0.625, -0.495, 0.495, 0.625];
+export const PIPE_Y = -0.172;
+const pipeMouth = (x: number) => v(x, PIPE_Y, warp(x, PIPE_Y, TAIL) - 0.075);
 
 /** A trapezoid on the nose (dir 1) or tail (-1), following its curve. */
 interface Patch {
@@ -326,6 +333,8 @@ function body(k: Kit): void {
   for (const wz of WHEEL_Z) for (let i = 0; i <= 16; i++) extra.push(wz + Math.cos((i / 16) * Math.PI) * ARCH * 0.999);
   const zs = stations(extra, TAIL, NOSE, 0.07);
   const rings = zs.map(ring);
+  /** The removable bumper quads, front and rear, to build what lies behind them. */
+  const skins: Record<'bumperF' | 'bumperR', [V, V, V, V][]> = { bumperF: [], bumperR: [] };
 
   for (let i = 0; i < zs.length - 1; i++) {
     const za = zs[i];
@@ -359,10 +368,8 @@ function body(k: Kit): void {
           k.painted(c, c.get(part), quad(a, A[j + 1], b, B[j + 1]), from);
         } else k.painted(c, c.get(part), p, from);
         // What shows once that panel is gone.
-        if (part === 'bumperF' || part === 'bumperR') {
-          const back = (q: V) => v(q.x * 0.86, q.y, q.z + (part === 'bumperF' ? -0.09 : 0.09));
-          c.get(part === 'bumperF' ? 'innerF' : 'innerR').quad(p.map(back) as [V, V, V, V], null, inside, BLACK);
-        } else if (part === 'bonnet') c.get('innerB').quad(p.map((q) => v(q.x, q.y - 0.1, q.z)) as [V, V, V, V], null, v(0, -2, zm), 0x222329);
+        if (part === 'bumperF' || part === 'bumperR') skins[part].push(p);
+        else if (part === 'bonnet') c.get('innerB').quad(p.map((q) => v(q.x, q.y - 0.1, q.z)) as [V, V, V, V], null, v(0, -2, zm), 0x222329);
       }
       if (!cabin) continue;
       // Between the crest and the glass: the sill of the windows, and behind
@@ -387,7 +394,7 @@ function body(k: Kit): void {
       const uv = p.map((q) => uvPx(...c.to[region](q.x, q.y))) as [UV, UV, UV, UV];
       const inside = v(0, p[0].y, z - dir);
       c.get(name).quad(p, uv, inside);
-      if (name !== 'shell') c.get(dir > 0 ? 'innerF' : 'innerR').quad(p.map((q) => v(q.x * 0.86, q.y, q.z - 0.09 * dir)) as [V, V, V, V], null, inside, BLACK);
+      if (name === 'bumperF' || name === 'bumperR') skins[name].push(p);
     };
     // The outline of the top: crests, inner edges and deck.
     const tops: P2[] = [R[10], R[11], R[12], [R[12][0] * 0.5, (R[12][1] + R[13][1]) / 2], R[13]];
@@ -406,12 +413,20 @@ function body(k: Kit): void {
       for (let j = 3; j < 9; j++) face(part((R[j][1] + R[j + 1][1]) / 2), [R[j][0] * u0, R[j][1]], [R[j + 1][0] * u0, R[j + 1][1]], [R[j][0] * u1, R[j][1]], [R[j + 1][0] * u1, R[j + 1][1]]);
       face('shell', [R[9][0] * u0, R[9][1]], [crest * u0, height(crest * u0)], [R[9][0] * u1, R[9][1]], [crest * u1, height(crest * u1)]);
     }
-    c.get('shell').quad([P(R[3][0], R[3][1], z), v(0.56, FLOOR, z), P(-R[3][0], R[3][1], z), v(-0.56, FLOOR, z)], null, v(0, 0, z - dir), BLACK);
+    // The strip down to the floor, split like the panel above it and meeting
+    // the floor's straight edge, so no sliver opens between them.
+    const under = (u: number) => P(0, FLOOR, z).lerp(P(0.56 * Math.sign(u), FLOOR, z), Math.abs(u));
+    for (let n = 0; n < cuts.length - 1; n++) {
+      const [u0, u1] = [cuts[n], cuts[n + 1]];
+      c.get('shell').quad([P(R[3][0] * u0, R[3][1], z), under(u0), P(R[3][0] * u1, R[3][1], z), under(u1)], null, v(0, 0, z - dir), BLACK);
+    }
   }
 
+  backing(c.get('innerF'), skins.bumperF, 1);
+  backing(c.get('innerR'), skins.bumperR, -1);
   // Crash bars, and a little machinery under the bonnet.
   c.get('innerF').box(1.15, 0.08, 0.06, 0, -0.2, NOSE - 0.12, 0x5a5d64);
-  c.get('innerR').box(1.35, 0.08, 0.06, 0, -0.1, TAIL + 0.12, 0x5a5d64);
+  rearStructure(c.get('innerR'));
   c.get('innerB').box(0.46, 0.05, 0.34, 0, 0.07, 1.4, 0x70747e);
   c.get('innerB').tube(v(-0.45, 0.1, 1.2), v(0.45, 0.1, 1.2), 0.018, 0xd8dce4, 6);
 
@@ -430,6 +445,51 @@ function body(k: Kit): void {
         c.get('shell').quad([pt(i, ARCH - 0.012, -0.1), pt(i, ARCH, 0.012), pt(i + 1, ARCH - 0.012, -0.1), pt(i + 1, ARCH, 0.012)], null, v(0.8 * s, 2, wz), BLACK);
       }
     }
+}
+
+/**
+ * The panel behind a bumper: its own shape set back, with walls round the edge
+ * of the hole so that nothing can be seen through into the body.
+ */
+function backing(m: Mesher, quads: [V, V, V, V][], dir: number): void {
+  const back = (q: V) => v(q.x * 0.9, q.y, q.z - 0.07 * dir);
+  const id = (q: V) => `${q.x.toFixed(3)},${q.y.toFixed(3)},${q.z.toFixed(3)}`;
+  /** Edges by their two ends; those of one quad only are the rim. */
+  const edges = new Map<string, { a: V; b: V; n: number }>();
+  for (const p of quads) {
+    m.quad(p.map(back) as [V, V, V, V], null, v(0, p[0].y, p[0].z - dir), 0x17181d);
+    for (const [a, b] of [[p[0], p[1]], [p[1], p[3]], [p[3], p[2]], [p[2], p[0]]]) {
+      if (id(a) === id(b)) continue;
+      const key = [id(a), id(b)].sort().join('|');
+      const seen = edges.get(key);
+      if (seen) seen.n++;
+      else edges.set(key, { a, b, n: 1 });
+    }
+  }
+  for (const { a, b, n } of edges.values()) {
+    if (n > 1) continue;
+    const wall: [V, V, V, V] = [a, back(a), b, back(b)];
+    const mid = a.clone().add(b).multiplyScalar(0.5);
+    // Seen from either side.
+    m.quad(wall, null, v(mid.x * 2, mid.y * 2, mid.z), BLACK);
+    m.quad(wall, null, v(0, 0, mid.z), BLACK);
+  }
+}
+
+/** What the rear bumper hides: a crash bar, the silencer and the runs to the four pipes. */
+function rearStructure(m: Mesher): void {
+  const steel = 0x6b6f78;
+  m.box(1.2, 0.055, 0.06, 0, -0.035, TAIL + 0.04, steel);
+  for (const x of [-0.42, 0.42]) m.box(0.07, 0.07, 0.14, x, -0.035, TAIL + 0.1, 0x3a3d45);
+  // Silencer, with a strap either side of the middle.
+  m.box(0.74, 0.13, 0.12, 0, PIPE_Y, TAIL + 0.07, 0x8d919b);
+  for (const x of [-0.2, 0.2]) m.box(0.035, 0.14, 0.13, x, PIPE_Y, TAIL + 0.07, 0x3a3d45);
+  for (const x of PIPE_X) {
+    m.tube(v(x, PIPE_Y, warp(x, PIPE_Y, TAIL) + 0.005), v(x, PIPE_Y, TAIL + 0.13), 0.043, 0x9aa0ab, 10);
+    m.box(0.3, 0.07, 0.07, Math.sign(x) * 0.47, PIPE_Y, TAIL + 0.14, 0x7a7e88);
+  }
+  // Gearbox between the rails.
+  m.box(0.34, 0.2, 0.1, 0, -0.01, TAIL + 0.13, 0x4a4e57);
 }
 
 function canopy(k: Kit): void {
@@ -724,10 +784,11 @@ function tailDetails(k: Kit, bright: Mesher[], dim: Mesher[]): void {
   for (const x of [-0.3, -0.1, 0.1, 0.3]) fit.prism([[TAIL - 0.06, -0.34], [TAIL - 0.04, -0.25], [TAIL + 0.3, -0.34], [TAIL + 0.3, -0.39]], x - 0.012, x + 0.012, BLACK);
   // A vent cut into each corner.
   for (const q of both({ x0: 0.74, x1: 0.84, y: [-0.09, 0.075, -0.07, 0.055] })) patch(fit, -1, q, 0.01, BLACK);
-  // Two pairs of round exhausts.
+  // Two pairs of round exhausts. They belong to the engine, not the bumper.
+  const pipes = c.get('trim');
   const SIDES = 14;
-  for (const x of [-0.625, -0.495, 0.495, 0.625]) {
-    const y = -0.172;
+  for (const x of PIPE_X) {
+    const y = PIPE_Y;
     const ring = (r: number, depth: number): V[] =>
       Array.from({ length: SIDES }, (_, n) => {
         const a = (n / SIDES) * Math.PI * 2;
@@ -739,10 +800,10 @@ function tailDetails(k: Kit, bright: Mesher[], dim: Mesher[]): void {
     const z = warp(x, y, TAIL);
     for (let n = 0; n < SIDES; n++) {
       const o = (n + 1) % SIDES;
-      fit.quad([root[n], rim[n], root[o], rim[o]], null, v(x, y, z - 0.04), 0x8b919d);
-      fit.quad([rim[n], lip[n], rim[o], lip[o]], null, v(x, y, z), CHROME);
-      fit.quad([lip[n], bore[n], lip[o], bore[o]], null, v(x + (lip[n].x - x) * 3, y + (lip[n].y - y) * 3, z - 0.04), 0x2a2d35);
-      fit.tri([bore[n], bore[o], v(x, y, z - 0.02)], null, v(x, y, z), 0x050506);
+      pipes.quad([root[n], rim[n], root[o], rim[o]], null, v(x, y, z - 0.04), 0x8b919d);
+      pipes.quad([rim[n], lip[n], rim[o], lip[o]], null, v(x, y, z), CHROME);
+      pipes.quad([lip[n], bore[n], lip[o], bore[o]], null, v(x + (lip[n].x - x) * 3, y + (lip[n].y - y) * 3, z - 0.04), 0x2a2d35);
+      pipes.tri([bore[n], bore[o], v(x, y, z - 0.02)], null, v(x, y, z), 0x050506);
     }
   }
 }
@@ -767,7 +828,8 @@ export function buildHayate(k: Kit): Built {
     head: head.map(geometry),
     tailBright: bright.map(geometry),
     tailDim: dim.map(geometry),
-    exhaust: v(-0.57, -0.172, TAIL - 0.1),
+    exhaust: v(0, PIPE_Y, TAIL - 0.1),
+    pipes: PIPE_X.map(pipeMouth),
   };
 }
 

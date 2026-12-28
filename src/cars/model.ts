@@ -1233,6 +1233,8 @@ export class CarModel {
   readonly spec: CarSpec;
   /** The tip of the tailpipe, in body space. */
   readonly exhaust = new THREE.Vector3();
+  /** Every tailpipe mouth, on a car with more than one. */
+  pipes?: THREE.Vector3[];
   /** Where a hurt engine smokes from, in body space. */
   readonly smokeVent = new THREE.Vector3();
   body = new THREE.Group();
@@ -1415,6 +1417,7 @@ export class CarModel {
     if (spec.engine) this.smokeVent.y += lift;
     if (coach) {
       this.exhaust.copy(coach.exhaust);
+      this.pipes = coach.pipes;
       this.popAngle = coach.popAngle;
       for (const { name, hinge } of coach.pops) {
         const mesh = this.parts[name];
