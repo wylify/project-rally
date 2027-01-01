@@ -8,6 +8,7 @@
 // triangles seen close (walls, ground, tree cards at the sides of the screen).
 
 import * as THREE from 'three';
+import { HiddenScenery } from './hidden';
 import { ATLAS_CELLS, ATLAS_INSET, ATLAS_SPAN } from './atlas';
 import { carCoat, carDefines, carHead, carMaterial, carShine, carUniforms, carVertex, carVertexHead } from './carSkin';
 import type { CarPart } from './carSkin';
@@ -1093,6 +1094,8 @@ export class RetroPipeline {
   glow = 0.3;
   /** Strength of the colour grade (0 = off). */
   grade = 1;
+  /** Leaves out scenery behind other things; null: switched off. */
+  hidden: HiddenScenery | null = null;
 
   constructor() {
     this.target = new THREE.WebGLRenderTarget(320, 240, {
@@ -1198,14 +1201,38 @@ export class RetroPipeline {
     retroUniforms.uSnapRes.value.set(w, h);
   }
 
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+  /** Switches leaving out hidden scenery on or off (it needs the picture's depth as a texture). */
+  setSkipHidden(on: boolean, renderer: THREE.WebGLRenderer): void {
+    if (on === !!this.hidden) return;
+    this.hidden?.dispose(renderer);
+    this.hidden = on ? new HiddenScenery() : null;
+    // (Made again on the next frame, with the depth it is now to have.)
+    this.target.dispose();
+    this.target.depthTexture?.dispose();
+    this.target.depthTexture = on ? new THREE.DepthTexture(this.target.width, this.target.height, THREE.UnsignedIntType) : null;
+  }
+
+  /** `skip`: may leave out scenery hidden behind other things, if that is switched on. */
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, skip = false): void {
     this.material.uniforms.uDither.value = this.dither ? 1 : 0;
     this.material.uniforms.uLevels.value = this.colorDepth;
     this.material.uniforms.uGlow.value = this.glow;
     this.material.uniforms.uGrade.value = this.grade;
+    // Count the whole frame: left to itself the counter restarts at the second render below.
+    renderer.info.autoReset = false;
+    renderer.info.reset();
     renderer.setRenderTarget(this.target);
     renderer.clear();
-    renderer.render(scene, camera);
+    if (skip && this.hidden) {
+      scene.updateMatrixWorld();
+      if (!camera.parent) camera.updateMatrixWorld();
+      const auto = scene.matrixWorldAutoUpdate;
+      scene.matrixWorldAutoUpdate = false;
+      this.hidden.before(renderer, scene, camera);
+      renderer.render(scene, camera);
+      scene.matrixWorldAutoUpdate = auto;
+      this.hidden.after(renderer, this.target, camera);
+    } else renderer.render(scene, camera);
     renderer.setRenderTarget(null);
     renderer.render(this.scene, this.camera);
   }

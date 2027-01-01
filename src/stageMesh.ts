@@ -266,6 +266,7 @@ function releaseAfterUpload(geo: THREE.BufferGeometry): void {
   const drop = function (this: THREE.BufferAttribute) {
     (this as { array: unknown }).array = null;
   };
+  if (!geo.boundingBox) geo.computeBoundingBox(); // (For src/hidden.ts.)
   for (const a of Object.values(geo.attributes)) (a as THREE.BufferAttribute).onUpload(drop);
   geo.index?.onUpload(drop);
 }

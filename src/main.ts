@@ -510,6 +510,7 @@ function applyGraphics(rebuild: boolean): void {
   carLook.setGraphics(settings.graphics);
   pipeline.verticalRes = renderHeight();
   pipeline.glow = g.glow;
+  pipeline.setSkipHidden(settings.skipHidden, renderer);
   retroCfg.resolution = renderHeight();
   resize();
   // In the menus the backdrop has the light; the world gets its own back when they close.
@@ -3025,6 +3026,12 @@ function openSettings(back: () => void, sel: number | string = 0): void {
       applyGraphics(false);
       reopen('RESOLUTION')();
     }),
+    optionItem('HIDDEN SCENERY', settings.skipHidden ? 'SKIPPED (test)' : 'DRAWN', [false, true], settings.skipHidden, (v) => {
+      settings.skipHidden = v;
+      saveSettings();
+      applyGraphics(false);
+      reopen('HIDDEN SCENERY')();
+    }),
     optionItem<Settings['menuScene']>('MENU BACKGROUND', menuSceneLabel(), ['auto', 'live', 'static'], settings.menuScene, (v) => {
       settings.menuScene = v;
       saveSettings();
@@ -4253,7 +4260,7 @@ function frame(now: number): void {
     if (backdrop.active) leaveBackdrop();
     if (stage) {
       updateCloud(dt);
-      pipeline.render(renderer, scene, chase.camera);
+      pipeline.render(renderer, scene, chase.camera, true);
     }
     else {
       renderer.setClearColor(0x101420);
@@ -4268,7 +4275,8 @@ function frame(now: number): void {
       `loads kN [FL FR RL RR] ${wl}\nrpm ${car.rpm.toFixed(0)} gear ${car.gearLabel}\n` +
       `surface ${car.wheels[0].surface?.name ?? '-'}  idx ${progress}/${stage.length}` +
       (endless ? `\n${endless.view.stats()}` : terrainStats()) +
-      `\ndraw calls ${renderer.info.render.calls}  tris ${Math.round(renderer.info.render.triangles / 1000)}k  geometries ${renderer.info.memory.geometries}`;
+      `\ndraw calls ${renderer.info.render.calls}  tris ${Math.round(renderer.info.render.triangles / 1000)}k  geometries ${renderer.info.memory.geometries}` +
+      (pipeline.hidden ? `\nhidden scenery: ${pipeline.hidden.skipped} of ${pipeline.hidden.seen} pieces skipped` : '');
   }
   input.endFrame();
 }
@@ -4467,6 +4475,7 @@ applyGraphics(false);
 // scenery let go of those (releaseSceneryAfterUpload), so it is built anew.
 canvas.addEventListener('webglcontextrestored', () => {
   sizedAs = '';
+  pipeline.setSkipHidden(false, renderer); // (Its buffers went with the context.)
   applyGraphics(true);
   (stageGroup?.userData.terrain as TerrainStream | undefined)?.prime(car.p.x, car.p.z);
 });
